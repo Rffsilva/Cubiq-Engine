@@ -398,6 +398,7 @@ impl State {
             eng.camera.yaw = c.yaw_deg.to_radians();
             eng.camera.pitch = c.pitch_deg.to_radians();
             eng.camera.hfov = c.fov_deg.to_radians();
+            eng.set_flares(&world.flares, size.0 as f32 / size.1.max(1) as f32);
             eng.debug_view = v.view.index();
             // dt 0: the camera jumped; don't read it as a velocity.
             eng.update(0.0);
@@ -432,6 +433,7 @@ impl State {
         eng.camera.yaw = c.yaw_deg.to_radians();
         eng.camera.pitch = c.pitch_deg.to_radians();
         eng.camera.hfov = c.fov_deg.to_radians();
+        eng.set_flares(&world.flares, size.0 as f32 / size.1.max(1) as f32);
         eng.debug_view = 0;
         eng.update(0.0);
         let t0 = Instant::now();

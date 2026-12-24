@@ -55,6 +55,8 @@ pub struct Engine {
     pub velocity: Vec3,
     pub reset_history: bool,
     pub edits_applied: usize,
+    /// How the drawn effects shake the picture now, and its shape.
+    shake: (voxel_flare::Screen, f32),
 }
 
 pub fn make_streamer(settings: &Settings, renderer: &Renderer, scene: Scene, edits: &Arc<EditList>, workers: usize) -> Streamer {
@@ -114,6 +116,7 @@ impl Engine {
             velocity: Vec3::ZERO,
             reset_history: true,
             edits_applied: 0,
+            shake: Default::default(),
         }
     }
 
@@ -266,12 +269,13 @@ impl Engine {
         } else {
             changed.and_then(|c| changed_boxes(&c, cam_m))
         };
+        let shake = voxel_api::flare_run::shake(&self.shake.0, self.camera.hfov, self.shake.1);
         FrameInput {
             camera: self.camera.pos,
-            yaw: self.camera.yaw,
-            pitch: self.camera.pitch,
+            yaw: self.camera.yaw + shake[0],
+            pitch: self.camera.pitch + shake[1],
             hfov: self.camera.hfov,
-            roll: self.camera.roll,
+            roll: self.camera.roll + shake[2],
             sun: self.sun,
             debug_view: self.debug_view,
             max_steps: self.settings.max_ray_steps,
@@ -315,15 +319,37 @@ impl Engine {
     }
 }
 
+fn lamp(l: voxel_api::render::Lamp) -> voxel_render::frame::Lamp {
+    voxel_render::frame::Lamp {
+        at: l.at,
+        radius: l.radius,
+        colour: l.colour,
+    }
+}
+
+/// Hands the effects to the renderer.
+/// TODO(flare-renderer): when the renderer has its pass, this is
+/// `renderer.flare = frame.clone();`.
+fn draw_flares(_renderer: &mut Renderer, _frame: &voxel_flare::Frame) {}
+
 impl Engine {
     /// Lamps that light what is near them, from now on.
     pub fn set_lamps(&mut self, lamps: impl IntoIterator<Item = voxel_api::render::Lamp>) {
         self.renderer.lamps.clear();
-        self.renderer.lamps.extend(lamps.into_iter().map(|l| voxel_render::frame::Lamp {
-            at: l.at,
-            radius: l.radius,
-            colour: l.colour,
-        }));
+        self.renderer.lamps.extend(lamps.into_iter().map(lamp));
+    }
+
+    /// More lamps for this frame, with those of [`Engine::set_lamps`].
+    pub fn add_lamps(&mut self, lamps: impl IntoIterator<Item = voxel_api::render::Lamp>) {
+        self.renderer.lamps.extend(lamps.into_iter().map(lamp));
+    }
+
+    /// What effects written in Flare show from now on, for the camera as it
+    /// is now; their lamps go in with the world's (see
+    /// `voxel_api::flare_run`). `aspect`: width by height of the picture.
+    pub fn set_flares(&mut self, frame: &voxel_flare::Frame, aspect: f32) {
+        self.shake = (frame.screen, aspect);
+        draw_flares(&mut self.renderer, frame);
     }
 
     /// Use a world's light: sun direction, colours and exposure.

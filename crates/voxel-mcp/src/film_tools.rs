@@ -39,7 +39,7 @@ fn tile() -> u32 {
 #[tool_router(router = film_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Pictures of moments of a film. A film is one JSON file in the project: `seconds`, `fps`, `width`, `height`, `light` (as lighting_set), `camera` {fov, keys: [{t, pos, look_at}]}, `models` {name: {clay: file, voxel: metres}}, `props` [{model, pos, yaw, scale}], `actors` [{clay, motion: a .kata file, voxel, finer: {head: 0.004}, cloth: [...], held: [{model, bone, aim}]}], `falling` (petals, snow), `blur`, `sound`. File names count from the film's folder. An actor's skin and cloth bend with the movement, which a rig in a game cannot do. Cloth: {kind: skirt|sleeve, bone, colour, length, top: [half depth, half width], hem: [..], pleats}. The guide has a whole example. Make the video itself with `cubiq film FILE --video OUT.mp4`.",
+        description = "Pictures of moments of a film. A film is one JSON file in the project: `seconds`, `fps`, `width`, `height`, `light` (as lighting_set), `camera` {fov, keys: [{t, pos, look_at}]}, `models` {name: {clay: file, voxel: metres}}, `props` [{model, pos, yaw, scale}], `actors` [{clay, motion: a .kata file, voxel, finer: {head: 0.004}, cloth: [...], held: [{model, bone, aim}]}], `falling` (petals, snow), `flares` (drawn effects written in Flare: [{name, at: seconds, until, pos | actor + part, target, scale, colors}] and [{set, actor}] for those the moments of an actor's movement start), `blur`, `sound`. File names count from the film's folder. An actor's skin and cloth bend with the movement, which a rig in a game cannot do. Cloth: {kind: skirt|sleeve, bone, colour, length, top: [half depth, half width], hem: [..], pleats}. The guide has a whole example. Make the video itself with `cubiq film FILE --video OUT.mp4`.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
@@ -108,7 +108,9 @@ fn shots(file: &std::path::Path, times: &[f64], width: u32) -> Result<Vec<Shot>,
         if !(0.0..=end).contains(&t) {
             return Err(ApiError::invalid("times", format!("the film runs from 0 to {end} s")));
         }
-        let world = set.scene(t)?;
+        let mut world = set.scene(t)?;
+        let seen = set.flares(t, &set.camera(t), width as f32 / height as f32);
+        voxel_api::flare_run::put(&mut world, seen);
         palette = Some(world.palette.clone());
         let view = ViewRequest {
             camera: set.camera(t),

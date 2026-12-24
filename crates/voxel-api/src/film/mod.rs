@@ -7,6 +7,9 @@
 //! the parts of a puppet.
 
 pub mod cloth;
+mod flares;
+
+pub use flares::{FilmFlare, FilmTarget, crisp};
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -53,6 +56,9 @@ pub struct Film {
     pub actors: Vec<Actor>,
     #[serde(default)]
     pub falling: Vec<Falling>,
+    /// Effects written in Flare: hits, auras, trails, flashes.
+    #[serde(default)]
+    pub flares: Vec<FilmFlare>,
     /// Height of the plain ground under everything.
     #[serde(default)]
     pub ground: f64,
@@ -228,6 +234,8 @@ struct Shape {
 
 struct Player {
     motion: Motion,
+    /// Named moments of the movement: seconds and name.
+    events: Vec<(f64, String)>,
     rest: Placed,
     body: Model,
     /// The Kata bone that moves each part.
@@ -247,6 +255,7 @@ pub struct Set {
     /// What smooth people hold, as smooth shapes.
     solids: HashMap<String, Named<SmoothMesh>>,
     players: Vec<Player>,
+    book: flares::Book,
     table: Table,
     light: crate::lighting::LightParams,
     edits: Arc<EditList>,
@@ -507,6 +516,7 @@ impl Set {
             };
             players.push(Player {
                 motion,
+                events: kata.events.iter().map(|(t, n)| (t / kata.speed, n.clone())).collect(),
                 rest,
                 body,
                 moved_by,
@@ -535,6 +545,7 @@ impl Set {
                 );
             }
         }
+        let book = flares::Book::read(&film, &players, folder)?;
         let edits = Arc::new(EditList::default());
         let ground = Generator::Flat(Flat {
             height: film.ground,
@@ -550,6 +561,7 @@ impl Set {
             shapes,
             solids,
             players,
+            book,
             table,
             light,
         })
@@ -703,6 +715,7 @@ impl Set {
             light: self.light,
             objects: Arc::new(out),
             lamps: Default::default(),
+            flares: Default::default(),
             people: Arc::new(people),
         })
     }

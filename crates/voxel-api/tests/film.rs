@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use voxel_api::film::{Film, Set};
+use voxel_api::film::{Film, Set, crisp};
 
 const FILM: &str = r##"{"seconds": 1, "fps": 10, "width": 64, "height": 64,
  "camera": {"fov": 45, "keys": [{"t": 0, "pos": [4, 1, 0], "look_at": [0, 1, 0]}, {"t": 1, "pos": [6, 1, 0], "look_at": [0, 1, 0]}]},
@@ -61,4 +61,66 @@ fn mistakes_say_where() {
     assert!(e(FILM.replace("\"bone\": \"hips\"", "\"bone\": \"tail\"")).message.contains("tail"));
     assert!(e(FILM.replace("\"seconds\": 1,", "\"seconds\": 0,")).field.as_deref() == Some("seconds"));
     assert!(serde_json::from_str::<Film>("{}").is_err());
+}
+
+#[test]
+fn effects_play_in_a_film() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = voxel_flare::BUILTIN.first().map_or("flare boom", |b| b.1);
+    // Beside the film, and in the project it lies in.
+    let films = dir.path().join("films");
+    let own = dir.path().join("assets/flares");
+    std::fs::create_dir_all(&films).unwrap();
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(films.join("near.flare"), ready).unwrap();
+    std::fs::write(own.join("far.flare"), ready).unwrap();
+    std::fs::write(own.join("fighter.set"), voxel_flare::SETS.first().map_or("set fighter", |b| b.1)).unwrap();
+    // Nothing to sew: cloth takes its time.
+    let mut film: serde_json::Value = serde_json::from_str(FILM).unwrap();
+    film["actors"][0]["cloth"] = serde_json::json!([]);
+    let with = |list: &str| {
+        let mut film = film.clone();
+        film["flares"] = serde_json::from_str(&format!("[{list}]")).unwrap();
+        film.to_string()
+    };
+    let load = |list: &str| Set::load(&write(&films, &with(list)));
+    let set = load(
+        r##"{"name": "near", "pos": [1, 1, 0], "at": 0.2, "colors": {"main": "#40a0ff"}},
+            {"name": "far", "actor": 0, "part": "hand_r", "target": 0, "at": 0.1, "until": 0.8},
+            {"name": "far", "actor": 0, "part": "ball", "target": [3, 1, 0]},
+            {"set": "fighter", "actor": 0}"##,
+    )
+    .unwrap();
+    // Any moment by itself, in any order, gives the same picture.
+    let at = |t: f64| set.flares(t, &set.camera(t), 1.6);
+    let late = at(0.5);
+    at(0.1);
+    assert_eq!(at(0.5), late);
+
+    let field = |list: &str| load(list).err().unwrap().field.unwrap();
+    assert_eq!(field(r#"{"name": "none", "pos": [0, 0, 0]}"#), "flares[0].name");
+    assert_eq!(field(r#"{"name": "near"}"#), "flares[0].pos");
+    assert_eq!(field(r#"{"name": "near", "actor": 3}"#), "flares[0].actor");
+    assert_eq!(field(r#"{"name": "near", "actor": 0, "part": "tail"}"#), "flares[0].part");
+    assert_eq!(field(r#"{"name": "near", "actor": 0, "at": 9}"#), "flares[0].at");
+    assert_eq!(field(r#"{"set": "fighter"}"#), "flares[0].actor");
+    assert_eq!(field(r#"{"name": "../near", "actor": 0}"#), "flares[0].name");
+    assert_eq!(
+        field(r#"{"name": "near", "actor": 0, "colors": {"main": "blue"}}"#),
+        "flares[0].colors.main"
+    );
+}
+
+#[test]
+fn effects_stay_sharp_in_a_blurred_picture() {
+    let img = |px: [[u8; 3]; 3]| voxel_api::render::Image {
+        width: 3,
+        height: 1,
+        rgba: px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+    };
+    let (plain, blurred) = ([[100, 100, 100]; 3], [[140, 140, 140]; 3]);
+    // Nothing, an effect's shape, and nothing.
+    let shown = [[100, 100, 100], [250, 200, 0], [100, 100, 100]];
+    let out = crisp(&img(blurred), &img(plain), &img(shown), None);
+    assert_eq!(out.rgba[..8], [140, 140, 140, 255, 250, 200, 0, 255]);
 }

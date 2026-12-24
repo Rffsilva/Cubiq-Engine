@@ -22,6 +22,7 @@ use voxel_net::core::{CoreAccess, GameRules, LogLine, ServerCore};
 use voxel_net::proto::{Action, ClientMsg};
 use voxel_sim::{DT, SimEvent, TICK_HZ};
 
+pub mod flares;
 pub mod intent;
 pub mod observe;
 
@@ -338,7 +339,9 @@ pub enum Expect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by_tick: Option<u64>,
     },
-    /// A bot's client was told to show this effect (any bot when omitted).
+    /// A bot's client was told to show this effect, of particles
+    /// (`game.effect`) or drawn (`game.flare`, or started by a set of
+    /// flares); any bot when omitted.
     Effect {
         effect: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -428,6 +431,9 @@ pub struct BotState {
     /// line each: `text "-12" on 5`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<String>,
+    /// Drawn effects (`game.flare`) running that it sees.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flares: Vec<String>,
     /// Looping sounds it hears (`game.loop`), one line each: `weather:
     /// rain (volume 0.40)`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -526,6 +532,10 @@ pub struct StepReport {
     pub sounds: Vec<SoundLine>,
     /// Effects (particles) bots' clients were told to show.
     pub effects: Vec<EffectLine>,
+    /// Drawn effects (`game.flare`, or from a character's set of effects)
+    /// that started or stopped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flares: Vec<flares::FlareLine>,
     /// Server and script log lines during this step; errors start "ERROR".
     pub log: Vec<String>,
     /// Milliseconds of real time the step took.
@@ -823,6 +833,8 @@ pub struct PlaySession {
     messages: Vec<MessageLine>,
     sounds: Vec<SoundLine>,
     effects: Vec<EffectLine>,
+    /// Effects written in Flare: what runs, and what was seen of it.
+    flares: flares::Watch,
     cutscenes: Vec<CutsceneLine>,
     log: Vec<String>,
     errors: usize,
@@ -1013,6 +1025,7 @@ impl PlaySession {
             messages: Vec::new(),
             sounds: Vec::new(),
             effects: Vec::new(),
+            flares: Default::default(),
             cutscenes: Vec::new(),
             log: Vec::new(),
             moved: Default::default(),
@@ -1057,6 +1070,7 @@ impl PlaySession {
         s.core.tick();
         s.pump()?;
         s.collect_log();
+        s.follow_flares();
         Ok(s)
     }
 
@@ -1589,6 +1603,7 @@ impl PlaySession {
         let first_message = self.messages.len();
         let first_sound = self.sounds.len();
         let first_effect = self.effects.len();
+        let first_flare = self.flares.total;
         let mut log = Vec::new();
         let mut stopped = None;
         let mut ran = 0;
@@ -1623,6 +1638,7 @@ impl PlaySession {
             log.extend(self.collect_log());
             self.collect_messages();
             self.collect_sounds();
+            self.follow_flares();
             on_tick(self, ran)?;
             if let Some(u) = &spec.until
                 && let Some(why) = self.until_met(u, first_event, first_message, &plan)
@@ -1642,6 +1658,7 @@ impl PlaySession {
             messages: self.messages[first_message.min(self.messages.len())..].to_vec(),
             sounds: self.sounds[first_sound.min(self.sounds.len())..].to_vec(),
             effects: self.effects[first_effect.min(self.effects.len())..].to_vec(),
+            flares: self.flares_after(first_flare).to_vec(),
             log,
             real_ms: t0.elapsed().as_secs_f64() * 1000.0,
         })
@@ -1987,6 +2004,7 @@ impl PlaySession {
                         t: self.core.sim.tick.saturating_sub(c.start) as f64 / voxel_sim::TICK_HZ as f64,
                         seconds: c.seconds,
                     }),
+                    flares: self.flares_now(b.client.entity),
                     marks: b.client.marks.iter().map(|m| m.describe()).collect(),
                     loops: b.client.loops.iter().filter(|l| !l.name.is_empty()).map(|l| l.describe()).collect(),
                 }
@@ -2054,7 +2072,7 @@ impl PlaySession {
     pub fn world_ref(&mut self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
         let mut w = self.core.session.world_terrain_ref()?;
         // A camera behind the player shows the player's own figure too.
-        let outside = skip.is_some_and(|id| self.bots.iter_mut().any(|b| b.client.entity == id && b.client.own_figure_shown()));
+        let outside = self.camera_outside(skip);
         let (objects, people) = self.scene(skip.filter(|_| !outside));
         (w.objects, w.people) = (std::sync::Arc::new(objects), std::sync::Arc::new(people));
         let time = self.core.sim.tick as f64 * voxel_sim::DT;
@@ -2084,6 +2102,11 @@ impl PlaySession {
         Ok(w)
     }
 
+    /// The bot `me` is seen from outside (a camera behind the player).
+    pub fn camera_outside(&mut self, me: Option<u32>) -> bool {
+        me.is_some_and(|id| self.bots.iter_mut().any(|b| b.client.entity == id && b.client.own_figure_shown()))
+    }
+
     /// After a tick: how far each rigged entity a script moves went.
     fn track_moved(&mut self) {
         let mut now = std::collections::HashMap::new();
@@ -2106,9 +2129,34 @@ impl PlaySession {
         self.moved = now;
     }
 
+    /// How an entity moves, for picking its clip.
+    fn motion_of(&self, e: &voxel_sim::Entity) -> voxel_anim::Motion {
+        use voxel_api::session::figures::STILL;
+        match (&e.character, &e.walk) {
+            (Some(c), _) => voxel_anim::Motion {
+                speed: DVec3::new(c.vel[0], 0.0, c.vel[2]).length(),
+                on_ground: c.on_ground,
+                rise: c.vel[1],
+            },
+            (None, Some(w)) if !w.arrived => voxel_anim::Motion {
+                speed: if w.run { 6.0 } else { 2.0 },
+                ..STILL
+            },
+            // Moved by a script: the way it went last tick.
+            _ => match self.moved.get(&e.id.0) {
+                Some(&(_, speed, rise)) => voxel_anim::Motion {
+                    speed,
+                    on_ground: rise.abs() < 1.0,
+                    rise,
+                },
+                None => STILL,
+            },
+        }
+    }
+
     /// The game's entities to draw at this tick (see [`Self::world_ref`]).
     fn scene(&self, skip: Option<u32>) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
-        use voxel_api::session::figures::{Figure, STILL, playing};
+        use voxel_api::session::figures::{Figure, playing};
         let dt = voxel_sim::DT;
         let figs: Vec<Figure<'_>> = self
             .core
@@ -2117,26 +2165,7 @@ impl PlaySession {
             .values()
             .filter(|e| Some(e.id.0) != skip && !e.hidden() && (e.rig.is_some() || e.model.is_some() || e.character.is_some()))
             .map(|e| {
-                let motion = match (&e.character, &e.walk) {
-                    (Some(c), _) => voxel_anim::Motion {
-                        speed: DVec3::new(c.vel[0], 0.0, c.vel[2]).length(),
-                        on_ground: c.on_ground,
-                        rise: c.vel[1],
-                    },
-                    (None, Some(w)) if !w.arrived => voxel_anim::Motion {
-                        speed: if w.run { 6.0 } else { 2.0 },
-                        ..STILL
-                    },
-                    // Moved by a script: the way it went last tick.
-                    _ => match self.moved.get(&e.id.0) {
-                        Some(&(_, speed, rise)) => voxel_anim::Motion {
-                            speed,
-                            on_ground: rise.abs() < 1.0,
-                            rise,
-                        },
-                        None => STILL,
-                    },
-                };
+                let motion = self.motion_of(e);
                 Figure {
                     scale: e.scale.unwrap_or(1.0),
                     pos: DVec3::from_array(e.pos),
@@ -2552,12 +2581,22 @@ impl PlaySession {
                 let hit = self
                     .effects
                     .iter()
-                    .find(|x| &x.name == effect && who.as_ref().is_none_or(|w| &x.seen_by == w));
+                    .find(|x| &x.name == effect && who.as_ref().is_none_or(|w| &x.seen_by == w))
+                    .map(|x| (x.tick, x.seen_by.clone()));
+                let drawn = |x: &&flares::FlareLine| {
+                    x.change == flares::FlareChange::Started
+                        && &x.name == effect
+                        && !x.seen_by.is_empty()
+                        && who.as_ref().is_none_or(|w| x.seen_by.contains(w))
+                };
+                let drawn = self.flares.lines.iter().find(drawn).map(|x| (x.tick, x.seen_by.join(", ")));
+                let hit = [hit, drawn].into_iter().flatten().min_by_key(|x| x.0);
                 match (hit, by_tick) {
-                    (Some(x), Some(t)) if x.tick > *t => (false, format!("shown at tick {}, after tick {t}", x.tick)),
-                    (Some(x), _) => (true, format!("{} saw it at tick {}", x.seen_by, x.tick)),
+                    (Some((tick, _)), Some(t)) if tick > *t => (false, format!("shown at tick {tick}, after tick {t}")),
+                    (Some((tick, by)), _) => (true, format!("{by} saw it at tick {tick}")),
                     (None, _) => {
                         let mut names: Vec<&str> = self.effects.iter().map(|x| x.name.as_str()).collect();
+                        names.extend(self.flares.lines.iter().map(|x| x.name.as_str()));
                         names.sort();
                         names.dedup();
                         (

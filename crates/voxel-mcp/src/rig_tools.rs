@@ -322,6 +322,7 @@ impl VoxelServer {
                 light: voxel_api::lighting::LightParams::classic(),
                 objects: Arc::new(objects),
                 lamps: Default::default(),
+                flares: Default::default(),
             };
             let mut tiles = Vec::new();
             let mut views = Vec::new();

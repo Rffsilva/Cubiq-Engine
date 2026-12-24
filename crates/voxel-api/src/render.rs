@@ -215,6 +215,11 @@ pub struct WorldRef {
     pub objects: Arc<Vec<SceneObject>>,
     /// Lamps that light what is near them (`game.light`).
     pub lamps: Arc<Vec<Lamp>>,
+    /// Visual effects written in Flare, as shapes seen from the camera of
+    /// the picture (see `flare_run`; `flare_run::put` also adds their lamps
+    /// to `lamps`). A shake of the screen in it turns the camera when the
+    /// picture is drawn.
+    pub flares: Arc<voxel_flare::Frame>,
     /// Smooth people, creatures and things.
     pub people: Arc<Vec<crate::people::ScenePerson>>,
 }

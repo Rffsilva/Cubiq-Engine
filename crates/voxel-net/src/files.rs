@@ -16,6 +16,7 @@ pub fn allowed_path(p: &str) -> bool {
             "assets/rigs/",
             "assets/sounds/",
             "assets/effects/",
+            "assets/flares/",
             "assets/cutscenes/",
             "assets/ui/",
             "assets/dialogue/",

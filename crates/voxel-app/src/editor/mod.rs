@@ -2327,6 +2327,29 @@ impl EditorApp {
         }
     }
 
+    /// Effects written in Flare in the running game, for the camera of this
+    /// frame: call it once the camera and the figures are where they are
+    /// drawn.
+    fn update_flares(&mut self) {
+        let (Some(game), Some(g)) = (&mut self.game, &mut self.gfx) else {
+            return;
+        };
+        let aspect = g.config.width as f32 / g.config.height.max(1) as f32;
+        let cam = &g.eng.camera;
+        let camera = CameraPose {
+            position: cam.pos.to_metres().to_array(),
+            yaw_deg: cam.yaw.to_degrees(),
+            pitch_deg: cam.pitch.to_degrees(),
+            fov_deg: cam.hfov.to_degrees(),
+        };
+        let frame = game.flare_frame(&camera, aspect, self.st.cutscene_view.is_some());
+        g.eng.add_lamps(voxel_api::flare_run::lamps(&frame));
+        g.eng.set_flares(&frame, aspect);
+        for p in game.flares.take_problems() {
+            self.st.log(true, format!("flare: {p}"));
+        }
+    }
+
     /// Drive the camera from a cutscene: the Cutscenes tab's preview, or
     /// the one a game has this player watching.
     fn update_cutscene(&mut self) {
@@ -2545,6 +2568,7 @@ impl EditorApp {
         let Some(mut game) = self.game.take() else { return false };
         if let Some(g) = &mut self.gfx {
             g.eng.set_lamps([]);
+            g.eng.set_flares(&Default::default(), 1.0);
             if let Some(f) = self.own_fov.take() {
                 g.eng.camera.hfov = f;
             }
@@ -2783,6 +2807,7 @@ impl EditorApp {
         self.sync_grab();
         self.update_cutscene();
         self.update_objects();
+        self.update_flares();
         let Some(g) = &mut self.gfx else { return };
         let eng = &mut g.eng;
         eng.update(dt);

@@ -153,10 +153,11 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-mesh` | glTF/GLB/OBJ import and voxelizing |
 | `voxel-anim` | Rigs, clips and the character state machine |
 | `voxel-kata` | Kata, the animation language: parser and player, the "eyes" that describe movement in words, the BVH matcher and comparison, ready moves (`src/moves/*.kata`), reference (`src/LANGUAGE.md`); depends on no other crate; `kata` binary |
+| `voxel-flare` | Flare, the language for drawn effects: parser, player (shapes for a camera at a moment), report in words, ready effects and sets, reference (`src/LANGUAGE.md`); depends on no renderer. `voxel_api::flare_run` runs them in a moving world for every viewer; `game.flare` and `voxel-net/src/flares.rs` tell who starts what |
 | `voxel-audio` | Sounds, 3D mixer with occlusion |
 | `voxel-fx` | Particle effects |
 | `voxel-cutscene` | Camera cutscenes |
-| `voxel-api/src/film` | Films: a scene file with actors (Clay body, Kata movement), cloth simulation, camera, sound; drawn by `cubiq film` and `film_look` |
+| `voxel-api/src/film` | Films: a scene file with actors (Clay body, Kata movement), cloth simulation, drawn effects, camera, sound; drawn by `cubiq film` and `film_look` |
 | `voxel-ui` | Game screens (HUD, menus) |
 | `voxel-clay` | Clay, the 3D model language: text to model, report, drawing, copies of model files (no engine code in it) |
 | `voxel-grain` | Grain, the surface texture language: text to a repeating picture with relief, report, the built-in textures (no engine code in it) |

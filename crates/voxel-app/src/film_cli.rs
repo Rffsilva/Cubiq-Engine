@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use voxel_api::film::Set;
-use voxel_api::render::{Image, ViewRequest, WorldRenderer};
-use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
+use voxel_api::film::{Set, crisp};
+use voxel_api::render::{CameraPose, Image, ViewRequest, WorldRef, WorldRenderer};
+use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, flare_run};
 
 use crate::Common;
 
@@ -66,6 +66,66 @@ fn mean(list: &[Image]) -> Image {
     out
 }
 
+/// Picture `i`. Effects are drawn once over all the moments of a blurred
+/// one, so that they stay sharp.
+fn picture(set: &mut Set, gpu: &dyn WorldRenderer, i: usize, (width, height): (u32, u32)) -> ApiResult<Image> {
+    let draw = |world: &WorldRef, camera: CameraPose| -> ApiResult<Image> {
+        let view = ViewRequest {
+            camera,
+            width,
+            height,
+            view: Default::default(),
+        };
+        Ok(gpu.render(world, &[view], &Cancel::default())?.remove(0))
+    };
+    let mid = i as f64 / set.film.fps;
+    let camera = set.camera(mid);
+    let shown = set.flares(mid, &camera, width as f32 / height.max(1) as f32);
+    let none = shown.is_plain() && shown.lamps.is_empty();
+    let moments = set.moments(i);
+    if moments.len() == 1 || none {
+        let mut shots = Vec::new();
+        for t in moments {
+            let mut world = set.scene(t)?;
+            flare_run::put(&mut world, shown.clone());
+            shots.push(draw(&world, set.camera(t))?);
+        }
+        return Ok(mean(&shots));
+    }
+    // The lamps belong to the world: they are blurred with it. So does the
+    // shake, or the parts would not fit together.
+    let bare = voxel_flare::Frame {
+        quads: Vec::new(),
+        lamps: shown.lamps.clone(),
+        screen: voxel_flare::Screen {
+            shake: shown.screen.shake,
+            ..Default::default()
+        },
+    };
+    let mut shots = Vec::new();
+    for t in moments {
+        let mut world = set.scene(t)?;
+        flare_run::put(&mut world, bare.clone());
+        shots.push(draw(&world, set.camera(t))?);
+    }
+    let mut at = |f: voxel_flare::Frame| -> ApiResult<Image> {
+        let mut world = set.scene(mid)?;
+        flare_run::put(&mut world, f);
+        draw(&world, camera)
+    };
+    let plain = at(bare.clone())?;
+    let whole = if shown.screen.plain() {
+        None
+    } else {
+        Some(at(voxel_flare::Frame {
+            screen: shown.screen,
+            ..bare
+        })?)
+    };
+    let sharp = at(shown)?;
+    Ok(crisp(&mean(&shots), &plain, &sharp, whole.as_ref()))
+}
+
 fn film(common: &Common, a: &FilmArgs) -> ApiResult<()> {
     std::fs::create_dir_all(&a.out).map_err(|e| io(&a.out, e))?;
     let began = Instant::now();
@@ -87,18 +147,7 @@ fn film(common: &Common, a: &FilmArgs) -> ApiResult<()> {
     let end = a.to.unwrap_or(usize::MAX).min(set.frames());
     for i in (a.from..end).step_by(a.step.max(1)) {
         let t0 = Instant::now();
-        let mut shots = Vec::new();
-        for t in set.moments(i) {
-            let world = set.scene(t)?;
-            let view = ViewRequest {
-                camera: set.camera(t),
-                width: w,
-                height: h,
-                view: Default::default(),
-            };
-            shots.extend(gpu.render(&world, &[view], &Cancel::default())?);
-        }
-        let img = mean(&shots);
+        let img = picture(&mut set, gpu.as_ref(), i, (w, h))?;
         let p = a.out.join(format!("{i:04}.png"));
         crate::headless::save_png(&p, (w, h), &img.rgba).map_err(|e| io(&p, e))?;
         println!("{i} of {}: {:.1} s", set.frames(), t0.elapsed().as_secs_f64());

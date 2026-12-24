@@ -79,6 +79,9 @@ pub struct PlayEvents {
     pub messages: Vec<MessageLine>,
     pub sounds: Vec<SoundLine>,
     pub effects: Vec<EffectLine>,
+    /// Drawn effects (`game.flare`) that started and stopped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flares: Vec<crate::play::flares::FlareLine>,
     pub cutscenes: Vec<CutsceneLine>,
     pub log: Vec<String>,
 }
@@ -448,6 +451,7 @@ impl VoxelServer {
                 messages: p.messages_since(a.since_tick),
                 sounds: p.sounds_since(a.since_tick),
                 effects: p.effects_since(a.since_tick),
+                flares: p.flares_since(a.since_tick),
                 cutscenes: p.cutscenes_since(a.since_tick),
                 log: p.log_tail(a.log_lines),
             })
@@ -524,6 +528,8 @@ impl VoxelServer {
                         let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
                         std::sync::Arc::make_mut(&mut world.objects).extend(hand);
                     }
+                    let own_eyes = me.is_some() && !p.camera_outside(me);
+                    p.put_flares(&mut world, &camera, (w, h), me, own_eyes);
                     let screen = match (&bot, want_screen) {
                         (Some(b), true) => p.bot_screen(b)?,
                         _ => None,
