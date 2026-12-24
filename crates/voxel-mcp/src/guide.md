@@ -526,6 +526,60 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   the `source` and a `verdict`, so you can start from words and refine
   the text.
 
+### Real recordings in Hum: takes and sound libraries
+
+For realistic effects (fights, footsteps, impacts, explosions, doors),
+build from real recordings, not only synthesis. A `take` in Hum is a
+voice that plays a real recording, cut and shaped: `take steel =
+sword-clash-03 sword-clash-07: trim 0 0.35; onset; vary 30 1` then
+`at 0 steel x`. Several recordings in one take are a pool (each hit
+plays the next), `vary` moves each hit a little in pitch and level,
+`speed 0.8` / `semi -3` re-pitch it like tape, `reverse` turns it into a
+swell, and every voice module works on it (`filter hp cut=300`, `amp`,
+`pitch`, `drive`, `eq`, `reverb`, `level`, `curve`). Takes layer with
+each other and with synthesized voices; see "Real recordings: takes" in
+`sound_language`.
+
+- `sound_library {}` shows the libraries the game reaches: folders of
+  recordings with an index (id, licence, author, length, tags and
+  measures of every WAV/OGG/FLAC). `{"add": "/path/to/recordings"}`
+  indexes a folder (an `index.tsv` there with columns path, licence,
+  author, source, tags gives each file its licence) and lists it in the
+  game's `sound_library.toml`; `{"index": "...", "index_file": "..."}`
+  refreshes an index (only new or changed files are measured) and can
+  keep it outside a shared folder. A machine-wide library is set with
+  the `CUBIQ_SOUND_LIBRARY` environment variable (folders, like PATH);
+  `cubiq sound-index FOLDER` indexes from the command line. The game's
+  own files in `assets/sounds` are takes too, by path (`take d =
+  sfx/door.ogg`), and `builtin/...` are the engine's own recordings.
+- `sound_find {"words": "sword clash"}` lists the best recordings: id
+  (write it in a take), licence and author, length, tags and a short
+  description from measures ("0.80 s, sharp attack (5 ms), rings
+  0.22 s, bright (7.4 kHz), noisy, little low end"). `max_seconds`
+  leaves out long ones. You cannot hear them: pick by the words and the
+  measures, write the take, then read the verdict.
+- `sound_write` renders takes like any Hum and answers with `takes`:
+  each recording used, its cut, licence and author. CC-BY recordings are
+  credited in `CREDITS.md` automatically (it ships with the packaged
+  game: put it on a credits screen); recordings with any other or no
+  known licence are refused until a person confirms them (`credits_add`
+  with `confirmed_by_person`). `variants: 4` also writes `NAME_1`...
+  with other `seed`s (other recordings of each pool, other small
+  variations): the game plays them in turn, so a sound heard often never
+  repeats exactly.
+- `sound_design {"name": "clash", "words": "sword clash"}` builds from
+  real recordings when the game has a library (`made_from:
+  "recordings"`), the way foley is made: a sword clash is a short steel
+  impact, a slower steel under it, a punch's body and a low boom; a punch
+  is a body, a crack, a flesh slap and a low thump; also explosions,
+  whooshes, landings, footsteps (the surface from your words), runs,
+  breaks, zaps and fire. The answer has the Hum `source` (takes and
+  their `at` lines: change any of it with `sound_write`), the `layers`
+  (what each looked for and found) and the `takes` with licences. With
+  no library, or `synth: true`, it synthesizes as before.
+- A packaged game ships the rendered WAV of sounds made from takes (the
+  library stays on your machine).
+
 A tiny example (a coin): `tempo 300` / `voice c = chip` /
 `c: | (B5 E6) - - . |`. A loop: `tempo 96`, `key A minor`, `loop`,
 voices `pad`, `bass`, `flute`, `kick`, `hat`, and parts like
@@ -1053,8 +1107,9 @@ its own copy.
   snow, wood, metal, glass, water). More takes, `step_grass_1` to
   `step_grass_9`, play in turn; any project sound can have them. A
   silent WAV switches a sound off.
-  `sound_design` sounds are synthetic: for a natural world, prefer
-  recordings (CC0).
+  `sound_design` sounds are synthetic unless the game has a sound
+  library: for a natural world, add one (`sound_library`) and build from
+  real recordings with takes.
 
 ## Game kit: ready-made behaviours and templates
 

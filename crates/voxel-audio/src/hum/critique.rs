@@ -508,7 +508,9 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
             v.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown))
                 && v.oscs.iter().any(|o| !matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown))
         }) || used.len() >= 2;
-        if !used.is_empty() && !space && !motion && !(textured && sources >= 3) {
+        // A real recording is never a bare oscillator.
+        let real = used.iter().any(|v| v.take.is_some());
+        if !used.is_empty() && !space && !motion && !(textured && sources >= 3) && !real {
             issues.push(issue(
                 "warn",
                 "plain",

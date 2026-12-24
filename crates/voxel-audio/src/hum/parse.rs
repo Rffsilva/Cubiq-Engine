@@ -236,6 +236,11 @@ impl Parser {
                 }
             }
             "voice" => self.voice(ln, rest),
+            "take" => self.take(ln, rest),
+            "seed" => match rest.parse::<u32>() {
+                Ok(v) => self.song.seed = v,
+                Err(_) => self.err(ln, "seed is a whole number, 0 or more: 'seed 3' (another seed picks other takes)"),
+            },
             "section" => {
                 let name = rest.split_whitespace().next().unwrap_or("");
                 if name.is_empty() {
@@ -286,7 +291,7 @@ impl Parser {
                 self.err(
                     ln,
                     format!(
-                        "unknown statement '{head}'. Statements: tempo, meter, key, swing, loop, gain, reverb, band, eq, curve, bright, length, voice, section, song, part, at, or 'VOICE: | bars |'"
+                        "unknown statement '{head}'. Statements: tempo, meter, key, swing, loop, gain, reverb, band, eq, curve, bright, length, seed, voice, take, section, song, part, at, or 'VOICE: | bars |'"
                     ),
                 );
             }
@@ -346,6 +351,61 @@ impl Parser {
         }
     }
 
+    fn take(&mut self, ln: usize, rest: &str) {
+        // take NAME = SOURCE [SOURCE...] [: mods; ...]
+        let Some((name, after)) = rest.split_once('=') else {
+            self.err(
+                ln,
+                "a take is 'take NAME = SOURCE...': a library id (sound_find finds them) or a file in the game's sounds folder, e.g. 'take steel = sword-clash-03' or 'take door = sfx/door.ogg'",
+            );
+            return;
+        };
+        let name = name.trim();
+        if !valid_name(name) {
+            self.err(
+                ln,
+                "a take needs a name of letters, digits, '_' or '-': 'take steel = sword-clash-03'",
+            );
+            return;
+        }
+        if self.song.voice(name).is_some() {
+            self.err(ln, format!("voice or take '{name}' is defined twice"));
+            return;
+        }
+        let (srcs, inline) = split_take_modules(after);
+        let sources = match take_sources(srcs) {
+            Ok(s) => s,
+            Err(e) => {
+                self.err(ln, format!("take '{name}': {e}"));
+                return;
+            }
+        };
+        let mut v = Voice::new(name);
+        v.take = Some(Take {
+            sources,
+            ..Take::default()
+        });
+        // A recording sounds as it is: no decay, a short release.
+        v.amp = Adsr {
+            a: 0.0,
+            d: 0.0,
+            s: 1.0,
+            r: 0.02,
+        };
+        v.line = ln;
+        self.song.voices.push(v);
+        let idx = self.song.voices.len() - 1;
+        self.touched.clear();
+        self.ctx = Ctx::Voice(idx);
+        if let Some(m) = inline {
+            for m in m.split(';') {
+                if !m.trim().is_empty() {
+                    self.module(ln, idx, m.trim());
+                }
+            }
+        }
+    }
+
     /// Replace a preset's category the first time an override sets it.
     fn touch(&mut self, v: usize, cat: &'static str) {
         if self.touched.contains(&cat) {
@@ -365,6 +425,26 @@ impl Parser {
 
     fn module(&mut self, ln: usize, v: usize, text: &str) {
         let head = text.split_whitespace().next().unwrap_or("");
+        if let Some(t) = self.song.voices[v].take.as_mut() {
+            match take_module(t, text) {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => {
+                    self.err(ln, e);
+                    return;
+                }
+            }
+            if matches!(head, "osc" | "noise") {
+                self.err(
+                    ln,
+                    format!(
+                        "'{head}' in take '{}': a take plays a recording; put synthesized layers in a voice of their own and play both with 'at'",
+                        self.song.voices[v].name
+                    ),
+                );
+                return;
+            }
+        }
         let cat = match head {
             "osc" | "noise" => Some("osc"),
             "filter" => Some("filter"),
@@ -375,7 +455,14 @@ impl Parser {
             self.touch(v, c);
         }
         if let Err(e) = module_into(&mut self.song.voices[v], text) {
-            self.err(ln, e);
+            if self.song.voices[v].take.is_some() && e.starts_with("unknown voice module") {
+                self.err(
+                    ln,
+                    format!("{e}; take modules: trim, speed, semi, reverse, fade, norm, onset, vary, pick"),
+                );
+            } else {
+                self.err(ln, e);
+            }
         }
     }
 
@@ -522,11 +609,12 @@ impl Parser {
 
     fn at(&mut self, ln: usize, rest: &str) {
         // at SECONDS VOICE NOTE LENGTH [VEL]
+        // (A take may leave the length out: it plays the whole cut.)
         let w: Vec<&str> = rest.split_whitespace().collect();
-        if w.len() < 4 {
+        if w.len() < 3 {
             self.err(
                 ln,
-                "'at SECONDS VOICE NOTE LENGTH [VELOCITY]', e.g. 'at 0.05 boom C2 0.8' or 'at 0 hit x 0.3'",
+                "'at SECONDS VOICE NOTE LENGTH [VELOCITY]', e.g. 'at 0.05 boom C2 0.8' or 'at 0 hit x 0.3' (a take may leave out the length: 'at 0 steel x')",
             );
             return;
         }
@@ -534,9 +622,16 @@ impl Parser {
             self.err(ln, "the time is seconds from the start");
             return;
         };
-        let Some(len) = num(w[3]).filter(|l| *l > 0.0 && *l <= super::MAX_SECONDS) else {
-            self.err(ln, "the length is seconds");
-            return;
+        let len = match w.get(3) {
+            // 0: the whole take (checked when it renders).
+            None => 0.0,
+            Some(l) => match num(l).filter(|l| *l > 0.0 && *l <= super::MAX_SECONDS) {
+                Some(l) => l,
+                None => {
+                    self.err(ln, "the length is seconds");
+                    return;
+                }
+            },
         };
         let vel = match w.get(4) {
             Some(v) => match num(v) {
@@ -1076,6 +1171,198 @@ pub(crate) fn module_into(v: &mut Voice, text: &str) -> Result<(), String> {
             "unknown voice module '{head}'. Modules: osc, noise, filter, amp, pitch, drive, crush, delay, chorus, reverb, tremolo, eq, level, curve, note"
         )),
     }
+}
+
+/// Most recordings one take may pick from.
+pub const MAX_TAKE_SOURCES: usize = 32;
+
+/// A take line after its `=`: the sources, and the modules after a `:`
+/// (a colon followed by a space or the end, outside quotes; `builtin/x`
+/// and paths keep their own characters).
+fn split_take_modules(s: &str) -> (&str, Option<&str>) {
+    let mut quoted = false;
+    let b = s.as_bytes();
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ':' if !quoted && b.get(i + 1).is_none_or(|n| n.is_ascii_whitespace()) => return (&s[..i], Some(&s[i + 1..])),
+            _ => {}
+        }
+    }
+    (s, None)
+}
+
+/// `id`, `id@2.05`, `id@2.05+0.45`, `"my file.wav"@1+0.3`, separated by spaces.
+fn take_sources(s: &str) -> Result<Vec<TakeSource>, String> {
+    let mut out = Vec::new();
+    let mut rest = s.trim();
+    while !rest.is_empty() {
+        let (name, after) = if let Some(r) = rest.strip_prefix('"') {
+            let end = r.find('"').ok_or("a quoted name needs its closing quote")?;
+            (&r[..end], &r[end + 1..])
+        } else {
+            let end = rest.find(|c: char| c.is_whitespace() || c == '@').unwrap_or(rest.len());
+            (&rest[..end], &rest[end..])
+        };
+        if name.trim().is_empty() {
+            return Err("an empty recording name".into());
+        }
+        let mut src = TakeSource {
+            name: name.to_string(),
+            from: None,
+            len: None,
+        };
+        let cut_end = after.find(char::is_whitespace).unwrap_or(after.len());
+        let cut = &after[..cut_end];
+        if let Some(c) = cut.strip_prefix('@') {
+            let (f, l) = match c.split_once('+') {
+                Some((f, l)) => (f, Some(l)),
+                None => (c, None),
+            };
+            let f = num(f)
+                .filter(|f| *f >= 0.0)
+                .ok_or_else(|| format!("'{name}@{c}': the cut is @FROM or @FROM+LENGTH in seconds, e.g. '{name}@2.05+0.45'"))?;
+            src.from = Some(f);
+            if let Some(l) = l {
+                src.len = Some(
+                    num(l)
+                        .filter(|l| *l > 0.0 && *l <= super::MAX_SECONDS)
+                        .ok_or_else(|| format!("'{name}@{c}': the length after '+' is seconds, more than 0"))?,
+                );
+            }
+        } else if !cut.is_empty() {
+            return Err(format!("'{name}{cut}': put a space between recordings"));
+        }
+        out.push(src);
+        rest = after[cut_end..].trim_start();
+    }
+    if out.is_empty() {
+        return Err("name at least one recording: a library id (sound_find finds them) or a file in the game's sounds folder".into());
+    }
+    if out.len() > MAX_TAKE_SOURCES {
+        return Err(format!("at most {MAX_TAKE_SOURCES} recordings in one take"));
+    }
+    Ok(out)
+}
+
+/// A take's own module (trim, speed, semi, reverse, fade, norm, onset,
+/// vary, pick). Ok(false): not a take module (a voice module, then).
+fn take_module(t: &mut Take, text: &str) -> Result<bool, String> {
+    let mut words = text.split_whitespace();
+    let head = words.next().unwrap_or("");
+    let args: Vec<&str> = words.collect();
+    let n = |s: &str, what: &str| num(s).ok_or_else(|| format!("{what}: '{s}' is not a number"));
+    let one = |what: &str, hint: &str| -> Result<f32, String> {
+        match args[..] {
+            [a] => n(a, what),
+            _ => Err(format!("{what} takes one number: '{hint}'")),
+        }
+    };
+    match head {
+        "trim" => {
+            let mut from = None;
+            let mut len = None;
+            let mut pos = Vec::new();
+            for a in &args {
+                match a.split_once('=') {
+                    Some(("from", v)) => from = Some(n(v, "trim from")?),
+                    Some(("len", v)) => len = Some(n(v, "trim len")?),
+                    Some((k, _)) => return Err(format!("trim: unknown setting '{k}' (from, len)")),
+                    None => pos.push(n(a, "trim")?),
+                }
+            }
+            if let Some(f) = pos.first() {
+                from = Some(*f);
+            }
+            if let Some(l) = pos.get(1) {
+                len = Some(*l);
+            }
+            if pos.len() > 2 || (from.is_none() && len.is_none()) {
+                return Err(
+                    "trim takes the start and the length in seconds: 'trim 2.05 0.45' (or 'trim 0.1': from there to the end)".into(),
+                );
+            }
+            let from = from.unwrap_or(0.0);
+            if from < 0.0 || len.is_some_and(|l| l <= 0.0 || l > super::MAX_SECONDS) {
+                return Err(format!(
+                    "trim: the start is 0 or more, the length more than 0 and at most {} s",
+                    super::MAX_SECONDS
+                ));
+            }
+            t.from = from;
+            t.len = len;
+        }
+        "speed" => {
+            let x = one("speed", "speed 0.8")?;
+            if !(0.25..=4.0).contains(&x) {
+                return Err("speed is 0.25 to 4 (tape speed: 0.5 is an octave lower and twice as long)".into());
+            }
+            t.speed = x;
+        }
+        "semi" => {
+            let x = one("semi", "semi -3")?;
+            if x.abs() > 36.0 {
+                return Err("semi is -36 to 36 semitones".into());
+            }
+            t.semi = x;
+        }
+        "reverse" | "rev" => match args[..] {
+            [] | ["on"] => t.reverse = true,
+            ["off"] => t.reverse = false,
+            _ => return Err("'reverse' (the cut plays backwards: a swell into a hit) or 'reverse off'".into()),
+        },
+        "fade" => {
+            let v: Vec<f32> = args.iter().map(|a| n(a, "fade")).collect::<Result<_, _>>()?;
+            match v[..] {
+                [i] => t.fade_in = i,
+                [i, o] => {
+                    t.fade_in = i;
+                    t.fade_out = o;
+                }
+                _ => return Err("fade takes seconds in and out: 'fade 0.005 0.1'".into()),
+            }
+            if !(0.0..=10.0).contains(&t.fade_in) || !(0.0..=10.0).contains(&t.fade_out) {
+                return Err("fade times are 0 to 10 s".into());
+            }
+        }
+        "norm" => match args[..] {
+            ["off"] => t.norm = None,
+            [a] => {
+                let x = n(a, "norm")?;
+                if !(-40.0..=0.0).contains(&x) {
+                    return Err("norm is -40 to 0 dBFS (the loudest 50 ms brought to that level), or 'norm off'".into());
+                }
+                t.norm = Some(x);
+            }
+            _ => return Err("norm takes a level, 'norm -12', or 'norm off' (keep the file's own level)".into()),
+        },
+        "onset" => match args[..] {
+            [] | ["on"] => t.onset = true,
+            ["off"] => t.onset = false,
+            _ => return Err("'onset' (start right on the hit) or 'onset off'".into()),
+        },
+        "vary" => {
+            let v: Vec<f32> = args.iter().map(|a| n(a, "vary")).collect::<Result<_, _>>()?;
+            match v[..] {
+                [c] => t.vary_cents = c,
+                [c, d] => {
+                    t.vary_cents = c;
+                    t.vary_db = d;
+                }
+                _ => return Err("vary takes cents and dB: 'vary 40 2' (each hit up to 40 cents and 2 dB away)".into()),
+            }
+            if !(0.0..=1200.0).contains(&t.vary_cents) || !(0.0..=24.0).contains(&t.vary_db) {
+                return Err("vary: 0 to 1200 cents, 0 to 24 dB".into());
+            }
+        }
+        "pick" => match args[..] {
+            ["cycle"] => t.pick = Pick::Cycle,
+            ["random"] => t.pick = Pick::Random,
+            _ => return Err("pick is 'cycle' (the next recording each hit) or 'random'".into()),
+        },
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// `0:-30 2:0 5:-6`: (seconds, dB) points, in time order.

@@ -11,6 +11,7 @@ serde.workspace = true
 schemars.workspace = true
 hound.workspace = true
 lewton.workspace = true
+claxon.workspace = true
 log.workspace = true
 
 # Sound output on the Mac (the main platform) and Windows (WASAPI, no extra
