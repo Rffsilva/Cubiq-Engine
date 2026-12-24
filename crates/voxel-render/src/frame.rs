@@ -68,30 +68,6 @@ fn halton(mut i: u32, base: u32) -> f32 {
     r
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn uniform_layout_matches_wgsl() {
-        assert_eq!(std::mem::size_of::<FrameUniform>(), 192 + 48 * MAX_LEVELS);
-        assert_eq!(std::mem::offset_of!(FrameUniform, levels), 192);
-        assert_eq!(std::mem::offset_of!(FrameUniform, alloc_size), 176);
-    }
-
-    #[test]
-    fn jitter_is_centred() {
-        let mut s = [0.0f32; 2];
-        for f in 0..32 {
-            let j = halton_jitter(f);
-            assert!(j[0] >= -0.5 && j[0] < 0.5 && j[1] >= -0.5 && j[1] < 0.5);
-            s[0] += j[0];
-            s[1] += j[1];
-        }
-        assert!(s[0].abs() < 0.6 && s[1].abs() < 0.6, "{s:?}");
-    }
-}
-
 /// Light for the shade pass (`struct Light` in shaders/shade.wgsl). The
 /// default is the engine's classic fixed afternoon light.
 #[repr(C)]
@@ -195,5 +171,29 @@ impl Default for LightUniform {
             lamp_count: 0,
             lamps: [LampUniform::default(); MAX_LAMPS],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uniform_layout_matches_wgsl() {
+        assert_eq!(std::mem::size_of::<FrameUniform>(), 192 + 48 * MAX_LEVELS);
+        assert_eq!(std::mem::offset_of!(FrameUniform, levels), 192);
+        assert_eq!(std::mem::offset_of!(FrameUniform, alloc_size), 176);
+    }
+
+    #[test]
+    fn jitter_is_centred() {
+        let mut s = [0.0f32; 2];
+        for f in 0..32 {
+            let j = halton_jitter(f);
+            assert!(j[0] >= -0.5 && j[0] < 0.5 && j[1] >= -0.5 && j[1] < 0.5);
+            s[0] += j[0];
+            s[1] += j[1];
+        }
+        assert!(s[0].abs() < 0.6 && s[1].abs() < 0.6, "{s:?}");
     }
 }
