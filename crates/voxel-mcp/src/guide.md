@@ -338,8 +338,11 @@ go back to if they do not like the result.
   same way. It costs no more than the real light: 20 smooth people
   walking in view, drawn, take 3.0 ms a picture on an RTX 4060 Ti under
   Windows (1280 x 800 traced, 2560 x 1600 on screen; 60 pictures a
-  second allow 16.7 ms). `cubiq speed --scenes terrain --scales 1
-  --people 20` measures another computer, without the game's own rules.
+  second allow 16.7 ms). An M1 Mac takes 27.6 ms for the same picture
+  (19.2 ms without people), so at full sharpness it does not hold 60:
+  plan fewer figures in view there. `cubiq speed --scenes terrain
+  --scales 1,0.6 --people 20` measures another computer, step by step
+  and at lower sharpness, without the game's own rules.
 - Light bounces on its own: the engine traces bounced light (a light
   cache on every preset), so walls take colour from the sunlit ground
   and each other, rooms and caves are dim unless light gets in, and

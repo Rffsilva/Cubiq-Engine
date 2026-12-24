@@ -45,7 +45,8 @@ pub struct SpeedArgs {
     pub variants: bool,
     /// Also time the first scene with this many smooth people in front of
     /// the camera, for example 1,8,64: in the real light and in the drawn
-    /// look (`figure_light = "toon"`).
+    /// look (`figure_light = "toon"`), at every one of `--scales`, and the
+    /// time per pass with the most people, drawn.
     #[arg(long, value_delimiter = ',')]
     pub people: Vec<u32>,
     /// Skip the raw ray speed test (a few seconds).
@@ -176,6 +177,36 @@ const CROWD: [&str; 3] = [
     r##"{"body":"woman african=1 height=1.72","hair":"long","skin":"#7a4f38"}"##,
 ];
 
+/// Times per pass, collected over camera directions.
+#[derive(Default)]
+struct PassTimes(Vec<(&'static str, Vec<Vec<f64>>)>);
+
+impl PassTimes {
+    /// One frame's passes in camera direction `view`, less the cost of a
+    /// submission.
+    fn add(&mut self, view: usize, times: &[voxel_render::PassTiming]) {
+        let submit = times.iter().find(|p| p.name == "submit").map_or(0.0, |p| p.ms);
+        for p in times {
+            let ms = if p.name == "submit" { p.ms } else { (p.ms - submit).max(0.0) };
+            let k = self.0.iter().position(|(n, _)| *n == p.name).unwrap_or_else(|| {
+                self.0.push((p.name, Vec::new()));
+                self.0.len() - 1
+            });
+            let views = &mut self.0[k].1;
+            views.resize(views.len().max(view + 1), Vec::new());
+            views[view].push(ms);
+        }
+    }
+
+    fn named(self) -> Vec<Named> {
+        let one = |(name, v): (&str, _)| Named {
+            name: name.into(),
+            time: Time::of(v),
+        };
+        self.0.into_iter().map(one).collect()
+    }
+}
+
 struct Bench<'a> {
     eng: Engine,
     view: wgpu::TextureView,
@@ -244,12 +275,20 @@ impl Bench<'_> {
     }
 
     /// Frames with `many` people walking on the spot in rows before the
-    /// camera, in the real light or `drawn`. Posing them counts too.
-    fn people(&mut self, made: &[voxel_api::people::Made], many: u32, drawn: bool) -> Time {
+    /// camera, in the real light or `drawn`, at a traced `scale`. Posing
+    /// them counts too. With `passes`, those are timed instead.
+    fn people(
+        &mut self,
+        made: &[voxel_api::people::Made],
+        (many, drawn, scale): (u32, bool, f32),
+        mut passes: Option<&mut PassTimes>,
+    ) -> Time {
         use glam::{DAffine3, DQuat, DVec3, Quat, Vec3};
         let (frames, mut ms, mut meshes) = (self.args.frames, Vec::new(), Vec::new());
         let toon = std::mem::replace(&mut self.eng.renderer.light.toon, if drawn { 1.0 } else { 0.0 });
-        self.views(1.0, Toggles::default(), |b| {
+        self.eng.renderer.split_passes = passes.is_some();
+        let mut view = 0;
+        self.views(scale, Toggles::default(), |b| {
             let yaw = b.eng.camera.yaw as f64;
             let forward = voxel_render::renderer::camera_basis(b.eng.camera.yaw, 0.0).0.as_dvec3();
             let eye = b.eng.camera.pos.to_metres();
@@ -276,45 +315,36 @@ impl Bench<'_> {
                 crate::people_draw::show(&mut b.eng.renderer, &crowd(i), &mut meshes);
                 b.draw(i);
                 b.eng.renderer.wait();
-                t.elapsed().as_secs_f64() * 1e3
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                if let Some(p) = passes.as_deref_mut().filter(|_| i >= 3) {
+                    p.add(view, b.eng.renderer.split_times());
+                }
+                ms
             };
             // The first frames upload and start afresh.
             ms.push((0..frames + 3).map(frame).skip(3).collect());
+            view += 1;
         });
+        self.eng.renderer.split_passes = false;
         crate::people_draw::show(&mut self.eng.renderer, &[], &mut meshes);
         self.eng.renderer.light.toon = toon;
         Time::of(ms)
     }
 
     fn passes(&mut self) -> Vec<Named> {
-        let mut all: Vec<(&'static str, Vec<Vec<f64>>)> = Vec::new();
+        let mut all = PassTimes::default();
         let mut view = 0;
         self.views(1.0, Toggles::default(), |b| {
             b.eng.renderer.split_passes = true;
             for i in 0..b.args.frames {
                 b.draw(i);
                 b.eng.renderer.wait();
-                let times = b.eng.renderer.split_times();
-                let submit = times.iter().find(|p| p.name == "submit").map_or(0.0, |p| p.ms);
-                for p in times {
-                    let ms = if p.name == "submit" { p.ms } else { (p.ms - submit).max(0.0) };
-                    let k = all.iter().position(|(n, _)| *n == p.name).unwrap_or_else(|| {
-                        all.push((p.name, Vec::new()));
-                        all.len() - 1
-                    });
-                    all[k].1.resize(view + 1, Vec::new());
-                    all[k].1[view].push(ms);
-                }
+                all.add(view, b.eng.renderer.split_times());
             }
             view += 1;
             b.eng.renderer.split_passes = false;
         });
-        all.into_iter()
-            .map(|(name, v)| Named {
-                name: name.into(),
-                time: Time::of(v),
-            })
-            .collect()
+        all.named()
     }
 }
 
@@ -388,16 +418,27 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
                 .map(|p| voxel_api::people::make(&serde_json::from_str(p).expect("the crowd's words")))
                 .collect();
             match made {
-                Ok(made) => args
-                    .people
-                    .iter()
-                    .flat_map(|&n| [(n, false), (n, true)])
-                    .filter(|&(n, drawn)| n > 0 || !drawn)
-                    .map(|(n, drawn)| Named {
-                        name: format!("{n} smooth people{}", if drawn { ", drawn" } else { "" }),
-                        time: b.people(&made, n, drawn),
-                    })
-                    .collect(),
+                Ok(made) => {
+                    let mut out = Vec::new();
+                    for &scale in &args.scales {
+                        for &n in &args.people {
+                            for drawn in [false, true].into_iter().filter(|d| n > 0 || !d) {
+                                out.push(Named {
+                                    name: format!("{n} smooth people{} at {scale:.1}x", if drawn { ", drawn" } else { "" }),
+                                    time: b.people(&made, (n, drawn, scale), None),
+                                });
+                            }
+                        }
+                    }
+                    let most = args.people.iter().copied().max().unwrap_or(0);
+                    let mut passes = PassTimes::default();
+                    b.people(&made, (most, true, 1.0), Some(&mut passes));
+                    out.extend(passes.named().into_iter().map(|p| Named {
+                        name: format!("{most} drawn: {}", p.name),
+                        ..p
+                    }));
+                    out
+                }
                 Err(e) => {
                     eprintln!("speed: {e}");
                     return 1;
@@ -465,7 +506,7 @@ fn print_scene(s: &SceneSpeed) {
         println!("  {:<12} {:>7.2} ms (median {:.2})", p.name, p.time.fast, p.time.median);
     }
     for v in &s.variants {
-        println!("  {:<24} {:>7.2} ms (median {:.2})", v.name, v.time.fast, v.time.median);
+        println!("  {:<32} {:>7.2} ms (median {:.2})", v.name, v.time.fast, v.time.median);
     }
 }
 

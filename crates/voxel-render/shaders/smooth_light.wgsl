@@ -169,15 +169,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rnd = gi_random(gid.x, gid.y, 91u);
     let texel = select(0.004, people.figures[max(who, 0)].tile.w, who >= 0);
     let facing = dot(ng, sun);
+    // The drawn look has a light of its own (TOON below): what only the
+    // real one needs is not worked out for it.
+    let drawn = light.toon > 0.5;
+    // Where it asks for the sun at all: see `sunny`.
+    let asks = select(facing > -0.35 || hair, dot(n, sun) > 0.1, drawn);
     // Sun: past the figures (soft), then past the world.
     var lit = 0.0;
     if ((frame.flags & FLAG_SHADOWS) == 0u) {
         lit = 1.0;
-    } else if (facing > -0.35 || hair) {
+    } else if (asks) {
         let lift = texel * (1.6 + 2.5 * (1.0 - max(facing, 0.0)));
         let off = p + ng * lift + sun * (texel * select(1.0, 6.0, hair));
         lit = smooth_sun(off, rnd.x, texel * select(1.6, 3.0, hair));
-        if (lit > 0.0) {
+        if (lit > select(0.0, 0.4, drawn)) {
             let tang = normalize(cross(sun, vec3<f32>(0.0, 1.0, 0.0001)));
             let sd = normalize(sun + (tang * (rnd.y - 0.5) + cross(sun, tang) * (rnd.z - 0.5)) * 0.008);
             let o = p + ng * 0.02;
@@ -187,9 +192,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // CLEAR FIGURE SUN
         }
     }
-    // The drawn look has a light of its own (TOON below): what only the
-    // real one needs is not worked out for it.
-    let drawn = light.toon > 0.5;
     // From round about.
     var amb = vec3<f32>(0.0);
     let nl = dot(n, sun);
@@ -270,6 +272,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let mid = normalize(up * 0.8 + v);
         let round_about = around_flat(p, mid, who) + lamp_light(p, mid);
         let tone = smoothstep(0.08, 0.14, dot(normalize(mix(ng, n, 0.3)), key));
+        // Nothing below 0.1 and 0.4: the rays above are left out there.
         let sunny = smoothstep(0.1, 0.16, nl) * smoothstep(0.4, 0.6, lit);
         let shade = mix(light.toon_shadow, vec3<f32>(1.0), max(tone, sunny));
         col = albedo * shade * (round_about + light.sun_colour * (sunny * 0.45));
