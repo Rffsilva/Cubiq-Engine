@@ -743,6 +743,10 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   after `person` in Clay: `model_language {"example": "person"}`), `skin`, `eyes`,
   `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
   clothes from the skin outward. `person_file` shows the saved ones.
+  Muscles show from `athletic` (or `muscle=0.6`) up and most on `strong`
+  men with little fat; `hair` `bob` and `long` are parted in the middle and
+  hang, the others are short or tied. Look at a face with
+  `rig_preview {"part": "head", "zoom": 4}`.
 - `things` are stiff objects made of Clay text (`{"on": "pole_r", "clay":
   "..."}`): a hat on `head`, a sword or a pole on a rig part whose parent is
   a hand. The fist closes round what it holds, along the way the thing

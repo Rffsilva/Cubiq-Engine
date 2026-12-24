@@ -160,3 +160,35 @@ fn the_file_holds_a_skin() {
     assert_eq!(j["skins"][0]["joints"].as_array().unwrap().len(), make("woman").joints.len());
     assert!(j["meshes"].as_array().unwrap().iter().any(|m| m["name"] == "skin.3"));
 }
+
+#[test]
+fn strong_people_show_their_muscles() {
+    // How far the upper arm swells and dips against a straight line.
+    let (soft, strong) = (make("man muscle=0.5"), make("man muscle=0.95"));
+    let area = |f: &Figure| {
+        let arm = f.joints[f.find("arm_l").unwrap()].bound;
+        let elbow = f.joints[f.find("elbow_l").unwrap()].bound;
+        let along = (elbow - arm).normalize();
+        let used: std::collections::BTreeSet<u32> = f.part("skin").unwrap().levels[0].iter().flatten().copied().collect();
+        let round = |t: f32| {
+            let c = arm.lerp(elbow, t);
+            used.iter()
+                .map(|i| f.at[*i as usize] - c)
+                .filter(|v| v.dot(along).abs() < 0.015 && v.length() < 0.12)
+                .map(|v| v.length())
+                .fold(0.0, f32::max)
+        };
+        round(0.55) / round(0.95)
+    };
+    assert!(area(&strong) > area(&soft) * 1.03, "{} {}", area(&strong), area(&soft));
+}
+
+#[test]
+fn every_corner_is_held_whole() {
+    for f in [make("woman"), make("man strong")] {
+        for w in &f.weight {
+            assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-3, "{w:?}");
+            assert!(w.iter().all(|w| (0.0..=1.001).contains(w)), "{w:?}");
+        }
+    }
+}
