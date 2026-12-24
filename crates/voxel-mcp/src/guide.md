@@ -1112,8 +1112,10 @@ its own copy.
   `"key0"`: hotbar slots, abilities) and the **mouse wheel**
   (`"scroll_up"`, `"scroll_down"`), `"drop"` (Q) and, in games that
   take it with `game.set_keys{own_menu = true}`, `"menu"` (Esc; the menu
-  can stop the world with `game.pause(true)` until its close button calls
-  `game.pause(false)`; `play_state` shows `paused`), all
+  can stop the world with `game.pause(true)` right after `game.ui(p,
+  "menu")`, until its close button or Esc again calls `game.pause(false)`;
+  presses and screens still get through while paused; `play_state` shows
+  `paused`), all
   reaching scripts as the
   `"action"` event. They do nothing by themselves: the game's scripts
   decide. The quick way is the kit, with no script at all. Bots press
