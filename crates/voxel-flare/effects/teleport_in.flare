@@ -1,0 +1,12 @@
+flare teleport_in "someone appears out of nothing: a line of light opens, lines fall into a body, a ring pushes the air away; show them at 0.1 s"
+color main #6ad0ff
+color core #ffffff
+color edge #2a50e8
+at 0 gleam on=body pos=0,0.55h,0 size=0>1.3h>0 stretch=1.6 turn=0 life=0.17 color=core
+at 0 spark count=26 on=body within=body area=0.7h dir=in follow life=0.1..0.16 size=0.06 stretch=14 color=main>core
+at 0.1 figure of=beam on=body behind=-0.2 rough=0.4 color=core>main eaten=0>0.3>1 fade=1 life=0.22
+at 0.1 ring on=body follow=no face=ground size=0.3h>2.2h:out width=0.4>0.04 life=0.35
+at 0.1 ring on=body pos=0,0.55h,0 behind=0.3 size=0.5h>2h:out width=0.25>0.02 life=0.22 warp=0.15
+at 0.1 spark count=20 on=body pos=0,0.5h,0 speed=4..10 size=0.06>0.03 life=0.15..0.3 color=core>main
+at 0.1 smoke count=8 on=body within=rim area=0.15h dir=out speed=3..5 size=0.1h>0.28h:out life=0.35..0.6 color=#b8a78c
+at 0.1 light on=body pos=0,0.5h,0 size=7 amount=2.5>0 life=0.35

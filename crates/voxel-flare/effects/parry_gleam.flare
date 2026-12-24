@@ -1,0 +1,12 @@
+flare parry_gleam "A perfect parry: one great cold glint, two hair-thin rings, almost no sparks. Calm where a block is rough"
+color main #8fe6ff
+color core #ffffff
+color edge #2c7dff
+at 0 gleam size=1.5>2.7@0.18>2>0 stretch=1.25 turn=18 life=0.34 width=0.075 spin=40
+at 0 star size=0.8>1.1:out life=0.1 points=8 width=0.22 behind=0.1
+at 0.03 ring size=0.3>2.6:out life=0.34 width=0.12>0.02
+at 0.08 ring size=0.3>1.7:out life=0.3 width=0.08>0.02 color=core
+at 0 spark count=6 dir=any speed=9..16 life=0.16..0.3 size=0.055>0.02 stretch=16
+at 0.12 gleam count=5 area=0.9 within=shell size=0>0.26>0 stretch=1.2 life=0.2..0.35 turn=0
+at 0 flash amount=0.12>0 life=0.08 color=main near=12
+at 0 light size=7 amount=2.6>0 life=0.28

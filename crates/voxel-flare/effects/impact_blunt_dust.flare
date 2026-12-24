@@ -1,0 +1,12 @@
+flare impact_blunt_dust "A dull, heavy thud with no fire: a hammer, a thrown rock, a body check. Dust leaps out of the far side, crumbs fall"
+color main #f2e6cc
+color core #fffdf4
+color edge #a58a68
+color dust #a8977a
+color shade #665541
+at 0 star size=1.7>2.2:out life=0.1 points=10 width=0.26 behind=0.35
+at 0 ring size=0.5>2.2:out life=0.24 width=0.35>0.04 eaten=0>0.25>1 face=dir dir=1,0.12,0.8 behind=0.2
+at 0 smoke count=10 dir=1,-0.1,0 spread=58 speed=5..12 drag=7 life=0.3..0.7 size=0.15..0.35>0.45..1:out stretch=0.8 outline=0.018 color=dust edge=shade behind=0.45
+at 0 spark count=12 dir=back spread=80 speed=8..15 life=0.1..0.2 size=0.08>0.03 stretch=9
+at 0.02 shard count=12 dir=up spread=80 speed=2..5 rise=-14 lands life=0.6..0.9 size=0.05..0.12 color=dust edge=shade
+at 0 shake amount=0.018>0 life=0.25

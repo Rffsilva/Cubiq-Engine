@@ -1,0 +1,8 @@
+flare skid_dust "Dust torn up by a foot that slides, loops: start it on the foot while it skids"
+loop 0.5
+color main #fff0cc
+color dust #a8977a
+color shade #665541
+at 0-0.5 smoke rate=46 on=here follow=no pos=0,-0.02,0 dir=up spread=45 speed=0.6..2.2 drag=3 life=0.3..0.8 size=0.08..0.2>0.3..0.75:out stretch=0.72 outline=0.018 color=dust edge=shade
+at 0-0.5 spark rate=46 on=here dir=up spread=65 speed=3..8 drag=2 rise=-12 lands life=0.2..0.4 size=0.045>0.02 stretch=8
+at 0-0.5 shard rate=20 on=here dir=up spread=50 speed=2..4 rise=-13 lands life=0.5..0.8 size=0.03..0.08 color=dust edge=shade

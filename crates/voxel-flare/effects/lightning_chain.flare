@@ -1,0 +1,14 @@
+flare lightning_chain "lightning leaps from a hand to the target and holds on for a moment; start it on the hand, give a target"
+color main #58b4ff
+color core #ffffff
+color edge #3a3cf0
+at 0 bolt dir=forward to=target size=1.1>0.6 fade=1 points=4 jag=0.12 width=0.12 life=0.35 reach=0>1@0.12>1
+at 0 bolt count=3 dir=forward to=target size=0.5 points=3 jag=0.18 life=0.26 follow fade=1
+at 0.26-0.45 bolt every=0.084 count=2 dir=forward to=target size=0.45 points=2 jag=0.12 life=0.084 follow fade=1
+at 0 star size=0.9>1.5:out width=0.18 life=0.1
+at 0.04 star on=target size=1.3>2.4:out width=0.18 points=11 life=0.125
+at 0.04-0.5 bolt rate=26 on=target within=body follow long=0.4..0.9 size=0.24 jag=0.3 life=0.084
+at 0.04 spark count=18 on=target speed=4..11 size=0.07>0.03 life=0.2..0.4 color=core>main
+at 0 light size=7 amount=2.5>0 life=0.45
+at 0.04 light on=target size=8 amount=3>0 life=0.5
+at 0.04 shake amount=0.015>0 life=0.3

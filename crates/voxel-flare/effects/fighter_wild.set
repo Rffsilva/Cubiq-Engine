@@ -1,0 +1,21 @@
+set fighter_wild "steam off red skin, cracked ground, brute blows: a beast or a body past its limit"
+color main #ff6a4a
+color core #fff4ea
+color edge #b01a24
+on hit: impact_blunt_dust
+on heavy_hit: impact_heavy
+on block: block_sparks
+on trail: fist_trail
+on dash: dash_lines
+on land: landing_heavy
+on jump: jump_ring dust_ring
+on skid: skid_dust
+on charge: charge_inward
+on aura: aura_steam power_up
+on power_up: power_burst
+on fire: beam_palms
+on wall_hit: wall_break
+on launch: impact_heavy
+on draw: gleam_eye
+on sheathe: dust_puff
+on cut: cut_line

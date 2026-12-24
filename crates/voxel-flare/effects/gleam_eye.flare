@@ -1,0 +1,8 @@
+flare gleam_eye "a glint in the eye before the blow: put it on the head"
+color main #ff5a4a
+color core #ffffff
+color edge #c0102a
+at 0 gleam behind=-0.25 size=0>0.8@0.25>0.45@0.6>0 turn=12 spin=40 width=0.12 life=0.42
+at 0.02 gleam behind=-0.26 size=0>1.9@0.3>0 stretch=0.09 turn=0 width=0.2 life=0.28 color=main
+at 0.04 ring behind=-0.24 size=0.1>0.5:out width=0.2>0.02 life=0.17
+at 0 light size=2.5 amount=1.5>0 life=0.4

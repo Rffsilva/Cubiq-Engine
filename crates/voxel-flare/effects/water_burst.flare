@@ -1,0 +1,13 @@
+flare water_burst "a splash of water thrown up in curling sheets, with foam, drops and rings on the ground"
+color main #3aa6f5
+color core #ffffff
+color edge #1766d6
+at 0 slash count=5 on=body pos=0,0.3,0 follow=no arc=150..210 dir=up size=0.7>1.3..2:out tilt=-80..80 turn=0 width=0.45 life=0.35..0.5 from=0>0@0.5>0.8 reach=0.4>1@0.4>1 behind=0.2
+at 0 flame count=9 on=body within=rim area=0.35 dir=0,1,0 spread=50 follow=no size=0.4..0.7 stretch=1>3@0.35>2.4 rough=0.1 cells=3 life=0.35..0.55 eaten=0>0.05>1 flow=1 behind=0.1
+at 0 ring on=body follow=no face=ground size=0.6>4.5:out width=0.35>0.06 life=0.45
+at 0.1 ring on=body follow=no face=ground size=0.4>3:out width=0.2>0.04 life=0.5 color=core
+at 0 smoke count=9 on=body within=rim area=0.5 dir=out speed=3..5 size=0.3>0.8:out stretch=0.8 life=0.35..0.6 color=core core=core edge=main outline=0
+at 0 disc count=26 on=body pos=0,0.4,0 dir=up spread=55 speed=5..10 rise=-16 lands rough=0.2 size=0.08..0.2>0.05 life=0.5..0.9
+at 0 spark count=24 on=body pos=0,0.3,0 dir=up spread=60 speed=5..11 rise=-16 lands size=0.09>0.05 stretch=4 life=0.4..0.8 color=core>main
+at 0 light on=body pos=0,0.8,0 size=6 amount=1.2>0 life=0.4
+at 0 shake amount=0.012>0 life=0.25

@@ -1,0 +1,21 @@
+set fighter_flame "burning fists and feet, a gold aura, blasts: the hot-blooded hero"
+color main #ffa51f
+color core #fffbe0
+color edge #ea4210
+on hit: impact_light
+on heavy_hit: fire_burst
+on block: block_sparks
+on trail: slash_flame_trail
+on dash: dash_lines
+on land: landing_heavy
+on jump: jump_ring
+on skid: skid_dust
+on charge: charge_ball
+on aura: aura_flame power_up
+on power_up: power_burst
+on fire: beam_palms
+on wall_hit: wall_break
+on launch: impact_heavy
+on draw: parry_gleam
+on sheathe: parry_gleam
+on cut: cut_line

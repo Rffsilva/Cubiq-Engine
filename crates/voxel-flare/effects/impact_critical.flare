@@ -1,0 +1,22 @@
+flare impact_critical "The blow that decides it: two impact frames, the air itself cracks like glass, black lightning, splinters, a double shock ring"
+color main #ff3b30
+color core #fff6ec
+color edge #7a0a2c
+color void #12040c
+at 0 impact life=0.042 cut=0.62
+at 0.042 impact life=0.05 cut=0.62 ink=void paper=main
+at 0 star size=3.4>4.6:out life=0.16 points=17 width=0.16 behind=0.9
+at 0 star size=1>1.3:out life=0.13 points=9 width=0.34 color=core edge=main
+at 0.04 crack face=eye size=1.4>4@0.1>4.2:out life=0.6 points=11 width=0.026 cells=2 color=core core=core edge=main eaten=0>0@0.55>0.95 fade=1 behind=0.5
+at 0.08 crack face=eye size=0.8>2.2@0.1>2.3:out life=0.4 points=8 width=0.03 cells=2 color=core core=core edge=main eaten=0>0@0.5>0.95 fade=1 behind=0.4
+at 0.04 bolt count=9 dir=any long=1.3..2.6 size=0.42 life=0.1..0.3 width=0.075 color=void core=void edge=main jag=0.24 points=4 rough=0.9
+at 0.12 bolt count=5 dir=any long=1..2 size=0.36 life=0.12..0.34 width=0.06 color=main core=core jag=0.22 points=3
+at 0.08 ring size=0.6>5.2:out life=0.34 width=0.35>0.03 rough=0.25 eaten=0>0.3>1 behind=0.8
+at 0.14 ring size=0.4>3.4:out life=0.32 width=0.25>0.03 eaten=0>0.25>1 face=dir dir=1,0.12,0.75 color=core edge=main
+at 0.06 shard count=22 dir=any speed=5..13 rise=-9 life=0.35..0.7 size=0.05..0.22 stretch=1.7 width=0.4..0.8 color=core core=white edge=main
+at 0 spark count=24 dir=forward spread=36 speed=16..36 life=0.16..0.4 size=0.13>0.03 stretch=15
+at 0 focus life=0.2 amount=0.7 hole=0.5 color=core
+at 0 split amount=0.014>0 life=0.25
+at 0.1 blur amount=0.08>0 life=0.22
+at 0 shake amount=0.06>0 life=0.5
+at 0 light size=12 amount=5>0 life=0.4

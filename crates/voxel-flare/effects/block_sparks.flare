@@ -1,0 +1,12 @@
+flare block_sparks "A blow stops dead on a guard or a blade: a hard little star, sparks sprayed off it, hot crumbs that fall to the floor"
+color main #ffd24a
+color core #fffef2
+color edge #f0781e
+at 0 star size=1.2>1.6:out life=0.09 points=9 width=0.18
+at 0.02 gleam size=0.9>1.5>0 stretch=1 turn=20 life=0.14 width=0.08
+at 0.03 ring size=0.3>1.4:out life=0.17 width=0.25>0.03 eaten=0>0.25>1 face=dir dir=1,0.1,0.7 behind=0.15
+at 0 spark count=18 dir=-1,0.6,0 spread=40 speed=10..24 drag=5 life=0.14..0.32 size=0.08>0.02 stretch=15
+at 0 spark count=9 dir=0.5,1,0 spread=40 speed=6..14 drag=4 life=0.14..0.3 size=0.07>0.02 stretch=11
+at 0.02 spark count=22 dir=-0.5,1,0 spread=75 speed=2..5 drag=1.2 rise=-14 lands life=0.35..0.65 size=0.055>0.03 stretch=3 color=main>edge
+at 0 shake amount=0.012>0 life=0.18
+at 0 light size=6 amount=2.4>0 life=0.2

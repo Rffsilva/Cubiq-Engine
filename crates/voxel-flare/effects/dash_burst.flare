@@ -1,0 +1,12 @@
+flare dash_burst "the kick-off of a dash: a hoop of air, dust thrown back and long lines behind; once, dir= the way it goes"
+color main #bfe6ff
+color core #ffffff
+color edge #4a8ad8
+color dust #b8a78c
+at 0 ring on=body pos=0,0.5h,0 follow=no dir=forward face=dir size=0.3h>1.35h:out width=0.35>0.03 life=0.28 warp=0.1
+at 0.05 ring on=body pos=0.5h,0.5h,0 follow=no dir=forward face=dir size=0.2h>1.1h:out width=0.3>0.03 life=0.25
+at 0 smoke count=9 on=body dir=back spread=35 speed=4..9 rise=1 size=0.15h>0.42h:out life=0.4..0.8 color=dust
+at 0 spark count=16 on=body pos=0,0.5h,0 area=0.35h dir=forward speed=12..24 size=0.06 stretch=22>10 life=0.15..0.28
+at 0 shard count=7 on=body dir=back spread=45 speed=4..8 size=0.05..0.14 lands life=0.4..0.8
+at 0 star on=body pos=0,0.12h,0 follow=no size=0.6h>1h:out width=0.16 points=9 life=0.084
+at 0 shake amount=0.008>0 life=0.15

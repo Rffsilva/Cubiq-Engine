@@ -1,0 +1,9 @@
+flare fist_trail "The streak behind a fast fist, loops: start it on the hand from the moment it shoots out until it lands"
+loop 0.5
+color main #ffb52e
+color core #fffbe6
+color edge #ea4d18
+at 0 trail on=here long=0.12 size=0.28 life=0.14 rough=0.4 behind=0.12
+at 0 trail on=here long=0.16 size=0.04 pos=0,0.15,0 life=0.12 color=core
+at 0 trail on=here long=0.14 size=0.04 pos=0,-0.15,0 life=0.12 color=core
+at 0-0.5 ring every=0.05 on=here size=0.15>0.6:out life=0.13 width=0.2>0.04 eaten=0>0.2>1 face=dir dir=1,0,0.4 follow=no behind=0.1

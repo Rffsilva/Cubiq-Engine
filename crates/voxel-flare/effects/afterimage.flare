@@ -1,0 +1,6 @@
+flare afterimage "copies of the body made of light stay behind and are eaten away; a loop on a fighter who moves too fast"
+loop 0.36
+color main #4aa8ff
+color core #dff4ff
+color edge #2048e0
+at 0-0.27 figure every=0.09 of=beam on=body follow=no behind=0.15 rough=0.25 core=core>main>edge color=main>edge fade=0.9>0.5 eaten=0>0.1>0.9 life=0.34
