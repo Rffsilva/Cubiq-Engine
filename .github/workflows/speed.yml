@@ -122,6 +122,10 @@ jobs:
           for a in --steps --passes "--passes --dust 0" "--passes --dust 0 --pieces 6"; do
             ./after bench-collapse $a | tee -a collapse.txt
           done
+          for c in OPT_OBJECTS_FIRST=true; do
+            echo "$c" | tee -a collapse.txt
+            VOXEL_WGSL_CONSTS=$c ./after bench-collapse --passes | tee -a collapse.txt
+          done
           { echo '```'; cat collapse.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
