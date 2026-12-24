@@ -21,6 +21,7 @@ pub mod listen;
 pub mod matcher;
 pub mod parse;
 pub mod presets;
+pub mod real;
 pub mod render;
 pub mod spectral;
 pub mod theory;
@@ -89,6 +90,14 @@ pub fn judge(song: &Song, r: &Rendered) -> Heard {
                 r.limited_db.ceil()
             ),
         });
+    }
+    // Effects that say what they are get judged against real recordings
+    // of that kind (glassy ringing hits and the like).
+    if !music && let Some(kind) = song.meant.as_deref().and_then(real::kind_for) {
+        listening.real = real::judge(&r.samples, kind);
+        if let Some(p) = listening.real.as_ref().and_then(real::problem) {
+            score.issues.push(p);
+        }
     }
     listen::merge_exact(&mut listening, score.issues.clone());
     if let Some(k) = &song.key {

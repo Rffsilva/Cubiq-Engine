@@ -489,6 +489,17 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
 - `sound_listen {"name": "coin"}` hears any sound the same way: Hum,
   designed, imported (WAV/OGG) or built-in; `{"source": "..."}` hears a
   draft without saving it.
+  With `"meant": "sword clash"` (or a kind: blade_clash, metal_clang,
+  punch, bodyfall, footstep, explosion, whoosh, fire, electricity,
+  wind) it is also judged against real recordings of that kind (Hum
+  sources use their `meant` line): `listening.real` says `real_like`,
+  `glassy` (it rings like glass: the classic fault of hand-written hits,
+  long clean sine modes from `ring:` lines over a short noise burst),
+  the failing measures and, per measure, its value, its percentile among
+  the real recordings and their 5th/50th/95th percentiles. A failure
+  also shows as a `glassy` (bad) or `unreal` (warn) problem. Trust it
+  over your own reading of the numbers: it was calibrated on 1,244 real
+  recordings and fails all 7 ringing battle hits the owner rejected.
 - `sound_source {"name": "theme"}` gives a sound's Hum source to edit.
 - `sound_match {"file": "refs/anvil.ogg", "save_as": "anvil"}` writes a
   real recording (WAV/OGG in the project, or a project sound by `name`)
@@ -517,7 +528,12 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   40 9000` (only that band is heard), `curve 0:-30 2:0 5:-6` in a voice
   (its level over the sound's time: swells and fades); for the whole
   mix `curve 0:-12 4:0`, `bright 0:-12 8:0` (brightness over time) and
-  `eq low=+2 high=-3`; `voice b = a:
+  `eq low=+2 high=-3`; `real.match_percent` is the match % on the
+  realism measures (100 = identical, about 96 = a 64 kbps Ogg copy,
+  50 = as alike as two typical real recordings of one kind, under 10 =
+  another kind or a glassy copy) with `real.differences` in words; pass
+  `"meant": "punch"` to also judge b against real punches
+  (`real.b_realism`). `voice b = a:
   ...` (start from a voice defined above and change it), and `meant
   ambience` / `meant film tension`.
   If the answer has "squashed", the limiter is holding a too-loud mix
