@@ -7,6 +7,8 @@
 //! - `motion_look`: see a project or built-in movement, a clip of a rig, a
 //!   recording or a source (not saved): the same report.
 //! - `motion_source`: the Kata of a movement.
+//! - `motion_design`: a movement from plain words, taken from real
+//!   recordings that games may use.
 //! - `motion_match`: write a recording as Kata, and say how close it is.
 //! - `motion_from_video`: the movement of someone seen in a flat video, from
 //!   where their joints are in the picture.
@@ -25,6 +27,7 @@ use voxel_kata::Motion;
 use voxel_kata::compare::{Comparison, compare};
 use voxel_kata::eyes::{self, Seen};
 use voxel_kata::motion::heading;
+use voxel_kata::takes;
 use voxel_kata::together::{Fighter, Together, together};
 
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
@@ -83,6 +86,10 @@ pub struct MotionPick {
     /// joints of a flat video (".json", see motion_from_video).
     #[serde(default)]
     pub file: Option<String>,
+    /// A real recording that comes with the engine, by the id
+    /// motion_design gives ("cmu/02_01").
+    #[serde(default)]
+    pub take: Option<String>,
     /// A clip of this rig, however it was made (with `clip`).
     #[serde(default)]
     pub rig: Option<String>,
@@ -179,6 +186,53 @@ pub struct MotionMatched {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<MotionClip>,
     pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MotionDesignArgs {
+    /// What to do, in plain words: "a side kick", "sneaks along quietly",
+    /// "throws a baseball", "tired old man walking".
+    pub words: String,
+    /// Take this one instead of the best: an id from an earlier answer.
+    #[serde(default)]
+    pub take: Option<String>,
+    /// The stretch of it to use, seconds.
+    #[serde(default)]
+    pub from: Option<f64>,
+    #[serde(default)]
+    pub to: Option<f64>,
+    /// Close the best cycle into a loop between these seconds long: [0.8, 1.5] for a walk.
+    #[serde(default)]
+    pub loop_seconds: Option<[f64; 2]>,
+    /// How close the text is to the recording, in millimetres at the end of
+    /// each limb. Default 8; 30 is a sketch to edit.
+    #[serde(default)]
+    pub within_mm: Option<f64>,
+    /// Save it as this movement and clip.
+    #[serde(default)]
+    pub save_as: Option<String>,
+    /// The rig for save_as; default "human".
+    #[serde(default)]
+    pub save_rig: Option<String>,
+    /// For save_as: see motion_write.
+    #[serde(default)]
+    pub travel: Option<bool>,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MotionDesigned {
+    /// The one that was used.
+    pub used: String,
+    /// What the words point to, the best first.
+    pub found: Vec<takes::Found>,
+    /// What it looks like, with how real it moves.
+    pub seen: Seen,
+    /// The movement as Kata, and the clip when it was saved.
+    pub movement: MotionMatched,
+    /// Whose recordings these are, and what they may be used for.
+    pub from: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -308,11 +362,12 @@ fn load(s: &Session, p: &MotionPick) -> ApiResult<(Motion, Option<String>)> {
         p.name.is_some(),
         p.source.is_some(),
         p.file.is_some(),
+        p.take.is_some(),
         p.rig.is_some() || p.clip.is_some(),
     ];
     if given.iter().filter(|x| **x).count() != 1 {
         return Err(
-            ApiError::invalid("name", "give exactly one of name, source, file, or rig with clip")
+            ApiError::invalid("name", "give exactly one of name, source, file, take, or rig with clip")
                 .with_hint("for example {\"name\": \"walk\"} or {\"file\": \"refs/kick.bvh\"}"),
         );
     }
@@ -326,7 +381,13 @@ fn load(s: &Session, p: &MotionPick) -> ApiResult<(Motion, Option<String>)> {
         };
         return Ok((s.motion_recording(f, &r)?, None));
     }
-    let (m, meant) = if let (Some(r), Some(c)) = (&p.rig, &p.clip) {
+    let (m, meant) = if let Some(id) = &p.take {
+        let pack = takes::builtin();
+        let t = pack
+            .get(id)
+            .ok_or_else(|| ApiError::invalid("take", format!("no recording '{id}'")).with_hint("motion_design finds them by words"))?;
+        (pack.motion(t), None)
+    } else if let (Some(r), Some(c)) = (&p.rig, &p.clip) {
         let rig = s.rig_get(r).map_err(|e| e.with_field("rig"))?;
         let clip = rig.clips.get(c).ok_or_else(|| {
             let have: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
@@ -556,6 +617,62 @@ fn copied(s: &Session, a: &MotionMatchArgs, m: Motion, meant: Option<String>) ->
     })
 }
 
+fn designed(s: &Session, a: MotionDesignArgs) -> ApiResult<MotionDesigned> {
+    let pack = takes::builtin();
+    let named: Vec<(String, String)> = s.motion_list()?.into_iter().map(|m| (m.name, m.about)).collect();
+    let found = pack.find_with(&a.words, &named, 8);
+    // Less than this and the main word is not in it: a wrong movement is
+    // worse than none.
+    const FITS: f64 = 0.3;
+    let used = match (a.take, found.first()) {
+        (Some(t), _) => t,
+        (None, Some(f)) if f.fits >= FITS => f.id.clone(),
+        (None, near) => {
+            let near = near.map_or(String::new(), |_| {
+                let v: Vec<String> = found.iter().take(4).map(|f| format!("{} ({})", f.id, f.words)).collect();
+                format!("; the nearest are {}", v.join(", "))
+            });
+            return Err(
+                ApiError::invalid("words", format!("nothing recorded or written answers these words{near}")).with_hint(
+                    "say what the body does (kick, climb, wave, limp), pass one of the nearest as take, \
+                 or write it with motion_write starting from it: seen.real says how much like a person it moves",
+                ),
+            );
+        }
+    };
+    let mut pick = MotionPick {
+        from: a.from,
+        to: a.to,
+        ..Default::default()
+    };
+    match used.strip_prefix("move/") {
+        Some(n) => pick.name = Some(n.into()),
+        None => pick.take = Some(used.clone()),
+    }
+    let (m, meant) = load(s, &pick).map_err(|e| e.with_field("take"))?;
+    let args = MotionMatchArgs {
+        pick,
+        within_mm: Some(a.within_mm.unwrap_or(8.0)),
+        loop_seconds: a.loop_seconds,
+        onto_height: None,
+        save_as: a.save_as,
+        save_rig: a.save_rig,
+        travel: a.travel,
+        overwrite: a.overwrite,
+    };
+    Ok(MotionDesigned {
+        seen: looked(&m, meant.as_deref()),
+        from: if used.starts_with("move/") {
+            "written for the engine".into()
+        } else {
+            pack.note().into()
+        },
+        movement: copied(s, &args, m, meant)?,
+        used,
+        found,
+    })
+}
+
 fn from_video(s: &Session, a: MotionFromVideoArgs) -> ApiResult<MotionFromVideo> {
     let hints: Vec<serde_json::Value> = a.hints.iter().filter_map(|h| serde_json::to_value(h).ok()).collect();
     let (flat, l) = s.motion_from_flat(&a.file, &hints)?;
@@ -680,6 +797,18 @@ impl VoxelServer {
             })
         })
         .await
+    }
+
+    #[tool(
+        description = "Make a movement from plain words. Finds it among real recordings of people that games may use and the ready movements, puts it on the standard person and writes it as Kata, ready to change (motion_source gives the text). Says how much like a real person it moves and lists the other candidates: ask again with take to use one, from/to to keep a part, loop_seconds to close a walk. Example: {\"words\": \"sneaks along quietly\", \"loop_seconds\": [0.8, 2], \"save_as\": \"sneak\"}.",
+        annotations(destructive_hint = true, idempotent_hint = true)
+    )]
+    async fn motion_design(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<MotionDesignArgs>,
+    ) -> Result<Json<MotionDesigned>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| designed(s, a)).await
     }
 
     #[tool(

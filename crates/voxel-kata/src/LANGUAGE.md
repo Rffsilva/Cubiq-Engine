@@ -272,6 +272,18 @@ about the same when the camera's tilt is not given. The farther joints of
 crossed arms are the hardest. Fingers and the turn of the wrist are not
 found.
 
+## Like a real person
+
+The report on a human movement has `real`: a small net that has watched
+real people in videos and motion capture, and the same movements spoiled,
+looks at yours from eight sides. `score` says how many of 100 real
+recordings look less real; `stretches` gives it for every half second. What brings it
+down: elbows and knees that stay as they are while the limb swings, poses
+joined by even glides, arms that do not answer the legs, a chest and hips
+that turn as one, everything starting and stopping on the same picture.
+Start from a recording (`motion_design`) when there is one, and change it
+with `base`. A movement drawn on purpose (`style anime`) need not score.
+
 ## Comparing two movements
 
 `motion_compare` (and every `motion_match`) scores how alike two

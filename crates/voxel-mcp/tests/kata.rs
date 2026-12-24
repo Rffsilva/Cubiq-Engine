@@ -328,3 +328,37 @@ async fn two_fighters_meet() {
         .unwrap();
     assert!(!a.ok && a.text.contains("two to six"), "{}", a.text);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_movement_from_plain_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+
+    let r = ok(
+        &mut c,
+        "motion_design",
+        json!({"words": "digs a hole with a shovel", "to": 4.0, "save_as": "dig"}),
+    )
+    .await;
+    assert!(r["used"].as_str().unwrap().starts_with("cmu/"), "{}", r["used"]);
+    assert!(r["found"][0]["words"].as_str().unwrap().contains("digging"), "{}", r["found"]);
+    assert!(r["seen"]["real"]["score"].as_f64().is_some(), "{}", r["seen"]);
+    assert!(r["movement"]["comparison"]["similarity"].as_f64().unwrap() > 90.0);
+    assert!(tmp.path().join("game/assets/motions/human/dig.kata").exists());
+
+    // Another candidate by its id, and the recording itself to look at.
+    let other = r["found"][1]["id"].as_str().unwrap().to_string();
+    let o = ok(&mut c, "motion_design", json!({"words": "digs", "take": other, "to": 2.0})).await;
+    assert_eq!(o["used"], json!(other));
+    ok(&mut c, "motion_look", json!({"take": r["used"], "to": 3.0})).await;
+
+    // Better nothing than something else.
+    let e = c.call("motion_design", json!({"words": "plays the trumpet"})).await.unwrap();
+    assert!(!e.ok && e.text.contains("motion_write"), "{}", e.text);
+}

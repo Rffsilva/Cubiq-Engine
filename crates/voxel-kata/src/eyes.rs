@@ -101,6 +101,10 @@ pub struct Seen {
     /// Good or not, what it looks like, the biggest problem and its fix.
     pub verdict: String,
     pub scores: Scores,
+    /// How much like a real person it moves, next to real recordings; not
+    /// for animals. Low in one stretch: that stretch is what looks wrong.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real: Option<crate::real::Real>,
     /// Real movements it looks most like, nearest first.
     pub looks_like: Vec<crate::known::Likeness>,
     pub problems: Vec<Trouble>,
@@ -2078,6 +2082,7 @@ fn seen(m: &Motion, meant: Option<&str>, drawn: Option<Drawn>) -> Seen {
     if problems.iter().any(|p| p.level == "bad") {
         overall = overall.min(5.5);
     }
+    let real = human_like(&s).then(|| crate::real::real(m)).flatten();
     let looks_like = if human_like(&s) {
         crate::known::likeness(&s, &f, 3)
     } else {
@@ -2097,6 +2102,13 @@ fn seen(m: &Motion, meant: Option<&str>, drawn: Option<Drawn>) -> Seen {
     if !human_like(&s) {
         verdict += " Not a person, so only the floor, sliding, jolts, shaking, pops and loops are checked: read the timeline and figures for the rest.";
     }
+    if let Some(r) = &real {
+        verdict += &format!(" Moves more like a real person than {:.0} of 100 recordings.", r.score);
+        let low = r.stretches.iter().min_by(|a, b| a[2].total_cmp(&b[2]));
+        if let Some([a, b, x]) = low.filter(|l| l[2] < 10.0 && r.stretches.len() > 1) {
+            verdict += &format!(" Least real from {a:.1} to {b:.1} s ({x:.0}).");
+        }
+    }
     if let Some(m) = meant
         && norms::job(m, &f, &g).is_none()
     {
@@ -2114,6 +2126,7 @@ fn seen(m: &Motion, meant: Option<&str>, drawn: Option<Drawn>) -> Seen {
             job,
             overall,
         },
+        real,
         looks_like,
         problems,
         facts: f,

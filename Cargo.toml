@@ -110,5 +110,8 @@ opt-level = 2
 [profile.dev.package.voxel-clay]
 opt-level = 2
 
+[profile.dev.package.voxel-kata]
+opt-level = 2
+
 [profile.dev.package.voxel-grain]
 opt-level = 2
