@@ -168,6 +168,14 @@ impl Source {
 }
 
 impl Moved {
+    /// The name of each joint a mesh may hang on, and the one above it.
+    pub fn joints(&self) -> Vec<(&str, Option<usize>)> {
+        match self {
+            Moved::Person(p) => p.made.figure.joints.iter().map(|j| (j.name.as_str(), j.parent)).collect(),
+            Moved::Clay(m) => m.joint_names(),
+        }
+    }
+
     /// Metres from the floor to the top.
     pub fn height(&self) -> f32 {
         match self {

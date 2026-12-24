@@ -758,6 +758,46 @@ player's first active quest and its step) for a line on the HUD.
   hit_stop({me, foe}, 0.1)
   game.shake(me, 1, 0.25)
   ```
+- `game.reach(id, part, target, options)`: bend a limb while a clip plays
+  so that its end arrives at the thing that is really there: a paw on the
+  mug, a hand on the rail. For people, animals, any rig with jointed
+  limbs. `target` is a place, an entity (its surface, seen from the
+  shoulder), or `{entity = foe, part = "head"}`; add `offset = {x, y, z}`
+  to name the very point (metres from the entity's `pos` or the middle of
+  the part, in its own turn). A thing that moves is followed. Returns
+  `true, 0` when the limb gets there at the hit and `false, metres` when
+  it is out of reach (it then stretches towards it): step nearer first.
+
+  ```lua
+  game.play(cat, "swat", {once = true})
+  local ok, short = game.reach(cat, "paw_fr", mug)
+  ```
+
+  Call it after `game.play`: its seconds are those of that clip, it is
+  held and slowed with it and ends with it. Without a clip they count
+  from now. Options, all optional:
+  - `from`, `hit`, `to`: when it leaves the clip, is there, and lets go.
+    Without them the clip's event `hit` says when it is there (and it lets
+    go just after); without such an event it is there after 0.15 s and
+    stays until `game.reach(id, part, nil)`.
+  - `back = 0.2`: seconds to return to the clip. `weight = 1`: 0.5 goes
+    half the way.
+  - `point = {x, y, z}`: the point of the part that arrives, metres from
+    its joint (else the tip of the fingers, the sole of a paw).
+  - `limb = "arm_r"`: the highest part that moves (else found by itself).
+    A leg made of one piece cannot get shorter; give it a joint.
+- `game.look_at(id, part, target, options)`: turn a head (`part = nil`:
+  "head") to a place, an entity (its head, if it has one) or a part, and
+  follow it; the neck takes its share. `turn = 70` and `tilt = 45` are the
+  most it turns to a side and up or down, degrees; `fade = 0.3` the
+  seconds it takes; `weight = 1`. `game.look_at(id, part, nil)` looks
+  ahead again.
+- `game.feet(id, true, {step = 0.35})`: its feet stand on the ground that
+  is under each of them: stairs, slopes, rubble up to `step` metres high,
+  with the knees bent to match. `game.feet(id, false)` ends it. For legs
+  with a knee; off by default. Movement, collisions and `pos` stay as they
+  are: this and the two above change only the pose, the same on every
+  player's screen.
 - `game.rig(id, name)`: give an entity a rig (`nil` removes it). Players
   start with the built-in rig "player". "human" is a person with elbows,
   knees, wrists and ankles, made for movements written with

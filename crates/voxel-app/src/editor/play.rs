@@ -16,6 +16,8 @@ use voxel_net::proto::Action;
 use voxel_net::server::{GameServer, ServerConfig};
 use voxel_render::ObjectInstance;
 
+use voxel_api::session::act::{Actor, Cast, act};
+
 use super::figures::{Animators, ModelRef, RigCache, carried, figure_carrying};
 
 /// Object model id of the built-in player figure.
@@ -124,6 +126,8 @@ pub struct Play {
     things: std::collections::HashMap<String, Option<voxel_api::people::mould::Saved>>,
     pub people: Vec<voxel_api::people::ScenePerson>,
     animators: Animators,
+    /// Everyone in view as their clips pose them, this frame.
+    stage: std::collections::HashMap<u32, Actor>,
     /// Clip events of figures since the sound last took them: (feet, name).
     pub clip_events: Vec<(DVec3, String)>,
     /// Effects written in Flare, as this screen shows them.
@@ -281,6 +285,7 @@ impl Play {
             things: Default::default(),
             people: Vec::new(),
             animators: Animators::default(),
+            stage: Default::default(),
             clip_events: Vec::new(),
             flares: Flares::default(),
             alone: None,
@@ -519,11 +524,14 @@ impl Play {
         let t = self.client.core.view_time(now).unwrap_or(now);
         let mut out = Vec::new();
         self.people.clear();
+        self.stage.clear();
         self.take_flares(t);
         let me = self.client.core.entity;
         self.alone = self.flares.alone(t, |c| c.player.is_none_or(|p| p == me));
         let mut seen = std::collections::HashSet::new();
-        for e in self.drawn(now) {
+        let drawn = self.drawn(now);
+        let mut moments = self.pose_all(&drawn, t);
+        for e in drawn {
             // Hidden by a script (`game.hide`).
             if e.hidden {
                 continue;
@@ -537,8 +545,8 @@ impl Play {
             let feet = DVec3::from_array(e.pos);
             if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
                 seen.insert(e.id);
-                let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
-                let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
+                let local = self.pose_of(&e, &rig, t);
+                let events = moments.remove(&e.id).unwrap_or_default();
                 self.follow(&e, Some((&rig, &local)), &events, t);
                 for p in events {
                     self.clip_events.push((feet, p.event.name));
@@ -617,6 +625,50 @@ impl Play {
         out
     }
 
+    /// Poses every rigged figure by its clip and keeps them all, for those
+    /// that reach for each other. Returns the events passed in each.
+    fn pose_all(&mut self, drawn: &[voxel_net::proto::EntityView], t: f64) -> std::collections::HashMap<u32, Vec<Passed>> {
+        let mut out = std::collections::HashMap::new();
+        for e in drawn.iter().filter(|e| !e.hidden) {
+            let pos = DVec3::from_array(e.pos);
+            let figure = e.rig.as_deref().and_then(|r| self.rig(r)).map(|rig| {
+                let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
+                let (local, events) = self.animators.pose(e.id, &rig, pos, t, scripted);
+                out.insert(e.id, events);
+                (rig, local)
+            });
+            self.stage.insert(
+                e.id,
+                Actor {
+                    id: e.id,
+                    pos,
+                    yaw: e.yaw,
+                    rot: e.rot,
+                    scale: e.scale.unwrap_or(1.0),
+                    figure,
+                    acting: e.acting.clone(),
+                    on_ground: self.animators.on_ground(e.id),
+                },
+            );
+        }
+        out
+    }
+
+    /// The pose of a figure of [`Play::pose_all`], with what it reaches for.
+    fn pose_of(&mut self, e: &voxel_net::proto::EntityView, rig: &voxel_anim::Rig, t: f64) -> voxel_anim::LocalPose {
+        let Some(mut a) = self.stage.get(&e.id).cloned() else {
+            return rig.rest();
+        };
+        if a.acting.is_some() {
+            let on = OnStage {
+                actors: &self.stage,
+                core: Some(std::cell::RefCell::new(&mut self.client.core)),
+            };
+            self.animators.act(&on, &mut a, t);
+        }
+        a.figure.map_or_else(|| rig.rest(), |f| f.1)
+    }
+
     /// Effects the server told of since the last frame.
     fn take_flares(&mut self, t: f64) {
         let core = &mut self.client.core;
@@ -671,7 +723,19 @@ impl Play {
                     for k in 1..n {
                         let w = k as f64 / n as f64;
                         let at = t0 + (t - t0) * w;
-                        let Some(pose) = self.animators.before(e.id, rig, at) else { break };
+                        let Some(mut pose) = self.animators.before(e.id, rig, at) else {
+                            break;
+                        };
+                        if let Some(mut a) = self.stage.get(&e.id).filter(|a| a.acting.is_some()).cloned() {
+                            let on = OnStage {
+                                actors: &self.stage,
+                                core: None,
+                            };
+                            (a.pos, a.yaw) = (was.lerp(feet, w), yaw + turn * w);
+                            a.figure = a.figure.map(|f| (f.0, pose.clone()));
+                            act(&on, &mut a, at, |_| {});
+                            pose = a.figure.map_or(pose, |f| f.1);
+                        }
                         let b = Body::posed(rig, &pose, was.lerp(feet, w), yaw + turn * w, scale, &e.attached, &mut size);
                         self.flares.track(e.id, at, b);
                     }
@@ -709,8 +773,8 @@ impl Play {
             return self.follow(&e, None, &[], t);
         };
         seen.insert(e.id);
-        let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
-        let (local, events) = self.animators.pose(e.id, &rig, DVec3::from_array(e.pos), t, scripted);
+        let events = self.pose_all(std::slice::from_ref(&e), t).remove(&e.id).unwrap_or_default();
+        let local = self.pose_of(&e, &rig, t);
         self.follow(&e, Some((&rig, &local)), &events, t);
     }
 
@@ -743,6 +807,22 @@ impl Play {
         if let Some(s) = &mut self.server {
             s.stop();
         }
+    }
+}
+
+/// The figures in view, for those that reach for each other.
+struct OnStage<'a> {
+    actors: &'a std::collections::HashMap<u32, Actor>,
+    core: Option<std::cell::RefCell<&'a mut voxel_net::client::ClientCore>>,
+}
+
+impl Cast for OnStage<'_> {
+    fn actor(&self, id: u32) -> Option<Actor> {
+        self.actors.get(&id).cloned()
+    }
+
+    fn ground(&self, p: DVec3, most: f64) -> Option<f64> {
+        self.core.as_ref()?.borrow_mut().ground(p, most)
     }
 }
 

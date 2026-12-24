@@ -15,6 +15,7 @@ use glam::{DQuat, DVec3, EulerRot};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod aim;
 pub mod builtin;
 pub mod human;
 pub mod kata;

@@ -181,6 +181,10 @@ pub struct Entity {
     /// jump or fall from how they move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim: Option<Anim>,
+    /// Where its limbs reach, what its head looks at and how its feet
+    /// stand (`game.reach`, `game.look_at`, `game.feet`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acting: Option<Box<crate::acting::Acting>>,
     /// Physics, for entities that fall and collide.
     #[serde(skip)]
     #[schemars(skip)]
@@ -280,6 +284,7 @@ impl Entity {
             rot: None,
             rig: None,
             anim: None,
+            acting: None,
             body: None,
             walk: None,
             projectile: None,
@@ -310,6 +315,7 @@ impl Entity {
             rot: None,
             rig: e.rig.clone(),
             anim: None,
+            acting: None,
             body: None,
             walk: None,
             projectile: None,
@@ -323,6 +329,14 @@ impl Entity {
 
     pub fn pos(&self) -> DVec3 {
         DVec3::from_array(self.pos)
+    }
+
+    /// Puts a script's clip on, or takes it off.
+    pub fn set_anim(&mut self, anim: Option<Anim>, tick: u64) {
+        self.anim = anim;
+        if let Some(a) = &mut self.acting {
+            a.clip_ended(tick);
+        }
     }
 
     /// Hidden from view now (`game.hide`).
