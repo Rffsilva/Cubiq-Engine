@@ -249,6 +249,17 @@ pub struct State {
     /// Particle effects to start since the last state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<EffectCue>,
+    /// Flare effects that started since the last state (`game.flare`); to
+    /// who just joined, all that still run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flares: Vec<voxel_api::flare_run::Cue>,
+    /// Flare effects that were stopped since the last state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flare_stops: Vec<voxel_api::flare_run::Stop>,
+    /// The sets of effects entities' movements start (`game.flare_set`),
+    /// all of them, sent when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flare_sets: Option<Vec<voxel_api::flare_run::SetOn>>,
     /// HUD text set by scripts for this player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
@@ -313,6 +324,9 @@ impl State {
             platforms: Vec::new(),
             sounds: Vec::new(),
             effects: Vec::new(),
+            flares: Vec::new(),
+            flare_stops: Vec::new(),
+            flare_sets: None,
             hud: None,
             cutscene: None,
             ui: None,

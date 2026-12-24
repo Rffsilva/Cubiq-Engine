@@ -14,6 +14,7 @@ pub mod clean;
 pub mod compact;
 pub mod error;
 pub mod film;
+pub mod flare_run;
 pub mod fracture;
 pub mod generators;
 pub mod graph;

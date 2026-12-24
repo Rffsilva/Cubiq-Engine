@@ -58,6 +58,9 @@ pub struct Known {
     pub cutscenes: Option<Vec<String>>,
     /// Effects, built-in ones included.
     pub effects: Option<Vec<String>>,
+    /// Effects written in Flare, and sets of them, with the built-in ones.
+    pub flares: Option<Vec<String>>,
+    pub flare_sets: Option<Vec<String>>,
     /// Sounds, built-in ones included.
     pub sounds: Option<Vec<String>>,
     /// Rigs, built-in ones included.
@@ -196,6 +199,9 @@ const FUNCTION_ALIASES: &[(&str, &str)] = &[
     ("play_sound", "sound"),
     ("particles", "effect"),
     ("emit", "effect"),
+    ("vfx", "flare"),
+    ("stop_flare", "flare_stop"),
+    ("set_flares", "flare_set"),
     ("get_entity", "entity"),
     ("find_entity", "find"),
     ("get_players", "players"),
@@ -958,6 +964,9 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "unmark" => &[("id", Num, false)],
         "follow_effect" => &[("name", Str, false), ("id", Ent, false), ("opts", Tab, true)],
         "marks" => &[],
+        "flare" => &[("name", Str, false), ("where", Any, false), ("opts", Tab, true)],
+        "flare_stop" => &[("id", Num, false)],
+        "flare_set" => &[("id", Ent, false), ("name", Str, true), ("opts", Tab, true)],
         "keys" => &[("player", Ent, true)],
         "quit" | "leave" => &[("player", Ent, true)],
         "host" => &[("opts", Tab, true)],
@@ -1288,6 +1297,8 @@ fn check_name_arg(cx: &mut Cx, f: &str, param: &str, v: &str, at: &Token) {
         ),
         ("cutscene", "name") => (known.cutscenes.clone(), "cutscene", "unknown-cutscene", "warning"),
         ("effect", "name") => (known.effects.clone(), "effect", "unknown-effect", "warning"),
+        ("flare", "name") => (known.flares.clone(), "flare effect", "unknown-flare", "warning"),
+        ("flare_set", "name") => (known.flare_sets.clone(), "set of flares", "unknown-flare-set", "warning"),
         ("sound" | "sound_to", "name") => (known.sounds.clone(), "sound", "unknown-sound", "warning"),
         ("rig", "name") => (known.rigs.clone(), "rig", "unknown-rig", "warning"),
         ("find", "name") => (entity_names(cx, None), "entity", "unknown-entity", "warning"),
@@ -1324,6 +1335,7 @@ fn check_name_arg(cx: &mut Cx, f: &str, param: &str, v: &str, at: &Token) {
         ),
         "cutscene" => format!("cutscenes: {}; make one with cutscene_save", short_list(&list)),
         "effect" => format!("effects: {}; make one with effect_save", short_list(&list)),
+        "flare effect" | "set of flares" => format!("there are: {}; make one with flare_write", short_list(&list)),
         "sound" => format!("sounds: {}; project sounds are assets/sounds/<name>.wav", short_list(&list)),
         "rig" => format!("rigs: {}; make one with rig_save", short_list(&list)),
         _ => short_list(&list),

@@ -23,6 +23,7 @@ use crate::trace::{self, Tracer};
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 mod combat;
+mod flares;
 mod friends;
 mod light;
 mod marks;
@@ -3013,6 +3014,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     light::bind(scope, this, ac)?;
     movement::bind(scope, this, ac)?;
     marks::bind(scope, this, ac)?;
+    flares::bind(scope, this, ac)?;
     friends::bind(scope, this, ac)?;
     set(
         "require",
