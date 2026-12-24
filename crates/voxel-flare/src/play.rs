@@ -269,7 +269,7 @@ impl Ctx<'_> {
         let body = self.mix(&l.color, x);
         let solid = matches!(l.kind, Kind::Smoke | Kind::Shard);
         let core = l.core.as_ref().map(|c| self.mix(c, x)).unwrap_or_else(|| {
-            let w = if solid { 0.55 } else { 0.88 };
+            let w = if solid { 0.45 } else { 0.88 };
             [0, 1, 2, 3].map(|i| if i < 3 { body[i] + (1.0 - body[i]) * w } else { body[3] })
         });
         let edge = l.edge.as_ref().map(|c| self.mix(c, x)).unwrap_or_else(|| {

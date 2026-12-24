@@ -391,10 +391,10 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             let layer = i as f32 / list.len() as f32;
             let edge = (s.grows(*r) / 14.0).clamp(0.0, 1.0);
             // The first ones lie on the skin and close every gap.
-            let under = layer < 0.25;
-            let off = (0.0015 + 0.0055 * layer * edge) * k;
-            let puff = if under { 0.0 } else { (0.002 + 0.0045 * layer) * k * edge };
-            let n = 14;
+            let under = layer < 0.4;
+            let off = (0.0010 + 0.0040 * layer * edge) * k;
+            let puff = if under { 0.0 } else { (0.001 + 0.0035 * layer) * k * edge };
+            let n = if level == 0 { 18 } else { 14 };
             let side = dice.both() * 0.05;
             let path: Vec<Vec3> = (0..=n)
                 .map(|i| {
@@ -409,7 +409,9 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             let light = 0.72 + 0.56 * dice.roll();
             // Whole ribbons would start as a row of blocks at the line.
             let kind = if edge < 0.2 {
-                1 + (dice.roll() * 2.0) as u32
+                // The line in front of the ears is thin; the brow's is not.
+                let temple = (a.y < 0.42 && a.x > 0.0) as u32;
+                1 + temple + (dice.roll() * 2.0) as u32
             } else if layer < 0.55 {
                 0
             } else {

@@ -1112,8 +1112,10 @@ its own copy.
   `"key0"`: hotbar slots, abilities) and the **mouse wheel**
   (`"scroll_up"`, `"scroll_down"`), `"drop"` (Q) and, in games that
   take it with `game.set_keys{own_menu = true}`, `"menu"` (Esc; the menu
-  can stop the world with `game.pause(true)` until its close button calls
-  `game.pause(false)`; `play_state` shows `paused`), all
+  can stop the world with `game.pause(true)` right after `game.ui(p,
+  "menu")`, until its close button or Esc again calls `game.pause(false)`;
+  presses and screens still get through while paused; `play_state` shows
+  `paused`), all
   reaching scripts as the
   `"action"` event. They do nothing by themselves: the game's scripts
   decide. The quick way is the kit, with no script at all. Bots press
@@ -2415,8 +2417,10 @@ companion, or to let another AI play it.
 - Games keep their copy of the project in `.voxel/play/` (the editor's
   `server`, MCP plays in `game-0`, `game-1`...): a later start writes
   only the files that changed, so a project of thousands of models
-  starts quickly from its second start. The folder can be deleted at
-  any time no game runs.
+  starts quickly from its second start. `cubiq play` and Play in the
+  editor do not copy models and prefabs at all: they read the
+  project's own, so change those between games, not during one. The
+  folder can be deleted at any time no game runs.
 - Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
   `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.

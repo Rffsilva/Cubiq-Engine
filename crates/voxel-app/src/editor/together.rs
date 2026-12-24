@@ -15,7 +15,7 @@ use voxel_net::client::GameClient;
 use voxel_net::host::{Invite, Together, read_address};
 
 /// Longest wait for a friend's world to arrive.
-const PATIENCE: Duration = Duration::from_secs(120);
+pub const PATIENCE: Duration = Duration::from_secs(120);
 /// Seconds a problem stays on screen when the "Play together" screen is
 /// closed.
 const NOTICE_SECS: f64 = 8.0;

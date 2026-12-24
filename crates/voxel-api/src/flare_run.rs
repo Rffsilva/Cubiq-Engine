@@ -850,7 +850,8 @@ impl Flares {
 
     /// Whether anything needs to know where this entity is.
     pub fn wants(&self, entity: u32) -> bool {
-        self.worn.iter().any(|w| w.on.entity == entity)
+        self.running.iter().any(|r| r.flare.sees_bodies())
+            || self.worn.iter().any(|w| w.on.entity == entity)
             || self
                 .running
                 .iter()

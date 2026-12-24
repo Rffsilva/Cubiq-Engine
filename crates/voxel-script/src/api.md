@@ -1074,7 +1074,10 @@ play`), and everything a block game needs:
   `'tick'` handler, timer (`game.after`, `game.every`) or clock
   (`game.time`, time of day), and players stand still; their clicks
   (`"ui_click"`), `"action"`s, chat and controls still reach the scripts,
-  so the menu's close button can call `game.pause(false)`. Returns true,
+  so the menu's close button, or Esc again (`"menu"`), can call
+  `game.pause(false)`. Screens and values set while paused, or in the
+  same handler that pauses (`game.ui(p, "menu")` then `game.pause(true)`),
+  reach the player at once. Returns true,
   or false (and does nothing) when more than one player is in the game,
   so one player's menu does not stop the others; `{all = true}` pauses
   for everyone anyway. `game.paused()`: true while paused.

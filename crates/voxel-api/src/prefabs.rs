@@ -415,8 +415,10 @@ impl Session {
     pub fn prefab_list(&self) -> ApiResult<Vec<PrefabInfo>> {
         self.project_root()?;
         let mut out = Vec::new();
-        for n in self.models.prefab_names()? {
-            match self.models.prefab(&n) {
+        let names = self.models.prefab_names()?;
+        let read = crate::par::map(names.len(), |i| self.models.prefab(&names[i]));
+        for (n, p) in names.into_iter().zip(read) {
+            match p {
                 Ok(p) => out.push(info(&n, &p, self.materials())),
                 Err(e) => log::warn!("prefab {n}: {e}"),
             }

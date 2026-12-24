@@ -178,8 +178,12 @@ fn draw_flame(q: Quad, uv: vec2<f32>, s: f32) -> Ink {
 fn draw_smoke(q: Quad, p0: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
     let px = px_of(p0);
     let cells = cells_of(q, 4.0);
-    let p = roughen(q, p0, s + q.time * 0.15, cells * 0.5, 0.2);
+    var p = roughen(q, p0, s + q.time * 0.15, cells * 0.5, 0.2);
+    // Its billows are never quite round.
+    p += (vec2<f32>(noise(p0 * 6.5 + s), noise(p0 * 6.5 + s + 9.7)) - 0.5) * 0.035;
     let grain = (noise2(p0 * cells * 0.9 + s + 5.0) - 0.5) * (0.1 + 0.25 * q.rough);
+    // Its shades melt into each other half way; its outline stays crisp.
+    let airy = max(q.soft, 0.6);
     var d = -1.0;
     var c = q.edge;
     var go = vec2<f32>(1.0, 0.0);
@@ -205,35 +209,37 @@ fn draw_smoke(q: Quad, p0: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
             at = (h.xy - 0.5) * 0.24 - light * 0.05;
             r = 0.42 + 0.06 * h.z;
         }
-        // Lobes go one after the other: bitten, then shrinking to nothing.
+        // Lobes go one after the other, shrinking to nothing.
         let e = clamp(q.eaten * 1.75 - 0.72 * h.x, 0.0, 1.0);
-        r *= (1.0 - 0.3 * e) * (1.0 - smoothstep(0.35, 0.95, e));
+        r *= 1.0 - e * e * (3.0 - 2.0 * e);
         at *= 1.0 + 0.18 * e;
         let to = p - at;
         let far = length(to);
-        var di = r - far;
-        if (e > 0.0) {
-            // The bite comes from below.
-            di = min(di, length(to + light * r * 1.1) - r * (0.1 + 1.95 * e));
-        }
+        let di = r - far;
         d = max(d, di);
         if (di * px < -1.0) {
             continue;
         }
-        // Light and shade meet along circles set towards the light, and the
-        // whole puff is darker below.
-        let low = dot(at, light) * 0.35;
-        let half_lit = r * (1.0 + low) - length(to - light * r * 0.42) + grain;
-        let lit = r * (0.58 + low) - length(to - light * r * 0.5) + grain;
-        var tone = mix(q.edge, q.body, mix(aa_px(half_lit, px), smoothstep(-0.2, 0.2, half_lit), q.soft));
-        tone = mix(tone, q.core, mix(aa_px(lit, px), smoothstep(-0.2, 0.2, lit), q.soft));
+        // The puff is lit as one cloud, bright above and dark below; each
+        // lobe only bends that a little, or it would look like a stone.
+        let bulge = dot(to, light) / max(r, 1.0e-3);
+        let wave = (noise(to * 9.0 / max(r, 0.05) * 0.35 + h.xy * 40.0) - 0.5) * 0.1;
+        let v = dot(p, light) * 0.62 + bulge * 0.34 + wave + grain;
+        let half_lit = v + 0.2;
+        let lit = v - 0.3;
+        var tone = mix(q.edge, q.body, mix(aa_px(half_lit, px), smoothstep(-0.3, 0.3, half_lit), airy));
+        tone = mix(tone, q.core, mix(aa_px(lit, px), smoothstep(-0.3, 0.3, lit), airy));
         if (q.outline > 0.0) {
-            // Thinner lines inside than round the whole.
-            tone = mix(vec4<f32>(q.edge.rgb * 0.3, q.edge.a), tone, aa_px(di - q.outline * 0.45 * (1.0 - e), px));
+            // Inside only short strokes along the lit tops, in the shade's
+            // own colour.
+            let stroke = q.outline * 0.5 * (1.0 - e) * smoothstep(0.1, 0.75, bulge);
+            tone = mix(vec4<f32>(mix(q.edge.rgb, q.body.rgb, 0.35), q.edge.a), tone, aa_px(di - stroke, px));
         }
         c = mix(c, tone, mix(aa_px(di, px), smoothstep(0.0, 0.3, di), q.soft));
     }
-    return Ink(c, d, 1.0);
+    // Thinner towards its foot, and as it goes: dust, not stone.
+    let foot = smoothstep(-0.75, 0.15, dot(p, light));
+    return Ink(c, d, (0.45 + 0.52 * foot) * (1.0 - smoothstep(0.3, 1.0, q.eaten)));
 }
 
 fn draw_streak(q: Quad, uv: vec2<f32>) -> Ink {
@@ -546,7 +552,7 @@ fn shape(q: Quad, uv: vec2<f32>, light: vec2<f32>) -> Ink {
     if (q.outline > 0.0 && i.d < 1.0) {
         // Wisps of smoke and thin things want a finer pen.
         let pen = q.outline * select(select(select(1.0, 0.5, q.shape == RING || q.shape == STAR), 0.2, q.shape == LINES), 1.0 - 0.75 * q.eaten, q.shape == SMOKE);
-        let line = vec4<f32>(q.edge.rgb * 0.08, max(q.edge.a, q.body.a));
+        let line = vec4<f32>(q.edge.rgb * select(0.08, 0.75, q.shape == SMOKE), max(q.edge.a, q.body.a));
         i.c = mix(line, i.c, aa(i.d - pen));
     }
     // Drawings that make their own edge say d = 1.

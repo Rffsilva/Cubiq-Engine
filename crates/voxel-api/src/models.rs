@@ -236,15 +236,51 @@ pub struct ModelStore {
     cache: Mutex<HashMap<String, Arc<VoxelModel>>>,
     /// Materials in stored files, which never change.
     materials: Mutex<HashMap<String, Arc<[u16]>>>,
+    /// The project a game copy was made from: models and prefabs the copy
+    /// does not hold itself are read from there (see
+    /// [`super::Session::set_library`]).
+    library: Option<PathBuf>,
+    /// Prefabs read from the library: a running game keeps the ones it saw.
+    borrowed: Mutex<HashMap<String, Prefab>>,
 }
 
 impl ModelStore {
     pub fn new(project_root: Option<&Path>) -> Self {
         Self {
             root: project_root.map(Path::to_path_buf),
-            cache: Mutex::default(),
-            materials: Mutex::default(),
+            ..Self::default()
         }
+    }
+
+    pub(crate) fn with_library(mut self, library: Option<PathBuf>) -> Self {
+        self.library = library;
+        self
+    }
+
+    /// `own`, a file of this project, or the library's when only that has it.
+    fn find(&self, own: PathBuf) -> PathBuf {
+        if let (Some(lib), Some(root)) = (&self.library, &self.root)
+            && !own.exists()
+            && let Ok(rel) = own.strip_prefix(root)
+        {
+            let theirs = lib.join(rel);
+            if theirs.exists() {
+                return theirs;
+            }
+        }
+        own
+    }
+
+    /// The names in `assets/<folder>`, the library's included.
+    fn file_names(&self, folder: &str) -> ApiResult<Vec<String>> {
+        let roots = [Some(self.root()?), self.library.as_deref()];
+        Ok(roots
+            .into_iter()
+            .flatten()
+            .filter_map(|r| std::fs::read_dir(r.join("assets").join(folder)).ok())
+            .flatten()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .collect())
     }
 
     fn root(&self) -> ApiResult<&Path> {
@@ -269,7 +305,7 @@ impl ModelStore {
         if let Some(m) = self.cache.lock().unwrap().get(hash) {
             return Ok(m.clone());
         }
-        let p = self.blob(hash)?;
+        let p = self.find(self.blob(hash)?);
         // Only if this project has it too: others may be asked to send it.
         if p.exists()
             && let Some(m) = shared(hash)
@@ -313,7 +349,7 @@ impl ModelStore {
     /// (bakes do that part on several threads).
     pub fn put_prepared(&self, p: Prepared) -> ApiResult<(String, Arc<VoxelModel>)> {
         let Prepared { model: m, hash: h, bytes } = p;
-        let p = self.blob(&h)?;
+        let p = self.find(self.blob(&h)?);
         if !p.exists() {
             fsutil::create_dir_all(p.parent().unwrap())?;
             fsutil::atomic_write(&p, &bytes)?;
@@ -329,7 +365,7 @@ impl ModelStore {
         if let Some(m) = self.materials.lock().unwrap().get(hash) {
             return Ok(Some(m.clone()));
         }
-        let p = self.blob(hash)?;
+        let p = self.find(self.blob(hash)?);
         let b = match std::fs::read(&p) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -355,11 +391,10 @@ impl ModelStore {
 
     /// Hashes of the models that have a file.
     pub(crate) fn stored(&self) -> ApiResult<std::collections::BTreeSet<String>> {
-        let Ok(rd) = std::fs::read_dir(self.root()?.join("assets").join("models")) else {
-            return Ok(Default::default());
-        };
-        Ok(rd
-            .filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".vxm")?.to_string()))
+        Ok(self
+            .file_names("models")?
+            .iter()
+            .filter_map(|n| Some(n.strip_suffix(".vxm")?.to_string()))
             .filter(|h| valid_hash(h))
             .collect())
     }
@@ -388,11 +423,16 @@ impl ModelStore {
         let path = self.prefab_path(name)?;
         fsutil::create_dir_all(path.parent().unwrap())?;
         voxel_project::project::save_toml(&path, p)?;
+        self.borrowed.lock().unwrap().remove(name);
         Ok(())
     }
 
     pub fn prefab(&self, name: &str) -> ApiResult<Prefab> {
-        let path = self.prefab_path(name)?;
+        if let Some(p) = self.borrowed.lock().unwrap().get(name) {
+            return Ok(p.clone());
+        }
+        let own = self.prefab_path(name)?;
+        let path = self.find(own.clone());
         if !path.exists() {
             return Err(ApiError::new(ErrorCode::NotFound, format!("no prefab named '{name}'"))
                 .with_field("prefab")
@@ -409,6 +449,9 @@ impl ModelStore {
         if !valid_hash(&p.model) {
             return Err(ApiError::new(ErrorCode::Corrupt, format!("{}: bad model hash", path.display())));
         }
+        if path != own {
+            self.borrowed.lock().unwrap().insert(name.to_string(), p.clone());
+        }
         Ok(p)
     }
 
@@ -419,16 +462,14 @@ impl ModelStore {
     }
 
     pub fn prefab_names(&self) -> ApiResult<Vec<String>> {
-        let dir = self.root()?.join("assets").join("prefabs");
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            return Ok(vec![]);
-        };
-        let mut v: Vec<String> = rd
-            .filter_map(|e| e.ok())
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".toml")).map(str::to_string))
+        let mut v: Vec<String> = self
+            .file_names("prefabs")?
+            .iter()
+            .filter_map(|n| n.strip_suffix(".toml").map(str::to_string))
             .filter(|n| voxel_project::validate_name("prefab", n).is_ok())
             .collect();
         v.sort();
+        v.dedup();
         Ok(v)
     }
 }

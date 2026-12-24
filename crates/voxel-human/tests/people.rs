@@ -192,3 +192,26 @@ fn every_corner_is_held_whole() {
         }
     }
 }
+
+/// Clothes are cut from the tights: loose ones puff up at the shoulders.
+#[test]
+fn tights_lie_close_over_the_shoulders() {
+    for f in [make("woman"), make("man"), make("man strong")] {
+        let ids = |n: &str| -> std::collections::BTreeSet<u32> { f.part(n).unwrap().levels[0].iter().flatten().copied().collect() };
+        let skin = ids("skin");
+        let arm = f.joints[f.find("arm_r").unwrap()].bound;
+        let mut off: Vec<f32> = ids("tights")
+            .iter()
+            .map(|i| f.at[*i as usize])
+            .filter(|p| (*p - arm).length() < 0.10)
+            .map(|p| {
+                let far = |i: &&u32| (f.at[**i as usize] - p).length_squared();
+                let s = *skin.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap() as usize;
+                (p - f.at[s]).dot(f.normal[s])
+            })
+            .collect();
+        off.sort_by(f32::total_cmp);
+        assert!(off[off.len() / 2] < 0.004, "{:?}", off[off.len() / 2]);
+        assert!(off[off.len() * 9 / 10] < 0.006, "{:?}", off[off.len() * 9 / 10]);
+    }
+}

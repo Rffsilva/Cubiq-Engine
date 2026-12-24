@@ -147,6 +147,32 @@ impl Session {
     /// manifest, materials, cameras, the open world's folder (settings and
     /// journal), model blobs, prefabs and other assets, and notes. Paths are relative to the root.
     pub fn snapshot_files(&self) -> ApiResult<(String, SnapshotFiles)> {
+        self.snapshot(true)
+    }
+
+    /// [`Self::snapshot_files`] for a game on this computer, which reads
+    /// this project's models and prefabs where they are
+    /// ([`Self::set_library`]): without them. They are most of a large
+    /// project's files, and Windows takes about a millisecond for each small
+    /// file written (dev team issue #163). A game copy that has a library
+    /// itself gives the few it holds of its own.
+    pub fn snapshot_files_here(&self) -> ApiResult<(String, SnapshotFiles)> {
+        self.snapshot(false)
+    }
+
+    /// Hashes of the models this project, or its library, has a file of.
+    pub fn model_hashes(&self) -> ApiResult<BTreeSet<String>> {
+        self.models.stored()
+    }
+
+    /// Read models and prefabs that a project opened after this does not
+    /// hold from `project`, a folder on this computer, too. For game copies:
+    /// see [`Self::snapshot_files_here`].
+    pub fn set_library(&mut self, project: Option<std::path::PathBuf>) {
+        self.library = project;
+    }
+
+    fn snapshot(&self, whole: bool) -> ApiResult<(String, SnapshotFiles)> {
         let p = self.project()?;
         let world = self.world()?.name.clone();
         let root = p.root().to_path_buf();
@@ -159,8 +185,21 @@ impl Session {
             }
         }
         read_dir_files(&root, &p.world_dir(&world), &mut out, &mut total)?;
-        read_dir_files(&root, &root.join("assets").join("models"), &mut out, &mut total)?;
-        read_dir_files(&root, &root.join("assets").join("prefabs"), &mut out, &mut total)?;
+        // The copy's own files first: they count over the library's.
+        if whole || self.library.is_some() {
+            let first = out.len();
+            for d in ["models", "prefabs"] {
+                read_dir_files(&root, &root.join("assets").join(d), &mut out, &mut total)?;
+            }
+            if let (true, Some(lib)) = (whole, &self.library) {
+                let own: BTreeSet<String> = out[first..].iter().map(|f| f.0.clone()).collect();
+                let mut theirs = Vec::new();
+                for d in ["models", "prefabs"] {
+                    read_dir_files(lib, &lib.join("assets").join(d), &mut theirs, &mut total)?;
+                }
+                out.extend(theirs.into_iter().filter(|f| !own.contains(&f.0)));
+            }
+        }
         read_dir_files(&root, &root.join("assets").join("rigs"), &mut out, &mut total)?;
         let people = self.person_list()?.into_iter().map(|n| format!("assets/people/{n}.json"));
         // Smooth models, without the texts they were made from.
@@ -246,7 +285,17 @@ impl Session {
                 .filter(|g| touched.contains(&g.seq))
                 .flat_map(|g| g.ops.iter().cloned())
                 .collect();
-            self.sync_edits()?;
+            match &e.record {
+                // New edits come last. Building the whole list again for
+                // each held a game's window up for seconds while its rules
+                // built a level (dev team issue #163).
+                Record::Edit { .. } => {
+                    let new = ops.iter().map(|o| o.to_edit(&self.models)).collect::<ApiResult<Vec<_>>>()?;
+                    self.world()?.edits.extend(new);
+                }
+                Record::Checkpoint { .. } => {}
+                _ => self.sync_edits()?,
+            }
             let b = op_bounds(&ops, &self.models)?;
             self.changed(e.seq, b, false);
         }

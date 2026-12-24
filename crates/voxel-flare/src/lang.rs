@@ -417,6 +417,12 @@ impl Flare {
         (!self.loops).then_some(self.seconds)
     }
 
+    /// Whether it treats every body in the picture apart (an impact frame
+    /// that keeps silhouettes, a dimming that spares them).
+    pub fn sees_bodies(&self) -> bool {
+        self.lines.iter().any(|l| l.bodies.is_some() || l.keep == Keep::Body)
+    }
+
     /// Longest any line goes on after it was last started.
     pub fn tail(&self) -> f64 {
         self.lines.iter().map(|l| l.life.hi as f64).fold(0.0, f64::max)

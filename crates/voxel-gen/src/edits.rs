@@ -669,6 +669,16 @@ impl EditList {
         self.version.fetch_add(1, Ordering::Release);
     }
 
+    /// Add edits after the ones there, in order.
+    pub fn extend(&self, edits: impl IntoIterator<Item = Edit>) {
+        let mut inner = self.inner.write().unwrap();
+        for e in edits {
+            inner.insert(e);
+        }
+        drop(inner);
+        self.version.fetch_add(1, Ordering::Release);
+    }
+
     /// Replace the whole list (undo, redo, loading a world).
     pub fn set_all(&self, edits: impl IntoIterator<Item = Edit>) {
         let mut inner = Inner::default();
@@ -760,14 +770,17 @@ impl EditList {
 
     /// Apply all edits, in order, to one brick's materials.
     pub fn apply(&self, level: LevelIndex, min: IVec3, mats: &mut [u16; 512]) {
-        let inner = self.inner.read().unwrap();
-        if inner.edits.is_empty() {
-            return;
-        }
         let vs = voxel_size(level);
         let (lo, hi) = box_metres(level, VoxelBox { min, size: 8 });
-        for i in inner.query(lo, hi, vs) {
-            let e = &inner.edits[i as usize];
+        // Not while holding the list: a stamp may read its model from the
+        // disk, and whoever adds an edit (a game's window, for each one its
+        // server sends) would wait for that (dev team issue #163).
+        let near: Vec<Edit> = {
+            let inner = self.inner.read().unwrap();
+            let ids = inner.query(lo, hi, vs);
+            ids.into_iter().map(|i| inner.edits[i as usize].clone()).collect()
+        };
+        for e in &near {
             // Solid when the shape's signed distance at the voxel centre is
             // within a quarter voxel (the same rule the fields use).
             let limit = 0.25 * vs;

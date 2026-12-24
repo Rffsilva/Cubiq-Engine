@@ -39,8 +39,8 @@ pub enum Shape {
     Flame = 4,
     /// A drawn puff of smoke: round lobes, lit from above in flat bands
     /// (core lit, body half lit, edge in shade) however the quad is turned.
-    /// `outline` also draws thinner lines between the lobes. `eaten` bites
-    /// it from below into lit crescents.
+    /// `outline` also draws thinner lines between the lobes. Its lobes
+    /// shrink away one by one as it is `eaten`.
     Smoke = 5,
     /// A spark: a line, thick at u 1 (its head), a point at u 0 (its tail).
     /// `eaten` shortens it from the tail.

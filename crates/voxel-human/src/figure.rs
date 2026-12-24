@@ -77,7 +77,9 @@ impl Figure {
             .fold(f32::MAX, f32::min);
         // It looks along z; we look along x.
         let mut corners: Vec<Vec3> = raw.iter().map(|c| Vec3::new(c.z, c.y - floor, -c.x) * 1e-4).collect();
+        let plain = corners.clone();
         define(b, &mut corners, p);
+        fit(b, &plain, &mut corners);
         let smooth = normals(b, &corners);
         let at: Vec<Vec3> = b
             .corner
@@ -171,7 +173,7 @@ fn define(b: &Base, at: &mut [Vec3], p: &Person) {
     }
     let shown: Vec<f32> = b.joints.iter().map(|j| shows(&j.name, p.female)).collect();
     let normal = normals(b, at);
-    for part in b.parts.iter().filter(|p| matches!(p.name.as_str(), "skin" | "tights")) {
+    for part in b.parts.iter().filter(|p| p.name == "skin") {
         let mut next: Vec<Vec<u32>> = vec![Vec::new(); at.len()];
         for t in &part.levels[0] {
             let c = t.map(|p| b.corner[p as usize] as u32);
@@ -209,6 +211,46 @@ fn define(b: &Base, at: &mut [Vec3], p: &Person) {
             let k: f32 = (0..4).map(|a| b.weight[i][a] * shown[b.joint[i][a] as usize]).sum();
             at[i] += normal[i] * ((high[i].x - round[i].x) * much * k).clamp(-0.005, 0.005);
         }
+    }
+}
+
+/// The base corners a part uses.
+fn used(b: &Base, part: &str) -> Vec<usize> {
+    let mut on = vec![false; b.joint.len()];
+    for t in b.parts.iter().filter(|p| p.name == part).flat_map(|p| &p.levels[0]) {
+        t.iter().for_each(|i| on[b.corner[*i as usize] as usize] = true);
+    }
+    (0..on.len()).filter(|i| on[*i]).collect()
+}
+
+/// The shape clothes are cut from goes where the skin went (`from` to
+/// `at`), and lies close over the shoulders: there it stands off the most,
+/// and would puff up.
+fn fit(b: &Base, from: &[Vec3], at: &mut [Vec3]) {
+    // Which corner of the skin is under each corner of the tights: the same
+    // for everybody.
+    static UNDER: std::sync::OnceLock<Vec<(usize, usize)>> = std::sync::OnceLock::new();
+    let under = UNDER.get_or_init(|| {
+        let skin = used(b, "skin");
+        let near = |i: usize| {
+            let far = |s: &usize| (from[*s] - from[i]).length_squared();
+            skin.iter().copied().min_by(|p, q| far(p).total_cmp(&far(q)))
+        };
+        used(b, "tights").into_iter().filter_map(|i| Some((i, near(i)?))).collect()
+    });
+    let normal = normals(b, at);
+    let joint = |n: &str| b.joints.iter().find(|j| j.name == n).map(|j| Base::middle(from, &j.cube));
+    let (Some(l), Some(r)) = (joint("arm_l"), joint("arm_r")) else {
+        return;
+    };
+    let tall = from.iter().map(|p| p.y).fold(0.0, f32::max);
+    for (i, s) in under {
+        let moved = at[*s] - from[*s];
+        at[*i] += moved;
+        let d = (at[*i] - l).length().min((at[*i] - r).length()) / tall;
+        let k = ((0.115 - d) / 0.05).clamp(0.0, 1.0);
+        let off = (at[*i] - at[*s]).dot(normal[*s]);
+        at[*i] -= normal[*s] * ((off - 0.002).max(0.0) * k * k * (3.0 - 2.0 * k));
     }
 }
 

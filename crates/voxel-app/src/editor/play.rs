@@ -130,6 +130,44 @@ pub struct Play {
     pub flares: Flares,
     /// Boxes of carried and plain models in metres, for the effects on them.
     sizes: std::collections::HashMap<String, Option<DVec3>>,
+    /// What went wrong before the first frame, for the log.
+    early: Vec<String>,
+}
+
+/// A game being started on a thread of its own: reading a large project
+/// takes seconds, and a window that does not answer looks broken (dev team
+/// issue #164).
+pub struct Starting {
+    pub how: Start,
+    pub done: crossbeam_channel::Receiver<Result<Play, String>>,
+    /// The thread it is started on. Without `done`, it ends the game
+    /// again as soon as it is there.
+    pub thread: std::thread::JoinHandle<()>,
+}
+
+impl Starting {
+    /// `after`: a start given up earlier, which may still be writing to the
+    /// same folders.
+    pub fn begin(
+        how: Start,
+        editor: SessionHandle,
+        root: PathBuf,
+        name: String,
+        after: Option<std::thread::JoinHandle<()>>,
+    ) -> Result<Self, String> {
+        let (tx, done) = crossbeam_channel::bounded(1);
+        let how2 = how.clone();
+        let thread = std::thread::Builder::new()
+            .name("start-game".into())
+            .spawn(move || {
+                if let Some(a) = after {
+                    let _ = a.join();
+                }
+                let _ = tx.send(Play::start(&how2, &editor, &root, &name));
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self { how, done, thread })
+    }
 }
 
 /// A script problem as one log line.
@@ -162,8 +200,12 @@ impl Play {
         let (server, addr, key, title) = match how {
             Start::Join { addr, key } => (None, addr.clone(), key.clone(), format!("joined {addr}")),
             Start::Single | Start::Host { .. } => {
-                let (world, files) = editor.call(|s| s.snapshot_files()).map_err(|e| e.to_string())?;
-                let mut core = ServerCore::new(&play_dir(project_root, "server"), &world, files, name)?;
+                // The server and this player read the project's models and
+                // prefabs in place: only what a game may change is copied.
+                let (world, files) = editor.call(|s| s.snapshot_files_here()).map_err(|e| e.to_string())?;
+                let dir = play_dir(project_root, "server");
+                let mut core = ServerCore::with_library(&dir, &world, files, name, Some(project_root))?;
+                core.at_home = Some(name.to_string());
                 let scripts = voxel_script::load_dir(project_root)?;
                 for p in voxel_script::check(&scripts) {
                     core.log.push(LogLine::Error(problem_line(&p)));
@@ -186,9 +228,21 @@ impl Play {
                 (Some(srv), local, key.unwrap_or_default(), title)
             }
         };
-        let client = GameClient::connect(&addr, name, &key, &play_dir(project_root, &format!("client-{name}")))?;
+        let mut client = GameClient::connect(&addr, name, &key, &play_dir(project_root, &format!("client-{name}")))?;
+        let started = Instant::now();
+        let mut early = Vec::new();
+        if server.is_some() {
+            client.core.session.set_library(Some(project_root.to_path_buf()));
+            // The world arrives here too, not in a frame of the window.
+            while !client.core.ready && !client.lost() && started.elapsed() < super::together::PATIENCE {
+                early.extend(client.poll(started.elapsed().as_secs_f64()));
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
         let scripts = matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root));
-        Ok(Self::with(server, client, Instant::now(), title, scripts))
+        let mut play = Self::with(server, client, started, title, scripts);
+        play.early = early;
+        Ok(play)
     }
 
     /// In someone else's game, already fetched (see [`super::together`]).
@@ -228,6 +282,7 @@ impl Play {
             clip_events: Vec::new(),
             flares: Flares::default(),
             sizes: Default::default(),
+            early: Vec::new(),
         }
     }
 
@@ -239,7 +294,7 @@ impl Play {
     /// for the editor's log.
     pub fn update(&mut self, dt: f64, ui: &mut PlayUi) -> Vec<(bool, String)> {
         let now = self.now();
-        let mut log = Vec::new();
+        let mut log: Vec<(bool, String)> = self.early.drain(..).map(|e| (true, e)).collect();
         let c = &mut self.client;
         c.core.update(dt, ui.controls);
         if let Some(hit) = ui.dig.take() {
