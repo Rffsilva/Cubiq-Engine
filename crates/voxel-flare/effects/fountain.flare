@@ -1,0 +1,9 @@
+flare fountain "a fountain throwing water up in an arc"
+look real
+loop 1.4
+color main #becdcf
+color core #ffffff
+color edge #3c5660
+at 0-1.4 spark rate=390 dir=up spread=6.81 speed=7.11..8.52 rise=-8.26 life=1.2..1.45 size=0.0281..0.045 stretch=1.88..3.75 color=core core=core edge=main fade=1
+at 0-1.4 smoke rate=36 dir=up spread=5.06 speed=7.71..9.25 rise=-10.5 size=0.2>0.7 stretch=1.6 life=0.9..1.2 rough=1 soft=0.265 eaten=0.1>0.6 color=main core=core edge=edge
+at 0-1.4 smoke rate=9 pos=0,0.2,0 area=1 within=floor size=0.538>1.19 life=0.8 soft=0.548 fade=0>0.988>0 color=main core=core edge=edge

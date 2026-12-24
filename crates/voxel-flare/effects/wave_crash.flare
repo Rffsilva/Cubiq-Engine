@@ -1,0 +1,9 @@
+flare wave_crash "a wave breaks on rocks: a wall of white spray"
+look real
+color main #b4c6cf
+color core #ffffff
+color edge #4e6672
+at 0 smoke count=20 pos=-3..3,-0.2..0.2,0 size=1.4..2.4 stretch=0.45 color=#3c6470 core=#7aa4ae edge=#17323c eaten=0>0>1 life=1.8 rough=0.6 behind=-0.5
+at 0 smoke count=44 pos=-2.6..2.6,0.3,0 dir=up spread=32 speed=2..6 rise=-4 size=0.7>1.9 life=1.2..1.8 rough=1 eaten=0.1>0.15>1 soft=0.1 color=main core=core edge=edge
+at 0 spray count=14 pos=-2.2..2.2,0.2,0 dir=up spread=22 speed=1..3 rise=-4 size=1.2>2.4:out stretch=1.2 life=1..1.5 cells=11 eaten=0.1>0.2>1 color=main core=core edge=edge
+at 0 spark count=190 pos=-2.4..2.4,0.6,0 dir=up spread=40 speed=3..8 rise=-9.8 life=0.7..1.4 size=0.03..0.06 stretch=1.5 color=core edge=main

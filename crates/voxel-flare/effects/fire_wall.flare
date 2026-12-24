@@ -1,0 +1,11 @@
+flare fire_wall "a wall of fire, a burning house front"
+look real
+loop 1.4
+color main #f96d13
+color core #f8d937
+color edge #860005
+at 0-1.4 flame rate=46 pos=-2.4..2.4,0,0 size=0.41..0.745>0.372 stretch=2.74..4.41 life=0.5..0.9 eaten=0.271>0>0.181>0.904 rough=1 add=0.509 follow=no
+at 0-1.4 flame count=5 pos=-2.2..2.2,0,0 size=1.66 stretch=1.2 rough=0.606 add=0.3 eaten=0
+at 0-1.4 smoke rate=11 pos=-2..2,3,0 dir=up spread=25.7 speed=1.83..3.66 size=1.4>3.2 life=1.2..1.8 color=#241d1e edge=#0e0907 core=#7f3a21 soft=0.4 fade=0>1>0.682 rough=1 behind=0.858
+at 0-1.4 spark rate=119 pos=-2..2,1,0 dir=up spread=50.5 speed=3.01..7.52 life=0.5..1.4 size=0.0169 stretch=4..8
+at 0-1.4 light size=21.5 amount=3.19 color=main

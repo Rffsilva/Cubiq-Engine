@@ -1477,15 +1477,26 @@ its own copy.
 
 ## Drawn effects: Flare, the effects language
 
-Flare draws the effects of anime and fighting games as crisp shapes: an
-impact star with its shockwave, a burning aura, the trail of a blade, a
-beam between two fighters, speed lines, a flash or a shake of the whole
-picture. An effect is a short text; every player's window works it out by
+Flare draws effects in two looks. Drawn: the crisp shapes of anime and
+fighting games, an impact star with its shockwave, a burning aura, the trail
+of a blade, a beam between two fighters, speed lines, a flash or a shake of
+the whole picture. Lifelike (`look real` in the text): fire, smoke, steam,
+lightning, explosions, fireworks, sparks, splashes, waterfalls, snow, rain,
+lava, aurora, bubbles, as a camera sees them. An effect is a short text; every player's window works it out by
 itself, so it is sharp at any size and costs the server one message.
 
 - **When**: a hit must be felt, power must be seen, a blade must leave a
   trail. For dust, sparks and rubble that fall like things use
   `effect_save` above; for a lamp `game.light`.
+- **From words**: `flare_design {"words": "a small blue campfire with thick
+  black smoke", "save": "ghost_fire", "picture": true}` makes one. It reads
+  what the thing is, colours, size (`huge`, `3 metres tall`), amount
+  (`thick`, `a few`), pace, length (`for 2 seconds`), what comes `with` it and
+  what is left out (`without sparks`). The answer has the short Flare text,
+  what was `understood`, what was `ignored`, and `others` the words may mean:
+  look at the picture, change the text, send it back with `flare_write`.
+  Nature is lifelike and fights are drawn unless the words (`anime`,
+  `realistic`) or `look` say otherwise. Give one look to a whole game.
 - `flare_language` has the whole language and the ready effects and sets.
   Read it before writing one; `flare_source` shows how a ready one is
   written, and is the best start for your own.

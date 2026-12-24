@@ -1,0 +1,8 @@
+flare cannon_shot "a cannon fires: a tongue of flame and a big bank of white smoke"
+look real
+color main #fff8f3
+color core #c2c0ba
+color edge #9a948e
+color fire #ffdd35
+at 0 disc count=12 dir=1,0.05,0 spread=6.14 speed=6.15..13.9 drag=8.3 size=0.226>0.753 life=0.16..0.3 eaten=0.254>0.899 color=fire core=#eae9aa edge=#9b2501 rough=0.893
+at 0.03 smoke count=79 dir=1,0.08,0 spread=7.47 speed=2.35..9.44 drag=3.5 size=0.419>1.34..2.18:out life=1.6..2.8 eaten=0.1>0>0.4>1 rough=0.477 soft=0.461 color=main core=core edge=edge

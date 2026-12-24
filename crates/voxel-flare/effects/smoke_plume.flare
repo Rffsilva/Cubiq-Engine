@@ -1,0 +1,7 @@
+flare smoke_plume "a thick column of smoke rising"
+look real
+loop 2
+color main #a4a4a3
+color core #f6f3f1
+color edge #3c3f43
+at 0-2 smoke rate=20 area=0.13 dir=up spread=5.1 speed=1.4..2 drag=0.23 life=2.2..3 size=0.26>0.75..1.3:out eaten=0.085>0>0.3>0.85 rough=0.5 spin=-16..16 color=main core=core edge=edge

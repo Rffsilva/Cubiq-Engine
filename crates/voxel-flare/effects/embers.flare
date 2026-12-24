@@ -1,0 +1,9 @@
+flare embers "glowing embers drifting through the dark"
+look real
+loop 2
+color main #eb6300
+color core #fff3c3
+color edge #633312
+at 0-2 spark rate=49 area=0.91 dir=up spread=20.2 speed=0.357..1.43 orbit=17.9 life=1.2..2.4 size=0.0288..0.0718 stretch=1.8..4.49 fade=0>0.72>0
+at 0-2 glow rate=8 area=0.524 size=0.071..0.178 life=1..2 fade=0>0.48>0
+at 0-2 light size=9.08 amount=0.6 color=main

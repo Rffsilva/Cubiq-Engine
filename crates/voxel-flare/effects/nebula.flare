@@ -1,0 +1,11 @@
+flare nebula "a glowing cloud of gas among stars"
+look real
+loop 8
+color main #b04890
+color core #ffc8e0
+color edge #281c60
+at 0-8 smoke count=18 area=2.2 size=2..3.4 rough=1 soft=0.8 fade=0.5 eaten=0 flow=0.1 color=main core=core edge=edge
+at 0-8 smoke count=9 area=1.8 size=1.6..2.6 rough=1 soft=0.9 fade=0.45 color=#3860c0 core=#a8d8ff edge=#141038 eaten=0 flow=0.1
+at 0-8 glow count=70 area=3.2 size=0.05..0.16 color=#ffffff core=#ffffff
+at 0-8 glow size=2.4 fade=0.4
+at 0-8 light size=10 amount=1

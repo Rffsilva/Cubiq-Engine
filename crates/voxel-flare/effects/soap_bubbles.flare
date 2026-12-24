@@ -1,0 +1,5 @@
+flare soap_bubbles "soap bubbles drifting in the air"
+look real
+loop 3
+color main #c8dcf0
+at 0-3 bubble rate=9 area=0.9 dir=up spread=60 speed=0.1..0.35 life=3..4 size=0.06..0.26 turn=-20..20

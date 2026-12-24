@@ -206,6 +206,23 @@ impl Session {
         parse_with(source, &|n| self.flare_source(n, false).ok())
     }
 
+    /// An effect made from plain words; the project's own effects may be
+    /// what they mean. Nothing is saved.
+    pub fn flare_design(&self, words: &str, look: Option<voxel_flare::Look>) -> ApiResult<voxel_flare::Design> {
+        if words.len() > 400 {
+            return Err(ApiError::invalid(
+                "words",
+                "at most 400 letters: name what is seen, its colour and its size",
+            ));
+        }
+        let own: Vec<(String, String)> = self
+            .flare_names(false)?
+            .into_iter()
+            .filter_map(|n| Some((n.clone(), self.flare_source(&n, false).ok()?)))
+            .collect();
+        voxel_flare::design(words, look, &own).map_err(|e| ApiError::invalid("words", e).with_hint("flare_list has every ready effect"))
+    }
+
     fn kept<T>(
         &self,
         name: &str,

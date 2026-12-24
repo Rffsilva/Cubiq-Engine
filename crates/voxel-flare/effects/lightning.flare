@@ -1,0 +1,9 @@
+flare lightning "a bolt of lightning from the clouds"
+look real
+color main #3a47aa
+color core #d6d6d6
+color edge #1d1f88
+at 0 smoke count=10 pos=0,44..52,-40..40 size=20..30.9 stretch=0.763 life=0.5 fade=0.702>0 color=#5861ae core=#a192df edge=#1c182b soft=0.951 rough=1 behind=8.23 eaten=0
+at 0 bolt pos=0,45,0 dir=down long=45 size=26 width=0.08 points=7.81 rough=0.555 jag=0.058 life=0.45 eaten=0>0>0.6 flow=0.00797 boil=1.85
+at 0 glow pos=0,26,0 size=83.1 fade=0.328>0 life=0.45 color=#937eb6 core=#8e80fb edge=#0c0325 behind=6
+at 0 light size=104 amount=6.64>0 life=0.4

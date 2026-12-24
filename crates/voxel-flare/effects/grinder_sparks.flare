@@ -1,0 +1,13 @@
+flare grinder_sparks "a jet of sparks from grinding metal"
+look real
+loop 0.8
+color main #ff8807
+color core #d8cec3
+color edge #bc2700
+at 0-0.8 spark rate=390 dir=1,0.12,0 spread=14 speed=5..9.4 drag=2.3 rise=-10 life=0.25..0.6 size=0.039..0.084 stretch=28..71 seed=0
+at 0-0.8 spark rate=104 dir=1,0.05,0 spread=15 speed=6.8..13 drag=1.2 rise=-11 life=0.25..0.6 size=0.0086..0.018 stretch=26..65 seed=1
+at 0-0.8 spark rate=380 dir=1,0.25,0 spread=17 speed=2.9..5.3 drag=1 rise=-9.8 life=0.25..0.6 size=0.013..0.027 stretch=30..76 seed=2
+at 0-0.8 spark rate=217 pos=1.4..3.2,-0.4..0.8,0 dir=any speed=1.5..3 life=0.08..0.16 size=0.012..0.021 stretch=10..16 seed=7
+at 0-0.8 glow size=0.73 fade=0.36
+at 0-0.8 smoke rate=8 dir=1,0.4,0 spread=10 speed=1.6 size=0.48>1.9 life=0.9 soft=0.65 fade=0.14 color=#72423f core=#9b682c edge=#1a1009
+at 0-0.8 light size=4.1 amount=3.1

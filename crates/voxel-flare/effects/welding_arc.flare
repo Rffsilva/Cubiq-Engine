@@ -1,0 +1,12 @@
+flare welding_arc "the blue-white glare of welding, sparks falling"
+look real
+loop 0.5
+color main #bcd4ff
+color core #ffffff
+color edge #3858b0
+color spark #ffb84a
+at 0-0.5 star size=1.6 rough=1 points=11 width=0.5
+at 0-0.5 glow size=2.4 rough=1
+at 0-0.5 spark rate=170 dir=up spread=80 speed=2..5 rise=-9.8 life=0.3..0.7 size=0.014 stretch=6..14 color=spark
+at 0-0.5 smoke rate=10 dir=up speed=0.8 size=0.3>0.9 life=0.8 soft=1 fade=0.35 color=#6a7ca0 core=#c8d8ff edge=#202a40
+at 0-0.5 light size=9 amount=5 color=main

@@ -1,0 +1,8 @@
+flare whirlpool "a whirlpool: foam drawn round and down"
+look real
+loop 4
+color main #48647d
+color core #e9edf5
+color edge #193b43
+at 0-4 pool size=11 cells=2.5 rough=0.9 twist=0.81 fade=0.45
+at 0-4 smoke rate=31 area=2.7 within=rim orbit=93 size=0.46>1.2 stretch=0.5 life=1 rough=1 eaten=0.3>0.2>0.86 color=main core=core edge=edge

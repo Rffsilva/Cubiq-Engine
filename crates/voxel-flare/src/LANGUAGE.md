@@ -1,9 +1,11 @@
 # Flare: Cubiq's effects language
 
-Flare is how you make what flies, flashes and glows in a fight: hits,
-sword arcs, auras, beams, shockwaves, dust, lightning, impact frames. You
-write a few lines of text; the engine draws them with hard, clean edges,
-like a drawn film, at any size and distance.
+Flare is how you make what flies, flashes, burns and flows: hits, sword
+arcs, auras, beams, shockwaves, lightning, impact frames, and fire, smoke,
+water, snow or lava. You write a few lines of text; the engine draws them
+with hard, clean edges, like a drawn film, or, with `look real`, as a
+camera sees them. The tool `flare_design` writes a first text from plain
+words ("a small blue campfire with thick black smoke").
 
     flare heavy_hit "a heavy punch lands"
     color main #ffb020
@@ -30,6 +32,11 @@ like a drawn film, at any size and distance.
   more hand made. Leave it out and the effect moves smoothly, new in every
   picture; stepped effects judder beside smooth figures.
 
+- `look real`: every line lifelike: melting edges, light and shade, no flat
+  bands, no outline. Without it (`look drawn`) things look drawn. One line
+  alone: the word `real` on it. `slash`, `trail`, `crack`, `lines` and what
+  happens to the picture are drawings in both.
+
 ## Lines
 
 `at TIME KIND key=value ...`. The time is seconds after the start:
@@ -38,6 +45,11 @@ things a second and `every=0.12` starts `count` things each 0.12 s;
 without either, one thing lasts as long as the stretch.
 `at 0.1 use dust_ring scale=1.5` puts another effect inside this one; its
 colours of the same name become yours. `on=` and `pos=1.5,0,0` put it elsewhere.
+More on a `use` line: `count=1.5` times as many things, `pace=0.5` half as fast,
+`fade=0.6` fainter, `look=real`, `without=smoke,spark` leaves those lines out,
+`main=#40a0ff` gives it a colour of its own, `colors=own` lets it keep all of its
+own. A looping effect inside a loop goes round with it; inside one that ends,
+give a stretch: `at 0-2 use campfire`.
 
 ### Things drawn in the world
 
@@ -59,6 +71,11 @@ colours of the same name become yours. `on=` and `pos=1.5,0,0` put it elsewhere.
 | `crack` | cracks from a middle | lies on the ground |
 | `lines` | lines to an empty middle | in the world, round a thing; for the screen use `focus` |
 | `gleam` | glint with four points | a blade, an eye, a promise |
+| `spray` | water torn to foam and drops | flies the way of `dir` from its root; `cells` how fine. Lifelike in both looks, as the next four |
+| `bubble` | soap bubble | `size=0.1..0.3`, `rise=0.2` |
+| `curtain` | sheet of falling water; with `soft=1` hanging light | stands on its root, `stretch` its height; `cells` strands, `rough` how torn; `soft=1` is an aurora |
+| `crust` | dark plates over a glow | lava, coals; lies flat. `cells` plates, `width` seams, `rough` how much is still open |
+| `pool` | water surface with rings | lies flat. `cells` rings, `rough` waves, `twist=2` arms make a whirlpool |
 | `figure` | the whole body as energy | `ago=0.1` an afterimage; `size=4 of=flame` a giant that moves as the fighter does |
 | `light` | lamp on the world | `size` its radius, `amount` its strength |
 
@@ -161,6 +178,18 @@ A moment starts its effects at that part; a stretch keeps them going
 until it ends, so give it looping ones. A blow faces the way the fist or
 blade flies. In a loop, give lasting lines a stretch (`at 0-0.8 light ..`):
 without one they live their usual moment each round.
+
+## What makes it look real (`look real`)
+
+1. Many soft things, not one hard one: a fire is 5 to 20 `flame`s of
+   different sizes, a plume 20 to 40 `smoke`s that start small and grow.
+2. Air moves things: `drag`, a little `rise`, `rough=0.6..1`, long lives.
+3. Smoke, `spray` and `shard` take their shade from `core` (lit), `color` and
+   `edge` (in shadow): name all three, close to each other and greyish.
+4. What burns has a `light` line; its `core` is pale, its `edge` dark red.
+5. Weather needs depth: soft grey smoke behind, big near flakes, small far ones.
+6. Start from the ready one: `campfire`, `smoke_plume`, `lightning`, `splash`,
+   `waterfall`, `snowfall`, `aurora`, `lava_flow`, `nebula`... (`flare_list`).
 
 ## What makes it look like anime
 

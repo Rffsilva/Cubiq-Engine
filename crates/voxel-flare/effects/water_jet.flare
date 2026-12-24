@@ -1,0 +1,9 @@
+flare water_jet "a hard jet of water from a hose"
+look real
+loop 1
+color main #b8ccd6
+color core #ffffff
+color edge #587080
+at 0-1 spark rate=390 pos=-1.4,0.6,0 dir=1,0.5,0 spread=3 speed=6.5..8 rise=-9.8 life=0.9..1.1 size=0.04..0.08 stretch=5..10 color=core edge=main fade=0.8
+at 0-1 smoke rate=50 pos=-1.4,0.6,0 dir=1,0.5,0 spread=2 speed=7..7.6 rise=-9.8 size=0.12>0.6 stretch=1.4 life=0.9..1.05 rough=1 soft=0.2 eaten=0>0.6 color=main core=core edge=edge
+at 0-1 spray rate=26 pos=4.6,0.2,0 dir=0.4,1,0 spread=45 speed=1..2.5 rise=-8 size=0.4..0.8 life=0.5 cells=9 eaten=0.2>1 color=main core=core edge=edge

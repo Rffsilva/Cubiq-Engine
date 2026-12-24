@@ -1,0 +1,9 @@
+flare candle_flame "the small still flame of a candle"
+look real
+loop 2
+color main #ffa41e
+color core #9b9889
+color edge #db3307
+at 0-2 flame size=0.0628 stretch=2.76 rough=0.0469 eaten=0.0909 add=0.425 flow=0.121
+at 0-2 glow size=0.113 fade=0.346 pos=0,0.06,0 edge=#5a2000
+at 0-2 light size=3.36 amount=0.936 color=main

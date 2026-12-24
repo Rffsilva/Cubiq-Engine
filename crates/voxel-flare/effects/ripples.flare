@@ -1,0 +1,7 @@
+flare ripples "rings spreading on still water"
+look real
+loop 4
+color main #7ea4b4
+color core #f0faff
+color edge #20404e
+at 0-4 pool size=7 cells=7 rough=0.3 fade=1

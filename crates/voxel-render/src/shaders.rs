@@ -42,6 +42,7 @@ const STRANDS_DRAW: &str = include_str!("../shaders/strands_draw.wgsl");
 pub const STRANDS_SEED: &str = include_str!("../shaders/strands_seed.wgsl");
 const FLARE_DRAW: &str = include_str!("../shaders/flare_draw.wgsl");
 const FLARE_SHAPES: &str = include_str!("../shaders/flare_shapes.wgsl");
+const FLARE_REAL: &str = include_str!("../shaders/flare_real.wgsl");
 const FLARE_SCREEN: &str = include_str!("../shaders/flare_screen.wgsl");
 const FLARE_BACKDROP: &str = include_str!("../shaders/flare_backdrop.wgsl");
 const FLARE_BODY: &str = include_str!("../shaders/flare_body.wgsl");
@@ -640,9 +641,10 @@ pub fn strands_draw() -> String {
     format!("{LIGHT}\n{}\n{STRANDS}\n{STRANDS_DRAW}", &SHADE[a..b])
 }
 
-/// Drawing effects' shapes (flare_draw.wgsl and flare_shapes.wgsl).
+/// Drawing effects' shapes (flare_draw.wgsl, flare_shapes.wgsl and, for the
+/// lifelike look, flare_real.wgsl).
 pub fn flare_draw() -> String {
-    format!("{FLARE_DRAW}\n{FLARE_SHAPES}")
+    format!("{FLARE_DRAW}\n{FLARE_SHAPES}\n{FLARE_REAL}")
 }
 
 /// What effects do to the whole picture (flare_screen.wgsl).

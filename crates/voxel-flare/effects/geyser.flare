@@ -1,0 +1,8 @@
+flare geyser "a geyser shooting a tall column of steaming water"
+look real
+loop 1.6
+color main #b9c2c8
+color core #ffffff
+color edge #788389
+at 0-1.6 spray rate=14 area=0.172 dir=up spread=3.39 speed=1.24..2.8 drag=0.452 rise=-2.27 size=0.573>1.29 stretch=1.49 life=0.8..1.2 cells=12.7 eaten=0>0.212>1 color=main core=core edge=edge
+at 0-1.6 smoke rate=19 area=0.394 dir=up spread=6.46 speed=9.91..19.8 drag=0.987 size=1.04>4.53 life=1.2..1.8 soft=0.296 rough=0.752 eaten=0.129>0.462>0.517>1 color=main core=core edge=edge
