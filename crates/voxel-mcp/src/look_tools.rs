@@ -31,6 +31,29 @@ pub struct LightingState {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct LookSaveArgs {
+    /// The look's name (letters, digits, _ and -), such as "storybook" or
+    /// "ember".
+    pub name: String,
+    /// The lighting settings it changes, any of lighting_set's fields
+    /// except `time`; the others stay the world's own. null removes the
+    /// look.
+    pub look: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LookEntry {
+    pub name: String,
+    /// The settings it changes.
+    pub look: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Looks {
+    pub looks: Vec<LookEntry>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct LightingPreviewArgs {
     /// Where to look from: {position, look_at}.
     pub camera: CameraSpec,
@@ -77,6 +100,12 @@ fn mat_h() -> u32 {
     192
 }
 
+fn looks(s: &voxel_api::Session) -> voxel_api::ApiResult<Looks> {
+    Ok(Looks {
+        looks: s.look_list()?.into_iter().map(|(name, look)| LookEntry { name, look }).collect(),
+    })
+}
+
 fn hours(t: f64) -> String {
     let m = (t * 60.0).round() as i64;
     format!("{:02}:{:02}", (m / 60) % 24, m % 60)
@@ -100,7 +129,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Set the open world's light. Fields left out take their defaults, so start from lighting_get. Example: {\"time\": 18.5, \"fog_m\": 900} for a hazy sunset; {\"time\": 0} for moonlit night (glowing materials stand out); {} for the classic fixed afternoon. sun_heading turns where the sun rises (degrees, 0 = +x); sun_height is the noon height; ambient = sky light (lighter shadows); bounce = light reflected off the ground under roofs and overhangs where the light cache has not looked yet (ground_colour tints it; light bounces between surfaces and from glowing materials by itself); room_light: sky light in closed rooms (default 1 = unlit rooms are dark grey; 0 = truly dark, only light from openings, lamps and glowing materials, for horror and caves). exposure brightens the picture. Stylised look (all off by default): fog_height (metres; thick low fog that thins going up, 20-80 fills valleys) with fog_base (world y of the valley floor or water), fog_sun (sun glow in haze, 0-3), bloom (glow around bright light, 0.3 subtle), saturation and contrast (1 = unchanged), warmth (-1 cool to 1 warm), vignette (0-1 darker corners). water_waves: waves on water and other liquids (default 1; 0 = calm mirror, 3 = choppy); water reflects the sky, the sun and (on higher presets) the world. wind (default 1; 0 = still, 3 = storm) and wind_heading (degrees, where it blows to) move grass blades, leaves and fur. figure_light \"toon\" draws smooth characters in an anime look: two flat tones, the shadow a tint (toon_shadow, default \"#d5c2d5\"), no gloss, hard-edged sunlight and a line round each figure (outline_width in pixels of a 1080-high picture, default 2.5, 0 = none; outline_colour, default a dark shade of the figure's colour); default \"real\". A good start: {\"fog_height\": 40, \"fog_base\": <ground y>, \"fog_sun\": 1, \"bloom\": 0.3, \"saturation\": 1.06, \"contrast\": 1.04, \"warmth\": 0.08, \"vignette\": 0.2}. Saved in the world; editors and game renders follow at once. Check with lighting_preview or render_view.",
+        description = "Set the open world's light. Fields left out take their defaults, so start from lighting_get. Example: {\"time\": 18.5, \"fog_m\": 900} for a hazy sunset; {\"time\": 0} for moonlit night (glowing materials stand out); {} for the classic fixed afternoon. sun_heading turns where the sun rises (degrees, 0 = +x); sun_height is the noon height; ambient = sky light (lighter shadows); bounce = light reflected off the ground under roofs and overhangs where the light cache has not looked yet (ground_colour tints it; light bounces between surfaces and from glowing materials by itself); room_light: sky light in closed rooms (default 1 = unlit rooms are dark grey; 0 = truly dark, only light from openings, lamps and glowing materials, for horror and caves). exposure brightens the picture. Stylised look (all off by default): fog_height (metres; thick low fog that thins going up, 20-80 fills valleys) with fog_base (world y of the valley floor or water), fog_sun (sun glow in haze, 0-3), bloom (glow around bright light, 0.3 subtle), saturation and contrast (1 = unchanged), warmth (-1 cool to 1 warm), vignette (0-1 darker corners). water_waves: waves on water and other liquids (default 1; 0 = calm mirror, 3 = choppy); water reflects the sky, the sun and (on higher presets) the world. wind (default 1; 0 = still, 3 = storm) and wind_heading (degrees, where it blows to) move grass blades, leaves and fur. figure_light \"toon\" draws smooth characters and the voxel world in an anime look: two flat tones, the shadow a tint (toon_shadow, default \"#d5c2d5\"), no gloss, hard-edged sunlight and a line round each figure (outline_width in pixels of a 1080-high picture, default 2.5, 0 = none; outline_colour, default a dark shade of the figure's colour); default \"real\". With toon: toon_tones (2-5 flat tones), line_swell (0-3, a line that swells in the shade), rim_colour (a thin rim round figures), ink (\"ink\": black and white with hatching in the shade, \"inverted\": white on black) and ink_keep (the one colour ink keeps). Named looks to switch between: look_save. A good start: {\"fog_height\": 40, \"fog_base\": <ground y>, \"fog_sun\": 1, \"bloom\": 0.3, \"saturation\": 1.06, \"contrast\": 1.04, \"warmth\": 0.08, \"vignette\": 0.2}. Saved in the world; editors and game renders follow at once. Check with lighting_preview or render_view.",
         annotations(idempotent_hint = true)
     )]
     async fn lighting_set(&self, ct: CancellationToken, Parameters(a): Parameters<Lighting>) -> Result<Json<LightingState>, ToolError> {
@@ -109,6 +138,26 @@ impl VoxelServer {
             Ok(LightingState { lighting: a, light })
         })
         .await
+    }
+
+    #[tool(
+        description = "Save a named look of the project (assets/looks/NAME.json): the lighting settings it changes, any of lighting_set's fields but time. Scripts switch to it in one tick with game.set_look(name, {player = p, fade = 0}), for everyone or one player, and back with game.set_look(nil). A look goes over the world's own lighting, so the last look leaves nothing behind. Examples: a soft storybook {\"figure_light\": \"toon\", \"toon_shadow\": \"#e0c8d8\", \"outline_width\": 1.5, \"warmth\": 0.2, \"bloom\": 0.3}; a burning fight look {\"figure_light\": \"toon\", \"toon_tones\": 3, \"toon_shadow\": \"#7a3040\", \"outline_width\": 3, \"line_swell\": 1.5, \"rim_colour\": \"#ffb040\", \"sky_colour\": \"#401010\", \"horizon_colour\": \"#ff6020\", \"fog_m\": 120}; black-and-white ink keeping the cat's orange {\"figure_light\": \"toon\", \"ink\": \"ink\", \"ink_keep\": \"#e08030\", \"outline_width\": 3}; \"ink\": \"inverted\" for white on black. look: null removes it. Look with play_view after a script switched it.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn look_save(&self, ct: CancellationToken, Parameters(a): Parameters<LookSaveArgs>) -> Result<Json<Looks>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.look_save(&a.name, a.look.as_ref())?;
+            looks(s)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The project's named looks (look_save) and the settings each changes. Scripts switch with game.set_look(name, {player, fade}); game.look(player) says which is on.",
+        annotations(read_only_hint = true)
+    )]
+    async fn look_list(&self, ct: CancellationToken) -> Result<Json<Looks>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| looks(s)).await
     }
 
     #[tool(

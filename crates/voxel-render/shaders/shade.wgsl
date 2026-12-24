@@ -206,6 +206,34 @@ fn level_colour(l: u32) -> vec3<f32> {
 }
 
 // MAIN {
+// Toon look (light.toon): is a pixel r pixels from c, in any of 8
+// directions, the sky or well behind the plane of c's surface? Then c is on
+// the edge of what is in front, and gets a line. Neighbours on the same
+// plane (the ground going away) are not edges.
+fn toon_world_edge(c: vec2<i32>, t: f32, n: vec3<f32>, d: vec3<f32>, r: f32) -> bool {
+    let size = vec2<f32>(f32(frame.width), f32(frame.height));
+    let top = vec2<i32>(i32(frame.width) - 1, i32(frame.height) - 1);
+    let p = d * t;
+    // Seen edge-on (far ground), depths jump between rows: ask for more,
+    // and no line against the sky at the horizon.
+    let facing = max(dot(n, -d), 0.02);
+    let slack = 0.03 / min(facing * 4.0, 1.0);
+    for (var k = 0; k < 8; k++) {
+        let a = f32(k) * 0.7853982;
+        let q = clamp(c + vec2<i32>(round(vec2<f32>(cos(a), sin(a)) * r)), vec2<i32>(0), top);
+        let far = textureLoad(depth_in, q, 0).x;
+        let dq = camera_dir(vec2<f32>(q) + 0.5 + frame.jitter, size);
+        // Where q's ray would meet c's plane; edge-on planes say nothing.
+        let along = dot(n, dq);
+        let on_plane = select(t, dot(n, p) / along, along < -0.05);
+        let sky_there = (facing > 0.15 || t < 80.0) && id_face(textureLoad(id_in, q, 0).x) >= 6u;
+        if (sky_there || far > on_plane * (1.0 + slack) + 0.05) {
+            return true;
+        }
+    }
+    return false;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= frame.width || gid.y >= frame.height) {
@@ -295,6 +323,43 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 col = shade_water(d, t, n, albedo, lit, ao, vs);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);
+            } else if (hit && light.toon > 0.5) {
+                // TOON: the drawn look on the world, as smooth_light.wgsl
+                // draws figures: two flat tones from a key light tied to
+                // the camera, the shade a tint, no gloss, hard-edged sun,
+                // and a line where something stands in front of what is
+                // behind it.
+                let up = vec3<f32>(0.0, 1.0, 0.0);
+                let key = normalize(up + (-d) * 0.75 + cross(-d, up) * 0.55);
+                let mid = normalize(up * 0.8 - d);
+                var round_about = light.ambient_sky * 0.8 + light.ambient_ground * 0.2;
+// GI {
+                if ((frame.flags & FLAG_GI) != 0u) {
+                    let vs = frame.levels[id_level(id)].voxel_size;
+                    let g = gi_light_smooth(d * t - n * (0.5 * vs), mid, t, gi_rand3(gid.x, gid.y, 53u));
+                    round_about = mix(round_about, g.xyz, g.w);
+                }
+// GI }
+                round_about += lamp_light(d * t, mid);
+                let ndl = dot(n, frame.sun);
+                let sunny = smoothstep(0.1, 0.16, ndl) * smoothstep(0.4, 0.6, lit);
+                let level = toon_level(dot(n, key), sunny, light.toon_tones);
+                let shade = mix(light.toon_shadow, vec3<f32>(1.0), level);
+                col = albedo * shade * (round_about + light.sun_colour * (sunny * 0.45));
+                if (light.ink > 0.5) {
+                    col *= toon_hatch(c, 1.0 - level, f32(frame.height));
+                }
+                let wide = light.outline_width * f32(frame.height) / 1080.0 * (1.0 + light.line_swell * (1.0 - level));
+                if (wide >= 0.5) {
+                    let r = max(wide, 1.0);
+                    let fn_ = face_normal(face);
+                    if (toon_world_edge(c, t, fn_, d, r) || (r >= 3.0 && toon_world_edge(c, t, fn_, d, r * 0.5))) {
+                        col = select(light.outline_colour, albedo * round_about * vec3<f32>(0.10, 0.06, 0.08), light.outline_own > 0.5);
+                    }
+                }
+                col += albedo * (emission * GLOW_SCALE * light.glow);
+                let fog = fog_amount(t, d);
+                col = mix(col, fog_colour(d, fog.y), fog.x);
             } else if (hit) {
                 let ndl = max(dot(n, frame.sun), 0.0);
                 let sky_amb = light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);
@@ -327,7 +392,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 col += albedo * (emission * GLOW_SCALE * light.glow);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);
-            } else {
+            } else if ((frame.flags & FLAG_ALONE) == 0u) {
                 // Haze over the horizon, fading towards the zenith.
                 col = sky(d) + haze(d) * (1.0 - smoothstep(0.0, 0.4, abs(d.y)));
             }

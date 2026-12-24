@@ -19,6 +19,13 @@ struct PresentParams {
     contrast: f32,
     warmth: f32,
     vignette: f32,
+    // 0: colour; 1: black ink on white; 2: white on black.
+    ink: f32,
+    // 1: what is near keep's hue stays in colour under ink.
+    keep_on: f32,
+    _pad0: vec2<f32>,
+    keep: vec3<f32>,
+    _pad1: f32,
 }
 
 @group(0) @binding(0) var<uniform> params: PresentParams;
@@ -94,6 +101,25 @@ fn grade(c_in: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     if (params.saturation != 1.0) {
         let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
         c = max(mix(vec3<f32>(l), c, params.saturation), vec3<f32>(0.0));
+    }
+    if (params.ink > 0.5) {
+        // A drawing in ink: paper and ink in a few hard steps; the toon
+        // shading has hatched the shade already.
+        let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+        var bw = 0.08 + 0.87 * smoothstep(0.1, 0.16, l);
+        bw = mix(bw, 0.97, smoothstep(0.5, 0.56, l));
+        if (params.ink > 1.5) {
+            bw = 1.0 - bw;
+        }
+        var kept = 0.0;
+        if (params.keep_on > 0.5) {
+            // Hue and colourfulness near the kept colour stay in colour.
+            let k = params.keep / max(max(params.keep.r, max(params.keep.g, params.keep.b)), 1e-4);
+            let m = c / max(max(c.r, max(c.g, c.b)), 1e-4);
+            let chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+            kept = (1.0 - smoothstep(0.12, 0.3, distance(k, m))) * smoothstep(0.05, 0.12, chroma);
+        }
+        c = mix(vec3<f32>(bw), c, kept);
     }
     if (params.vignette > 0.0) {
         let a = params.output_size.x / params.output_size.y;

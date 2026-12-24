@@ -71,7 +71,8 @@ fn srgb(c: Vec3) -> [u8; 4] {
 /// Sticks over a floor of one-metre squares at height 0, flat shaded, and
 /// how far everything is from the eye: RGBA8 pixels and metres for
 /// [`crate::flare::Backdrop::Scene`]. `light`: 1 day, 0.2 night.
-pub fn stage(v: &View, size: (u32, u32), sticks: &[Stick], lamps: &[Lamp], light: f32) -> (Vec<u8>, Vec<f32>) {
+/// `alone`: the sticks on black, for a backdrop that hides the rest.
+pub fn stage(v: &View, size: (u32, u32), sticks: &[Stick], lamps: &[Lamp], light: f32, alone: bool) -> (Vec<u8>, Vec<f32>) {
     let night = light;
     let sticks: Vec<(Vec3, Vec3, f32, Vec3)> = sticks
         .iter()
@@ -117,11 +118,14 @@ pub fn stage(v: &View, size: (u32, u32), sticks: &[Stick], lamps: &[Lamp], light
                     let d = (v.forward + r * (fx / w as f32 * 2.0 - 1.0) + u * (1.0 - fy / h as f32 * 2.0)).normalize();
                     let up = d.y.max(0.0);
                     let mut c = Vec3::new(0.42, 0.33, 0.36).lerp(Vec3::new(0.10, 0.14, 0.30), (up * 2.0).min(1.0)) * night;
+                    if alone {
+                        c = Vec3::ZERO;
+                    }
                     let mut hit = 1e9f32;
                     let mut n = Vec3::Y;
                     let mut paint = None;
                     let t = -(eye.y as f32) / d.y;
-                    if t > 0.0 && t < 300.0 {
+                    if t > 0.0 && t < 300.0 && !alone {
                         hit = t;
                         let (gx, gz) = (eye.x + (d.x * t) as f64, eye.z + (d.z * t) as f64);
                         let odd = (gx.floor() + gz.floor()).rem_euclid(2.0) as f32;
@@ -183,7 +187,7 @@ mod tests {
             },
             color: Vec3::new(1.0, 0.0, 0.0),
         };
-        let (px, far) = stage(&v, (33, 33), &[stick], &[], 1.0);
+        let (px, far) = stage(&v, (33, 33), &[stick], &[], 1.0, false);
         let mid = 16 * 33 + 16;
         assert!((far[mid] - 4.7).abs() < 0.01, "{}", far[mid]);
         assert!(px[mid * 4] > 200 && px[mid * 4 + 1] < 20);
