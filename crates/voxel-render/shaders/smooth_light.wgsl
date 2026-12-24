@@ -187,15 +187,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             // CLEAR FIGURE SUN
         }
     }
+    // The drawn look has a light of its own (TOON below): what only the
+    // real one needs is not worked out for it.
+    let drawn = light.toon > 0.5;
     // From round about.
-    let amb = (around(p, normalize(mix(ng, n, 0.6)), who) + lamp_light(p, normalize(mix(ng, n, 0.6)))) * open * mix(1.0, dent, 0.7);
+    var amb = vec3<f32>(0.0);
     let nl = dot(n, sun);
     let nv = max(dot(n, v), 0.0);
     let bounce = reflect(d, n);
     // The sky seen in it, dimmed where the way out is blocked.
-    let mirror = mix(sky(bounce), around(p, bounce, who) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
+    var mirror = vec3<f32>(0.0);
+    if (!drawn) {
+        let soft_n = normalize(mix(ng, n, 0.6));
+        amb = (around(p, soft_n, who) + lamp_light(p, soft_n)) * open * mix(1.0, dent, 0.7);
+        mirror = mix(sky(bounce), around(p, bounce, who) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
+    }
     var col = vec3<f32>(0.0);
-    if (surface == 1u) {
+    if (drawn) {
+        // Lit below.
+    } else if (surface == 1u) {
         let albedo = pow(seen.rgb, vec3<f32>(1.04, 1.12, 1.10)) * vec3<f32>(0.70, 0.66, 0.70);
         // Skin: light goes in and comes out a little farther on, red the
         // farthest, so the edge of a shadow is soft and warm.
@@ -254,7 +264,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // direction tied to the camera; the shadow side is a tint, sunlight
     // has a hard edge, and a line is drawn where the figure ends or one
     // part passes in front of another.
-    if (light.toon > 0.5) {
+    if (drawn) {
         let up = vec3<f32>(0.0, 1.0, 0.0);
         let key = normalize(up + v * 0.75 + cross(v, up) * 0.55);
         let mid = normalize(up * 0.8 + v);

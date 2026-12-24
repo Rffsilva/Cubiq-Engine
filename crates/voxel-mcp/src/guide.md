@@ -335,7 +335,11 @@ go back to if they do not like the result.
   line; `outline_colour`, default a dark shade of the figure's own
   colour). The world and voxel characters are lit as before. Check with
   `play_view` against `model_look`, which draws Clay's `style anime` the
-  same way.
+  same way. It costs no more than the real light: 20 smooth people
+  walking in view, drawn, take 3.0 ms a picture on an RTX 4060 Ti under
+  Windows (1280 x 800 traced, 2560 x 1600 on screen; 60 pictures a
+  second allow 16.7 ms). `cubiq speed --scenes terrain --scales 1
+  --people 20` measures another computer, without the game's own rules.
 - Light bounces on its own: the engine traces bounced light (a light
   cache on every preset), so walls take colour from the sunlit ground
   and each other, rooms and caves are dim unless light gets in, and
