@@ -313,15 +313,7 @@ impl VoxelServer {
 
     /// Start a session from the open project (copy of its files).
     pub(crate) async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
-        // A folder per game, so games started side by side (a check while
-        // another game runs, parallel playtests) never share one.
-        static GAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let play_dir = format!(
-            "{}-g{}",
-            self.play_dir_name(),
-            GAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let (world_name, files, dir, root) = self
+        let (world_name, files, base, root) = self
             .session_call(move |s| {
                 if let Some(w) = &world
                     && s.world_name().ok().as_deref() != Some(w.as_str())
@@ -330,13 +322,22 @@ impl VoxelServer {
                 }
                 let (name, files) = s.snapshot_files()?;
                 let root = s.project_root()?;
-                let dir = root.join(".voxel").join("play").join(play_dir);
-                Ok((name, files, dir, root))
+                let base = root.join(".voxel").join("play");
+                Ok((name, files, base, root))
             })
             .await?;
-        tokio::task::spawn_blocking(move || PlaySession::start(&dir, &world_name, files, &bots, Some(&root)))
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            // A folder per running game, so games started side by side (a
+            // check while another game runs, parallel playtests) never
+            // share one; kept for the next game, which then writes only
+            // the files that changed.
+            voxel_net::files::sweep_old_dirs(&base);
+            let claimed = voxel_net::files::claim_dir(&base, "game-")
+                .map_err(|e| ApiError::new(ErrorCode::Io, format!("could not start the game: {e}")))?;
+            PlaySession::start_in(claimed, &world_name, files, &bots, Some(&root))
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
     }
 
     pub(crate) async fn run_play_test(&self, name: String, t: PlayTest, ct: CancellationToken) -> PlayTestOutcome {

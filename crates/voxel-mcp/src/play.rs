@@ -852,6 +852,10 @@ pub struct PlaySession {
     telemetry: Option<voxel_net::telemetry::Recorder>,
     /// Keep the game folder when the session ends (it is being reopened).
     keep_dir: bool,
+    /// The game folder is this process's for now ([`voxel_net::files::claim_dir`]):
+    /// kept after the game for the next one, which then writes only the
+    /// files that changed.
+    dir_lock: Option<voxel_net::files::DirLock>,
 }
 
 fn is_model(file: &str) -> bool {
@@ -872,7 +876,7 @@ impl Drop for PlaySession {
         if let Some(t) = &self.telemetry {
             t.flush();
         }
-        if !self.keep_dir {
+        if !self.keep_dir && self.dir_lock.is_none() {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
@@ -900,6 +904,39 @@ impl PlaySession {
     /// scripts/); a script that fails to load is logged as an error.
     pub fn start(dir: &Path, world: &str, files: Vec<(String, Vec<u8>)>, bots: &[String], project_root: Option<&Path>) -> ApiResult<Self> {
         Self::open(dir, world, files, bots, project_root, true)
+    }
+
+    /// Start in a game folder kept from game to game (claimed with
+    /// [`voxel_net::files::claim_dir`]): the project's files already
+    /// there unchanged are not written again; what the last game saved
+    /// is cleared.
+    pub fn start_in(
+        claimed: (PathBuf, voxel_net::files::DirLock),
+        world: &str,
+        files: Vec<(String, Vec<u8>)>,
+        bots: &[String],
+        project_root: Option<&Path>,
+    ) -> ApiResult<Self> {
+        let (dir, lock) = claimed;
+        // Only the copies stay: the server's and these bots'.
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                let keep = name == "server" || bots.iter().any(|b| name == format!("bot-{b}"));
+                if !keep {
+                    let p = e.path();
+                    let _ = if p.is_dir() {
+                        std::fs::remove_dir_all(&p)
+                    } else {
+                        std::fs::remove_file(&p)
+                    };
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir.join("server").join("saves"));
+        let mut s = Self::open(&dir, world, files, bots, project_root, false)?;
+        s.dir_lock = Some(lock);
+        Ok(s)
     }
 
     /// Close the game as a player closing it would (everything the game
@@ -992,6 +1029,7 @@ impl PlaySession {
             log_total: 0,
             telemetry: None,
             keep_dir: false,
+            dir_lock: None,
         };
         for (i, name) in bots.iter().enumerate() {
             let mut client = ClientCore::new(&dir.join(format!("bot-{name}")), name);

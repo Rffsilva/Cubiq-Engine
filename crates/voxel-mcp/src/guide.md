@@ -2285,7 +2285,19 @@ companion, or to let another AI play it.
   `video.mp4`. Together: `cubiq play game --replay demo.json --mute
   --background --record out` makes a demo video. It records
   in real time: when the machine draws slower than the frame rate, frames
-  repeat, and the last lines printed warn about it.
+  repeat, and the last lines printed warn about it. A frame that stands
+  still longer than a quarter of a second (a big game bringing in its
+  models) counts as a quarter of a second for the replay, `--shots`
+  and the recording, so none of them loses time to it. `sound.wav` is
+  written as the recording goes, so a recording stopped with Ctrl+C or
+  a crash keeps its sound; `--record-size 1280x720` sets the window's
+  size in pixels (and so the pictures'); a missing ffmpeg is said at
+  the start, with the command that makes the video later.
+- Games keep their copy of the project in `.voxel/play/` (the editor's
+  `server`, MCP plays in `game-0`, `game-1`...): a later start writes
+  only the files that changed, so a project of thousands of models
+  starts quickly from its second start. The folder can be deleted at
+  any time no game runs.
 - Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
   `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.

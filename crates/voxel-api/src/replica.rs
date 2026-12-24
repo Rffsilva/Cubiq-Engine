@@ -46,6 +46,27 @@ fn rel(root: &Path, p: &Path) -> String {
 }
 
 fn read_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>, total: &mut u64) -> ApiResult<()> {
+    // The names first, then the files on several threads: a project of
+    // many small models waits on the disk far more than on any core.
+    let mut paths = Vec::new();
+    list_files(dir, &mut paths)?;
+    let read = crate::par::map(paths.len(), |i| std::fs::read(&paths[i]));
+    for (p, b) in paths.iter().zip(read) {
+        let b = b.map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))?;
+        *total += b.len() as u64;
+        if *total > MAX_SNAPSHOT_BYTES {
+            return Err(
+                ApiError::new(ErrorCode::LimitExceeded, "the project is too large to share (512 MB)")
+                    .with_hint("compact the world's journal with world_compact"),
+            );
+        }
+        out.push((rel(root, p), b));
+    }
+    Ok(())
+}
+
+/// The files under `dir`, sorted folder by folder.
+fn list_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> ApiResult<()> {
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -55,17 +76,9 @@ fn read_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>, tot
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            read_dir_files(root, &p, out, total)?;
+            list_files(&p, out)?;
         } else {
-            let b = std::fs::read(&p).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))?;
-            *total += b.len() as u64;
-            if *total > MAX_SNAPSHOT_BYTES {
-                return Err(
-                    ApiError::new(ErrorCode::LimitExceeded, "the project is too large to share (512 MB)")
-                        .with_hint("compact the world's journal with world_compact"),
-                );
-            }
-            out.push((rel(root, &p), b));
+            out.push(p);
         }
     }
     Ok(())

@@ -5101,6 +5101,7 @@ dependencies = [
 name = "voxel-net"
 version = "0.9.0"
 dependencies = [
+ "blake3",
  "crossbeam-channel",
  "getrandom 0.4.4",
  "glam",

@@ -480,14 +480,6 @@ impl VoxelServer {
         &self.jobs
     }
 
-    /// This server's own folder name under `.voxel/play`.
-    pub(crate) fn play_dir_name(&self) -> String {
-        match self.instance {
-            0 => std::process::id().to_string(),
-            n => format!("{}-{n}", std::process::id()),
-        }
-    }
-
     /// Name written on this server's edits, pins and replies.
     pub(crate) fn author_name(&self) -> String {
         self.author.read().unwrap_or_else(|e| e.into_inner()).clone()
