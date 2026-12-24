@@ -446,11 +446,9 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
                     entity: Some(ME),
                     part: a.part.clone(),
                     target: Some(Target::Pos(target.unwrap_or(DVec3::new(6.0, 1.1, 0.0)).to_array())),
-                    dir: None,
                     scale: a.scale,
                     colors: a.colors.clone(),
-                    stop: None,
-                    player: None,
+                    ..Default::default()
                 };
                 run.start(shelf, cue);
             }

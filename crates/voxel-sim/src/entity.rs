@@ -185,6 +185,10 @@ pub struct Entity {
     /// stand (`game.reach`, `game.look_at`, `game.feet`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acting: Option<Box<crate::acting::Acting>>,
+    /// How its figure is drawn (`game.set_model`, `game.bend`,
+    /// `game.smear`, `game.drawn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<Box<crate::drawn::Drawn>>,
     /// Physics, for entities that fall and collide.
     #[serde(skip)]
     #[schemars(skip)]
@@ -319,6 +323,7 @@ impl Entity {
             rig: None,
             anim: None,
             acting: None,
+            drawn: None,
             body: None,
             walk: None,
             projectile: None,
@@ -351,6 +356,7 @@ impl Entity {
             rig: e.rig.clone(),
             anim: None,
             acting: None,
+            drawn: None,
             body: None,
             walk: None,
             projectile: None,

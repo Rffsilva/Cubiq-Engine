@@ -51,6 +51,8 @@ pub struct ObjectInstance {
     pub rotation: DQuat,
     /// Edge of one of the model's voxels, metres (the world's is 0.0625).
     pub voxel_size: f64,
+    /// Stretches the turned model about its centre (identity: not at all).
+    pub warp: DMat3,
 }
 
 /// One size of a model in the pool.
@@ -400,7 +402,8 @@ pub fn build_bvh(boxes: &[(Vec3, Vec3)]) -> (Vec<u32>, Vec<usize>) {
 pub fn instance_transform(inst: &ObjectInstance, dims: IVec3, level: u32, camera: DVec3) -> ([f32; 12], (Vec3, Vec3)) {
     let r = DMat3::from_quat(inst.rotation.normalize());
     let step = (1i64 << level) as f64;
-    let a = r.transpose() * (1.0 / (inst.voxel_size * step));
+    let l = inst.warp * r;
+    let a = l.inverse() * (1.0 / (inst.voxel_size * step));
     let half = dims.as_dvec3() * 0.5;
     let b = a * (camera - inst.position) + half / step;
     let mut m = [0f32; 12];
@@ -414,8 +417,8 @@ pub fn instance_transform(inst: &ObjectInstance, dims: IVec3, level: u32, camera
     // A coarser copy may stick out past the last corner by part of a voxel.
     let whole = (dims.as_dvec3() / step).ceil() * step;
     let he = whole * 0.5 * inst.voxel_size;
-    let ext = DVec3::new(r.row(0).abs().dot(he), r.row(1).abs().dot(he), r.row(2).abs().dot(he));
-    let c = inst.position - camera + r * ((whole * 0.5 - half) * inst.voxel_size);
+    let ext = DVec3::new(l.row(0).abs().dot(he), l.row(1).abs().dot(he), l.row(2).abs().dot(he));
+    let c = inst.position - camera + l * ((whole * 0.5 - half) * inst.voxel_size);
     (m, ((c - ext).as_vec3(), (c + ext).as_vec3()))
 }
 
@@ -584,7 +587,11 @@ impl ObjectsGpu {
             .iter()
             .filter_map(|i| {
                 let s = self.models.get(&i.model)?;
-                (i.voxel_size > 0.0 && i.voxel_size.is_finite()).then_some(((i.position - camera).length_squared(), i, s))
+                (i.voxel_size > 0.0 && i.voxel_size.is_finite() && i.warp.determinant().abs() > 1e-9).then_some((
+                    (i.position - camera).length_squared(),
+                    i,
+                    s,
+                ))
             })
             .collect();
         if list.len() > MAX_INSTANCES {
@@ -740,6 +747,7 @@ mod tests {
             position: DVec3::new(10.0, 5.0, 0.0),
             rotation: DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2),
             voxel_size: 0.5,
+            warp: glam::DMat3::IDENTITY,
         };
         let dims = IVec3::new(4, 2, 2);
         let cam = DVec3::new(1.0, 1.0, 1.0);
@@ -765,6 +773,7 @@ mod tests {
             position: DVec3::new(3.0, 0.0, -2.0),
             rotation: DQuat::from_rotation_z(0.7) * DQuat::from_rotation_y(0.3),
             voxel_size: 0.1,
+            warp: glam::DMat3::IDENTITY,
         };
         let dims = IVec3::new(9, 6, 13);
         let cam = DVec3::new(0.5, 0.2, 0.1);

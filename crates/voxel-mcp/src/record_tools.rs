@@ -701,6 +701,7 @@ impl VoxelServer {
                         RecordCamera::Fixed { .. } => (fixed.expect("resolved above"), None),
                         RecordCamera::Orbit(o) => (o.pose(ran as f64 / ticks as f64), None),
                     };
+                    p.seen_from(&camera, (out_w, out_h));
                     let mut world = p.world_ref(skip, 0.0)?;
                     if let RecordCamera::Bot { bot } = &cam {
                         let eye = DVec3::from_array(camera.position);

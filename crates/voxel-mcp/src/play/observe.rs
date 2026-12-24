@@ -448,6 +448,16 @@ pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<Str
     if let Some(a) = &e.acting {
         out.extend(aims(sim, a));
     }
+    if let Some(d) = &e.drawn {
+        out.extend(d.model.iter().map(|m| format!("looks like {m}")));
+        out.extend(d.parts.iter().map(|(p, m)| format!("{p} of {m}")));
+        let now = sim.tick as f64 * voxel_sim::DT;
+        out.extend(d.smears.iter().filter(|s| s.shows(now, d.rate)).map(|s| {
+            let how = if s.by < 1.0 { "squashed" } else { "stretched" };
+            format!("{} {how} to x{}", s.part.as_deref().unwrap_or("body"), r2(s.by))
+        }));
+        out.extend(d.rate.map(|r| format!("drawn {r} times a second")));
+    }
     out
 }
 

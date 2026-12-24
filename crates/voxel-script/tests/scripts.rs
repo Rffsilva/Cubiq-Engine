@@ -787,6 +787,7 @@ end)
             let f = voxel_api::session::figures::Figure {
                 id: 0,
                 acting: None,
+                drawn: None,
                 scale: 1.0,
                 pos: glam::DVec3::from_array(e.pos),
                 yaw: e.yaw,

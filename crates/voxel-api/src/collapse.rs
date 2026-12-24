@@ -633,8 +633,8 @@ pub type Detail = u8;
 /// longest side) this far away.
 pub fn detail_at(distance: f64, size: f64) -> Detail {
     match distance / size.max(1.0) {
-        d if d < 5.0 => 0,
-        d if d < 12.0 => 1,
+        d if d < 4.0 => 0,
+        d if d < 9.0 => 1,
         _ => 2,
     }
 }
@@ -860,7 +860,7 @@ pub fn dust_at(c: &Collapse, detail: Detail, t: f64, out: &mut Vec<Puff>) {
     }
     let d = detail.min(2) as usize;
     let grow = ((whole.x * whole.z).sqrt() / 7.0).clamp(0.4, 3.0);
-    let n = ([220.0, 90.0, 20.0][d] * c.dust.min(3.0) * grow.min(2.0)) as usize;
+    let n = ([130.0, 45.0, 12.0][d] * c.dust.min(3.0) * grow.min(2.0)) as usize;
     let big = [1.0, 1.5, 3.0][d] * grow.sqrt();
     let down = down_after(whole.y);
     for i in 0..n {

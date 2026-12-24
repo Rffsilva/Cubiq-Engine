@@ -621,11 +621,18 @@ impl Set {
             position: at + rot * (s.middle * scale),
             rotation: rot,
             voxel_size: s.voxel * scale,
+            warp: glam::DMat3::IDENTITY,
         }
     }
 
     /// Everything as it is at `t` seconds.
     pub fn scene(&mut self, t: f64) -> ApiResult<WorldRef> {
+        self.scene_of(t, None)
+    }
+
+    /// Only the actors a backdrop leaves, when there is one.
+    fn scene_of(&mut self, t: f64, alone: Option<&crate::flare_run::Alone>) -> ApiResult<WorldRef> {
+        let stays = |actor: usize| alone.is_none_or(|a| a.keeps(actor as u32 + 1, true));
         let mut table = std::mem::take(&mut self.table);
         let bodies: ApiResult<Vec<(Vec<Shape>, Placed)>> = self
             .players
@@ -646,7 +653,7 @@ impl Set {
         let swing = DQuat::from_rotation_y((first.yaw_deg - cam.yaw_deg).to_radians() as f64);
         let mut out = Vec::with_capacity(self.film.props.len() + 64);
         for p in &self.film.props {
-            if t < p.from {
+            if t < p.from || alone.is_some() {
                 continue;
             }
             let rot = p
@@ -661,7 +668,7 @@ impl Set {
             out.push(self.put(&self.shapes[&p.model], at, turn, p.scale));
         }
         for f in &self.film.falling {
-            if t < f.from || t > f.to {
+            if t < f.from || t > f.to || alone.is_some() {
                 continue;
             }
             let mut r = random(f.seed);
@@ -683,14 +690,20 @@ impl Set {
             }
         }
         let mut people = Vec::new();
-        for (a, p) in self.film.actors.iter().zip(&self.players) {
+        for (n, (a, p)) in self.film.actors.iter().zip(&self.players).enumerate() {
+            if !stays(n) {
+                continue;
+            }
             if let Some(made) = &p.person {
                 people.extend(person(made, p, a, t, &self.solids)?);
             } else if let Some(m) = &p.smooth {
                 people.push(smooth(m, p, a, t));
             }
         }
-        for ((body, placed), (a, p)) in bodies.iter().zip(self.film.actors.iter().zip(&self.players)) {
+        for (n, ((body, placed), (a, p))) in bodies.iter().zip(self.film.actors.iter().zip(&self.players)).enumerate() {
+            if !stays(n) {
+                continue;
+            }
             let shift = DVec3::from_array(a.pos);
             for b in body {
                 out.push(self.put(b, shift, DQuat::IDENTITY, 1.0));

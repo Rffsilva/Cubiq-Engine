@@ -44,7 +44,11 @@ pub fn figure_carrying(
             carried(&mut out, std::slice::from_ref(a), &a.part, at, turn, feet, scale, &mut model);
         }
     }
+    let warps = rig.warps(local, yaw_deg);
     for (i, position, rotation) in placed {
+        if rig.parts[i].model.is_empty() {
+            continue;
+        }
         let Some((id, vs, _)) = model(&rig.parts[i].model) else {
             continue;
         };
@@ -54,6 +58,7 @@ pub fn figure_carrying(
             position: feet + (position - feet) * scale,
             rotation,
             voxel_size: vs * scale,
+            warp: warps.get(i).copied().unwrap_or(glam::DMat3::IDENTITY),
         });
     }
     out
@@ -80,6 +85,7 @@ pub fn carried(
                 position,
                 rotation,
                 voxel_size: vs * s,
+                warp: glam::DMat3::IDENTITY,
             });
         }
     }
@@ -92,11 +98,8 @@ pub struct RigCache {
 }
 
 impl RigCache {
-    pub fn get(&mut self, name: &str, load: impl FnOnce(&str) -> Option<Rig>) -> Option<Arc<Rig>> {
-        self.rigs
-            .entry(name.to_string())
-            .or_insert_with(|| load(name).map(Arc::new))
-            .clone()
+    pub fn get(&mut self, name: &str, load: impl FnOnce(&str) -> Option<Arc<Rig>>) -> Option<Arc<Rig>> {
+        self.rigs.entry(name.to_string()).or_insert_with(|| load(name)).clone()
     }
 
     pub fn clear(&mut self) {
@@ -115,6 +118,9 @@ struct Track {
     told: Option<(String, f64)>,
     /// How far each foot is raised to the ground under it, and when that was.
     lifts: Option<(f64, Vec<f64>)>,
+    /// Held drawings (`game.drawn`): the clip's pose and the one with all
+    /// that is done on top, each with the moment it is of.
+    held: [Option<(f64, LocalPose)>; 2],
 }
 
 /// How far back a clip that was heard of late still counts, seconds.
@@ -204,6 +210,25 @@ impl Animators {
         }
     }
 
+    /// The pose to show while the drawing of `moment` is held (none: a new
+    /// one for every picture). `step`: 0 for the clip's own pose, 1 for the
+    /// one with all that is done on top.
+    pub fn hold(&mut self, id: u32, step: usize, moment: Option<f64>, now: LocalPose) -> LocalPose {
+        let Some(tr) = self.tracks.get_mut(&id) else { return now };
+        let Some(m) = moment else {
+            tr.held[step] = None;
+            return now;
+        };
+        match &tr.held[step] {
+            // Not with another body, that may have other parts.
+            Some((was, p)) if *was == m && p.0.len() == now.0.len() => p.clone(),
+            _ => {
+                tr.held[step] = Some((m, now.clone()));
+                now
+            }
+        }
+    }
+
     /// The pose a little before the last call of [`Animators::pose`]: fast
     /// swings between two frames.
     pub fn before(&self, id: u32, rig: &Rig, t: f64) -> Option<LocalPose> {
@@ -219,5 +244,32 @@ impl Animators {
     /// Forget entities that are no longer in view.
     pub fn keep(&mut self, ids: &std::collections::HashSet<u32>) {
         self.tracks.retain(|id, _| ids.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dev team issue #184, item 8: at 12 drawings a second five pictures in
+    /// a row at 60 show one pose, and the walk under it goes on.
+    #[test]
+    fn a_walk_is_drawn_on_twos() {
+        let rig = voxel_anim::builtin_rig("player").unwrap();
+        let drawn = voxel_sim::drawn::Drawn {
+            rate: Some(12.0),
+            ..Default::default()
+        };
+        let mut a = Animators::default();
+        let mut shown = Vec::new();
+        for n in 0..60 {
+            let t = 1.0 + n as f64 / 60.0;
+            let (now, _) = a.pose(7, &rig, DVec3::X * t * 1.5, t, None);
+            shown.push(a.hold(7, 0, Some(drawn.moment(t)), now));
+        }
+        let runs: Vec<usize> = shown.chunk_by(|a, b| a == b).map(<[_]>::len).collect();
+        assert_eq!(runs, [5; 12]);
+        let (now, _) = a.pose(7, &rig, DVec3::X * 3.0, 2.0, None);
+        assert_eq!(a.hold(7, 0, None, now.clone()), now);
     }
 }

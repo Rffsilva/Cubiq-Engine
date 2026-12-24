@@ -1,5 +1,5 @@
-//! Dev team issue #184, item 4: what a figure reaches for and looks at is
-//! told to players that go by text.
+//! Dev team issue #184, items 4, 6 and 8: what a figure reaches for, looks
+//! at and looks like is told to players that go by text.
 
 use serde_json::{Value, json};
 use voxel_mcp::ServerOptions;
@@ -24,11 +24,17 @@ game.on("chat", function(p, text)
         game.log("there", tostring(game.reach(p, "hand_r", rail)))
         game.look_at(p, "head", other)
         game.feet(p)
+        game.set_model(p, "person_green")
+        game.set_model(p, "person_dark", {parts = {"head"}})
+        game.smear(p, {by = 0.7, along = {0, 1, 0}, seconds = 1})
+        game.drawn(p, 12)
     end
     if text == "stop" then
         game.reach(p, "hand_r", nil, {back = 0})
         game.look_at(p, "head", nil)
         game.feet(p, false)
+        game.set_model(p, nil)
+        game.drawn(p, nil)
     end
 end)
 "##;
@@ -57,13 +63,22 @@ async fn a_player_is_told_what_others_reach_for() {
     let s = ok(&mut c, "play_step", say("act")).await;
     assert!(s.to_string().contains("there true"), "{s}");
     let o = ok(&mut c, "play_observe", json!({"bot": "bo", "format": "json"})).await.to_string();
-    for want in ["hand_r is on (", "head looks at bo #", "(head)", "feet follow the ground"] {
+    for want in [
+        "hand_r is on (",
+        "head looks at bo #",
+        "(head)",
+        "feet follow the ground",
+        "looks like person_green",
+        "head of person_dark",
+        "body squashed to x0.7",
+        "drawn 12 times a second",
+    ] {
         assert!(o.contains(want), "{want}: {o}");
     }
     ok(&mut c, "play_step", say("stop")).await;
     let o = ok(&mut c, "play_observe", json!({"bot": "bo", "format": "json"})).await.to_string();
     assert!(
-        !o.contains("hand_r") && !o.contains("looks at") && !o.contains("feet follow"),
+        !o.contains("hand_r") && !o.contains("looks at") && !o.contains("feet follow") && !o.contains("person_") && !o.contains("drawn 12"),
         "{o}"
     );
 }

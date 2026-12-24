@@ -259,6 +259,8 @@ pub fn person(model: impl Fn(&str) -> String) -> Rig {
             Rig {
                 description: "A simple person with elbows, knees, wrists and ankles, 1.75 m, facing +x. Built into the engine.".into(),
                 smooth: None,
+                layers: Vec::new(),
+                grips: Vec::new(),
                 parts,
                 clips: crate::human::baked(include_str!("baked/person.toml")),
             }

@@ -90,6 +90,8 @@ game.on("join", function(p)
         for _, bad in ipairs{
             {"nope", p}, {"boom", 999}, {"boom", p, {part = "tail"}}, {"boom", {x = 0, y = 0, z = 0}, {part = "hand_r"}},
             {"boom", p, {color = "red"}}, {"boom", p, {colour = "#fff"}}, {"boom", p, {size = 2}}, {"boom", p, {scale = 0}},
+            {"boom", p, {target = p, target_part = "wing"}}, {"boom", p, {target_part = "head"}}, {"boom", p, {dir = "part"}},
+            {"boom", p, {with = 3}},
         } do
             local ok, err = pcall(game.flare, bad[1], bad[2], bad[3])
             game.log("bad", ok, err)
@@ -112,6 +114,10 @@ end)
         "\"#rrggbb\"",
         "unknown option 'size'",
         "0.05 to 50",
+        "no part 'wing'",
+        "target_part needs an entity's id",
+        "dir = \"part\" needs a part",
+        "with must be a list",
         "no set of effects 'nope'",
     ] {
         assert!(log.iter().any(|l| l.contains(want)), "{want}: {log:#?}");
@@ -158,13 +164,8 @@ end)
         start: core.sim.tick,
         pos: [900.0, 0.0, 0.0],
         entity,
-        part: None,
-        target: None,
-        dir: None,
-        scale: None,
-        colors: Default::default(),
-        stop: None,
         player,
+        ..Default::default()
     };
     let me = core.clients[&1].entity.0;
     let all = [cue(None, None), cue(Some(foe), None), cue(None, Some(me))];

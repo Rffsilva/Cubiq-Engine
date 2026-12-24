@@ -108,6 +108,7 @@ impl HandState {
             position,
             rotation,
             voxel_size,
+            warp: glam::DMat3::IDENTITY,
         }]
     }
 }

@@ -1828,8 +1828,10 @@ impl EditorApp {
             inst.extend(self.hand_objects());
             let models = self.object_models.iter().map(|(n, m)| (n, m.id, m.voxel_size));
             self.game.as_mut().unwrap().smooth_things(&mut inst, models);
-            inst.extend(self.particle_objects());
-            inst.extend(self.ruin_objects());
+            if self.game.as_ref().is_some_and(|g| g.alone.is_none()) {
+                inst.extend(self.particle_objects());
+                inst.extend(self.ruin_objects());
+            }
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
                 let people = std::mem::take(&mut self.game.as_mut().unwrap().people);
@@ -1845,6 +1847,7 @@ impl EditorApp {
             // Positive angles turn +x towards +z.
             rotation: glam::DQuat::from_rotation_y(-yaw_deg.to_radians()),
             voxel_size: m.voxel_size,
+            warp: glam::DMat3::IDENTITY,
         };
         if !self.st.worlds_ui.previewing {
             // Entities with a rig stand in their idle clip (or a pose the
@@ -1862,7 +1865,7 @@ impl EditorApp {
                 let handle = &self.handle;
                 let Some(rig) = self.rigs.get(&rig, |n| {
                     let n = n.to_string();
-                    handle.call(move |s| s.rig_get(&n)).ok()
+                    handle.call(move |s| s.rig_shared(&n)).ok()
                 }) else {
                     continue;
                 };

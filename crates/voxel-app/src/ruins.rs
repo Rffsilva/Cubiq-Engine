@@ -20,6 +20,10 @@ const PER_FRAME: Duration = Duration::from_millis(2);
 const EARLY: f64 = 0.15;
 /// Past this share of the pool for models, new buildings are cut coarser.
 const FULL: f64 = 0.6;
+/// Most buildings drawn at once in the finest detail, and in the one after
+/// it: in a falling street nobody looks at each, and pieces and dust before
+/// each other are what costs a picture its time.
+const FINE: [usize; 2] = [5, 12];
 /// Models of pieces; a building's entity id and the piece follow.
 const IDS: u64 = 0xFD00_0000_0000_0000;
 
@@ -99,7 +103,12 @@ impl Ruins {
         let size = DVec3::from_array(b.how.whole).max_element();
         let (used, all) = objects.pool_bytes();
         let coarser = Detail::from(used as f64 > all as f64 * FULL);
-        let detail = (collapse::detail_at(b.foot.distance(eye), size) + coarser).min(2);
+        let mut detail = (collapse::detail_at(b.foot.distance(eye), size) + coarser).min(2);
+        while let Some(most) = FINE.get(detail as usize)
+            && self.list.values().filter(|r| r.detail == detail).count() >= *most
+        {
+            detail += 1;
+        }
         let jobs = self.jobs.get_or_insert_with(|| {
             let (tx, rx) = channel::<Job>();
             let rx = Arc::new(std::sync::Mutex::new(rx));
@@ -176,6 +185,7 @@ impl Ruins {
                         position: r.foot + at,
                         rotation: turn,
                         voxel_size: p.voxel,
+                        warp: glam::DMat3::IDENTITY,
                     });
                 }
             }
@@ -189,6 +199,7 @@ impl Ruins {
                     position: r.foot + p.pos,
                     rotation: p.turn,
                     voxel_size: p.size,
+                    warp: glam::DMat3::IDENTITY,
                 }));
             }
         }

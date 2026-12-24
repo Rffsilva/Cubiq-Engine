@@ -42,7 +42,9 @@ const STRANDS_DRAW: &str = include_str!("../shaders/strands_draw.wgsl");
 pub const STRANDS_SEED: &str = include_str!("../shaders/strands_seed.wgsl");
 const FLARE_DRAW: &str = include_str!("../shaders/flare_draw.wgsl");
 const FLARE_SHAPES: &str = include_str!("../shaders/flare_shapes.wgsl");
-pub const FLARE_SCREEN: &str = include_str!("../shaders/flare_screen.wgsl");
+const FLARE_SCREEN: &str = include_str!("../shaders/flare_screen.wgsl");
+const FLARE_BACKDROP: &str = include_str!("../shaders/flare_backdrop.wgsl");
+const FLARE_BODY: &str = include_str!("../shaders/flare_body.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
 
 /// OPT_TEMPORAL_PACKED_HISTORY: the temporal history is one u32 per pixel
@@ -643,6 +645,16 @@ pub fn flare_draw() -> String {
     format!("{FLARE_DRAW}\n{FLARE_SHAPES}")
 }
 
+/// What effects do to the whole picture (flare_screen.wgsl).
+pub fn flare_screen() -> String {
+    format!("{FLARE_SCREEN}\n{FLARE_BODY}")
+}
+
+/// A painted picture in the world's place (flare_backdrop.wgsl).
+pub fn flare_backdrop() -> String {
+    format!("{FLARE_BACKDROP}\n{FLARE_BODY}")
+}
+
 /// Emitter table slots and list capacity (gi.wgsl GI_EMIT_SLOTS,
 /// GI_EMIT_LIST), for the buffer sizes.
 pub const GI_EMIT_SLOTS: u32 = 4096;
@@ -668,7 +680,8 @@ pub fn all() -> Vec<(&'static str, String)> {
         ("present packed", with_common(&present_variant(true))),
         ("bloom", with_common(BLOOM)),
         ("flare draw", with_common(&flare_draw())),
-        ("flare screen", with_common(FLARE_SCREEN)),
+        ("flare screen", with_common(&flare_screen())),
+        ("flare backdrop", with_common(&flare_backdrop())),
     ];
     v.push(("beam", with_world(BEAM)));
     v.push(("shadow", shadow(false, false)));

@@ -36,7 +36,7 @@ pub enum Target {
 
 /// An effect a game started (`game.flare`). It is sent once; every viewer
 /// plays it by itself from the start tick.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Cue {
     pub id: u32,
     /// assets/flares/<name>.flare, or a built-in one.
@@ -53,6 +53,20 @@ pub struct Cue {
     pub part: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<Target>,
+    /// Beams and dashes go to this part of the target, or thing it carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_part: Option<String>,
+    /// From the middle of `part` (or the feet), metres in its own frame:
+    /// forward, up, right. It turns with the part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 3]>,
+    /// It faces where `part` looks or points, now and as it moves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aims: bool,
+    /// Entities that stay in the picture, besides `entity` and `target`,
+    /// while a backdrop of it hides the world.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<u32>,
     /// The way it faces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<[f64; 3]>,
@@ -84,6 +98,9 @@ impl Cue {
             Some(Target::Entity(e)) => s.push_str(&format!(" to {e}")),
             Some(Target::Pos(p)) => s.push_str(&format!(" to [{:.1}, {:.1}, {:.1}]", p[0], p[1], p[2])),
             None => {}
+        }
+        if let Some(p) = &self.target_part {
+            s.push_str(&format!(" ({p})"));
         }
         s
     }
@@ -232,6 +249,13 @@ pub struct Body {
     pub parts: Vec<PartSpot>,
 }
 
+/// Parts that look somewhere, by how their names begin: their front is the
+/// way they face, not the way their bone runs.
+const LOOKS: &[&str] = &[
+    "head", "skull", "face", "jaw", "mouth", "muzzle", "snout", "nose", "eye", "neck", "chest", "torso", "spine", "body", "hips", "pelvis",
+    "belly",
+];
+
 fn facing(yaw: f64) -> DVec3 {
     let (s, c) = yaw.to_radians().sin_cos();
     DVec3::new(c, 0.0, s)
@@ -245,7 +269,7 @@ fn carried_off(rig: &Rig, local: &LocalPose) -> DVec3 {
     let Some(root) = rig.parts.iter().position(|p| p.parent.is_none()) else {
         return DVec3::ZERO;
     };
-    let joint = |list: &[voxel_anim::PartPose], i: usize| list[i].centre - list[i].rot * DVec3::from_array(rig.parts[i].offset);
+    let joint = |list: &[voxel_anim::PartPose], i: usize| list[i].joint(rig.parts[i].offset);
     let low = |list: &[voxel_anim::PartPose]| {
         let ends = (0..list.len()).map(|i| (list[i].centre * 2.0 - joint(list, i)).y.min(joint(list, i).y));
         ends.fold(f64::MAX, f64::min)
@@ -443,11 +467,21 @@ impl Body {
         name == "body" || self.find(name).is_some()
     }
 
+    /// How far a point `by` (forward, up, right) of a part is from it.
+    fn shift(&self, name: &str, by: DVec3) -> Option<DVec3> {
+        let rot = match name {
+            "body" => DQuat::from_rotation_y(-self.yaw.to_radians()),
+            n => self.find(n)?.0.rot,
+        };
+        Some(rot * by * self.scale)
+    }
+
     fn spot(&self, name: &str, line: Option<[[f64; 3]; 2]>) -> Option<Spot> {
         let size = (self.height as f32, self.breadth as f32);
         if name == "body" {
             return Some(Spot {
                 dir: facing(self.yaw).as_vec3(),
+                front: facing(self.yaw).as_vec3(),
                 height: size.0,
                 breadth: size.1,
                 ..Spot::at(self.stands)
@@ -475,8 +509,12 @@ impl Body {
             None if far => ends[1],
             None => p.at,
         };
+        // A face looks ahead of its bone, a hand along it.
+        let looks = p.on.is_none() && LOOKS.iter().any(|n| p.name.starts_with(n));
+        let front = if looks { p.rot * DVec3::X } else { along };
         Some(Spot {
             pos,
+            front: front.as_vec3(),
             dir: along.as_vec3(),
             up: (p.rot * DVec3::Y).as_vec3(),
             line: Some(ends),
@@ -531,9 +569,17 @@ impl Past {
             pos: a.pos.lerp(b.pos, w),
             dir: turn(a.dir, b.dir),
             up: turn(a.up, b.up),
+            front: turn(a.front, b.front),
             line: a.line.zip(b.line).map(|(p, q)| [p[0].lerp(q[0], w), p[1].lerp(q[1], w)]),
             ..b
         })
+    }
+
+    fn shift(&self, name: &str, by: [f64; 3], t: f64) -> Option<DVec3> {
+        let by = DVec3::from_array(by);
+        let (a, next) = self.around(t)?;
+        let s = a.shift(name, by)?;
+        Some(next.and_then(|(b, w)| Some(s.lerp(b.shift(name, by)?, w))).unwrap_or(s))
     }
 
     /// Everything it carries as sticks.
@@ -637,6 +683,26 @@ impl Shelf for crate::Session {
     }
 }
 
+/// Who is still in the picture while a backdrop stands in the world's place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Alone(Vec<u32>);
+
+impl Alone {
+    /// `figure`: it has a rig. With nobody named, all figures stay.
+    pub fn keeps(&self, entity: u32, figure: bool) -> bool {
+        if self.0.is_empty() { figure } else { self.0.contains(&entity) }
+    }
+}
+
+/// Those an effect is about; empty: it names nobody.
+fn about(cue: &Cue) -> impl Iterator<Item = u32> + '_ {
+    let foe = match cue.target {
+        Some(Target::Entity(e)) => Some(e),
+        _ => None,
+    };
+    cue.entity.into_iter().chain(foe).chain(cue.with.iter().copied())
+}
+
 /// Every running effect of one viewer.
 #[derive(Default)]
 pub struct Flares {
@@ -647,6 +713,8 @@ pub struct Flares {
     own: u32,
     /// What went wrong since [`Flares::take_problems`].
     problems: Vec<String>,
+    /// The last view it was seen from.
+    seen: Option<View>,
 }
 
 /// Effects started from sets have ids above this.
@@ -808,13 +876,9 @@ impl Flares {
                     .map_or([0.0; 3], |(_, b)| b.stands.to_array()),
                 entity: Some(entity),
                 part: m.part.clone(),
-                target: None,
-                dir: None,
-                scale: None,
                 colors: w_colours(&self.worn, entity),
-                stop: None,
-                player: None,
                 name,
+                ..Default::default()
             };
             let play = Play {
                 start: m.t,
@@ -855,7 +919,7 @@ impl Flares {
             || self
                 .running
                 .iter()
-                .any(|r| r.cue.entity == Some(entity) || r.cue.target == Some(Target::Entity(entity)))
+                .any(|r| about(&r.cue).any(|e| e == entity) || (r.flare.has_backdrop() && about(&r.cue).next().is_none()))
     }
 
     /// Whether anything runs or could start: else there is nothing to do.
@@ -954,6 +1018,42 @@ impl Flares {
         r.flare.loops && r.play.stop.is_none_or(|s| s > now) && last.is_none_or(|t| t < now - 0.3)
     }
 
+    /// Notes where the viewer is, when nothing is drawn either.
+    pub fn seen_from(&mut self, view: &View) {
+        self.seen = Some(*view);
+    }
+
+    /// Whether a backdrop hides the world at `now`, and who stays: leave
+    /// all others out of the picture. The renderer leaves out the world
+    /// when the frame says so ([`voxel_flare::Painting::full`]).
+    pub fn alone(&mut self, now: f64, sees: impl Fn(&Cue) -> bool) -> Option<Alone> {
+        if !self.running.iter().any(|r| r.flare.has_backdrop()) {
+            return None;
+        }
+        self.settle(now);
+        let (mut out, mut nobody) = (None::<Vec<u32>>, false);
+        for r in self.running.iter().filter(|r| r.flare.has_backdrop()) {
+            if now < r.play.start || r.play.done(&r.flare, now) || !sees(&r.cue) || self.away(r, now) {
+                continue;
+            }
+            let view = self.seen.unwrap_or(View {
+                eye: DVec3::from_array(r.cue.pos),
+                forward: Vec3::X,
+                right: Vec3::Z,
+                up: Vec3::Y,
+                hfov: 1.2,
+                aspect: 1.6,
+            });
+            let mut f = Frame::default();
+            voxel_flare::play(&r.flare, &r.play, now, &view, &On { r, past: &self.past }, &mut f);
+            if f.screen.backdrop.is_some_and(|b| b.full) {
+                nobody |= about(&r.cue).next().is_none();
+                out.get_or_insert_default().extend(about(&r.cue));
+            }
+        }
+        out.map(|l| Alone(if nobody { Vec::new() } else { l }))
+    }
+
     /// [`Flares::frame`] without forgetting anything: any moment of a film,
     /// any camera.
     pub fn look(&mut self, now: f64, view: &View) -> Frame {
@@ -963,6 +1063,7 @@ impl Flares {
     /// Only the effects `sees` lets through (one player's view).
     pub fn look_if(&mut self, now: f64, view: &View, sees: impl Fn(&Cue) -> bool) -> Frame {
         self.settle(now);
+        self.seen = Some(*view);
         let mut out = Frame::default();
         for r in &self.running {
             if now < r.play.start || r.play.done(&r.flare, now) || !sees(&r.cue) || self.away(r, now) {
@@ -1016,14 +1117,27 @@ fn began(cue: &Cue, past: &HashMap<u32, Past>, line: Option<[[f64; 3]; 2]>, t: f
         // Told a little late, or drawn first a little later: the earliest
         // place that is known.
         let t = p.0.front().map_or(t, |(first, _)| t.max(*first));
-        p.spot(name, line, t).or_else(|| p.spot("body", None, t))
+        let s = p.spot(name, line, t).or_else(|| p.spot("body", None, t));
+        s.map(|s| set_off(s, cue, p, t))
     });
     let mut s = on.unwrap_or_else(|| Spot::at(DVec3::from_array(cue.pos)));
     turned(&mut s, cue);
     s
 }
 
+/// Off the middle of its part, as the cue says.
+fn set_off(mut s: Spot, cue: &Cue, past: &Past, t: f64) -> Spot {
+    if let Some(by) = cue.offset {
+        s.pos += past.shift(cue.part.as_deref().unwrap_or("body"), by, t).unwrap_or_default();
+    }
+    s
+}
+
 fn turned(s: &mut Spot, cue: &Cue) {
+    if cue.aims {
+        s.dir = s.front;
+        upright(s);
+    }
     if let Some(d) = cue.dir.and_then(|d| DVec3::from_array(d).try_normalize()) {
         s.dir = d.as_vec3();
         upright(s);
@@ -1051,6 +1165,7 @@ impl Stage for On<'_> {
                 if self.r.live
                     && let Some(mut s) = past.and_then(|p| p.spot(cue.part.as_deref().unwrap_or("body"), self.r.line, t))
                 {
+                    s = set_off(s, cue, past?, t);
                     turned(&mut s, cue);
                     return Some(s);
                 }
@@ -1065,7 +1180,11 @@ impl Stage for On<'_> {
             "target" => match cue.target? {
                 Target::Pos(p) => Some(Spot::at(DVec3::from_array(p))),
                 // Its feet, as `body` is: beams go to the middle by themselves.
-                Target::Entity(e) => self.past.get(&e)?.spot("body", None, t),
+                Target::Entity(e) => {
+                    let p = self.past.get(&e)?;
+                    let part = cue.target_part.as_deref().and_then(|n| p.spot(n, None, t));
+                    part.or_else(|| p.spot("body", None, t))
+                }
             },
             // The floor under where it began; under a loop that goes along,
             // its feet.
@@ -1081,9 +1200,18 @@ impl Stage for On<'_> {
             }
             "ahead" => {
                 let mut s = past.and_then(|p| p.spot("body", None, t)).or(self.r.here)?;
+                if cue.aims
+                    && let Some(look) = cue.part.as_deref().and_then(|n| past?.spot(n, None, t))
+                {
+                    s.front = look.front;
+                }
                 turned(&mut s, cue);
                 Some(s)
             }
+            n if n.starts_with("target.") => match cue.target? {
+                Target::Entity(e) => self.past.get(&e)?.spot(&n["target.".len()..], None, t),
+                Target::Pos(p) => Some(Spot::at(DVec3::from_array(p))),
+            },
             // The part the movement named may have its own cutting line.
             n => past?.spot(n, self.r.line.filter(|_| cue.part.as_deref() == Some(n)), t),
         }
@@ -1096,6 +1224,19 @@ impl Stage for On<'_> {
             _ => self.r.cue.entity,
         };
         who.and_then(|e| self.past.get(&e)).map(|p| p.limbs(t)).unwrap_or_default()
+    }
+
+    fn stay(&self, t: f64) -> Vec<Limb> {
+        let who: Vec<u32> = about(&self.r.cue).collect();
+        self.past
+            .iter()
+            .filter(|(e, p)| match who.is_empty() {
+                // Nobody is named: every figure.
+                true => p.0.back().is_some_and(|(_, b)| !b.parts.is_empty()),
+                false => who.contains(e),
+            })
+            .flat_map(|(_, p)| p.limbs(t).into_iter().chain(p.carried(t)))
+            .collect()
     }
 
     fn bodies(&self, t: f64) -> Vec<Limb> {
@@ -1163,14 +1304,7 @@ mod tests {
             name: name.into(),
             start: 30,
             pos: [1.0, 2.0, 3.0],
-            entity: None,
-            part: None,
-            target: None,
-            dir: None,
-            scale: None,
-            colors: BTreeMap::new(),
-            stop: None,
-            player: None,
+            ..Default::default()
         }
     }
 
@@ -1286,6 +1420,87 @@ mod tests {
         };
         let h = s.spot("here", 1.5).unwrap();
         assert_eq!((h.pos.x, h.dir), (2.0, Vec3::Z));
+    }
+
+    #[test]
+    fn a_beam_ties_a_part_to_another_bodys_part() {
+        let mut f = Flares::default();
+        f.start(
+            &Fake,
+            Cue {
+                entity: Some(7),
+                part: Some("arm_r".into()),
+                offset: Some([0.5, 0.0, 0.0]),
+                target: Some(Target::Entity(8)),
+                target_part: Some("iron_sword".into()),
+                aims: true,
+                ..cue(1, "loop_beam")
+            },
+        );
+        // Both move, and the part turns while the body does not.
+        for i in 0..=30 {
+            let t = 1.0 + i as f64 / 30.0;
+            let mut b = body(t);
+            b.parts[0].rot = DQuat::from_rotation_y((t - 1.0) * std::f64::consts::FRAC_PI_2);
+            f.track(7, t, b);
+            f.track(8, t, body(10.0 - t));
+        }
+        f.look(2.0, &view());
+        let s = On {
+            r: &f.running[0],
+            past: &f.past,
+        };
+        for t in [1.5, 2.0] {
+            let bare = f.past[&7].spot("arm_r", None, t).unwrap();
+            let here = s.spot("here", t).unwrap();
+            let turn = DQuat::from_rotation_y((t - 1.0) * std::f64::consts::FRAC_PI_2);
+            assert!(
+                (here.pos - bare.pos - turn * DVec3::X * 0.5).length() < 1e-3,
+                "{t} {here:?} {bare:?}"
+            );
+            assert_eq!(here.dir, bare.front);
+            let there = s.spot("target", t).unwrap();
+            assert_eq!(Some(there), f.past[&8].spot("iron_sword", None, t));
+            assert_eq!(s.spot("target.iron_sword", t), Some(there));
+            assert!((there.pos.x - (10.0 - t)).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_backdrop_leaves_those_it_is_about() {
+        struct Painted;
+        impl Shelf for Painted {
+            fn flare(&self, _: &str) -> Result<Arc<Flare>, String> {
+                let text = "flare b\nat 0.5 backdrop life=1";
+                Ok(Arc::new(voxel_flare::parse_with(text, &|_| None).unwrap()))
+            }
+            fn set(&self, n: &str) -> Result<Arc<Set>, String> {
+                Err(n.into())
+            }
+        }
+        let mut f = Flares::default();
+        let two = Cue {
+            entity: Some(7),
+            target: Some(Target::Entity(8)),
+            with: vec![9],
+            ..cue(1, "b")
+        };
+        f.start(&Painted, two);
+        for e in 7..=10 {
+            f.track(e, 1.0, body(5.0));
+        }
+        f.seen_from(&view());
+        assert!(f.alone(1.2, |_| true).is_none(), "not yet");
+        let a = f.alone(1.7, |_| true).expect("it covers everything");
+        assert!([7, 8, 9].iter().all(|e| a.keeps(*e, false)) && !a.keeps(10, true));
+        assert!(f.alone(1.7, |_| false).is_none(), "somebody else's");
+        assert!(f.alone(2.7, |_| true).is_none(), "over");
+        // Nobody named: every figure stays, no furniture.
+        let mut f = Flares::default();
+        f.start(&Painted, cue(1, "b"));
+        f.seen_from(&view());
+        let a = f.alone(1.7, |_| true).unwrap();
+        assert!(a.keeps(3, true) && !a.keeps(3, false));
     }
 
     #[test]

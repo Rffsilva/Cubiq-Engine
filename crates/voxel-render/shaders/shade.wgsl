@@ -392,7 +392,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 col += albedo * (emission * GLOW_SCALE * light.glow);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);
-            } else {
+            } else if ((frame.flags & FLAG_ALONE) == 0u) {
                 // Haze over the horizon, fading towards the zenith.
                 col = sky(d) + haze(d) * (1.0 - smoothstep(0.0, 0.4, abs(d.y)));
             }
