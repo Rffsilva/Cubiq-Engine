@@ -24,3 +24,4 @@ Install on Windows (PowerShell): `irm https://github.com/Rffsilva/Cubiq-Engine/r
 - [Kata](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-kata/src/LANGUAGE.md): movement
 - [Hum](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-audio/src/hum/LANGUAGE.md): sound and music
 - [Grain](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-grain/src/language.md): surface textures
+- [Flare](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-flare/src/LANGUAGE.md): drawn effects, such as hits, auras, sword trails and beams
