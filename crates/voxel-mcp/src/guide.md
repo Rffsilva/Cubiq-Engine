@@ -595,6 +595,13 @@ a dog's gaits, a bird, a snake, an insect...).
   keeps its six stiff parts and its clips. Delete
   `assets/rigs/player.toml` (its own clips go with it, so save them
   first) or add the library character again to get the joints.
+- Two or more fighters: `motion_together {"fighters": [{"name": "a",
+  "source": ...}, {"name": "b", "source": ..., "at": [1.6, 0], "face": 180}],
+  "shared": "freeze 0.42 0.1", "save_as": "clash"}`. `hand_r on=b.head`
+  puts a fist on the other's body; the answer says for each blow whether
+  it lands or by how much it misses, who stands in whom, and saves the
+  clips `clash-a` and `clash-b`. In the game, put the two where they
+  start and play both clips on one tick.
 - A sword, staff or torch in the hand: `hold sword hand_r length=0.75
   blade`, then in the poses `sword to=front+up edge=down` (or a direction
   `to=1,0.2,0`, or `aim=` at a place). The engine works out wrist, forearm

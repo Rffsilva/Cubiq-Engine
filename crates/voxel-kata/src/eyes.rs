@@ -1232,7 +1232,7 @@ fn held(s: &Sight, moments: &[usize]) -> Vec<HeldSeen> {
 }
 
 /// The nearest two stretches `a..b` and `c..d` come to each other.
-fn gap(a: DVec3, b: DVec3, c: DVec3, d: DVec3) -> f64 {
+pub(crate) fn gap(a: DVec3, b: DVec3, c: DVec3, d: DVec3) -> f64 {
     let (u, v, w) = (b - a, d - c, a - c);
     let (uu, uv, vv, uw, vw) = (u.dot(u), u.dot(v), v.dot(v), u.dot(w), v.dot(w));
     let onto = |p: DVec3, a: DVec3, u: DVec3, uu: f64| p.distance(a + u * ((p - a).dot(u) / uu.max(1e-12)).clamp(0.0, 1.0));
@@ -1854,12 +1854,17 @@ pub fn look_kata(k: &crate::Kata) -> Seen {
         })
         .collect();
     hits.sort_by(|a, b| a.t.total_cmp(&b.t));
-    let mut l = seen(&m, meant, Some(&hits));
+    let has = |names: &[&str]| k.events.iter().any(|e| names.contains(&e.name.as_str()));
+    let mut may = DRAWN_MAY.to_vec();
     // It says itself that the feet slide.
-    if k.events.iter().any(|e| matches!(e.name.as_str(), "dash" | "skid")) {
-        l.problems.retain(|p| p.kind != "sliding_feet");
+    if has(&["dash", "skid"]) {
+        may.push("sliding_feet");
     }
-    l
+    // Only a cut needs its edge to lead.
+    if !has(&["hit", "heavy_hit", "launch", "cut"]) {
+        may.push("edge_off");
+    }
+    seen(&m, meant, Some(Drawn { hits: &hits, may: &may }))
 }
 
 /// Look at a movement. `meant` is what it is for ("kick"), to check it
@@ -1868,14 +1873,20 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
     seen(m, meant, None)
 }
 
-fn seen(m: &Motion, meant: Option<&str>, drawn: Option<&[Blow]>) -> Seen {
+struct Drawn<'a> {
+    hits: &'a [Blow],
+    /// Complaints that do not hold for it.
+    may: &'a [&'static str],
+}
+
+fn seen(m: &Motion, meant: Option<&str>, drawn: Option<Drawn>) -> Seen {
     let s = Sight::new(m);
     let f = facts(&s);
     let g = gauges(&s);
     let mut problems = problems(&s, &g, &f, meant);
-    if let Some(hits) = drawn {
-        problems.retain(|p| !DRAWN_MAY.contains(&p.kind));
-        blows(&s, hits, &mut problems);
+    if let Some(d) = &drawn {
+        problems.retain(|p| !d.may.contains(&p.kind));
+        blows(&s, d.hits, &mut problems);
     }
     let n = s.frames();
     let main = ["spine", "chest", "neck", "head", "arm", "elbow", "leg", "knee", "foot", "hand"];
@@ -1976,7 +1987,7 @@ fn seen(m: &Motion, meant: Option<&str>, drawn: Option<&[Blow]>) -> Seen {
     let body = score(&["beyond_joint", "through_body", "too_fast", "in_the_floor"]);
     let weight = score(&["floating", "hovering", "sliding_feet", "off_balance", "jolt"]);
     let flow = score(&["shaking", "pop", "dead_parts", "robotic", "loop_seam"]);
-    let job = (meant.is_some_and(|m| norms::job(m, &f, &g).is_some()) || drawn.is_some_and(|h| !h.is_empty()))
+    let job = (meant.is_some_and(|m| norms::job(m, &f, &g).is_some()) || drawn.is_some_and(|d| !d.hits.is_empty()))
         .then(|| score(&["doesnt_fit", "soft_hit", "no_windup", "no_hold", "small_pose"]));
     let parts: Vec<f64> = [Some(body), Some(weight), Some(flow), job].into_iter().flatten().collect();
     let low = parts.iter().copied().fold(10.0, f64::min);
