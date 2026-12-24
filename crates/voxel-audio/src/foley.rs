@@ -1475,7 +1475,7 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
         let rank = |f: &Found| f.score + 3.0 * f.class_score(&targets) + 1.0 * f.recorded_score();
         found.sort_by(|a, b| rank(b).total_cmp(&rank(a)).then_with(|| a.id.cmp(&b.id)));
         let second = ly.name.ends_with('2');
-        let top = found.first().map(&rank).unwrap_or(0.0);
+        let top = found.first().map(rank).unwrap_or(0.0);
         let found: Vec<Found> = found.into_iter().filter(|f| !taken.contains(&f.id) || second).take(POOL).collect();
         if found.is_empty() {
             if i == 0 {
