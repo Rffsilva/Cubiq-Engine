@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::DVec3;
-use voxel_anim::{Animator, LocalPose, Motion, Playing, Rig};
+use voxel_anim::{Animator, ClipEvent, LocalPose, Motion, Playing, Rig};
 use voxel_render::ObjectInstance;
 
 /// A drawable model: (renderer id, voxel size, height in metres).
@@ -123,7 +123,7 @@ impl Animators {
     /// (`scripted`), else one picked from how
     /// it moves. Also the clip events passed since the last call
     /// ("step").
-    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<Playing>) -> (LocalPose, Vec<String>) {
+    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<Playing>) -> (LocalPose, Vec<ClipEvent>) {
         let tr = self.tracks.entry(id).or_default();
         let since = tr.last.map(|l| l.0);
         if let Some((t0, p0)) = tr.last {
@@ -156,7 +156,7 @@ impl Animators {
             }
         }
         let events = match since {
-            Some(t0) => tr.animator.events(rig, t0, t).into_iter().map(str::to_string).collect(),
+            Some(t0) => tr.animator.events(rig, t0, t).into_iter().cloned().collect(),
             None => Vec::new(),
         };
         (tr.animator.local_pose(rig, t), events)

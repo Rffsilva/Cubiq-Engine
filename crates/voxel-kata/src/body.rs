@@ -287,6 +287,15 @@ impl Body {
         out
     }
 
+    /// The far end of a bone at rest, from its joint: its tip, or the joint
+    /// that hangs from it.
+    pub fn end_of(&self, i: usize) -> DVec3 {
+        self.bones[i]
+            .tip
+            .or_else(|| self.children(i).next().map(|c| self.bones[c].at))
+            .unwrap_or(DVec3::ZERO)
+    }
+
     /// How far the furthest point hanging from each joint is, along the
     /// bones: how much a turn there moves.
     pub fn reach(&self) -> Vec<f64> {

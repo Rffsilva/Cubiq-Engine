@@ -191,6 +191,7 @@ pub const EVENTS: &[&str] = &[
     "pointer",
     "damage",
     "projectile_hit",
+    "clip_event",
     "enter_water",
     "leave_water",
     "quest_start",

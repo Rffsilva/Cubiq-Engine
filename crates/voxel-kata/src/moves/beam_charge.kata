@@ -1,0 +1,11 @@
+// Sinks into a deep side stance and cups both hands at the back hip as if around a ball; coiled away, trembling, held.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose hold: hips turn=66 bend=10 lean=6; spine bend=14 twist=14; chest bend=14 twist=18; neck twist=-34 bend=-6; head twist=-62 bend=-10; hand_r at=0.24,0.66,0.32; arm_r twist=-10; hand_l at=0.42,0.80,0.22; foot_l on=0.60,0,0.0; foot_r on=-0.56,0,0.0
+at 0 ready: hips up=-0.20
+at 0.18 hold snap: hips up=-0.32 fwd=-0.12
+at 1.4 hold: hips up=-0.36 fwd=-0.15
+wave chest twist=0.8 every=0.1 on=0.4-1.4
+wave hips lean=0.5 every=0.1 on=0.4-1.4
+event 0.18-1.4 charge hand_r

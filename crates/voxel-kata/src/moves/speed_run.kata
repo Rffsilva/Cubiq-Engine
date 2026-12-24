@@ -1,0 +1,21 @@
+// A very fast run at 9 m/s: far forward over tiny quick steps, both arms stretched straight back; a loop.
+body human height=1.75
+style anime
+meant sprint
+loop
+length 0.40
+pose touch: hips bend=42; spine bend=12 twist=-5; chest bend=8 twist=-4; neck bend=-14; head bend=-40 twist=4; arms swing=-34 spread=12; elbows bend=4; leg_r swing=88; knee_r bend=34; leg_l swing=30; knee_l bend=112; foot_l point=30
+pose mid: hips bend=44; spine bend=12; chest bend=8; neck bend=-14; head bend=-42; arms swing=-36 spread=12; elbows bend=7; leg_r swing=44; knee_r bend=30; leg_l swing=80; knee_l bend=125; foot_l point=20
+pose off: hips bend=44; spine bend=12 twist=5; chest bend=8 twist=4; neck bend=-14; head bend=-42 twist=-4; arms swing=-34 spread=13; elbows bend=9; leg_r swing=0; knee_r bend=14; leg_l swing=118; knee_l bend=112; foot_l point=5
+pose fly: hips bend=44; spine bend=12 twist=6; chest bend=8 twist=5; neck bend=-14; head bend=-42 twist=-5; arms swing=-40 spread=14; elbows bend=6; leg_r swing=-6; knee_r bend=48; foot_r point=40; leg_l swing=114; knee_l bend=78; foot_l point=-5
+at 0 touch: foot_r on=0.40,0,0.07
+at 0.05 mid: hips fwd=0.44; foot_r on=0.40,0,0.07
+at 0.10 off: hips fwd=0.88; foot_r on=0.40,0,0.07 point=45
+at 0.16 fly: hips fwd=1.41
+at 0.20 mirror touch: hips fwd=1.76; foot_l on=2.16,0,-0.07
+at 0.25 mirror mid: hips fwd=2.20; foot_l on=2.16,0,-0.07
+at 0.30 mirror off: hips fwd=2.64; foot_l on=2.16,0,-0.07 point=45
+at 0.36 mirror fly: hips fwd=3.17
+at 0.40 touch: hips fwd=3.52; foot_r on=3.92,0,0.07
+air 0.10-0.20
+air 0.30-0.40

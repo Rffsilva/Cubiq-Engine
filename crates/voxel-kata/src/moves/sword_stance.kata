@@ -1,0 +1,12 @@
+// The sword stance: low and wide, the blade in both hands beside the right hip with its tip behind; breathing, a loop.
+body human height=1.75
+style anime
+loop
+hold sword hand_r length=0.95 butt=0.25 blade
+grip hand_l sword at=-0.16
+pose swready: hips turn=40 bend=12; spine bend=10 twist=8; chest bend=6 twist=8; neck bend=-4 twist=-20; head twist=-36 bend=-14; arm_l swing=47 spread=5 twist=8; elbow_l bend=60; hand_l at=0.08,0.90,0.17; arm_r swing=-20 twist=56; elbow_r bend=60; hand_r at=-0.10,0.96,0.24; sword to=-1,-0.25,0.11 edge=down; foot_l at=0.34,0,-0.37; foot_r at=-0.44,0,0.50
+at 0 swready: hips up=-0.27
+at 1.0 swready: hips up=-0.282
+at 2.0 swready: hips up=-0.27
+wave chest bend=3 every=2 phase=0.25
+wave head bend=2 every=2 phase=0.5

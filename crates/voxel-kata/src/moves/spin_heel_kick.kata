@@ -1,0 +1,17 @@
+// A full turn on the front foot with the back heel whipping round at head height.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose wind: hips turn=-8 bend=16; spine bend=12 twist=-16; chest bend=8 twist=-20; neck twist=14; head twist=30 bend=-20; arm_l swing=10 spread=60; elbow_l bend=50; arm_r swing=20 spread=30; hand_r on=0.44,0.94,-0.28; foot_l on=0.46,0,0.03; foot_r on=-0.50,0,0.06; foot_r point=35
+pose spin: hips turn=165 bend=10; spine bend=8 twist=20; chest bend=6 twist=22; neck twist=24; head twist=60; arms swing=30 spread=15; elbows bend=115; foot_l on=0.46,0,0.03; foot_l point=30; leg_r swing=35; knee_r bend=95
+pose kick: hips turn=270 lean=-44; spine lean=-6 twist=8; chest lean=-4 twist=10; neck lean=20 twist=20; head lean=18 twist=45; arm_l spread=70 swing=-20; elbow_l bend=20; arm_r spread=35 swing=-40; elbow_r bend=40; foot_l on=0.46,0,0.03; foot_l point=25; foot_r on=1.15,1.62,0.02
+at 0 ready: hips up=-0.20
+at 0.13333 wind out: hips up=-0.30 fwd=-0.04
+at 0.28333 wind: hips up=-0.32 fwd=-0.06; hand_r on=0.42,0.92,-0.31; foot_l point=2; foot_r point=37
+at 0.36667 spin: hips up=-0.12 fwd=0.26
+at 0.43333 kick linear: hips up=-0.01 fwd=0.40
+at 0.58333 kick: hips up=0.0 fwd=0.38 turn=276; foot_r on=1.15,1.64,0.05; foot_l point=28
+at 0.95 ready stop: hips up=-0.20 fwd=0.30 turn=395
+freeze 0.43333 0.06667
+event 0.33333-0.45 trail foot_r
+event 0.43333 heavy_hit foot_r

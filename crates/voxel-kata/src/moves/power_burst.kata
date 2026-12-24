@@ -1,0 +1,13 @@
+// Gathers small, crouched with the arms crossed in front, then bursts open with arms and chest flung wide, held.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose small: hips turn=30 bend=26; spine bend=22; chest bend=16; neck bend=8; head bend=10 twist=-20; hand_l at=0.52,0.74,0.10; arm_l spread=30; hand_r at=0.58,0.66,-0.12; arm_r spread=30; foot_l on=0.40,0,-0.10; foot_r on=-0.40,0,0.10
+pose burst: hips turn=30 bend=-4; spine bend=-10; chest bend=-18; neck bend=-6; head bend=-18; arm_l to=up+up+up+up+left+left+left+left+left+left+left+left+left+left; elbow_l bend=10; arm_r to=up+up+up+up+right+right+right+right+right+right+right+right+right+right; elbow_r bend=10; foot_l on=0.55,0,-0.18; foot_r on=-0.55,0,0.18
+at 0 ready: hips up=-0.20
+at 0.14 small snap: hips up=-0.42
+at 0.46 small: hips up=-0.46
+at 0.52 burst snap: hips up=-0.16
+at 1.0 burst: hips up=-0.18
+at 1.28 ready stop: hips up=-0.20 fwd=0
+event 0.52 power_up chest

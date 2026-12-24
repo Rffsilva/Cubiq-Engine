@@ -1,0 +1,19 @@
+// Kip-up: from lying on the back, rolls the legs over the head, whips them round and springs to the feet into the stance.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose lie: hips turn=20 bend=-90; head twist=20 bend=4; arm_l swing=2 spread=118; elbow_l bend=8; arm_r swing=2 spread=48; elbow_r bend=6; leg_l swing=38 spread=8; knee_l bend=75; leg_r swing=2 spread=16; knee_r bend=6; feet point=30
+pose coil: hips turn=20 bend=-142; spine bend=22; chest bend=20; neck bend=22; head bend=14; hand_l at=-0.52,0.05,-0.26; hand_r at=-0.52,0.05,0.26; leg_l swing=112 spread=4; leg_r swing=96 spread=6; knee_l bend=22; knee_r bend=44; feet point=25
+pose whip: hips turn=25 bend=-62; spine bend=-24; chest bend=-22; neck bend=-6; head bend=-10; arm_l swing=125 spread=35; arm_r swing=105 spread=60; elbows bend=15; legs swing=-16 spread=8; knee_l bend=55; knee_r bend=75; feet point=20
+pose crouch: hips turn=35 bend=30; spine bend=18 twist=-6; chest bend=8 twist=-8; neck bend=-8; head bend=-30 twist=-16; arm_l swing=75 spread=30; elbow_l bend=25; arm_r swing=20 spread=88; elbow_r bend=20; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20; foot_r point=12
+at 0 lie
+at 0.18 coil: hips up=-0.50 fwd=-0.22
+at 0.36 coil: hips up=-0.51 fwd=-0.25
+at 0.48 whip linear: hips up=-0.05 fwd=0.25
+at 0.62 whip: hips up=0.14 fwd=0.55 bend=-35
+at 0.76 crouch: hips up=-0.38 fwd=0.88
+at 0.96 crouch: hips up=-0.41 fwd=0.88
+at 1.32 ready stop: hips up=-0.20 fwd=0.88
+event 0.42 jump hips
+event 0.38-0.56 trail foot_l
+event 0.76 land foot_l

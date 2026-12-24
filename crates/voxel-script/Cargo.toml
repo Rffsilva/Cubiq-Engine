@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 voxel-ui.workspace = true
 voxel-api.workspace = true
+voxel-anim.workspace = true
 voxel-sim.workspace = true
 voxel-net.workspace = true
 glam.workspace = true
@@ -22,6 +23,7 @@ mlua = { version = "0.12.3", features = ["luau", "vendored", "send", "serde"] }
 libc = "0.2"
 
 [dev-dependencies]
+voxel-kata.workspace = true
 tempfile.workspace = true
 voxel-cutscene.workspace = true
 voxel-flare.workspace = true

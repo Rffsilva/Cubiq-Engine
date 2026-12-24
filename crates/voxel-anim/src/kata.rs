@@ -91,16 +91,7 @@ pub fn clip_sized(rig: &Rig, kata: &Kata, stays: bool, size: &dyn Fn(usize) -> O
         play::ahead(&mut m);
     }
     let way = if stays { play::stay(&mut m) } else { 0.0 };
-    let speed = kata.speed;
-    let events = kata
-        .events
-        .iter()
-        .map(|(t, n)| ClipEvent {
-            t: t / speed,
-            name: n.clone(),
-        })
-        .collect();
-    let (mut clip, missed) = sized(rig, &m, events, size);
+    let (mut clip, missed) = sized(rig, &m, events(rig, kata, &m.body), size, kata.step);
     if m.looped {
         clip.speed = pace(rig, &m.body, way, clip.length);
     }
@@ -147,10 +138,7 @@ pub fn gait(rig: &Rig, kata: &Kata) -> Clip {
     m.turns.rotate_left(first * bones);
     let events = steps
         .iter()
-        .map(|(f, _)| ClipEvent {
-            t: ((f + n - first) % n) as f64 / 60.0,
-            name: "step".into(),
-        })
+        .map(|(f, _)| ClipEvent::new(((f + n - first) % n) as f64 / 60.0, "step"))
         .collect();
     let mut clip = motion_clip(rig, &m, events).0;
     clip.events.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -179,15 +167,54 @@ pub fn airborne(rig: &Rig, kata: &Kata) -> Clip {
     let mut m = kata.motion(60.0);
     let rest = m.body.rest()[0];
     m.root.iter_mut().for_each(|p| *p = rest);
-    let events = kata
+    sized(rig, &m, events(rig, kata, &m.body), &|_| None, kata.step).0
+}
+
+/// A movement's moments, at the times they play and on the rig's parts.
+fn events(rig: &Rig, kata: &Kata, body: &Body) -> Vec<ClipEvent> {
+    // The rig's part for a bone, or for the nearest one it hangs from.
+    let part_for = |bone: usize| {
+        std::iter::successors(Some(bone), |&b| body.bones[b].parent)
+            .find_map(|b| rig.parts.iter().find(|p| bone_of(rig, body, &p.name) == Some(b)).map(|p| (b, p)))
+    };
+    let mut out: Vec<ClipEvent> = kata
         .events
         .iter()
-        .map(|(t, n)| ClipEvent {
-            t: t / kata.speed,
-            name: n.clone(),
+        .map(|e| {
+            let on = kata.side_of(e);
+            let held = body.held.iter().find(|h| Some(&h.name) == on.as_ref());
+            let bone = held.map(|h| h.hand).or_else(|| body.index(on.as_deref()?));
+            let at = bone.and_then(part_for);
+            let line = bone.zip(at).map(|(bone, (b, p))| {
+                let size = DVec3::from_array(p.pivot).length() / body.rest()[b].length().max(1e-6);
+                let size = if p.parent.is_some() {
+                    DVec3::from_array(p.pivot).length() / body.bones[b].at.length().max(1e-6)
+                } else {
+                    size
+                };
+                let rest = body.rest();
+                let from = rest[bone] - rest[b];
+                let (a, z) = match held {
+                    // A thing keeps its size whatever the body's.
+                    Some(h) => {
+                        let fist = (from + h.grasp.palm) * size;
+                        (fist, fist + h.grasp.along * h.length)
+                    }
+                    None => (from * size, (from + body.end_of(bone)) * size),
+                };
+                [a, z].map(|v| v.to_array().map(|x| (x * 1000.0).round() / 1000.0 + 0.0))
+            });
+            ClipEvent {
+                t: kata.played(e.t),
+                until: e.until.map(|u| kata.played(u)),
+                part: at.map(|(_, p)| p.name.clone()),
+                line,
+                ..ClipEvent::new(0.0, e.name.as_str())
+            }
         })
         .collect();
-    motion_clip(rig, &m, events).0
+    out.sort_by(|a, b| a.t.total_cmp(&b.t));
+    out
 }
 
 /// How a model goes in the hand of a rig that a movement put something in:
@@ -262,10 +289,10 @@ fn hip_height(rig: &Rig, body: &Body) -> f64 {
 
 /// Any movement as a clip of `rig`.
 pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<String>) {
-    sized(rig, m, events, &|_| None)
+    sized(rig, m, events, &|_| None, None)
 }
 
-fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> Option<DVec3>) -> (Clip, Vec<String>) {
+fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> Option<DVec3>, step: Option<f64>) -> (Clip, Vec<String>) {
     let own = body_of(rig);
     let animal = own.is_some() && m.body.kind != "human";
     let mut m = match own {
@@ -385,6 +412,14 @@ fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> 
             .chain(b.iter().map(|k| k.t))
             .map(|t| (t * 60.0).round() as usize)
             .collect();
+        if let Some(s) = step {
+            // Still between one drawing and the next.
+            at = (0..)
+                .map(|k| (k as f64 * 60.0 / s).round() as usize)
+                .take_while(|f| *f < frames)
+                .collect();
+            at.push(frames - 1);
+        }
         at.sort_unstable();
         at.dedup();
         if looped {
@@ -402,7 +437,7 @@ fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> 
                 t: ((f as f64 / 60.0).min(length) * 1e4).round() / 1e4,
                 rot: round(to_euler(turns[i][f]), 10.0),
                 pos: if both { round(shifts[i][f].to_array(), 1e4) } else { [0.0; 3] },
-                ease: Ease::Flow,
+                ease: if step.is_some() { Ease::Step } else { Ease::Flow },
             })
             .map(|mut k| {
                 k.t = k.t.min(length);

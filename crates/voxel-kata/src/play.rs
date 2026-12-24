@@ -9,7 +9,7 @@ use crate::body::{Body, Side, numbers, side, signs, stem, turn};
 use crate::change::onto;
 use crate::curve::{Ease, Key, Track};
 use crate::held::{Aim, Before, other_hands, rolls, wield};
-use crate::lang::{Beat, Kata, Place, Way, arc};
+use crate::lang::{Beat, Event, Kata, Place, Way, arc};
 use crate::motion::{Motion, Weights, heading, lowest, place};
 
 pub const GRAVITY: f64 = 9.81;
@@ -302,11 +302,77 @@ fn keyed(t: f64, v: DVec3, ease: Ease) -> Key<DVec3> {
 impl Kata {
     /// Seconds as played.
     pub fn play_seconds(&self) -> f64 {
-        self.seconds() / self.speed
+        self.played(self.seconds())
+    }
+
+    /// When the second `t` of the text is played: later by what `freeze`
+    /// holds before it, and by the `tempo` and `speed` it goes at.
+    pub fn played(&self, t: f64) -> f64 {
+        let more: f64 = self.tempo.iter().map(|(a, b, f)| (t.clamp(*a, *b) - a) * (1.0 / f - 1.0)).sum();
+        let held: f64 = self.freezes.iter().filter(|f| f.0 < t - 1e-9).map(|f| f.1).sum();
+        (t + more + held) / self.speed
+    }
+
+    /// The second of the text that shows at `p` seconds of play.
+    fn written(&self, p: f64) -> f64 {
+        let (mut lo, mut hi) = (0.0, self.seconds());
+        for _ in 0..40 {
+            let mid = (lo + hi) / 2.0;
+            if self.played(mid) < p {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo + hi) / 2.0
+    }
+
+    /// The bone or thing an event is on, with left and right swapped if
+    /// the movement is mirrored.
+    pub fn side_of(&self, e: &Event) -> Option<String> {
+        let on = e.on.clone()?;
+        if !self.mirror {
+            return Some(on);
+        }
+        Some(match (on.strip_suffix("_l"), on.strip_suffix("_r")) {
+            (Some(b), _) => format!("{b}_r"),
+            (_, Some(b)) => format!("{b}_l"),
+            _ => on,
+        })
     }
 
     /// The movement at `fps` frames a second.
     pub fn motion(&self, fps: f64) -> Motion {
+        if self.freezes.is_empty() && self.tempo.is_empty() {
+            return self.even(fps);
+        }
+        let mut plain = self.clone();
+        (plain.freezes, plain.tempo, plain.speed) = (Vec::new(), Vec::new(), 1.0);
+        // Slowed stretches need more of it.
+        let m = plain.even(fps.max(240.0));
+        let long = self.play_seconds();
+        let count = if self.looped {
+            ((long * fps).round() as usize).max(1)
+        } else {
+            (long * fps + 0.02).floor() as usize + 1
+        };
+        let mut out = Motion {
+            body: m.body.clone(),
+            fps,
+            root: Vec::with_capacity(count),
+            turns: Vec::with_capacity(count * m.body.bones.len()),
+            looped: self.looped,
+        };
+        for f in 0..count {
+            let (root, turns) = m.at(self.written(f as f64 / fps));
+            out.root.push(root);
+            out.turns.extend(turns);
+        }
+        out
+    }
+
+    /// The movement at the times its text says, but for `speed`.
+    fn even(&self, fps: f64) -> Motion {
         let body = &self.body;
         let n = body.bones.len();
         let len = self.seconds();
@@ -634,26 +700,38 @@ impl Kata {
         out
     }
 
+    /// How long a hand or foot takes to come off a place it kept until
+    /// `t`: a drawn fight snaps, so there it is free halfway to the next
+    /// beat.
+    fn letting_go(&self, t: f64) -> f64 {
+        if !self.anime {
+            return LET_GO;
+        }
+        let next = self.beats.iter().map(|b| b.t - t).filter(|d| *d > 1e-6);
+        (next.fold(f64::MAX, f64::min) * 0.5).clamp(0.01, LET_GO)
+    }
+
     fn plant(&self, m: &mut Motion, k: f64) {
         let n = m.body.bones.len();
         let mut plants = self.plants.clone();
         plants.extend(self.stays());
         let whole = m.frames() as f64 / m.fps;
         for (end, a, b) in plants {
+            let go = self.letting_go(b) * k;
             let (a, mut b) = (a * k, b * k);
             // Let go before a loop starts over.
-            if m.looped && b < whole - 1e-6 && b > whole - LET_GO {
-                b = (whole - LET_GO).max(a);
+            if m.looped && b < whole - 1e-6 && b > whole - go {
+                b = (whole - go).max(a);
             }
             let fa = ((a * m.fps).round() as usize).min(m.frames() - 1);
             let p = m.placed(fa);
             let (at, rot) = (p.at[end], p.rot[end]);
             for f in fa..m.frames() {
                 let t = f as f64 / m.fps;
-                if t > b + LET_GO {
+                if t > b + go {
                     break;
                 }
-                let w = if t <= b { 1.0 } else { 1.0 - (t - b) / LET_GO };
+                let w = if t <= b { 1.0 } else { 1.0 - (t - b) / go };
                 let w = w * w * (3.0 - 2.0 * w);
                 let free = m.placed(f);
                 let mut to = free.at[end].lerp(at, w);

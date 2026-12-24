@@ -1,0 +1,30 @@
+// A leap with the blade far behind the head, a hang in the air, then one straight line down into a deep crouch.
+body human height=1.75
+style anime
+hold sword hand_r length=0.95 butt=0.25 blade
+pose swready: hips turn=40 bend=12; spine bend=10 twist=8; chest bend=6 twist=8; neck bend=-4 twist=-20; head twist=-36 bend=-14; arm_l swing=47 spread=5 twist=8; elbow_l bend=60; hand_l at=0.08,0.90,0.17; arm_r swing=-20 twist=56; elbow_r bend=60; hand_r at=-0.10,0.96,0.24; sword to=-1,-0.25,0.11 edge=down; foot_l at=0.34,0,-0.37; foot_r at=-0.44,0,0.50
+pose carry: hips turn=32 bend=8; spine bend=8 twist=4; chest bend=4 twist=4; neck bend=0 twist=-14; head twist=-26 bend=-10; arm_l swing=-19 spread=-9 twist=11; elbow_l bend=122; arm_r swing=30 spread=40 twist=-0.01; elbow_r bend=70; hand_r at=0.34,1.08,0.44; sword to=0.20,0.65,0.70; foot_l at=0.39,0,-0.32; foot_r at=-0.47,0,0.41
+pose load: hips turn=20 bend=24; spine bend=18; chest bend=8; neck bend=-12; head twist=-20 bend=-20; arm_l swing=40 twist=26; elbow_l bend=60; arm_r swing=0 twist=48; elbow_r bend=60; hand_r at=0.01,0.84,0.24; sword to=-0.87,-0.10,0.53 edge=down; foot_l at=0.34,0,-0.23; foot_r at=-0.43,0,0.28; foot_r point=30
+pose rise: hips turn=10 bend=0; spine bend=-4; chest bend=-4; neck bend=6; arm_l swing=110 twist=-0.00; elbow_l bend=60; arm_r swing=110 spread=20 twist=-0.01; elbow_r bend=60; hand_r at=0.30,1.93,0.17; sword to=-0.23,1.00,0.40; leg_l swing=40; knee_l bend=60; leg_r swing=-25; knee_r bend=10; foot_r point=60
+pose hang: hips turn=5 bend=-14; spine bend=-16; chest bend=-16; neck bend=20; head bend=10; arm_l swing=170 twist=0.02; elbow_l bend=60; arm_r swing=170 spread=10 twist=0.03; elbow_r bend=60; hand_r at=-0.14,2.37,0.11; sword to=-0.78,-0.50,0.22; leg_l swing=50 spread=4; knee_l bend=110; foot_l point=30; leg_r swing=-20 spread=6; knee_r bend=80; foot_r point=40
+pose half: hips turn=0 bend=20; spine bend=12; chest bend=8; neck bend=-6; head bend=-6; arm_l swing=90 twist=67; elbow_l bend=30; arm_r swing=90 twist=0.00; elbow_r bend=30; hand_r at=0.61,1.75,-0.07; sword to=0.90,0.70,0 edge=down; leg_l swing=60; knee_l bend=60; leg_r swing=-15; knee_r bend=40; foot_r point=30
+pose split: hips turn=0 bend=30; spine bend=20; chest bend=8; neck bend=-14; head bend=-20; arm_l swing=70 twist=1; elbow_l bend=20; arm_r swing=70 twist=0.00; elbow_r bend=20; hand_r at=0.78,0.40,-0.15; sword to=1.00,-0.22,0 edge=down; foot_l at=0.46,0,-0.18; foot_r at=-0.70,0,0.16; foot_r point=40
+at 0 swready: hips up=-0.27
+at 0.12 load snap: hips up=-0.38 fwd=0.02
+at 0.26 load stop: hips up=-0.39 fwd=0.03
+at 0.34 rise: hips up=0.25 fwd=0.35
+at 0.46 hang out: hips up=0.74 fwd=0.72
+at 0.72 hang stop: hips up=0.80 fwd=0.92
+at 0.77 half linear: hips up=0.30 fwd=1.15
+at 0.81 split linear: hips up=-0.42 fwd=1.40
+at 1.22 split stop: hips up=-0.435 fwd=1.43
+at 1.48 carry: hips up=-0.23 fwd=1.45
+at 1.68 swready out: hips up=-0.29 fwd=1.45
+at 1.90 swready stop: hips up=-0.27 fwd=1.45
+grip hand_l sword at=-0.16 0-0.25
+grip hand_l sword at=-0.16 0.38-1.24
+grip hand_l sword at=-0.16 1.66-1.90
+event 0.28 jump hips
+event 0.72-0.81 trail sword
+event 0.81 heavy_hit sword
+event 0.81 land hips

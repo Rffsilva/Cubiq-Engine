@@ -15,7 +15,7 @@ fn ready(name: &str) -> Motion {
 fn every_move_that_comes_with_it_is_good() {
     for (name, _, source) in moves::MOVES {
         let kata = parse(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let seen = eyes::look(&kata.motion(60.0), kata.meant.as_ref().map(|m| m.what.as_str()));
+        let seen = eyes::look_kata(&kata);
         assert!(seen.scores.overall >= 8.0, "{name}: {}", seen.verdict);
         assert!(!seen.timeline.is_empty() && !seen.figures.is_empty());
     }
@@ -536,4 +536,78 @@ fn a_base_is_put_on_the_body_the_text_names() {
         .map(|p| voxel_kata::motion::lowest(&a.body, p))
         .fold(1.0, f64::min);
     assert!(low > -0.01, "{low}");
+}
+
+const DRAWN: &str = "body human
+style anime
+pose a: arm_r swing=-60; elbow_r bend=100
+pose b: hips bend=15; hand_r at=0.8,1.4,0.1; leg_l swing=45; knee_l bend=40; leg_r swing=-40
+at 0 a
+at 0.3 a stop
+at 0.35 b snap
+at 0.6 b stop
+at 1.0 a stop
+";
+
+#[test]
+fn a_moment_knows_its_part_and_its_end() {
+    let k = parse(&format!(
+        "{DRAWN}event 0.35 hit hand_r\nevent 0.3-0.4 trail foot_l\nevent 0.5 step\n"
+    ))
+    .unwrap();
+    let e: Vec<_> = k.events.iter().map(|e| (e.t, e.until, e.name.as_str(), e.on.as_deref())).collect();
+    assert!(e.contains(&(0.35, None, "hit", Some("hand_r"))), "{e:?}");
+    assert!(e.contains(&(0.3, Some(0.4), "trail", Some("foot_l"))), "{e:?}");
+    assert!(e.contains(&(0.5, None, "step", None)), "{e:?}");
+    let k = parse(&format!("{DRAWN}mirror\nevent 0.35 hit hand_r\n")).unwrap();
+    assert_eq!(k.side_of(&k.events[0]).as_deref(), Some("hand_l"));
+    let wrong = parse(&format!("{DRAWN}event 0.35 hit hnad_r\n")).unwrap_err();
+    assert!(format!("{wrong:?}").contains("hand_r"), "{wrong:?}");
+}
+
+#[test]
+fn a_freeze_and_a_tempo_change_when_things_play() {
+    let plain = parse(DRAWN).unwrap();
+    let k = parse(&format!(
+        "{DRAWN}freeze 0.4 0.2\ntempo 0.6-1.0 0.5\nevent 0.35 hit\nevent 0.8 late\n"
+    ))
+    .unwrap();
+    assert!((k.played(0.35) - 0.35).abs() < 1e-9);
+    assert!((k.played(0.6) - 0.8).abs() < 1e-9);
+    assert!((k.played(0.8) - 1.2).abs() < 1e-9);
+    let (m, p) = (k.motion(60.0), plain.motion(60.0));
+    assert!((m.length() - 1.6).abs() < 0.04, "{}", m.length());
+    let at = |m: &Motion, t: f64| m.placed((t * 60.0).round() as usize).at[m.body.index("hand_r").unwrap()];
+    assert!(at(&m, 0.45).distance(at(&m, 0.55)) < 1e-6, "it moves in the freeze");
+    assert!(at(&m, 1.2).distance(at(&p, 0.8)) < 0.02);
+}
+
+#[test]
+fn a_drawn_blow_is_judged_as_one() {
+    let good = parse(moves::source("heavy_punch").unwrap()).unwrap();
+    assert!(eyes::look_kata(&good).scores.overall >= 8.0);
+    let kinds = |text: &str| -> Vec<&str> {
+        let seen = eyes::look_kata(&parse(&format!("body human\nstyle anime\n{text}event 0.5 hit hand_r\n")).unwrap());
+        assert!(seen.scores.overall < 8.0, "{}", seen.verdict);
+        seen.problems.iter().map(|p| p.kind).collect()
+    };
+    let slow = kinds("at 0: arm_r swing=20\nat 0.5: arm_r swing=80\nat 1.0: arm_r swing=20\n");
+    assert!(slow.contains(&"soft_hit") && slow.contains(&"small_pose"), "{slow:?}");
+    let sudden = kinds(
+        "at 0: arm_r swing=70\nat 0.45: arm_r swing=70\nat 0.5: arm_r swing=80\nat 0.55: arm_r swing=0\nat 0.6: arm_r swing=80\nat 0.65: arm_r swing=0\nat 1.0: arm_r swing=0\n",
+    );
+    assert!(sudden.contains(&"no_windup") && sudden.contains(&"no_hold"), "{sudden:?}");
+}
+
+#[test]
+fn moments_of_a_base_come_along() {
+    let k = parse("base heavy_punch\nspeed 2\n").unwrap();
+    let was = parse(moves::source("heavy_punch").unwrap()).unwrap();
+    let hit = |k: &voxel_kata::Kata| {
+        let e = k.events.iter().find(|e| e.name == "heavy_hit").expect("the hit");
+        (k.played(e.t), e.on.clone())
+    };
+    let ((a, on), (b, was_on)) = (hit(&k), hit(&was));
+    assert!((a - b / 2.0).abs() < 0.02, "{a} {b}");
+    assert_eq!(on, was_on);
 }
