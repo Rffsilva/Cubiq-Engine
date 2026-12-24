@@ -923,6 +923,7 @@ impl PlaySession {
             }
             ApiError::new(ErrorCode::FailedPrecondition, format!("could not start the game: {e}"))
         })?;
+        core.host = Some(Box::new(voxel_net::host::Practice::default()));
         if let Some(root) = project_root {
             match voxel_script::ScriptRules::from_project(root) {
                 Ok(r) => core.rules = Some(Box::new(r)),

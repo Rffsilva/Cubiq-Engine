@@ -84,6 +84,11 @@ impl GameSound {
         }
     }
 
+    /// Another game: its sounds may have the same names.
+    pub fn forget_game(&mut self) {
+        self.project.clear();
+    }
+
     /// Open the speakers the first time; a line for the log if that fails.
     pub fn start(&mut self) -> Option<String> {
         if self.tried {

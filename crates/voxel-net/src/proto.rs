@@ -372,6 +372,13 @@ pub struct FirstPerson {
     /// (`game.quit`).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub quits: u32,
+    /// Where a script sent this player: into another game or back to
+    /// their own (`game.join`, `game.leave`).
+    #[serde(default, skip_serializing_if = "crate::host::Travel::is_default")]
+    pub travel: crate::host::Travel,
+    /// The built-in screen for hosting and joining (`game.play_together`).
+    #[serde(default, skip_serializing_if = "crate::host::Together::is_default")]
+    pub together: crate::host::Together,
     /// Where the player's camera is (`game.set_camera`): only what the
     /// game changed.
     #[serde(default, skip_serializing_if = "CameraView::is_default")]

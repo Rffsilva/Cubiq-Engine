@@ -169,13 +169,14 @@ the game.
 |---|---|
 | `cubiq new <folder> [--template T] [--world-style S]` | Create a project, optionally from a game template |
 | `cubiq play <project> [--world W]` | Play the game; no editor |
+| `cubiq play <project> --host` / `--join ADDRESS --key KEY` | Play it with friends |
 | `cubiq edit <project> [--mcp-port 7781]` | The editor; with the port, an agent can share its world |
 | `cubiq mcp [--projects-root DIR] [--open P]` | MCP server for AI agents (Claude starts this itself) |
 | `cubiq mcp --project P --http 127.0.0.1:7878` | One MCP server shared by several agents (team board, region claims) |
 | `cubiq mcp-config [--project P]` | Print the MCP settings to paste into Claude |
 | `cubiq tool <name> '<json>'` | Call one MCP tool from a shell, no MCP client needed (`--list` lists them) |
 | `cubiq package <project> --out <dir>` | A folder players can run |
-| `cubiq serve <project>` | Dedicated multiplayer server |
+| `cubiq serve <project or packaged game>` | Dedicated multiplayer server |
 | `cubiq review <project> [name]` | Judge the sounds and animations an agent put up: play, rate, tag and comment in the browser (`--phone` for a phone on the same Wi-Fi) |
 | `cubiq check <project>` | Bots play every level to its win; PASS/FAIL table |
 | `cubiq doctor` | Check GPU, folders, scripting; print MCP settings |

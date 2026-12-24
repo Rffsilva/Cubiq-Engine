@@ -13,7 +13,7 @@ use crate::package::{STAMP_FILE, Stamp, copy_tree};
 
 #[derive(clap::Args, Debug, Clone)]
 pub struct PlayArgs {
-    /// The game project folder.
+    /// The game project folder, or a packaged game.
     pub project: PathBuf,
     /// World to play (default: the project's default world).
     #[arg(long)]
@@ -32,7 +32,63 @@ pub struct PlayArgs {
     #[arg(long)]
     pub replay: Option<PathBuf>,
     #[command(flatten)]
+    pub together: Together,
+    #[command(flatten)]
     pub test: TestRun,
+}
+
+/// The name of a player who gave none, in their own game.
+pub const PLAYER_NAME: &str = "player";
+
+/// Playing with friends: let them in, or go to one's game.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct Together {
+    /// Let friends join this game: prints the address and key to send
+    /// them. They need the same game and engine version.
+    #[arg(long, conflicts_with = "join")]
+    pub host: bool,
+    /// Join a friend's game: its address, such as 192.168.1.20:7800.
+    #[arg(long, value_name = "ADDRESS")]
+    pub join: Option<String>,
+    /// With --join: the key the host sent you. With --host: use this key
+    /// instead of a new random one (short keys can be guessed).
+    #[arg(long)]
+    pub key: Option<String>,
+    /// With --host: the UDP port to listen on (default 7800, or any free
+    /// one when that is taken).
+    #[arg(long, requires = "host")]
+    pub port: Option<u16>,
+    /// Your name in the game. What a game saves for a player goes by name.
+    /// Default: "player" alone, and a made-up name that stays yours in
+    /// friends' games.
+    #[arg(long)]
+    pub name: Option<String>,
+}
+
+/// What a packaged game takes on its command line; without any, it plays.
+#[derive(clap::Parser, Debug)]
+#[command(about = "Play the game, alone or with friends")]
+pub struct GameCli {
+    #[command(flatten)]
+    pub common: Common,
+    #[command(flatten)]
+    pub together: Together,
+    #[command(subcommand)]
+    pub command: Option<GameCommand>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum GameCommand {
+    /// Run a server for this game, without a window: players join it with
+    /// its address and key.
+    Serve(crate::game_cli::ServeOptions),
+}
+
+/// Is this command line for the packaged game (and not for the engine,
+/// which the same program is too)?
+pub fn for_the_game(args: &[std::ffi::OsString]) -> bool {
+    args.first()
+        .is_none_or(|a| a == "serve" || a.to_str().is_some_and(|a| a.starts_with('-')))
 }
 
 /// For tests and demos with no one at the keyboard: pictures at chosen
@@ -137,26 +193,38 @@ pub fn sync_copy(src: &Path, dst: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// A packaged app was started: copy its game where it can be written and
-/// play it. `VOXEL_CAPTURE` / `VOXEL_CAPTURE_AFTER` / `VOXEL_WINDOWED` in
-/// the environment are for tests (the app gets no arguments).
-pub fn run_bundled(game: &Path) -> i32 {
-    let id = Stamp::read(game).map(|s| s.id).unwrap_or_else(|| "voxel-game".into());
-    let Some(dir) = data_dir(&id) else {
-        eprintln!("cannot find a folder for game data (no home folder is set)");
-        return 2;
-    };
-    // After the checks above: their messages still reach a terminal.
-    if std::env::var_os("VOXEL_KEEP_CONSOLE").is_none() {
-        crate::platform::hide_own_console();
+/// The game folder inside a packaged game: a Mac `.app`, or the folder
+/// with the Windows program or a start script beside `game`.
+pub fn packaged_game(package: &Path) -> Option<PathBuf> {
+    let manifest = voxel_project::project::MANIFEST_FILE;
+    let has = |g: PathBuf| g.join(manifest).is_file().then_some(g);
+    if package.join(manifest).is_file() {
+        return None;
     }
+    has(package.join("Contents").join("Resources").join("game")).or_else(|| has(package.join("game")))
+}
+
+/// The project folder for `path`: a project itself, or a packaged game,
+/// copied to where it can be written.
+pub fn playable(path: &Path) -> Result<PathBuf, String> {
+    match packaged_game(path) {
+        Some(g) if g.join(STAMP_FILE).is_file() => unpack(&g),
+        Some(g) => crate::dist::project_dir(&g),
+        // Its game folder itself, straight from inside a package.
+        None if path.join(STAMP_FILE).is_file() => unpack(path),
+        None => crate::dist::project_dir(path),
+    }
+}
+
+/// The player's own copy of a packaged game, made (again) when needed: the
+/// package itself may be read-only, and signed.
+fn unpack(game: &Path) -> Result<PathBuf, String> {
+    let id = Stamp::read(game).map(|s| s.id).unwrap_or_else(|| "voxel-game".into());
+    let dir = data_dir(&id).ok_or("cannot find a folder for game data (no home folder is set)")?;
     match sync_copy(game, &dir) {
         Ok(true) => log::info!("copied the game to {}", dir.display()),
         Ok(false) => {}
-        Err(e) => {
-            eprintln!("cannot copy the game to {}: {e}", dir.display());
-            return 2;
-        }
+        Err(e) => return Err(format!("cannot copy the game to {}: {e}", dir.display())),
     }
     // Sounds shipped as their Hum source only (`cubiq package`): made once.
     let (made, problems) = voxel_api::session::sounds::render_missing_hum_sounds(&dir);
@@ -166,11 +234,30 @@ pub fn run_bundled(game: &Path) -> i32 {
     for p in problems {
         log::warn!("sound not rendered: {p}");
     }
-    let Ok(cli) = <crate::Cli as clap::Parser>::try_parse_from(["cubiq"]) else {
-        return 2;
+    Ok(dir)
+}
+
+/// A packaged app was started: play its game, or serve it to others.
+/// `VOXEL_CAPTURE` / `VOXEL_CAPTURE_AFTER` / `VOXEL_REPLAY` /
+/// `VOXEL_WINDOWED` in the environment are for tests.
+pub fn run_bundled(game: &Path) -> i32 {
+    let cli = <GameCli as clap::Parser>::parse();
+    if let Some(GameCommand::Serve(o)) = &cli.command {
+        return crate::game_cli::serve_game(game, o);
+    }
+    // After the command line: its messages still reach a terminal.
+    if std::env::var_os("VOXEL_KEEP_CONSOLE").is_none() {
+        crate::platform::hide_own_console();
+    }
+    let dir = match unpack(game) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
     };
     let mut common = cli.common;
-    common.windowed = std::env::var_os("VOXEL_WINDOWED").is_some();
+    common.windowed |= std::env::var_os("VOXEL_WINDOWED").is_some();
     let a = PlayArgs {
         project: dir,
         world: None,
@@ -179,7 +266,8 @@ pub fn run_bundled(game: &Path) -> i32 {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(12.0),
-        replay: None,
+        replay: std::env::var_os("VOXEL_REPLAY").map(PathBuf::from),
+        together: cli.together,
         test: TestRun::default(),
     };
     run(common, &a)
@@ -187,18 +275,23 @@ pub fn run_bundled(game: &Path) -> i32 {
 
 pub fn run(common: Common, a: &PlayArgs) -> i32 {
     // Only an existing project: the editor would make a new one.
-    let project = match crate::dist::project_dir(&a.project) {
+    let project = match playable(&a.project) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("cubiq play: {e}");
             return 1;
         }
     };
+    let author = match (&a.together.name, &a.together.join) {
+        (Some(n), _) => n.clone(),
+        (None, Some(_)) => editor::own_name(&project),
+        (None, None) => PLAYER_NAME.into(),
+    };
     let args = EditArgs {
         project,
         world: a.world.clone(),
         generator: "terrain".into(),
-        author: "player".into(),
+        author,
         mcp_port: None,
         capture: a.capture.clone(),
         capture_after: a.capture_after,
@@ -209,6 +302,7 @@ pub fn run(common: Common, a: &PlayArgs) -> i32 {
         join: None,
         key: None,
         player: true,
+        together: a.together.clone(),
     };
     editor::run(common, args)
 }
@@ -277,6 +371,43 @@ mod tests {
         assert!(dst.join("scripts/b.luau").is_file());
         assert!(dst.join(".voxel/play/save").is_file());
         assert_eq!(std::fs::read_to_string(dst.join(STAMP_FILE)).unwrap(), "hash = \"2\"");
+    }
+
+    #[test]
+    fn packages_and_projects_are_told_apart() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |p: &str| {
+            let p = d.path().join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        put("My.app/Contents/Resources/game/voxel.project.toml");
+        put("win/game/voxel.project.toml");
+        put("proj/voxel.project.toml");
+        put("proj/game/voxel.project.toml");
+        let at = |p: &str| packaged_game(&d.path().join(p));
+        assert!(at("My.app").unwrap().ends_with("Contents/Resources/game"));
+        assert!(at("win").unwrap().ends_with("win/game"));
+        assert_eq!(at("proj"), None);
+        assert_eq!(at("nothing"), None);
+        // Not stamped by `cubiq package`: played where it is.
+        assert!(playable(&d.path().join("win")).unwrap().ends_with("win/game"));
+    }
+
+    #[test]
+    fn a_packaged_game_takes_a_command_line() {
+        use clap::Parser;
+        let args = |a: &[&str]| for_the_game(&a.iter().map(Into::into).collect::<Vec<_>>());
+        assert!(args(&[]) && args(&["--join", "x"]) && args(&["serve"]));
+        assert!(!args(&["play", "."]) && !args(&["mcp"]));
+        let c = GameCli::try_parse_from(["g", "--join", "1.2.3.4", "--key", "k", "--name", "Ana", "--windowed"]).unwrap();
+        assert_eq!(c.together.join.as_deref(), Some("1.2.3.4"));
+        assert!(c.common.windowed && c.command.is_none());
+        let c = GameCli::try_parse_from(["g", "serve", "--port", "7801", "--max-players", "8"]).unwrap();
+        let Some(GameCommand::Serve(o)) = c.command else { panic!() };
+        assert_eq!((o.port, o.max_players), (7801, Some(8)));
+        assert!(GameCli::try_parse_from(["g", "--host", "--join", "x"]).is_err());
+        assert!(GameCli::try_parse_from(["g", "--port", "1"]).is_err());
     }
 
     #[test]

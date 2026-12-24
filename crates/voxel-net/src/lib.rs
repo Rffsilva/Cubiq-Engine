@@ -26,6 +26,7 @@ pub mod core;
 pub mod falling;
 pub mod fast;
 pub mod files;
+pub mod host;
 pub mod keys;
 pub mod loops;
 pub mod marks;
