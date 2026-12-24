@@ -262,8 +262,10 @@ fn body(p: &Player, a: &super::Actor, shapes: &HashMap<String, Shape>, t: f64) -
             limb: None,
         });
     }
+    let feet = DVec3::new(shift.x + root.x, shift.y + low(&now.at) - low(&p.rest.at), shift.z + root.z);
     Body {
-        feet: DVec3::new(shift.x + root.x, shift.y + low(&now.at) - low(&p.rest.at), shift.z + root.z),
+        feet,
+        stands: feet,
         yaw: ahead.z.atan2(ahead.x).to_degrees(),
         height,
         breadth: height * 0.3,

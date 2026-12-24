@@ -353,7 +353,7 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
         names.dedup();
         for n in names {
             foe |= s.flare_source(n, false)?.contains("target");
-            let said = voxel_flare::report(&*s.flare(n)?);
+            let said = voxel_api::session::flares::report(&*s.flare(n)?);
             notes.extend(said.problems.iter().map(|p| format!("{n}: {p}")));
         }
         for (n, c) in &set.colors {
@@ -363,7 +363,7 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
     } else {
         let f = s.flare_read(&source)?;
         long = length(&f);
-        report = Some(voxel_flare::report(&f));
+        report = Some(voxel_api::session::flares::report(&f));
         shelf.flare = Some(Arc::new(f));
     }
 

@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use voxel_flare::{Fault, Flare, Report, Set};
+use voxel_flare::{Fault, Flare, Kind, Report, Set};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::session::Session;
@@ -95,6 +95,23 @@ fn fault(f: Fault) -> ApiError {
 pub fn parse_with(source: &str, find: &dyn Fn(&str) -> Option<String>) -> ApiResult<Flare> {
     small(source)?;
     voxel_flare::parse_with(source, find).map_err(fault)
+}
+
+/// What an effect does in words. One that draws a ribbon where it is
+/// started is made for something that moves: it is judged on a swinging
+/// hand, not on a place that stands still.
+pub fn report(f: &Flare) -> Report {
+    let mut moving = f.clone();
+    for l in &mut moving.lines {
+        let ribbon = l.kind == Kind::Trail || (l.kind == Kind::Slash && l.arc.lo == 0.0 && l.arc.hi == 0.0);
+        if ribbon && matches!(l.on.as_str(), "" | "here") {
+            l.on = "hand_r".into();
+        }
+    }
+    Report {
+        story: voxel_flare::report(f).story,
+        ..voxel_flare::report(&moving)
+    }
 }
 
 fn small(source: &str) -> ApiResult<()> {
@@ -334,7 +351,7 @@ impl Session {
         // A text that uses the name it is about to get would never end.
         let f = parse_with(source, &|n| if n == name { Some(source.into()) } else { self.flare_source(n, false).ok() })?;
         self.flare_save(name, source, overwrite, false)?;
-        let report = voxel_flare::report(&f);
+        let report = report(&f);
         Ok((Arc::new(f), report))
     }
 

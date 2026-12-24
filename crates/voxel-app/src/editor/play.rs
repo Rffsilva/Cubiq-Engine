@@ -592,10 +592,10 @@ impl Play {
                 // A sword crosses half the picture between two frames: what
                 // trails follow is noted more often than that.
                 if let Some((t0, was, yaw)) = self.flares.last(e.id)
-                    && t - t0 < 0.2
+                    && t - t0 < 0.5
                     && was.distance(feet) < 3.0
                 {
-                    let n = (((t - t0) * BETWEEN).ceil() as usize).min(8);
+                    let n = (((t - t0) * BETWEEN).ceil() as usize).min(24);
                     let turn = (e.yaw - yaw + 180.0).rem_euclid(360.0) - 180.0;
                     for k in 1..n {
                         let w = k as f64 / n as f64;

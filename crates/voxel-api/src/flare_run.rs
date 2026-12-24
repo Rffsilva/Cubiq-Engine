@@ -206,6 +206,10 @@ const THICK: &[(&str, f64)] = &[
     ("toe", 0.035),
 ];
 
+/// Parts shorter than this share of a body's height are left out of its
+/// limbs.
+const SMALL: f64 = 0.045;
+
 /// How thick a part is on a body of this height, metres.
 pub(crate) fn thick(part: &str, height: f64) -> f64 {
     THICK.iter().find(|t| part.starts_with(t.0)).map_or(0.05, |t| t.1) * height / 1.75
@@ -215,6 +219,9 @@ pub(crate) fn thick(part: &str, height: f64) -> f64 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Body {
     pub feet: DVec3,
+    /// Where the figure itself stands: a movement may carry it away from
+    /// its entity (a dash, a jump inside a clip).
+    pub stands: DVec3,
     /// Degrees, 0 = +x, 90 = +z.
     pub yaw: f64,
     /// Metres; 0 not known.
@@ -230,11 +237,31 @@ fn facing(yaw: f64) -> DVec3 {
     DVec3::new(c, 0.0, s)
 }
 
+/// How far a pose moves the figure from where it stands at rest, in the
+/// entity's frame: sideways with the part all others hang from, up when its
+/// lowest end leaves the ground.
+fn carried_off(rig: &Rig, local: &LocalPose) -> DVec3 {
+    let (now, rest) = (rig.pose(local), rig.pose(&rig.rest()));
+    let Some(root) = rig.parts.iter().position(|p| p.parent.is_none()) else {
+        return DVec3::ZERO;
+    };
+    let joint = |list: &[voxel_anim::PartPose], i: usize| list[i].centre - list[i].rot * DVec3::from_array(rig.parts[i].offset);
+    let low = |list: &[voxel_anim::PartPose]| {
+        let ends = (0..list.len()).map(|i| (list[i].centre * 2.0 - joint(list, i)).y.min(joint(list, i).y));
+        ends.fold(f64::MAX, f64::min)
+    };
+    let step = joint(&now, root) - joint(&rest, root);
+    // A step lifts a heel: that is not leaving the ground.
+    let up = (low(&now) - low(&rest) - 0.06).max(0.0);
+    DVec3::new(step.x, up, step.z)
+}
+
 impl Body {
     /// A thing without parts.
     pub fn plain(feet: DVec3, yaw: f64, height: f64, breadth: f64) -> Self {
         Self {
             feet,
+            stands: feet,
             yaw,
             height,
             breadth,
@@ -258,6 +285,8 @@ impl Body {
         // A bigger or smaller figure grows from its feet.
         let grown = |p: DVec3| feet + (p - feet) * scale;
         let mut parts = Vec::with_capacity(placed.len() + attached.len());
+        // Fingers and eyes are no limbs of their own.
+        let small = |l: &Limb, height: f64| l.ends[0].distance(l.ends[1]) + 2.0 * l.radius as f64 <= height * SMALL;
         let sizes: Vec<Option<DVec3>> = rig
             .parts
             .iter()
@@ -306,7 +335,8 @@ impl Body {
                         ends: [grown(centre - half), grown(centre + half)],
                         radius: thick(&p.name, height) as f32,
                     },
-                }),
+                })
+                .filter(|l| !small(l, height)),
             });
         }
         for a in attached {
@@ -336,6 +366,7 @@ impl Body {
         }
         Self {
             feet,
+            stands: feet + DQuat::from_rotation_y(-yaw.to_radians()) * carried_off(rig, local) * scale,
             yaw,
             height,
             breadth: height * 0.3,
@@ -419,7 +450,7 @@ impl Body {
                 dir: facing(self.yaw).as_vec3(),
                 height: size.0,
                 breadth: size.1,
-                ..Spot::at(self.feet)
+                ..Spot::at(self.stands)
             });
         }
         let (p, far) = self.find(name)?;
@@ -522,7 +553,7 @@ impl Past {
         if out.is_empty() {
             // A thing without parts: one stick through its box.
             let r = (a.breadth * 0.5).min(a.height * 0.5);
-            let feet = next.map_or(a.feet, |(b, w)| a.feet.lerp(b.feet, w));
+            let feet = next.map_or(a.feet, |(b, w)| a.stands.lerp(b.stands, w));
             if r > 0.0 {
                 out.push(Limb {
                     ends: [r, a.height - r].map(|y| feet + DVec3::Y * y),
@@ -659,7 +690,7 @@ impl Flares {
             Some(m) => m.until.is_some(),
             None => cue.part.is_some() || (flare.loops && cue.entity.is_some()),
         };
-        let lands = flare.lines.iter().any(|l| l.lands);
+        let lands = flare.lines.iter().any(|l| l.lands || l.on == "ground");
         let floor = if lands { shelf.floor(DVec3::from_array(cue.pos)) } else { None };
         // A loop started by a moment has nothing that would end it.
         if cue.id >= OWN && play.stop.is_none() {
@@ -748,7 +779,7 @@ impl Flares {
                     .past
                     .get(&entity)
                     .and_then(|p| p.0.back())
-                    .map_or([0.0; 3], |(_, b)| b.feet.to_array()),
+                    .map_or([0.0; 3], |(_, b)| b.stands.to_array()),
                 entity: Some(entity),
                 part: m.part.clone(),
                 target: None,
