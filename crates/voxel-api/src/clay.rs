@@ -754,6 +754,8 @@ impl Session {
             let made = voxel_anim::Rig {
                 description: about.clone(),
                 smooth: shown.skin,
+                layers: Vec::new(),
+                grips: Vec::new(),
                 parts,
                 clips,
             };

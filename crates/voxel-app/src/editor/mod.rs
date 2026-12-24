@@ -1843,6 +1843,7 @@ impl EditorApp {
             // Positive angles turn +x towards +z.
             rotation: glam::DQuat::from_rotation_y(-yaw_deg.to_radians()),
             voxel_size: m.voxel_size,
+            warp: glam::DMat3::IDENTITY,
         };
         if !self.st.worlds_ui.previewing {
             // Entities with a rig stand in their idle clip (or a pose the
@@ -1860,7 +1861,7 @@ impl EditorApp {
                 let handle = &self.handle;
                 let Some(rig) = self.rigs.get(&rig, |n| {
                     let n = n.to_string();
-                    handle.call(move |s| s.rig_get(&n)).ok()
+                    handle.call(move |s| s.rig_shared(&n)).ok()
                 }) else {
                     continue;
                 };

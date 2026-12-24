@@ -621,6 +621,7 @@ impl Set {
             position: at + rot * (s.middle * scale),
             rotation: rot,
             voxel_size: s.voxel * scale,
+            warp: glam::DMat3::IDENTITY,
         }
     }
 

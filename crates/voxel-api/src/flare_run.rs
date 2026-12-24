@@ -269,7 +269,7 @@ fn carried_off(rig: &Rig, local: &LocalPose) -> DVec3 {
     let Some(root) = rig.parts.iter().position(|p| p.parent.is_none()) else {
         return DVec3::ZERO;
     };
-    let joint = |list: &[voxel_anim::PartPose], i: usize| list[i].centre - list[i].rot * DVec3::from_array(rig.parts[i].offset);
+    let joint = |list: &[voxel_anim::PartPose], i: usize| list[i].joint(rig.parts[i].offset);
     let low = |list: &[voxel_anim::PartPose]| {
         let ends = (0..list.len()).map(|i| (list[i].centre * 2.0 - joint(list, i)).y.min(joint(list, i).y));
         ends.fold(f64::MAX, f64::min)

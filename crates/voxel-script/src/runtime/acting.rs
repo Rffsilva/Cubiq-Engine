@@ -1,5 +1,7 @@
 //! What a figure does about the things round it, for scripts:
-//! `game.reach`, `game.look_at`, `game.feet` (see [`voxel_sim::acting`]).
+//! `game.reach`, `game.look_at`, `game.feet` (see [`voxel_sim::acting`]);
+//! and how it is drawn: `game.set_model`, `game.bend`, `game.smear`,
+//! `game.drawn` (see [`voxel_sim::drawn`]).
 
 use std::cell::RefCell;
 
@@ -8,6 +10,7 @@ use mlua::{Function, Table, Value};
 use voxel_api::session::act::{Actor, Cast, SimCast, act};
 use voxel_net::core::CoreAccess;
 use voxel_sim::acting::{Acting, Clock, Goal, Look, Reach};
+use voxel_sim::drawn::{Drawn, MAX_BENDS, MAX_SMEARS, Shape, Smear};
 use voxel_sim::{DT, EntityId};
 
 use super::{ScriptRules, number, rt_err, vec3};
@@ -281,6 +284,144 @@ fn look_at(
     Ok(true)
 }
 
+fn drawn<'e>(a: &'e mut CoreAccess<'_>, id: u32, what: &str) -> mlua::Result<&'e mut Drawn> {
+    let e = a.sim.entities.get_mut(&EntityId(id));
+    let e = e.ok_or_else(|| rt_err(format!("{what}: there is no entity {id}")))?;
+    Ok(e.drawn.get_or_insert_default())
+}
+
+fn set_model(this: &ScriptRules, a: &mut CoreAccess<'_>, (id, name, opts): (u32, Option<String>, Option<Table>)) -> mlua::Result<()> {
+    const W: &str = "game.set_model";
+    let say = |e: voxel_api::error::ApiError| rt_err(format!("{W}: {}", e.message));
+    let e = a.sim.entities.get(&EntityId(id));
+    let e = e.ok_or_else(|| rt_err(format!("{W}: there is no entity {id}")))?;
+    let rig = e.rig.clone().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG.to_string()));
+    let mut new = e.drawn.as_deref().cloned().unwrap_or_default();
+    numbers(&opts, W, [], &["parts"])?;
+    let parts: Option<Vec<String>> = match &opts {
+        Some(t) => t.get("parts")?,
+        None => None,
+    };
+    let Some(rig) = rig else {
+        if parts.is_some() {
+            return Err(rt_err(format!("{W}: entity {id} has no rig, so it has no parts")));
+        }
+        if let Some(n) = &name {
+            this.untimed(|| a.session.prefab_object(n)).map_err(say)?;
+        }
+        a.sim.entities.get_mut(&EntityId(id)).expect("seen above").model = name;
+        return Ok(());
+    };
+    match (&name, parts) {
+        (_, Some(parts)) => {
+            for p in parts {
+                match &name {
+                    Some(n) => drop(new.parts.insert(p, n.clone())),
+                    None => drop(new.parts.remove(&p)),
+                }
+            }
+        }
+        (Some(n), None) => new.model = (*n != rig).then(|| n.clone()),
+        (None, None) => {
+            new.model = None;
+            new.parts.clear();
+        }
+    }
+    let rig = this.untimed(|| a.session.rig_drawn(&rig, Some(&new))).map_err(|e| {
+        let more = "; a body is a rig of its own: a model written with model_write that has the same part names";
+        rt_err(format!("{W}: {}{more}", e.message))
+    })?;
+    if !rig.layers.is_empty() && !rig.smooth.as_ref().is_some_and(|s| s.starts_with("clay/")) {
+        return Err(rt_err(format!(
+            "{W}: single parts can only be changed on models written in Clay without `person`; change the whole body instead"
+        )));
+    }
+    *drawn(a, id, W)? = new;
+    Ok(())
+}
+
+fn bend(this: &ScriptRules, a: &mut CoreAccess<'_>, (id, name, opts): (u32, String, Option<Table>)) -> mlua::Result<()> {
+    const W: &str = "game.bend";
+    let tick = a.sim.tick;
+    let me = this.untimed(|| actor(a, id, tick as f64 * DT, W))?;
+    part(&me, id, &name, W)?;
+    let [fade] = numbers(&opts, W, [("fade", 0.0, 10.0)], &["turn", "shift", "size"])?;
+    let mut to = Shape::default();
+    if let Some(t) = &opts {
+        for (k, slot, most) in [
+            ("turn", &mut to.turn, 360.0),
+            ("shift", &mut to.shift, 10.0),
+            ("size", &mut to.size, 10.0),
+        ] {
+            let v: Value = t.get(k)?;
+            *slot = match v {
+                Value::Nil => continue,
+                Value::Integer(_) | Value::Number(_) if k == "size" => [number(&v); 3],
+                v => vec3(&v, &format!("{W}: {k}"))?.to_array(),
+            };
+            let least = if k == "size" { 0.0 } else { -most };
+            if !slot.iter().all(|v| (least..=most).contains(v)) {
+                return Err(rt_err(format!("{W}: {k} goes from {least} to {most}")));
+            }
+        }
+    }
+    let d = drawn(a, id, W)?;
+    if d.bends.len() >= MAX_BENDS && !d.bends.iter().any(|b| b.part == name) {
+        return Err(rt_err(format!("{W}: at most {MAX_BENDS} parts of a figure are bent at once")));
+    }
+    d.bend(&name, to, fade.unwrap_or(0.1), tick);
+    Ok(())
+}
+
+fn smear(this: &ScriptRules, a: &mut CoreAccess<'_>, (id, opts): (u32, Option<Table>)) -> mlua::Result<()> {
+    const W: &str = "game.smear";
+    let now = a.sim.tick as f64 * DT;
+    let me = this.untimed(|| actor(a, id, now, W))?;
+    if me.figure.is_none() {
+        return Err(rt_err(format!("{W}: entity {id} has no rig (game.rig sets one)")));
+    }
+    let [by, seconds] = numbers(&opts, W, [("by", 0.2, 5.0), ("seconds", 0.0, 1.0)], &["part", "along"])?;
+    let name: Option<String> = opts.as_ref().map(|t| t.get("part")).transpose()?.flatten();
+    let which = name.as_ref().map(|n| part(&me, id, n, W)).transpose()?;
+    let along: Value = opts.as_ref().map_or(Ok(Value::Nil), |t| t.get("along"))?;
+    let turned = glam::DQuat::from_rotation_y(me.yaw.to_radians());
+    let way = if along.is_nil() {
+        // The way it goes, and a limb the way it swings.
+        let vel = a.sim.entities[&EntityId(id)]
+            .character
+            .map_or(DVec3::ZERO, |c| DVec3::from_array(c.vel));
+        let swing = which.map_or(DVec3::ZERO, |i| {
+            this.untimed(|| {
+                let end = |t: f64| {
+                    let (rig, local) = SimCast::new(a.session, a.sim, t).actor(id)?.figure?;
+                    Some(rig.pose(&local)[i].centre)
+                };
+                end(now + DT).zip(end(now - DT)).map_or(DVec3::ZERO, |(b, a)| (b - a) / (2.0 * DT))
+            })
+        });
+        turned * vel + swing
+    } else {
+        turned * vec3(&along, &format!("{W}: along"))?
+    };
+    let Some(way) = way.try_normalize().filter(|w| w.is_finite()) else {
+        return Err(rt_err(format!(
+            "{W}: it does not move now, so say which way: along = {{x = 0, y = 1, z = 0}}"
+        )));
+    };
+    let d = drawn(a, id, W)?;
+    if d.smears.len() >= MAX_SMEARS {
+        d.smears.remove(0);
+    }
+    d.smears.push(Smear {
+        part: name,
+        along: way.to_array(),
+        by: by.unwrap_or(1.5),
+        since: (now / DT).round() as u64,
+        seconds: seconds.unwrap_or(2.0 * DT),
+    });
+    Ok(())
+}
+
 pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     scope: &'s mlua::Scope<'s, '_>,
     this: &'a ScriptRules,
@@ -291,6 +432,23 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "look_at",
         scope.create_function(move |_, x| look_at(this, &mut ac.borrow_mut(), x))?,
+    )?;
+    set(
+        "set_model",
+        scope.create_function(move |_, x| set_model(this, &mut ac.borrow_mut(), x))?,
+    )?;
+    set("bend", scope.create_function(move |_, x| bend(this, &mut ac.borrow_mut(), x))?)?;
+    set("smear", scope.create_function(move |_, x| smear(this, &mut ac.borrow_mut(), x))?)?;
+    set(
+        "drawn",
+        scope.create_function(move |_, (id, rate): (u32, Option<f64>)| {
+            const W: &str = "game.drawn";
+            if rate.is_some_and(|r| !(1.0..=60.0).contains(&r)) {
+                return Err(rt_err(format!("{W}: drawings a second go from 1 to 60 (nil: every picture)")));
+            }
+            drawn(&mut ac.borrow_mut(), id, W)?.rate = rate;
+            Ok(())
+        })?,
     )?;
     set(
         "feet",
