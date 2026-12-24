@@ -189,6 +189,9 @@ fn piece(s: &Said) -> Result<Json, String> {
 /// Makes hair and clothes for the person of a Clay model that names any,
 /// and puts them on.
 pub fn dress(m: &mut Model) -> Result<(), String> {
+    for f in &mut m.figures {
+        dress(&mut f.model)?;
+    }
     let Some(p) = person(m)? else { return Ok(()) };
     let Some(body) = &m.body else { return Ok(()) };
     let (f, own) = (body.figure.clone(), body.colours);

@@ -143,3 +143,20 @@ fn a_film_shows_a_smooth_body() {
     assert!(((lo1 + hi1) - (lo0 + hi0)).x > 0.7, "it walked: {lo0} {hi0} {lo1} {hi1}");
     assert!(hi1.z > hi0.z + 0.3, "the arm went up: {hi0} {hi1}");
 }
+
+#[test]
+fn people_who_stand_in_a_smooth_model_come_with_it() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    let text = "model g\noutput smooth\ncolor a #a04030\npart plinth\n  box size=0.6,0.3,0.6 at=0,0.15,0 color=a\n\
+        figure guard on plinth at=0,0.3,0\n  person man height=1.8\n  wear top #35503a\n  wear trousers #333333\nend";
+    let b = clay::build(text, Default::default(), true).unwrap();
+    s.clay_save("g", &b, 16, true).unwrap();
+    let rig = s.rig_get("g").unwrap();
+    let m = s.rig_person(&rig).unwrap().unwrap();
+    let (lo, hi) = bounds(&m.posed(&rig, &rig.rest(), DAffine3::IDENTITY, []));
+    assert!((hi.y - lo.y - 2.1).abs() < 0.1, "{lo} {hi}");
+}
