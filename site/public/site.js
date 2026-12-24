@@ -34,17 +34,17 @@
   const see = new IntersectionObserver(([e]) => { if (!e.isIntersecting) vid.pause(); else if (!stopped) vid.play().catch(() => {}); }, { threshold: .4 });
   see.observe(vid);
 
-  // The loudness of lamp-light.mp3, drawn as bars that fill while it plays.
-  const loud = [43,3,42,18,74,100,89,73,70,62,54,52,50,45,39,48,61,60,55,59,48,52,48,48,49,45,41,41,41,36,35,33,32,31,29,32,31,28,25,20,21,17,15,14,12,12,11,10,10,10,10,10,8,8,8,7,7,6,6,6,5,4,4,4,3,3,3,2,2,2,2,2];
+  // The loudness of engine-start.mp3, drawn as bars that fill while it plays.
+  const loud = [14,34,28,23,32,37,69,64,24,13,98,100,24,64,52,31,35,35,31,32,38,41,27,29,32,24,29,29,23,24,27,20,17,17,25,15,16,19,21,16,21,17,17,18,16,16,13,13,14,14,14,12,11,11,12,10,9,8,9,7,6,6,6,5,4,4,3,3,2,2,2,2];
   $('#wave').innerHTML = loud.map(v => `<i style="height:${v}%"></i>`).join('');
-  const bars = all('#wave i'), lamp = $('#lamp');
+  const bars = all('#wave i'), sound = $('#start');
   const draw = () => {
-    const at = lamp.ended || !lamp.duration ? 0 : lamp.currentTime / lamp.duration * bars.length;
+    const at = sound.ended || !sound.duration ? 0 : sound.currentTime / sound.duration * bars.length;
     bars.forEach((b, i) => b.classList.toggle('on', i < at));
-    if (!lamp.paused) requestAnimationFrame(draw);
+    if (!sound.paused) requestAnimationFrame(draw);
   };
-  $('#hear').addEventListener('click', () => { lamp.currentTime = 0; lamp.play().then(draw).catch(() => {}); });
-  lamp.addEventListener('ended', draw);
+  $('#hear').addEventListener('click', () => { sound.currentTime = 0; sound.play().then(draw).catch(() => {}); });
+  sound.addEventListener('ended', draw);
 
   // One film at a time.
   const films = all('.games video');
