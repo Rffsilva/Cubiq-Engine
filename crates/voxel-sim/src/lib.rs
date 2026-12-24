@@ -7,6 +7,7 @@
 //! `+ - * /` and `sqrt` on `f64` (exact under IEEE 754 on every machine),
 //! and inputs arrive already quantized, with no trigonometry inside a tick.
 
+pub mod acting;
 pub mod body;
 pub mod collide;
 pub mod controller;

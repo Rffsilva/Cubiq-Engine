@@ -14,9 +14,11 @@ use std::sync::Arc;
 use glam::{DAffine3, DQuat, DVec3};
 use voxel_anim::{LocalPose, Motion, Pace, Playing, Rig, pick_clip};
 use voxel_gen::VoxelModel;
+use voxel_sim::acting::Acting;
 use voxel_sim::entity::BODY_PART;
 use voxel_sim::{Attachment, Collapse};
 
+use super::act::{Actor, Cast, act, ground};
 use super::collapse;
 use crate::people::{Moved, ScenePerson, mould};
 use crate::render::SceneObject;
@@ -25,6 +27,8 @@ use crate::session::Session;
 /// Something to draw, as a game or a level knows it.
 #[derive(Clone, Copy, Debug)]
 pub struct Figure<'a> {
+    /// The entity it is, for others that reach for it.
+    pub id: u32,
     /// Feet (bottom centre) of an upright thing; the box centre when `rot`
     /// is given.
     pub pos: DVec3,
@@ -47,6 +51,8 @@ pub struct Figure<'a> {
     pub attached: &'a [Attachment],
     /// A building coming down: `model` as it stood, on `pos`.
     pub collapse: Option<&'a Collapse>,
+    /// What its script has it reach for, look at and stand on.
+    pub acting: Option<&'a Acting>,
 }
 
 /// An entity's clip in seconds of game time.
@@ -99,6 +105,51 @@ fn carry(
     }
 }
 
+/// The figures of one picture, for those that reach for each other.
+struct Stage<'a> {
+    session: &'a Session,
+    figures: &'a [Figure<'a>],
+    world: Option<std::cell::RefCell<super::entities::SimWorld>>,
+    t: f64,
+}
+
+impl<'a> Stage<'a> {
+    fn new(session: &'a Session, figures: &'a [Figure<'a>], t: f64) -> Self {
+        let feet = figures.iter().any(|f| f.acting.is_some_and(|a| a.feet.is_some()));
+        Self {
+            session,
+            figures,
+            world: feet.then(|| session.sim_world().ok().map(Into::into)).flatten(),
+            t,
+        }
+    }
+}
+
+impl Cast for Stage<'_> {
+    fn actor(&self, id: u32) -> Option<Actor> {
+        let f = self.figures.iter().find(|f| f.id == id)?;
+        let figure = f.rig.and_then(|r| {
+            let rig = self.session.rig_shared(r).ok()?;
+            let local = rig.pose_with(pick_clip(&rig, f.motion), f.clip, self.t);
+            Some((rig, local))
+        });
+        Some(Actor {
+            id,
+            pos: f.pos,
+            yaw: f.yaw,
+            rot: f.rot,
+            scale: f.scale,
+            figure,
+            acting: f.acting.cloned().map(Box::new),
+            on_ground: f.motion.on_ground,
+        })
+    }
+
+    fn ground(&self, p: DVec3, most: f64) -> Option<f64> {
+        ground(&mut *self.world.as_ref()?.borrow_mut(), p, most)
+    }
+}
+
 impl Session {
     /// What draws `figures` at game time `t` (seconds): voxel objects, and
     /// smooth figures and things. Things whose model or rig cannot be
@@ -117,6 +168,7 @@ impl Session {
         let mut out = Vec::new();
         // Many at once are drawn with fewer pieces.
         let detail = u8::from(figures.iter().filter(|f| f.collapse.is_some()).count() > 6);
+        let stage = Stage::new(self, figures, t);
         for f in figures {
             if let Some(c) = f.collapse {
                 if let Some((key, m, _)) = f.model.and_then(&mut model) {
@@ -128,7 +180,13 @@ impl Session {
                 let Some(rig) = rigs.entry(r).or_insert_with(|| self.rig_get(r).ok()) else {
                     continue;
                 };
-                let local = rig.pose_with(pick_clip(rig, f.motion), f.clip, t);
+                let mut local = rig.pose_with(pick_clip(rig, f.motion), f.clip, t);
+                if f.acting.is_some()
+                    && let Some(mut a) = stage.actor(f.id)
+                {
+                    act(&stage, &mut a, t, |_| {});
+                    local = a.figure.map_or(local, |a| a.1);
+                }
                 let placed = rig.place(&local, f.pos, f.yaw);
                 let body = smooth.entry(r).or_insert_with(|| {
                     self.rig_person(rig).unwrap_or_else(|e| {
@@ -243,6 +301,7 @@ impl Session {
     /// What a figure at `pos`, facing +x, carries in this pose.
     pub fn carried(&self, rig: &Rig, local: &LocalPose, pos: DVec3, attached: &[Attachment]) -> (Vec<SceneObject>, Vec<ScenePerson>) {
         let f = Figure {
+            id: 0,
             pos,
             yaw: 0.0,
             rot: None,
@@ -253,6 +312,7 @@ impl Session {
             motion: STILL,
             attached,
             collapse: None,
+            acting: None,
         };
         let models: HashMap<String, Loaded> = attached
             .iter()
@@ -278,6 +338,7 @@ impl Session {
             .iter()
             .filter(|e| e.rig.is_some() || e.model.is_some())
             .map(|e| Figure {
+                id: e.id,
                 scale: 1.0,
                 pos: DVec3::from_array(e.pos),
                 yaw: e.yaw,
@@ -288,6 +349,7 @@ impl Session {
                 motion: STILL,
                 attached: &[],
                 collapse: None,
+                acting: None,
             })
             .collect();
         self.scene(&figs, 0.0)

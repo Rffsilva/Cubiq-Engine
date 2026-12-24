@@ -181,6 +181,9 @@ pub struct EntityView {
     /// Clip a script started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim: Option<voxel_sim::entity::Anim>,
+    /// Where its limbs reach, what it looks at, how its feet stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acting: Option<Box<voxel_sim::acting::Acting>>,
     /// Projectiles: how it was launched. `pos` is then where it started
     /// and never changes; clients work out where it is now (see
     /// [`Flight::at`]), so nothing more is sent until it is gone.
@@ -742,7 +745,7 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.kind,
             self.name,
             self.model,
@@ -753,6 +756,7 @@ impl EntityView {
             self.player,
             self.rig,
             self.anim,
+            self.acting,
             self.flight,
             self.collapse,
             self.attached
@@ -814,6 +818,7 @@ impl EntityView {
             rot: e.rot,
             rig: e.rig.clone(),
             anim: e.anim.clone(),
+            acting: e.acting.clone(),
             flight,
             collapse: e.collapse.clone(),
         }

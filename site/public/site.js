@@ -25,14 +25,16 @@
     setTimeout(() => { b.textContent = 'Copy'; }, 1800);
   });
 
-  // The waving child plays when it is on screen, unless the visitor asked for less motion.
-  const vid = $('.made video'), btn = $('.play');
-  const label = () => { btn.textContent = vid.paused ? 'Play' : 'Pause'; };
-  let stopped = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  vid.addEventListener('play', label); vid.addEventListener('pause', label);
-  btn.addEventListener('click', () => { stopped = !vid.paused; if (stopped) vid.pause(); else vid.play().catch(() => {}); });
-  const see = new IntersectionObserver(([e]) => { if (!e.isIntersecting) vid.pause(); else if (!stopped) vid.play().catch(() => {}); }, { threshold: .4 });
-  see.observe(vid);
+  // The silent clips play when they are on screen, unless the visitor asked for less motion.
+  for (const vid of all('.made video')) {
+    const btn = vid.parentElement.querySelector('.play');
+    const label = () => { btn.textContent = vid.paused ? 'Play' : 'Pause'; };
+    let stopped = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    vid.addEventListener('play', label); vid.addEventListener('pause', label);
+    btn.addEventListener('click', () => { stopped = !vid.paused; if (stopped) vid.pause(); else vid.play().catch(() => {}); });
+    const see = new IntersectionObserver(([e]) => { if (!e.isIntersecting) vid.pause(); else if (!stopped) vid.play().catch(() => {}); }, { threshold: .4 });
+    see.observe(vid);
+  }
 
   // The loudness of engine-start.mp3, drawn as bars that fill while it plays.
   const loud = [14,34,28,23,32,37,69,64,24,13,98,100,24,64,52,31,35,35,31,32,38,41,27,29,32,24,29,29,23,24,27,20,17,17,25,15,16,19,21,16,21,17,17,18,16,16,13,13,14,14,14,12,11,11,12,10,9,8,9,7,6,6,6,5,4,4,3,3,2,2,2,2];

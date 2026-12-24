@@ -22,6 +22,8 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::generators;
 use crate::history::History;
 
+#[path = "act.rs"]
+pub mod act;
 #[path = "breaking.rs"]
 pub mod breaking;
 #[path = "clay.rs"]
@@ -78,6 +80,8 @@ pub mod screens;
 pub mod scripts;
 #[path = "snapshots.rs"]
 pub mod snapshots;
+#[path = "sound_takes.rs"]
+pub mod sound_takes;
 #[path = "sounds.rs"]
 pub mod sounds;
 #[path = "team.rs"]

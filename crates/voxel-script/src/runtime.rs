@@ -22,6 +22,7 @@ use voxel_sim::{DT, Entity, EntityId, SimEvent, TICK_HZ};
 use crate::trace::{self, Tracer};
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
+mod acting;
 mod combat;
 mod flares;
 mod friends;
@@ -2081,6 +2082,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 rot: None,
                 rig,
                 anim: None,
+                acting: None,
                 body: None,
                 walk: None,
                 projectile: None,
@@ -2345,7 +2347,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 anim = Some(new);
             }
             let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");
-            e.anim = anim;
+            e.set_anim(anim, tick);
             Ok(())
         })?,
     )?;
@@ -2365,6 +2367,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .ok_or_else(|| rt_err(format!("game.play_speed: there is no entity {id}")))?;
             let Some(anim) = &mut e.anim else { return Ok(false) };
             anim.set_speed(speed, tick);
+            if let Some(a) = &mut e.acting {
+                a.clip_speed(speed, tick);
+            }
             Ok(true)
         })?,
     )?;
@@ -2383,7 +2388,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .get_mut(&EntityId(id))
                 .ok_or_else(|| rt_err(format!("game.rig: there is no entity {id}")))?;
             e.rig = name;
-            e.anim = None;
+            (e.anim, e.acting) = (None, None);
             Ok(())
         })?,
     )?;
@@ -3209,6 +3214,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     movement::bind(scope, this, ac)?;
     marks::bind(scope, this, ac)?;
     flares::bind(scope, this, ac)?;
+    acting::bind(scope, this, ac)?;
     friends::bind(scope, this, ac)?;
     set(
         "require",

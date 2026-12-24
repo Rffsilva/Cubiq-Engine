@@ -261,7 +261,23 @@ impl PlaySession {
         match rig {
             Some(rig) => {
                 let auto = voxel_anim::pick_clip(rig, self.motion_of(e));
-                let local = rig.pose_with(auto, e.anim.as_ref().map(playing), t);
+                let mut local = rig.pose_with(auto, e.anim.as_ref().map(playing), t);
+                if e.acting.is_some() {
+                    use voxel_api::session::act::{Cast, SimCast, act};
+                    // Effects do not look for the ground under each foot.
+                    let cast = SimCast {
+                        session,
+                        sim: &self.core.sim,
+                        world: None,
+                        t,
+                    };
+                    if let Some(mut a) = cast.actor(e.id.0) {
+                        (a.pos, a.yaw) = (feet, yaw);
+                        a.figure = Some((std::sync::Arc::new(rig.clone()), local.clone()));
+                        act(&cast, &mut a, t, |_| {});
+                        local = a.figure.map_or(local, |f| f.1);
+                    }
+                }
                 Body::posed(rig, &local, feet, yaw, scale, &e.attached, size)
             }
             None => {
