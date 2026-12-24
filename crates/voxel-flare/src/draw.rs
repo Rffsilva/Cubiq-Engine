@@ -148,6 +148,38 @@ pub struct Lamp {
     pub strength: f32,
 }
 
+/// A picture painted in the world's place, behind the bodies the effect is
+/// about ([`Frame::stay`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Painting {
+    /// Which one: [`crate::Paint`] as a number.
+    pub kind: u32,
+    /// It covers everything: whoever draws the picture leaves the world and
+    /// all other bodies out, or they would cut into those that stay.
+    pub full: bool,
+    /// Linear colours: its brightest lines, its ground, its dark lines.
+    pub core: [f32; 3],
+    pub body: [f32; 3],
+    pub edge: [f32; 3],
+    /// How far it has opened from `centre`, 0 to 1; how much of it noise has
+    /// eaten, 0 to 1; how solid it is, 0 to 1.
+    pub reach: f32,
+    pub eaten: f32,
+    pub fade: f32,
+    /// In the picture, 0,0 top left to 1,1 bottom right.
+    pub centre: [f32; 2],
+    /// The way things move in the picture, unit: right and up.
+    pub way: [f32; 2],
+    /// Seconds times its flow.
+    pub time: f32,
+    pub seed: f32,
+    /// How many lines (0: as usual), and how wild.
+    pub points: f32,
+    pub rough: f32,
+    /// The calm middle, share of the picture's height.
+    pub hole: f32,
+}
+
 /// What happens to the whole picture. The default does nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
@@ -173,6 +205,8 @@ pub struct Screen {
     pub spare: f32,
     /// Smear away from `centre`, share of the picture's height.
     pub blur: f32,
+    /// What stands in the world's place.
+    pub backdrop: Option<Painting>,
     /// Red and blue pulled apart, share of the picture's height; effects
     /// too.
     pub split: f32,
@@ -201,6 +235,7 @@ impl Default for Screen {
             keep: 0.0,
             dim: 0.0,
             spare: 0.0,
+            backdrop: None,
             blur: 0.0,
             split: 0.0,
             lines: [0.0; 4],
@@ -216,7 +251,13 @@ impl Screen {
     /// Whether the picture stays as it is (a shake moves the camera, not
     /// the finished picture).
     pub fn plain(&self) -> bool {
-        self.flash[3] <= 0.0 && self.impact <= 0.0 && self.dim <= 0.0 && self.blur <= 0.0 && self.split <= 0.0 && self.lines[3] <= 0.0
+        self.backdrop.is_none()
+            && self.flash[3] <= 0.0
+            && self.impact <= 0.0
+            && self.dim <= 0.0
+            && self.blur <= 0.0
+            && self.split <= 0.0
+            && self.lines[3] <= 0.0
     }
 }
 
@@ -259,6 +300,8 @@ pub struct Frame {
     pub screen: Screen,
     /// Bodies the screen treats apart ([`Screen::bodies`], [`Screen::spare`]).
     pub bodies: Vec<Stick>,
+    /// Bodies a [`Painting`] that does not cover everything goes behind.
+    pub stay: Vec<Stick>,
 }
 
 impl Frame {
@@ -311,6 +354,8 @@ pub struct Spot {
     pub dir: Vec3,
     /// Its up, unit.
     pub up: Vec3,
+    /// Where it looks, unit: a face, a hand's fingers, a blade's point.
+    pub front: Vec3,
     /// The two ends of a blade, a hand, a foot: root and tip.
     pub line: Option<[DVec3; 2]>,
     /// Size of the body it belongs to, metres (0 unknown).
@@ -324,6 +369,7 @@ impl Spot {
             pos,
             dir: Vec3::Y,
             up: Vec3::Y,
+            front: Vec3::Y,
             line: None,
             height: 0.0,
             breadth: 0.0,
@@ -334,7 +380,7 @@ impl Spot {
 /// Knows where things are, now and a moment ago (trails look back up to
 /// [`LOOK_BACK`] seconds). Names: `here` (where the effect was started),
 /// `body` (the entity it follows: its feet), `target`, a body part or held
-/// thing (`hand_r`, `sword`).
+/// thing (`hand_r`, `sword`), one of the target (`target.head`).
 ///
 /// `ground` is the height things land on, where a stage knows it. `ahead`:
 /// a place whose `dir` is the way the game said the effect goes, else the
@@ -346,6 +392,11 @@ pub trait Stage {
     /// figures drawn from energy and flames that hug it.
     fn limbs(&self, _name: &str, _t: f64) -> Vec<Limb> {
         Vec::new()
+    }
+
+    /// Bodies a backdrop goes behind: those the effect is about.
+    fn stay(&self, t: f64) -> Vec<Limb> {
+        self.bodies(t)
     }
 
     /// Every body near, with what it holds, for impact frames that keep

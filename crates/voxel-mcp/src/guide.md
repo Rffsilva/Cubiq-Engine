@@ -333,9 +333,27 @@ go back to if they do not like the result.
   drawn where a figure ends or one part passes in front of another
   (`outline_width` in pixels of a 1080-high picture, default 2.5, 0 = no
   line; `outline_colour`, default a dark shade of the figure's own
-  colour). The world and voxel characters are lit as before. Check with
-  `play_view` against `model_look`, which draws Clay's `style anime` the
-  same way.
+  colour). The voxel world, props, trees and voxel characters get the same
+  look: two tones, the same tint, no gloss and a line of the same width
+  where they stand in front of what is behind them (grass blades and water
+  are not drawn this way). Check with `play_view` against `model_look`,
+  which draws Clay's `style anime` the same way. More for fights:
+  `toon_tones` (2 to 5 flat tones), `line_swell` (0 to 3: the line swells
+  on the shaded side), `rim_colour` (a thin rim round figures), `ink`
+  (`"ink"`: a black-and-white drawing with hatching in the shade;
+  `"inverted"`: white on black) and `ink_keep` (the one colour ink keeps,
+  such as a cat's orange).
+- Named looks switch the whole picture in one tick. `look_save {"name":
+  "ember", "look": {"figure_light": "toon", "toon_tones": 3, "line_swell":
+  1.5, "rim_colour": "#ffb040", "sky_colour": "#401010", "fog_m": 120}}`
+  saves `assets/looks/ember.json`: any lighting settings but `time`.
+  Scripts switch with `game.set_look("ember")` (everybody) or
+  `game.set_look("ink", {player = p})` (one player), `fade = 0.5` to
+  blend over half a second (default 0: a hard cut on that tick), and
+  `game.set_look(nil)` for the world's own light again. A look goes over
+  the world's own lighting, so nothing of the last look is left; the time
+  of day goes on. `game.look(p)` says which look is on. `look_list` shows
+  them all.
 - Light bounces on its own: the engine traces bounced light (a light
   cache on every preset), so walls take colour from the sunlit ground
   and each other, rooms and caves are dim unless light gets in, and
@@ -717,6 +735,19 @@ a dog's gaits, a bird, a snake, an insect...).
   `game.play_speed(id, 0)` holds what a script plays (hit-stop, a wind-up
   as long as the spell) until `game.play_speed(id, 1)`; play_observe says
   "held at 0.3 s" and play_view shows that pose.
+  A clip knows nothing of where the bowl or the foe really is:
+  `game.reach(id, "paw_fr", mug)` after `game.play` bends the limb so that
+  it lands on the mug on the clip's event `hit` (or says how many metres
+  it falls short), `game.look_at(id, "head", who)` turns the head and
+  follows, `game.feet(id, true)` puts the feet on stairs and slopes. All
+  three show in play_view and are named by play_observe.
+  Looks while it moves: `game.set_model(id, "cat_fight")` draws it in
+  another body with the same part names (a second `model_write`) without
+  the pose jumping, `{parts = {"eyes", "mouth"}}` takes only a face from
+  a model, `game.bend(id, "jaw", {turn = {0, 0, -20}})` blends one part,
+  `game.smear(id, {by = 1.6})` stretches for a picture or two and
+  `game.drawn(id, 12)` holds each drawing, as in hand-drawn films. All in
+  the scripting reference (script_api) and shown by play_view.
   A move made from a loop (`base run`) that should play one time only
   says `once`. A
   clip named idle, walk, run, sprint, jump or fall is played for
@@ -1473,6 +1504,18 @@ itself, so it is sharp at any size and costs the server one message.
 - **Where it stays**: on a `part` it goes along with it; a loop on an
   entity goes along with its feet; a short effect stays where it began.
   `on=ground` lies on the floor below.
+- **From one body's part to another's**: `game.flare("beam", cat, {part =
+  "head", offset = {x = 0.12, y = -0.03, z = 0}, target = wasp, target_part =
+  "sting"})` stays on both while both move. `dir = "part"` faces it where
+  the part looks or points, whatever the body does. In the text itself:
+  `to=target.sting`, `on=target.head`, `dir=front`.
+- **A big hit without the room**: a line `at 0 backdrop of=burst` (`lines`,
+  `embers`, `brush`, `plain`) paints a picture in the world's place. World,
+  furniture, particles and everybody else are gone while it lasts and come
+  back after it; the entity it is on, its `target` and `with = {ids}` stay
+  (nobody named: every entity with a rig). Ready ones: `backdrop_burst`,
+  `backdrop_lines`, `backdrop_embers`. While it covers everything the world
+  is not drawn at all.
 - In a script `game.flare(name, where, opts)` starts one at a place or on an
   entity and returns its id; `game.flare_stop(id)` ends a loop. See "Drawn
   effects: flares" in `voxel://scripting`.
@@ -1614,6 +1657,8 @@ points when the hand's own turn is not enough. A second skirt with an
 ```
 
 `actor` and an actor as `target` count from 0; `target` may be a place too.
+`offset`, `target_part` and `with` (actors) are as in `game.flare`; `aims:
+true` is its `dir = "part"`.
 `until` ends a loop. A `set` starts its effects at the `event`s of the
 actor's Kata text. Their lamps light the scene and their shake moves the
 camera; in pictures with motion blur they stay sharp (`film_look` with

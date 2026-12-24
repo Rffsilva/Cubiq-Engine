@@ -75,6 +75,16 @@ it can still be noticed.
   fighter that one tone, so the silhouettes always read; `keep=effects` leaves effects in colour:
   `impact bodies=ink cut=0 paper=#e02818 keep=effects`.
 - `dim`: the world loses colour and darkens, effects do not; `keep=body` spares the fighters.
+- `backdrop`: a painted picture in the world's place. Room, furniture and
+  everybody else are gone while it lasts; those the effect is about stay
+  (the one it is on, its `target`, and `with` where it is started; with
+  nobody named, every figure), and so do effects.
+  `of=burst` (rays from the place), `lines` (speed lines, they race against
+  `dir`), `embers` (fire and rising sparks), `brush` (dry strokes) or
+  `plain`. `color` its ground, `core` its light, `edge` its dark. It cuts
+  in hard; `reach=0>1@0.1` opens it from the place, `eaten=0>0@0.9>1` tears
+  it away, `fade` fades it. `points` how many rays or lines, `hole` the
+  calm middle, `rough` how wild, `flow` how fast.
 - `focus`: manga lines rushing to the place; `hole` the empty middle.
 - `blur`: smears away from the place. `amount=0.12>0`.
 - `split`: red and blue come apart. `amount=0.012>0`.
@@ -98,7 +108,8 @@ it can still be noticed.
 
 - `on=`: the place it is on. Nothing: `here`, where the effect was started
   (a hit stays there; on a part it goes along). `on=body` the feet of the
-  one it is on, `on=ground` the floor under it, `on=hand_r` any part or held thing, `on=target`.
+  one it is on, `on=ground` the floor under it, `on=hand_r` any part or held thing, `on=target`,
+  `on=target.head` a part of the target (so does `to=target.sting`).
 - `pos=forward,up,right` from there: `pos=0,0.55h,0` is the belly.
 - `follow` / `follow=no`: goes along with that place or stays behind. A
   single still thing goes along, things that fly or come in numbers do not.
@@ -112,7 +123,8 @@ it can still be noticed.
 
 - `dir=`: `out` from the middle, `in` to it (arrives when its life ends),
   `up`, `down`, `ahead` (where the game aims it, else the way the body faces), `forward`
-  (the way the place points or strikes), `back`, `target`, `any`, or three numbers `forward,up,right`.
+  (the way the place points or strikes), `front` (where the part itself looks: a
+  head where its face does, a hand or a blade where it points), `back`, `target`, `any`, or three numbers `forward,up,right`.
   `spread=30` degrees off it.
 - `speed=6..14` m/s, `drag=4` how soon it slows, `rise=-14` pull (negative
   falls), `orbit=300` degrees a second round the place, `lands`.

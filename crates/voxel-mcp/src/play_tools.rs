@@ -536,6 +536,7 @@ impl VoxelServer {
                     };
                     let markers = entity_markers(&st, me);
                     let overlay = p.overlay(me);
+                    p.seen_from(&camera, (w, h));
                     let mut world = p.world_ref(me, back)?;
                     // Through a bot's eyes: its own arm and what it holds.
                     if fixed.is_none()
