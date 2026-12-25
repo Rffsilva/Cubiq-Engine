@@ -289,6 +289,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
     let f = Field::shown(model, |_| (dot * 2.0, dot));
 
     let mut low = Mesh {
+        way: vec![],
         at: at.clone(),
         paint: vec![Paint::default(); at.len()],
         faces: tri.clone(),

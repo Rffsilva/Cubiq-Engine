@@ -95,7 +95,9 @@ fn rims(f: &Field, g: &Group) -> Vec<Rim> {
     for &i in &g.items {
         let it = &f.model.items[i];
         let press = g.skip.contains(&i);
-        if !press && (it.op != Op::Paint || it.blend > 0.0) {
+        // The edge of fur is soft.
+        let furry = f.model.colours[it.colour].surface == crate::model::Surface::Fur;
+        if !press && (it.op != Op::Paint || it.blend > 0.0 || furry) {
             continue;
         }
         let (lo, hi) = f.around_item(i);

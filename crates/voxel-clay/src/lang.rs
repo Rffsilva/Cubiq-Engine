@@ -909,7 +909,23 @@ impl Reader {
         }
         c.sized = a.raw("size").is_some();
         c.size = a.num("size", c.surface.usual())?.max(2e-4);
+        c.deep = a.raw("depth").is_some();
         c.depth = a.num("depth", c.size * 0.12)?.max(0.0);
+        for key in ["length", "lie"] {
+            if a.raw(key).is_some() && c.surface != Surface::Fur {
+                return a.bad(key, "goes with surface=fur: how long its hairs are, and how flat they lie".into());
+            }
+        }
+        if a.raw("length").is_some() {
+            c.length = Some(a.num("length", 0.0)?).filter(|l| *l > 0.0);
+            if c.length.is_none() {
+                return a.bad("length", "of a hair in metres, more than 0: length=0.02".into());
+            }
+        }
+        c.lie = a.num("lie", c.lie)?;
+        if !(0.0..=1.0).contains(&c.lie) {
+            return a.bad("lie", "from 0, upright, to 1, flat on the skin".into());
+        }
         for (word, kind) in [("spots", Marks::Spots), ("stripes", Marks::Stripes), ("patches", Marks::Patches)] {
             if let Some(m) = a.word(word) {
                 c.marks = Some((

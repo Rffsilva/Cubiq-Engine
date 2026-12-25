@@ -322,13 +322,13 @@ impl Surface {
     pub fn is_grain(self) -> bool {
         matches!(
             self,
-            Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers
+            Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers | Surface::Scales
         )
     }
 
     /// Only colour, no relief.
     pub fn is_flat(self) -> bool {
-        matches!(self, Surface::Wood | Surface::Marble)
+        matches!(self, Surface::Wood | Surface::Marble | Surface::Fur)
     }
 
     /// Bumps that faces and voxels show.
@@ -347,6 +347,9 @@ impl Surface {
             Surface::Marble => 0.15,
             Surface::Knit => 0.012,
             Surface::Feathers => 0.05,
+            Surface::Fur => 0.006,
+            Surface::Scales => 0.04,
+            Surface::Cloth => 0.02,
             _ => 0.08,
         }
     }
@@ -396,8 +399,14 @@ pub struct Colour {
     pub surface: Surface,
     pub depth: f32,
     pub size: f32,
-    /// The text gives the size; otherwise boards fit the piece they are on.
+    /// The text gives the size; otherwise it fits the piece it is on.
     pub sized: bool,
+    /// The text gives the depth.
+    pub deep: bool,
+    /// How long the hairs of fur are, when the text says, and how flat they
+    /// lie: 1 on the skin, 0 upright.
+    pub length: Option<f32>,
+    pub lie: f32,
     /// Colour of veins, grain lines and the gaps between stitches.
     pub lines: Option<Vec3>,
     /// The axis of a shape that boards and grain follow, else its longest.
@@ -419,6 +428,9 @@ impl Colour {
             depth: 0.0,
             size: 0.1,
             sized: false,
+            deep: false,
+            length: None,
+            lie: 0.95,
             lines: None,
             run: None,
             marks: None,

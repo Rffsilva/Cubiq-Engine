@@ -12,6 +12,7 @@ pub mod bake;
 pub mod body;
 pub mod branch;
 pub mod cli;
+mod coat;
 pub mod compare;
 pub mod deep;
 pub mod draw;

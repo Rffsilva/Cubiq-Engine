@@ -70,11 +70,7 @@ pub fn faces(it: &Item) -> Option<Faces> {
                 }
             }
             // The order of the two flat numbers may mirror it.
-            let axes = Mat3::from_cols(
-                plane.back(Vec2::X, 0.0),
-                plane.back(Vec2::Y, 0.0),
-                plane.back(Vec2::ZERO, 1.0),
-            );
+            let axes = Mat3::from_cols(plane.back(Vec2::X, 0.0), plane.back(Vec2::Y, 0.0), plane.back(Vec2::ZERO, 1.0));
             if axes.determinant() < 0.0 {
                 tri.iter_mut().for_each(|t| t.swap(1, 2));
             }
@@ -178,9 +174,7 @@ pub fn of(f: &Field, g: &Group, cell: f32, long: f32) -> Option<Faces> {
         }
         let most = it.shape.thinnest() * it.stretch;
         let up = crate::mesh::spread(at.chunks(2000).collect(), |c| {
-            c.iter()
-                .map(|p| f.at(g, *p).d / if relief { 0.8 } else { 1.0 })
-                .collect::<Vec<_>>()
+            c.iter().map(|p| f.at(g, *p).d / if relief { 0.8 } else { 1.0 }).collect::<Vec<_>>()
         })
         .concat();
         for ((p, n), d) in at.iter_mut().zip(way).zip(up) {

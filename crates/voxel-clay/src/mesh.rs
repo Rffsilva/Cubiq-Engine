@@ -19,6 +19,9 @@ pub struct Mesh {
     pub part: Vec<u32>,
     /// Look smooth over edges flatter than this, degrees, per face.
     pub crease: Vec<f32>,
+    /// Which way faces are lit that say so themselves, as hair does; others
+    /// have 0 or none.
+    pub way: Vec<Vec3>,
 }
 
 impl Mesh {
@@ -33,6 +36,11 @@ impl Mesh {
         self.faces.extend(m.faces.iter().map(|f| f.map(|i| i + n)));
         self.part.extend(&m.part);
         self.crease.extend(&m.crease);
+        if !m.way.is_empty() {
+            self.way.resize(self.faces.len() - m.faces.len(), Vec3::ZERO);
+            self.way.extend(&m.way);
+            self.way.resize(self.faces.len(), Vec3::ZERO);
+        }
     }
 
     pub fn corners(&self, f: usize) -> [Vec3; 3] {
@@ -50,7 +58,8 @@ impl Mesh {
         let (lo, hi) = self.bounds();
         let k = 1e5 / (hi - lo).max_element().max(1e-9);
         let key = |i: u32| ((self.at[i as usize] - lo) * k).round().as_ivec3().to_array();
-        for (f, c) in self.faces.iter().enumerate() {
+        let told = |f: usize| self.way.get(f).copied().filter(|w| *w != Vec3::ZERO);
+        for (f, c) in self.faces.iter().enumerate().filter(|f| told(f.0).is_none()) {
             for i in c {
                 around.entry(key(*i)).or_default().push(f as u32);
             }
@@ -59,6 +68,9 @@ impl Mesh {
         let unit: Vec<Vec3> = flat.iter().map(|n| n.normalize_or_zero()).collect();
         (0..self.faces.len())
             .map(|f| {
+                if let Some(w) = told(f) {
+                    return [w; 3];
+                }
                 let lim = self.crease[f].to_radians().cos();
                 self.faces[f].map(|i| {
                     let mut n = Vec3::ZERO;
@@ -323,6 +335,8 @@ pub struct Fine {
     /// Cut faces along lines and paint, and press thin strokes into them.
     /// Off where pictures with that detail are laid on the faces.
     pub lines: bool,
+    /// Locks of hair stand on furry faces.
+    pub fur: bool,
 }
 
 impl Default for Fine {
@@ -332,6 +346,7 @@ impl Default for Fine {
             most: 360.0,
             finish: true,
             lines: true,
+            fur: true,
         }
     }
 }
@@ -370,7 +385,20 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     let share = (ext / f.size).clamp(0.0, 1.0);
     // Small things get fewer cells: they are small in the picture too.
     let grainy = st.get("detail") > 0.0 && g.items.iter().any(|&i| m.colours[m.items[i].colour].surface.is_grain());
-    let cells = fine.cells * share.powf(0.35) * g.detail * if grainy { 1.5 } else { 1.0 };
+    let scaly = grainy
+        && g.items
+            .iter()
+            .any(|&i| m.colours[m.items[i].colour].surface == crate::model::Surface::Scales);
+    let cells = fine.cells
+        * share.powf(0.35)
+        * g.detail
+        * if scaly {
+            2.2
+        } else if grainy {
+            1.5
+        } else {
+            1.0
+        };
     let mut cell = ext / cells;
     // Letters need faces as fine as their strokes.
     for i in &g.items {
@@ -414,7 +442,8 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     }
     // Wood, veins and stitches as fine as these faces can show.
     let own;
-    let g = if grainy {
+    let patterned = |i: &usize| m.colours[m.items[*i].colour].surface != crate::model::Surface::Smooth;
+    let g = if st.get("detail") > 0.0 && g.items.iter().any(patterned) {
         own = {
             let mut own = g.clone();
             own.least = cell;
@@ -596,6 +625,10 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             *p += *l;
         }
     }
+    if fine.fur && fine.lines && fine.finish && crate::coat::any(f, g) {
+        let hair = crate::coat::grow(f, g, &mesh);
+        mesh.add(&hair);
+    }
     mesh
 }
 
@@ -682,6 +715,7 @@ fn skin(f: &Field, i: usize, s: &crate::skin::Skin, fine: Fine) -> Mesh {
                     glow: c.glow,
                     clear: c.clear,
                     surface: c.surface,
+                    coat: Vec3::ZERO,
                 });
                 o.at.len() as u32 - 1
             })

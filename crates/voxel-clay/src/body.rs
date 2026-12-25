@@ -439,6 +439,7 @@ impl Body {
         let shown = self.shown(m);
         let faces: Vec<[u32; 3]> = o.faces.iter().filter(|t| shown[self.with[o.joint_of(t)]]).copied().collect();
         Some(Mesh {
+            way: vec![],
             part: faces.iter().map(|t| self.part_of(o.joint_of(t)) as u32).collect(),
             crease: vec![180.0; faces.len()],
             at,
@@ -530,6 +531,7 @@ impl Body {
                     glow: of.glow,
                     clear: 0.0,
                     surface: of.surface,
+                    coat: Vec3::ZERO,
                 };
             }
         }

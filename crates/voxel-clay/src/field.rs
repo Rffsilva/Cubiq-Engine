@@ -19,6 +19,8 @@ pub struct Paint {
     pub clear: f32,
     /// What it feels like: engines with textures can show it.
     pub surface: Surface,
+    /// Hair on it: how wide a lock is, how long, how flat. No fur: 0.
+    pub coat: Vec3,
 }
 
 impl Default for Paint {
@@ -30,6 +32,7 @@ impl Default for Paint {
             glow: 0.0,
             clear: 0.0,
             surface: Surface::Smooth,
+            coat: Vec3::ZERO,
         }
     }
 }
@@ -44,6 +47,12 @@ impl Paint {
             glow: l(self.glow, b.glow),
             clear: l(self.clear, b.clear),
             surface: if t < 0.5 { self.surface } else { b.surface },
+            // Fur ends where another surface begins.
+            coat: match (self.coat.x > 0.0, b.coat.x > 0.0) {
+                (true, true) => self.coat.lerp(b.coat, t),
+                _ if t < 0.5 => self.coat,
+                _ => b.coat,
+            },
         }
     }
 }
@@ -186,6 +195,8 @@ pub struct Field<'a> {
     detail: f32,
     /// How grain and boards lie on each item.
     lie: Vec<crate::grain::Lie>,
+    /// Which way fur lies.
+    coat: crate::coat::Coat,
     /// Strokes laid onto the skin they press, by item.
     laid: Vec<Option<Item>>,
     /// Lines and paint are at least this wide, so that they never break up:
@@ -222,15 +233,6 @@ fn relief(s: Surface, p: Vec3) -> (f32, f32) {
             let (a, b, id) = noise::cells(p * 0.7, 3);
             let h = ((b - a) * 3.0).min(1.0) * 0.8 + noise::rough(p * 1.7, 5) * 0.3 - 0.5;
             (h, h * 0.3 + (id - 0.5) * 0.35)
-        }
-        Surface::Scales => {
-            let (a, b, id) = noise::cells(p * Vec3::new(1.0, 0.75, 1.0), 9);
-            let h = ((b - a) * 2.6).min(1.0);
-            (h - 0.5, (h - 1.0) * 0.5 + (id - 0.5) * 0.2)
-        }
-        Surface::Fur => {
-            let n = noise::rough(p * Vec3::new(2.2, 0.45, 2.2), 21);
-            (n, n * 0.4)
         }
         Surface::Bark => {
             let n = noise::rough(p * Vec3::new(1.6, 0.3, 1.6), 31);
@@ -327,6 +329,16 @@ impl<'a> Field<'a> {
             }
             groups.push(cur);
         }
+        let coat = crate::coat::Coat::new(model, &parts);
+        let lie = (0..model.items.len())
+            .map(|k| {
+                let i = &model.items[k];
+                let mid = i.shape.bounds();
+                let mid = i.frame.transform_point3((mid.0 + mid.1) * 0.5);
+                let way = coat.way(model, k, mid);
+                crate::grain::Lie::new(i, &model.colours[i.colour], i.back.transform_vector3(way))
+            })
+            .collect();
         let mut f = Field {
             model,
             groups: vec![],
@@ -338,11 +350,8 @@ impl<'a> Field<'a> {
             round: st.get("round") * size,
             wobble: st.get("wobble") * size,
             detail: st.get("detail"),
-            lie: model
-                .items
-                .iter()
-                .map(|i| crate::grain::Lie::new(i, &model.colours[i.colour]))
-                .collect(),
+            lie,
+            coat,
             laid: vec![None; model.items.len()],
             least,
             soft,
@@ -450,7 +459,11 @@ impl<'a> Field<'a> {
                 a = a.min(self.boxes[i].0);
                 b = b.max(self.boxes[i].1);
                 let it = &m.items[i];
-                thin = thin.min(if it.hollow > 0.0 { it.hollow } else { it.shape.thinnest() * it.stretch });
+                thin = thin.min(if it.hollow > 0.0 {
+                    it.hollow
+                } else {
+                    it.shape.thinnest() * it.stretch
+                });
             }
             let adds = || items.iter().map(|i| &m.items[*i]).filter(|i| i.op == Op::Add);
             let clear = adds().all(|i| m.colours[i.colour].clear > 0.0);
@@ -1075,14 +1088,15 @@ impl<'a> Field<'a> {
         let c = &m.colours[m.items[item].colour];
         let fine = c.surface == Surface::Knit && c.size < g.least * 2.5;
         if c.surface != Surface::Smooth && !c.surface.is_deep() && !c.surface.is_flat() && !fine && self.detail > 0.0 {
-            let depth = c.depth * self.detail * self.lie[item].share(c);
+            let size = self.lie[item].size(c);
+            let depth = self.lie[item].depth(c) * self.detail * crate::grain::shown(size, g.least);
             if d.abs() < depth * 3.0 {
                 let it = &m.items[item];
                 let q = it.back.transform_point3(q);
                 d -= if c.surface.is_grain() {
                     self.lie[item].feel(it, c, item, q, g.least).0 * depth
                 } else {
-                    relief(c.surface, q * it.stretch / c.size).0 * depth
+                    relief(c.surface, q * it.stretch / size).0 * depth
                 };
             }
             d *= 0.8;
@@ -1237,8 +1251,14 @@ impl<'a> Field<'a> {
                     (line * much).min(1.0),
                 );
                 rgb *= 1.0 + tint * much;
+            } else if c.surface == Surface::Fur {
+                let size = self.lie[i].size(c).max(least * 1.3);
+                rgb *= 1.0
+                    + (crate::coat::strands(p, self.coat.way(self.model, i, p), size) * 0.13 + noise::rough(p / size * 0.05, 1203) * 0.06)
+                        * much;
             } else {
-                rgb *= 1.0 + relief(c.surface, local / c.size).1 * much;
+                let size = self.lie[i].size(c);
+                rgb *= 1.0 + relief(c.surface, local / size).1 * much * crate::grain::shown(size, least);
             }
         }
         // A pane set into a solid body: there is nothing to see through it
@@ -1255,7 +1275,23 @@ impl<'a> Field<'a> {
             clear: if set { 0.0 } else { c.clear },
             // Styles without fine detail stay plain.
             surface: if self.detail > 0.0 { c.surface } else { Surface::Smooth },
+            coat: self.hairs(i),
         }
+    }
+
+    /// Width, length and lie of the fur on an item, 0 without.
+    fn hairs(&self, i: usize) -> Vec3 {
+        let c = &self.model.colours[self.model.items[i].colour];
+        if c.surface != Surface::Fur || self.detail <= 0.0 {
+            return Vec3::ZERO;
+        }
+        let size = self.lie[i].size(c).max(self.size / 700.0);
+        Vec3::new(size, c.length.unwrap_or(size * 4.5), c.lie)
+    }
+
+    /// Which way fur lies at a place on an item.
+    pub fn lies_along(&self, i: usize, p: Vec3) -> Vec3 {
+        self.coat.way(self.model, i, p)
     }
 
     /// How near a group is to a place on a surface. Deep in glass it is not
@@ -1382,6 +1418,13 @@ impl<'a> Field<'a> {
             m = (m - (up - m * up.dot(m))).normalize_or(m);
             rise = crate::deep::deep(c.surface, spot(p), c.size, Some(&mut paint));
         }
+        if c.surface == Surface::Fur && self.detail > 0.0 {
+            let (way, size) = (self.coat.way(self.model, i, p), self.lie[i].size(c).max(dot * 1.5));
+            let e = e.max(size * 0.3);
+            let h = |p: Vec3| crate::coat::strands(p, way, size);
+            let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (size * 0.3 * self.detail.min(1.5) / (4.0 * e));
+            m = (m - (up - m * up.dot(m))).normalize_or(m);
+        }
         let open = (1.0 - round.hid * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
         let mut out = self.finish_with(paint, p, n, round);
         out.rgb = out.rgb.clamp(Vec3::ZERO, Vec3::ONE);
@@ -1458,11 +1501,17 @@ impl<'a> Field<'a> {
                     d = d.min(e) - h * h * k * 0.25;
                 }
                 Op::Paint => {
-                    let soft = it.blend.max(self.soft);
-                    if far > soft * 0.5 + self.least {
+                    // Hairs of one colour lie over the next.
+                    let hair = self.hairs(i);
+                    let soft = it.blend.max(self.soft).max(hair.y * 0.3);
+                    if far > soft * 0.5 + self.least + hair.y * 0.4 {
                         continue;
                     }
-                    let e = self.edge(i, p);
+                    let mut e = self.edge(i, p);
+                    if hair.x > 0.0 && e.abs() < soft * 0.5 + hair.y * 0.4 {
+                        let way = self.coat.way(m, item, p);
+                        e += crate::coat::strands(p, way, hair.x.max(g.least)) * hair.y * 0.4;
+                    }
                     let t = if soft > 0.0 {
                         (0.5 - e / soft).clamp(0.0, 1.0)
                     } else {
