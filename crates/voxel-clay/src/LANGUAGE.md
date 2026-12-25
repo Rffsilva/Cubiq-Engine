@@ -157,7 +157,8 @@ of it that wide, `bevel=`. `at=` is the middle of it. `face=` is the side it
 is read from: front (if you say nothing) back right left up down. It never
 comes out as mirror writing, on `pair` neither. `paint text "7" ...
 thick=0.1` paints it on what is there, `cut text` carves it. In voxels a
-letter needs 7 of them: about `height=0.12` or more.
+letter needs 4 of them to be read (about `height=0.065`), 7 to look its best
+(`height=0.12`).
 
 Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
@@ -252,6 +253,19 @@ The rest of the text is the same for both. In a smooth model parts that
 `melt` bend softly where they meet, others turn stiffly; `cling` on a part
 makes it bend with a `person`'s body under it, as cloth does. Arms that hang
 against the body are worked out held away from it, so they do not stick.
+
+Voxels are tidied, as someone who builds with blocks would do it: paint, holes
+and copies closer together than voxels can show lose every second one (or
+more); small paint and holes get whole voxels, the same on both sides;
+strings, blades and rails stay whole and one voxel thick; what is finer than
+half a voxel goes, but a badge, a lamp or a sill that stands proud shows;
+close shades of a colour run together and lone specks go; a person's eyes and
+brows get voxels of their own. A letter less than 7 voxels high is drawn five
+squares high where there is room for it, else each word is a bar.
+`output voxels clean=0.5` does less of it to colours, `clean=0` leaves
+every voxel as it falls (1 is the default). `output voxels colours=12` (2 to
+128) allows only so many colours in all. So put into a voxel model what
+is a voxel wide or more, and let small things stand two voxels apart.
 
 A smooth model's picture is as fine as the thing needs: people and
 creatures get 2048 dots across it, things up to 0.5 m 512 and things up to

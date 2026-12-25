@@ -194,6 +194,9 @@ pub struct Field<'a> {
     least: f32,
     /// Painted edges are this soft: a dot of a picture.
     soft: f32,
+    /// Bumps lower than this are left out: they would only make a flat side
+    /// of voxels ragged. 0 but for tidy voxels.
+    pub calm: f32,
     tree: Vec<Branch>,
     /// Distances on a coarse grid, worked out where they are asked for.
     coarse: std::sync::OnceLock<Vec<AtomicU32>>,
@@ -346,6 +349,7 @@ impl<'a> Field<'a> {
             laid: vec![None; model.items.len()],
             least,
             soft,
+            calm: 0.0,
             tree: vec![],
             coarse: Default::default(),
         };
@@ -709,7 +713,18 @@ impl<'a> Field<'a> {
         if self.least <= 0.0 || it.lay == Lay::Line || matches!(it.shape, Shape::Text(_)) {
             return d;
         }
-        d - ((self.least - it.shape.thinnest() * it.stretch) * 0.5).max(0.0)
+        let own = match it.shape {
+            // Tidied for voxels, these may be stretched one way.
+            Shape::Box { .. } | Shape::Ball { .. } | Shape::Cyl { .. } if self.calm > 0.0 => {
+                let (lo, hi) = it.shape.bounds();
+                let m = &it.frame.matrix3;
+                let long = Vec3::new(m.x_axis.length(), m.y_axis.length(), m.z_axis.length());
+                // Whole voxels need no more.
+                ((hi - lo) * long).min_element() * 1.2
+            }
+            _ => it.shape.thinnest() * it.stretch,
+        };
+        d - ((self.least - own) * 0.5).max(0.0)
     }
 
     /// How far in from the rim of a stroke a place is: 0 there, 1 where it
@@ -990,7 +1005,7 @@ impl<'a> Field<'a> {
                 }
                 Op::Paint => {}
                 Op::Press(by) => {
-                    if d < 1e8 && !g.skip.contains(&i) {
+                    if d < 1e8 && by.abs() >= self.calm && !g.skip.contains(&i) {
                         let by = by * self.felt(i, if it.lay == Lay::No { q } else { p });
                         d -= by;
                         own -= by;
@@ -1004,13 +1019,13 @@ impl<'a> Field<'a> {
         let fine = c.surface == Surface::Knit && c.size < g.least * 2.5;
         if c.surface != Surface::Smooth && !c.surface.is_deep() && !c.surface.is_flat() && !fine && self.detail > 0.0 {
             let depth = c.depth * self.detail * self.lie[item].share(c);
-            if d.abs() < depth * 3.0 {
+            if d.abs() < depth * 3.0 && depth >= self.calm {
                 let it = &m.items[item];
                 let q = it.back.transform_point3(q);
                 d -= if c.surface.is_grain() {
                     self.lie[item].feel(it, c, item, q, g.least).0 * depth
                 } else {
-                    relief(c.surface, q * it.stretch / c.size).0 * depth
+                    relief(c.surface, q * it.stretch / c.size.max(self.calm * 5.0)).0 * depth
                 };
             }
             d *= 0.8;
@@ -1115,7 +1130,7 @@ impl<'a> Field<'a> {
         at
     }
 
-    fn item_paint(&self, i: usize, p: Vec3, least: f32) -> Paint {
+    pub(crate) fn item_paint(&self, i: usize, p: Vec3, least: f32) -> Paint {
         let it = &self.model.items[i];
         let c = &self.model.colours[it.colour];
         let mut rgb = c.rgb;
@@ -1166,7 +1181,9 @@ impl<'a> Field<'a> {
                 );
                 rgb *= 1.0 + tint * much;
             } else {
-                rgb *= 1.0 + relief(c.surface, local / c.size).1 * much;
+                // Finer than a voxel shows it: larger and fainter.
+                let size = if self.calm > 0.0 { c.size.max(least * 2.5) } else { c.size };
+                rgb *= 1.0 + relief(c.surface, local / size).1 * much * (c.size / size).max(0.45);
             }
         }
         // A pane set into a solid body: there is nothing to see through it
@@ -1238,9 +1255,9 @@ impl<'a> Field<'a> {
     }
 
     /// The colour of a whole voxel: fine patterns are drawn as large as a
-    /// voxel can show them.
+    /// voxel can show them. Also the item that gave it.
     pub fn block(&self, g: &Group, p: Vec3, cell: f32) -> (Paint, usize) {
-        let (mut paint, i) = self.paint(g, p);
+        let (mut paint, i, by) = self.paint_by(g, p);
         let c = &self.model.colours[self.model.items[i].colour];
         if c.surface.is_deep() && self.detail > 0.0 {
             crate::deep::deep(c.surface, self.spot(i, p), c.size.max(cell * 0.7), Some(&mut paint));
@@ -1257,7 +1274,7 @@ impl<'a> Field<'a> {
                 paint.rgb = (paint.rgb * (1.0 + t * 0.25)).min(Vec3::ONE);
             }
         }
-        (paint, i)
+        (paint, by)
     }
 
     /// One dot of a picture laid on the model: `p` lies near the surface,
@@ -1318,6 +1335,12 @@ impl<'a> Field<'a> {
 
     /// The colour at a place on (or near) a group's surface.
     pub fn paint(&self, g: &Group, p: Vec3) -> (Paint, usize) {
+        let (paint, item, _) = self.paint_by(g, p);
+        (paint, item)
+    }
+
+    /// [`Field::paint`], and the last item that gave the place its colour.
+    pub fn paint_by(&self, g: &Group, p: Vec3) -> (Paint, usize, usize) {
         let m = self.model;
         let soft = self.soften(g);
         // As in `at`: the joined distance, and the nearest shape's own, by
@@ -1326,7 +1349,8 @@ impl<'a> Field<'a> {
         let mut own = 1e9f32;
         let mut out = Paint::default();
         let mut item = g.items[0];
-        let mut outer: Vec<(f32, f32, Paint, usize)> = Vec::new();
+        let mut by = item;
+        let mut outer: Vec<(f32, f32, Paint, usize, usize)> = Vec::new();
         let mut walk = g.near(p);
         while let Some(step) = walk.step() {
             let i = match step {
@@ -1335,12 +1359,12 @@ impl<'a> Field<'a> {
                     if (*lo - p).max(p - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
                         walk.past(*end);
                     } else {
-                        outer.push((std::mem::replace(&mut d, 1e9), std::mem::replace(&mut own, 1e9), out, item));
+                        outer.push((std::mem::replace(&mut d, 1e9), std::mem::replace(&mut own, 1e9), out, item, by));
                     }
                     continue;
                 }
                 Step::Out(k) => {
-                    if let Some((e, mine, was, wi)) = outer.pop() {
+                    if let Some((e, mine, was, wi, wb)) = outer.pop() {
                         let kc = (k * 0.1).max(1e-6);
                         let t = if e > 1e8 {
                             0.0
@@ -1350,6 +1374,9 @@ impl<'a> Field<'a> {
                             ((own - mine) / kc * 0.5 + 0.5).clamp(0.0, 1.0)
                         };
                         out = out.mix(was, t);
+                        if t > 0.5 {
+                            by = wb;
+                        }
                         if mine < own {
                             (own, item) = (mine, wi);
                         }
@@ -1379,6 +1406,9 @@ impl<'a> Field<'a> {
                             out.mix(self.item_paint(i, p, g.least), t)
                         };
                     }
+                    if t >= 0.5 {
+                        by = i;
+                    }
                     if e < own {
                         (own, item) = (e, i);
                     }
@@ -1399,6 +1429,9 @@ impl<'a> Field<'a> {
                     if t > 0.0 {
                         out = out.mix(self.item_paint(i, p, g.least), t);
                     }
+                    if t >= 0.5 {
+                        by = i;
+                    }
                 }
                 Op::Cut => {
                     if far > self.size * 0.01 {
@@ -1407,6 +1440,7 @@ impl<'a> Field<'a> {
                     let e = -it.distance(p);
                     if e > -self.size * 0.002 && it.colour != m.items[item].colour {
                         out = self.item_paint(i, p, g.least);
+                        by = i;
                     }
                     d = d.max(e);
                     own = own.max(e);
@@ -1427,7 +1461,7 @@ impl<'a> Field<'a> {
                 }
             }
         }
-        (out, item)
+        (out, item, by)
     }
 
     /// What raised, dented and painted strokes do to a place on a skin that

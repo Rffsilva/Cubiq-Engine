@@ -1551,11 +1551,46 @@ impl Reader {
                     Some("voxels") => false,
                     _ => return fault(l, "output is `smooth` or `voxels`", "for example: output smooth"),
                 };
-                if !self.model.smooth && l.words.len() > 2 {
-                    return fault(l, "size= and faces= are for output smooth", "for example: output smooth size=1024");
-                }
                 for w in &l.words[2..] {
                     let (k, v) = w.split_once('=').unwrap_or((w, ""));
+                    match k {
+                        "clean" | "colours" if self.model.smooth => {
+                            return fault(
+                                l,
+                                "clean= and colours= are for output voxels",
+                                "for example: output voxels clean=0.5 colours=12",
+                            );
+                        }
+                        "clean" => {
+                            let Some(c) = v.parse::<f32>().ok().filter(|c| (0.0..=1.0).contains(c)) else {
+                                return fault(
+                                    l,
+                                    "clean is 0 (every detail as it falls) to 1 (tidied, the default)",
+                                    "for example: output voxels clean=0.5",
+                                );
+                            };
+                            self.model.clean = c;
+                            continue;
+                        }
+                        "colours" => {
+                            let Some(n) = v.parse::<usize>().ok().filter(|n| (2..=128).contains(n)) else {
+                                return fault(l, "colours is 2 to 128", "for example: output voxels colours=12");
+                            };
+                            self.model.tones = Some(n);
+                            continue;
+                        }
+                        "size" | "faces" if !self.model.smooth => {
+                            return fault(l, "size= and faces= are for output smooth", "for example: output smooth size=1024");
+                        }
+                        _ if !self.model.smooth => {
+                            return fault(
+                                l,
+                                format!("output voxels knows clean= and colours=, not '{w}'"),
+                                "for example: output voxels clean=0.5 colours=12",
+                            );
+                        }
+                        _ => {}
+                    }
                     let n: Option<usize> = v.parse().ok();
                     match (k, n) {
                         ("size", Some(n)) if self.model.smooth && crate::smooth::SMOOTH_SIZES.contains(&n) => {

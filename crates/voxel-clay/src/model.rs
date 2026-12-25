@@ -37,6 +37,10 @@ pub struct Model {
     /// faces of its finest copy, when the text chooses them.
     pub smooth_size: Option<usize>,
     pub smooth_faces: Option<usize>,
+    /// `output voxels clean=0.5 colours=12`: how much voxels are tidied, 0
+    /// to 1, and how many colours there are at most.
+    pub clean: f32,
+    pub tones: Option<usize>,
 }
 
 /// A person in a model of something else, or beside another person.
@@ -82,6 +86,8 @@ impl Model {
             told: false,
             smooth_size: None,
             smooth_faces: None,
+            clean: 1.0,
+            tones: None,
         }
     }
 

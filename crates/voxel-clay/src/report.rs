@@ -947,7 +947,9 @@ fn proportions(r: &mut Report, m: &Model) {
 /// Would it stand on its own?
 fn stands(r: &mut Report, mesh: &Mesh, m: &Model) {
     let (lo, hi) = mesh.bounds();
-    let v = crate::voxels::voxels(m, (hi - lo).max_element() / 40.0, false);
+    let mut m = m.clone();
+    m.clean = 0.0;
+    let v = crate::voxels::voxels(&m, (hi - lo).max_element() / 40.0, false);
     if v.cells.is_empty() {
         return;
     }

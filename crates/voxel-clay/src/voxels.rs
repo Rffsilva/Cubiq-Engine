@@ -3,11 +3,14 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use glam::{IVec3, Vec3};
+use glam::{Affine3A, IVec3, Vec3};
 
+use crate::blocks::{Fit, Mark};
 use crate::field::{Field, Group, Paint};
 use crate::mesh::Mesh;
-use crate::model::Model;
+use crate::model::{Model, Op, Surface};
+use crate::shape::Shape;
+use crate::tidy::{self, Grid, Look, Told};
 
 /// Filled cells of a model (or of one part of it).
 #[derive(Clone, Debug)]
@@ -66,6 +69,28 @@ pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
 }
 
 fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], under: bool) -> Voxels {
+    let clean = model.clean;
+    let aside = if clean > 0.0 { crate::blocks::aside(model, cell) } else { Vec3::ZERO };
+    if aside == Vec3::ZERO {
+        return placed_voxels(model, cell, finish, within, under);
+    }
+    // Half a voxel to the side its middle lies in the middle of voxels.
+    let by = aside;
+    let to = Affine3A::from_translation(by);
+    let mut m = model.clone();
+    for i in &mut m.items {
+        i.place(to * i.frame);
+    }
+    for p in &mut m.parts {
+        p.frame = to * p.frame;
+    }
+    let within: Vec<_> = within.iter().map(|b| (b.0 + by, b.1 + by)).collect();
+    let mut v = placed_voxels(&m, cell, finish, &within, under);
+    v.origin -= by;
+    v
+}
+
+fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], under: bool) -> Voxels {
     if model.items.is_empty() {
         return Voxels {
             cell,
@@ -75,7 +100,15 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
             under: vec![],
         };
     }
-    let mut f = Field::shown(model, |_| (cell * 1.3, 0.0));
+    let clean = model.clean;
+    let tidy = clean > 0.0;
+    let fitted = tidy.then(|| crate::blocks::fit(model, cell));
+    let model = fitted.as_ref().map_or(model, |f| &f.model);
+    let line = |item: usize| fitted.as_ref().is_some_and(|f| matches!(f.marks[item], Mark::Line));
+    let mut f = Field::shown(model, |_| (cell * if tidy { 1.15 } else { 1.3 }, 0.0));
+    if tidy {
+        f.calm = cell * 0.55;
+    }
     for g in &mut f.groups {
         g.least = cell;
     }
@@ -98,9 +131,9 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
     let slices: Vec<i32> = (0..size.y).collect();
     let near = |lo: f32, hi: f32, v: f32| lo <= v + cell && hi >= v - cell;
     let slices = crate::mesh::spread(slices, |y| {
-        let (mut out, mut covered) = (Vec::new(), Vec::new());
+        let (mut out, mut told, mut covered) = (Vec::new(), Vec::new(), Vec::new());
         let yy = (lo.y + y) as f32 * cell + cell * 0.5;
-        let level: Vec<&Group> = f.groups.iter().filter(|g| near(g.lo.y, g.hi.y, yy)).collect();
+        let level: Vec<(usize, &Group)> = f.groups.iter().enumerate().filter(|(_, g)| near(g.lo.y, g.hi.y, yy)).collect();
         let mut row: Vec<Filled> = Vec::new();
         for z in 0..size.z {
             let zz = (lo.z + z) as f32 * cell + cell * 0.5;
@@ -115,26 +148,51 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
             }
             let at = |x: i32| Vec3::new((lo.x + x) as f32 * cell + cell * 0.5, yy, zz);
             row.clear();
-            for (k, g) in level.iter().enumerate().filter(|(_, g)| near(g.lo.z, g.hi.z, zz)) {
-                march(&f, g, k, cell, &at, size.x, &stretches, &mut row);
+            for (k, g) in level.iter().enumerate().filter(|(_, g)| near(g.1.lo.z, g.1.hi.z, zz)) {
+                march(&f, g.1, k, (cell, tidy), &line, &at, size.x, &stretches, &mut row);
             }
             // Where glass and what is in it share a cell, the solid one shows.
-            row.sort_by_key(|c| (c.x, level[c.group].clear, c.group));
+            row.sort_by_key(|c| (c.x, level[c.group].1.clear, c.group));
             let mut last: Option<(usize, Paint)> = None;
-            for here in row.chunk_by(|a, b| a.x == b.x) {
-                let (top, p) = (&here[0], at(here[0].x));
-                let g = level[top.group];
+            for here in row.chunk_by_mut(|a, b| a.x == b.x) {
+                let p = at(here[0].x);
+                if tidy && here.len() > 1 {
+                    outermost(&f, &level, here, p, cell, fitted.as_ref());
+                }
+                let here = &*here;
+                let top = &here[0];
+                let g = level[top.group].1;
+                let mut by = top.item;
                 // Deep inside nobody sees the colour: the last one does.
                 let paint = match last {
                     Some((was, c)) if top.d < -1.5 * cell && (was == top.group || !g.clear && c.clear <= 0.0) => c,
                     _ => {
-                        let c = f.block(g, p, cell).0;
-                        if finish { f.finish(c, p, slope(&f, g, p, cell)) } else { c }
+                        if tidy {
+                            let n = slope(&f, g, p, cell);
+                            let q = onto(p, n, top.d, cell);
+                            let (c, i) = f.block(g, q, cell);
+                            by = i;
+                            // What is only a few voxels big has clear colours.
+                            let small = fitted.as_ref().is_some_and(|f| f.small[i]);
+                            match finish {
+                                true if small => f.finish_open(c, q, n),
+                                true => f.finish(c, q, n),
+                                false => c,
+                            }
+                        } else {
+                            let c = f.block(g, p, cell).0;
+                            if finish { f.finish(c, p, slope(&f, g, p, cell)) } else { c }
+                        }
                     }
                 };
                 last = Some((top.group, paint));
                 let part = |c: &Filled| model.items[c.item].part;
                 out.push((IVec3::new(top.x, y, z), paint, part(top) as u32));
+                told.push(Told {
+                    by: by as u32,
+                    group: level[top.group].0 as u32,
+                    fixed: false,
+                });
                 if !under || here.len() == 1 {
                     continue;
                 }
@@ -148,7 +206,7 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
                     let paint = if skin || c.d < -1.5 * cell {
                         paint
                     } else {
-                        let g = level[c.group];
+                        let g = level[c.group].1;
                         let own = f.block(g, p, cell).0;
                         if finish {
                             f.finish_open(own, p, slope(&f, g, p, cell))
@@ -160,13 +218,22 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
                 }
             }
         }
-        (out, covered)
+        (out, told, covered)
     });
-    let (mut cells, mut covered) = (Vec::new(), Vec::new());
-    for (a, b) in slices {
+    let (mut cells, mut told, mut covered) = (Vec::new(), Vec::new(), Vec::new());
+    for (a, b, c) in slices {
         cells.extend(a);
-        covered.extend(b);
+        told.extend(b);
+        covered.extend(c);
     }
+    let wanted = |c: IVec3| {
+        let mid = ((c + lo).as_vec3() + 0.5) * cell;
+        within.is_empty() || within.iter().any(|(l, h)| l.cmple(mid).all() && mid.cmple(*h).all())
+    };
+    if let Some(fit) = &fitted {
+        thin(&f, fit, (cell, lo, size), finish, &wanted, &mut cells, &mut told, under.then_some(&mut covered));
+    }
+    let bare_colours: Vec<Vec3> = if worn.faces.is_empty() { vec![] } else { cells.iter().map(|c| c.1.rgb).collect() };
     // Parts of the body with nothing else on them, beside each other.
     let bare = |k: u32| {
         let own = |i: &crate::model::Item| i.part == k as usize && i.word != crate::body::WORD && matches!(i.op, crate::model::Op::Add);
@@ -176,6 +243,72 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
     let up = |k: u32| model.parts[k as usize].parent;
     let body = |a: u32, b: u32| (a == b || up(a) == Some(b as usize) || up(b) == Some(a as usize)) && bare(a);
     sheets(body, (&worn, &layers), cell, lo, within, &mut cells);
+    if let Some(fit) = &fitted {
+        for (i, was) in bare_colours.iter().enumerate() {
+            if cells[i].1.rgb != *was {
+                told[i].by = Told::WORN;
+            }
+        }
+        let worn = Told {
+            by: Told::WORN,
+            group: 0,
+            fixed: false,
+        };
+        told.resize(cells.len(), worn);
+        settle(&f, fit, (cell, lo, size), &mut cells, &mut told);
+        let colour = |i: u32| model.items[i as usize].colour as u32;
+        let grain = |i: u32| {
+            let c = &model.colours[model.items[i as usize].colour];
+            c.surface != Surface::Smooth
+        };
+        let small = |i: u32| fit.small[i as usize];
+        let look = Look {
+            colour: &colour,
+            grain: &grain,
+            small: &small,
+        };
+        let cuts: Vec<_> = (0..model.items.len())
+            .filter(|i| model.items[*i].op == Op::Cut)
+            .map(|i| (i, f.around_item(i)))
+            .collect();
+        let dug = |c: IVec3| {
+            let p = ((c + lo).as_vec3() + 0.5) * cell;
+            !wanted(c)
+                || cuts
+                    .iter()
+                    .any(|(i, (a, b))| a.cmple(p + cell).all() && b.cmpge(p - cell).all() && f.lies(*i).distance(p) < cell * 0.3)
+        };
+        if clean >= 0.5 {
+            tidy::shape(&mut cells, &mut told, size, &look, dug);
+        }
+        let was: HashMap<IVec3, Vec3> = covered.iter().map(|c| (c.0, Vec3::ZERO)).collect();
+        let mut was = was;
+        for c in cells.iter().filter(|_| !covered.is_empty()) {
+            if let Some(w) = was.get_mut(&c.0) {
+                *w = c.1.rgb;
+            }
+        }
+        if let Some(b) = &model.body {
+            features(&f, b, (cell, lo, size), finish, &mut cells, &mut told);
+        }
+        tidy::colours(&mut cells, &told, size, &look, clean);
+        if let Some(n) = model.tones {
+            tidy::fewer(&mut cells, n);
+        }
+        // Two skins in one place still look the same.
+        if !covered.is_empty() {
+            let now: HashMap<IVec3, Vec3> = cells.iter().filter(|c| was.contains_key(&c.0)).map(|c| (c.0, c.1.rgb)).collect();
+            for c in &mut covered {
+                if was.get(&c.0) == Some(&c.1.rgb)
+                    && let Some(n) = now.get(&c.0)
+                {
+                    c.1.rgb = *n;
+                }
+            }
+        }
+    } else if let Some(n) = model.tones {
+        tidy::fewer(&mut cells, n);
+    }
     Voxels {
         cell,
         origin: lo.as_vec3() * cell,
@@ -292,6 +425,336 @@ struct Filled {
     item: usize,
 }
 
+/// From the middle of a cell onto the surface, straight along the axis it
+/// faces most: so an edge that runs along the grid stays on it.
+fn onto(p: Vec3, n: Vec3, d: f32, cell: f32) -> Vec3 {
+    let k = n.abs().max_position();
+    let mut q = p;
+    q[k] -= (d / n[k]).clamp(-cell, cell);
+    q
+}
+
+/// Puts the shape first that one sees from outside where several share a
+/// cell: a badge on a door, not the door.
+fn outermost(f: &Field, level: &[(usize, &Group)], here: &mut [Filled], p: Vec3, cell: f32, fit: Option<&Fit>) {
+    let thick = |item: usize| match fit.map(|f| &f.marks[item]) {
+        Some(Mark::Thick(lo, hi, way, thin)) => Some((*lo, *hi, *way, *thin)),
+        _ => None,
+    };
+    let mut top = 0;
+    for i in 1..here.len() {
+        let (a, g, h) = (&here[top], level[here[top].group].1, level[here[i].group].1);
+        if h.clear && !g.clear || a.d < -1.3 * cell {
+            continue;
+        }
+        let n = slope(f, g, p, cell);
+        let q = onto(p, n, a.d, cell) + n * (cell * 0.03);
+        let k = n.abs().max_position();
+        // How far out it really goes, before it was made a voxel thick.
+        let out = |b: (Vec3, Vec3, Vec3, f32)| if n[k] > 0.0 { b.1[k] } else { -b.0[k] };
+        let (old, new) = (thick(a.item), thick(here[i].item));
+        let top_out = old.map_or(q[k] * n[k].signum(), out);
+        let over = match new {
+            // Seen from its thin side it is a line, too fine to show.
+            Some(b) if b.3 < 0.35 && b.2.dot(n).abs() < 0.5 => false,
+            Some(b) => out(b) > top_out,
+            None => {
+                let mut q = q;
+                q[k] = (top_out + cell * 0.02) * n[k].signum();
+                f.at(h, q).d < 0.0
+            }
+        };
+        let hidden = old.is_some_and(|b| b.3 < 0.35 && b.2.dot(n).abs() < 0.5);
+        if over || hidden && !h.clear {
+            top = i;
+        }
+    }
+    here[..=top].rotate_right(1);
+}
+
+/// Draws lines and dots that no cell's middle would meet.
+#[allow(clippy::too_many_arguments)]
+fn thin(
+    f: &Field,
+    fit: &Fit,
+    (cell, lo, size): (f32, IVec3, IVec3),
+    finish: bool,
+    wanted: &impl Fn(IVec3) -> bool,
+    cells: &mut Vec<(IVec3, Paint, u32)>,
+    told: &mut Vec<Told>,
+    mut covered: Option<&mut Vec<(IVec3, Paint, u32)>>,
+) {
+    if fit.dots.is_empty() && fit.lines.is_empty() {
+        return;
+    }
+    let mut grid = Grid::new(size, cells);
+    // Groups of more than thin lines.
+    let solid: Vec<bool> = f
+        .groups
+        .iter()
+        .map(|g| g.items.iter().any(|i| f.model.items[*i].op == Op::Add && !matches!(fit.marks[*i], Mark::Line)))
+        .collect();
+    let inside = |c: IVec3| c.cmpge(IVec3::ZERO).all() && c.cmplt(size).all();
+    let mut home = vec![0usize; f.model.items.len()];
+    for (k, g) in f.groups.iter().enumerate() {
+        for i in &g.items {
+            home[*i] = k;
+        }
+    }
+    {
+        for line in &fit.lines {
+            let (i, thick, mass, k) = (&line.item, &line.thick, &line.mass, home[line.item]);
+            let (line, g) = (&line.through, &f.groups[k]);
+            for (c, q) in crate::blocks::along(line, cell) {
+                let mut c = c - lo;
+                if !inside(c) || !wanted(c) {
+                    continue;
+                }
+                let hit = f.at(g, q);
+                // Cut away here, or sunk into the shapes it is one with.
+                if hit.d > cell * 0.25 || hit.d < -cell * (thick * 0.5 + 0.5) {
+                    continue;
+                }
+                // On something bigger, a line this fine is no more than a
+                // scratch, and a thicker one lies in its skin.
+                let on = (*thick < 0.5).then(|| f.near(q, cell * 0.4)).unwrap_or_default();
+                if let Some(o) = on.iter().find(|o| **o != k && solid[**o]) {
+                    if *thick < 0.3 && !mass {
+                        continue;
+                    }
+                    if grid.get(c).is_none() {
+                        let o = &f.groups[*o];
+                        let n = f.slope(o, q, cell * 0.25);
+                        let under = ((q - n * (f.at(o, q).d + cell * 0.4)) / cell).floor().as_ivec3() - lo;
+                        if inside(under) && wanted(under) && grid.get(under).is_some() {
+                            c = under;
+                        } else if *mass {
+                            continue;
+                        }
+                    }
+                }
+                let was = grid.get(c);
+                if let Some(j) = was {
+                    let other = &f.groups[told[j].group as usize];
+                    let deep = other.items[0] != g.items[0] && f.at(other, q).d < -cell * (thick * 0.5 + if *mass { 0.4 } else { 0.1 });
+                    if deep || g.clear && !other.clear {
+                        continue;
+                    }
+                }
+                let n = slope(f, g, q, cell);
+                let p = q - n * hit.d;
+                let (c0, by) = f.block(g, p, cell);
+                let paint = if finish { f.finish_open(c0, p, n) } else { c0 };
+                let one = (c, paint, f.model.items[*i].part as u32);
+                let t = Told {
+                    by: by as u32,
+                    group: k as u32,
+                    fixed: true,
+                };
+                match was {
+                    Some(j) => {
+                        if let Some(v) = covered.as_deref_mut().filter(|_| cells[j].2 != one.2) {
+                            v.push(cells[j]);
+                        }
+                        (cells[j], told[j]) = (one, t);
+                    }
+                    None => {
+                        grid.set(c, cells.len());
+                        cells.push(one);
+                        told.push(t);
+                    }
+                }
+            }
+        }
+    }
+    for d in &fit.dots {
+        let near = f.near(d.at, cell * 2.0);
+        let Some(g) = near.into_iter().map(|g| &f.groups[g]).find(|g| g.items.iter().any(|i| f.model.items[*i].part == d.part)) else {
+            continue;
+        };
+        let n = f.slope(g, d.at, cell * 0.25);
+        let p = d.at - n * (f.at(g, d.at).d + cell * 0.3);
+        let c = &f.model.colours[d.colour];
+        let mut paint = Paint {
+            rgb: c.rgb,
+            rough: c.rough,
+            metal: c.metal,
+            glow: c.glow,
+            clear: c.clear,
+            surface: Surface::Smooth,
+        };
+        if finish {
+            paint = f.finish_open(paint, p + n * (cell * 0.3), n);
+        }
+        let free = (1..=6).all(|k| f.whole(p + n * (cell * (0.35 + 0.25 * k as f32)), cell) > 0.0);
+        // In the very middle it is on both sides.
+        let twin = d.at.z.abs() < cell * 0.05;
+        for side in if twin { &[-0.3f32, 0.3][..] } else { &[0.0] } {
+            let at = ((p + Vec3::Z * *side * cell) / cell).floor().as_ivec3() - lo;
+            let step = n.abs().max_position();
+            let mut s = IVec3::ZERO;
+            s[step] = n[step].signum() as i32;
+            let mut found = grid.get(at).or_else(|| grid.get(at - s));
+            // Where nothing really covers it, no voxel does either.
+            for k in 1..=2 {
+                found = grid.get(at + s * k).filter(|_| free).or(found);
+            }
+            if let Some(j) = found {
+                (cells[j].1, told[j].fixed) = (paint, true);
+            }
+        }
+    }
+}
+
+/// A person's eyes and brows in whole cells, the same on both sides: they
+/// make a face, and are finer than most voxels.
+fn features(
+    f: &Field,
+    body: &crate::body::Body,
+    (cell, lo, size): (f32, IVec3, IVec3),
+    finish: bool,
+    cells: &mut [(IVec3, Paint, u32)],
+    told: &mut [Told],
+) {
+    // Finer voxels show the real ones.
+    if !(0.005..0.05).contains(&cell) {
+        return;
+    }
+    let m = f.model;
+    let eyes = body.eyes(m);
+    if eyes.is_empty() {
+        return;
+    }
+    let grid = Grid::new(size, cells);
+    let own = |i: usize| told[i].by == Told::WORN || m.items[told[i].by as usize].word == crate::body::WORD;
+    // The outermost cell in front of a place, if it is the person's own.
+    let skin = |p: Vec3, front: Vec3| {
+        let k = front.abs().max_position();
+        let mut step = IVec3::ZERO;
+        step[k] = front[k].signum() as i32;
+        let c = (p / cell).floor().as_ivec3() - lo;
+        let hit = (-2..=3).rev().find_map(|n| grid.get(c + step * n).map(|i| (n, i)))?;
+        (hit.0 <= 1 && own(hit.1)).then_some((hit.1, c + step * hit.0))
+    };
+    let iris = &m.colours[body.colours[2]];
+    let one = |rgb: Vec3, rough: f32, p: Vec3, n: Vec3| {
+        let c = Paint {
+            rgb,
+            rough,
+            glow: iris.glow,
+            ..Paint::default()
+        };
+        if finish { f.finish_open(c, p, n) } else { c }
+    };
+    let mut new: Vec<(usize, Paint)> = Vec::new();
+    for e in &eyes {
+        // Seen from afar an iris and its pupil are one dark spot.
+        let dark = one(iris.rgb * if cell > 0.01 { 0.55 } else { 0.75 }, 0.2, e.at, e.front);
+        let white = one(crate::body::WHITE, 0.3, e.at, e.front);
+        let Some((i, mid)) = skin(e.at, e.front) else { continue };
+        let side = |n: i32| {
+            let k = e.out.abs().max_position();
+            let mut s = IVec3::ZERO;
+            s[k] = e.out[k].signum() as i32 * n;
+            let p = ((mid + s + lo).as_vec3() + 0.5) * cell;
+            skin(p, e.front).map(|s| s.0)
+        };
+        // The outer corner first, the inner one where there is room.
+        if cell < 0.0165 {
+            new.extend(side(1).map(|i| (i, white)));
+        }
+        if cell < 0.0105 {
+            new.extend(side(-1).map(|i| (i, white)));
+        }
+        new.push((i, dark));
+        let Some((line, colour)) = &e.brow else { continue };
+        if cell > 0.017 {
+            continue;
+        }
+        let ink = if finish { f.finish_open(*colour, line[1], e.front) } else { *colour };
+        let inner = if cell < 0.0105 { -cell * 1.6 } else { -cell * 0.6 };
+        for (_, p) in crate::blocks::along(line, cell) {
+            // Two brows, not one across the nose.
+            if let Some((i, at)) = skin(p, e.front).filter(|_| (p - e.at).dot(e.out) > inner)
+                && at.y > mid.y
+            {
+                new.push((i, ink));
+            }
+        }
+    }
+    for (i, p) in new {
+        cells[i].1 = p;
+        told[i].fixed = true;
+    }
+}
+
+/// Gives cells back to the ground they lie on: the rim of a hole, which one
+/// sees from outside, not from in the hole; and fine lines that would cover
+/// most of a narrow piece once they are a cell wide.
+fn settle(f: &Field, fit: &Fit, (cell, lo, size): (f32, IVec3, IVec3), cells: &mut [(IVec3, Paint, u32)], told: &mut [Told]) {
+    let m = f.model;
+    let mut fine: HashMap<(u32, usize), usize> = HashMap::new();
+    let mut all: HashMap<u32, usize> = HashMap::new();
+    let item = |t: &Told| (t.by != Told::WORN).then(|| &m.items[t.by as usize]);
+    let is_fine = |t: &Told| t.by != Told::WORN && fit.fine[t.by as usize];
+    for t in told.iter() {
+        *all.entry(t.group).or_default() += 1;
+        if let Some(i) = item(t).filter(|_| is_fine(t)) {
+            *fine.entry((t.group, i.line)).or_default() += 1;
+        }
+    }
+    let cut = |t: &Told| item(t).is_some_and(|i| i.op == Op::Cut);
+    if fine.is_empty() && !told.iter().any(&cut) {
+        return;
+    }
+    let grid = Grid::new(size, cells);
+    let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+    let mut lost = vec![false; cells.len()];
+    for (i, t) in told.iter().enumerate() {
+        let Some(it) = item(t) else { continue };
+        lost[i] = if is_fine(t) {
+            fine[&(t.group, it.line)] * 5 > all[&t.group]
+        } else if it.op == Op::Cut {
+            sides.iter().any(|s| {
+                let q = cells[i].0 + *s;
+                grid.get(q).is_none() && f.lies(t.by as usize).distance(((q + lo).as_vec3() + 0.5) * cell) > cell * 0.2
+            })
+        } else {
+            false
+        };
+    }
+    // From the edges inward, each like the most of those beside it.
+    for _ in 0..3 {
+        let mut new: Vec<(usize, Paint, u32)> = Vec::new();
+        for i in (0..cells.len()).filter(|i| lost[*i]) {
+            let mut best: Vec<(u32, usize, usize)> = Vec::new();
+            for k in (0..27).filter(|k| *k != 13) {
+                let s = IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1);
+                let near = 4 - s.abs().element_sum() as usize;
+                let Some(j) = grid.get(cells[i].0 + s) else { continue };
+                if lost[j] || cut(&told[j]) || told[j].fixed || told[j].group != told[i].group {
+                    continue;
+                }
+                match best.iter_mut().find(|b| b.0 == told[j].by) {
+                    Some(b) => b.1 += near,
+                    None => best.push((told[j].by, near, j)),
+                }
+            }
+            if let Some(b) = best.iter().max_by_key(|b| (b.1, b.0)) {
+                new.push((i, cells[b.2].1, b.0));
+            }
+        }
+        if new.is_empty() {
+            break;
+        }
+        for (i, p, by) in new {
+            cells[i].1 = p;
+            told[i].by = by;
+            lost[i] = false;
+        }
+    }
+}
+
 /// Which way a group's surface faces near a cell.
 fn slope(f: &Field, g: &Group, p: Vec3, cell: f32) -> Vec3 {
     let e = cell * 0.5;
@@ -306,14 +769,16 @@ fn march(
     f: &Field,
     g: &Group,
     group: usize,
-    cell: f32,
+    (cell, tidy): (f32, bool),
+    line: &impl Fn(usize) -> bool,
     at: &impl Fn(i32) -> Vec3,
     end: i32,
     stretches: &[(f32, f32)],
     row: &mut Vec<Filled>,
 ) {
     // Thin things may slip between the middles of cells.
-    let more = if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
+    let slips = g.thin < cell * 1.2;
+    let more = if slips && !tidy { cell * 0.35 } else { 0.0 };
     let from = at(0).x;
     let mut x = (((g.lo.x - from) / cell).floor() as i32 - 1).max(0);
     let end = (((g.hi.x - from) / cell).ceil() as i32 + 2).min(end);
@@ -324,7 +789,21 @@ fn march(
             continue;
         }
         let hit = f.at(g, at(x));
-        let (d, item) = (hit.d - more, hit.item);
+        let (mut d, item) = (hit.d - more, hit.item);
+        if tidy && line(item) && d < cell {
+            // Drawn later, as a line.
+            x += 1;
+            continue;
+        }
+        if tidy && slips && d >= 0.0 && d < cell * 0.5 && !matches!(f.model.items[item].shape, Shape::Text(_)) {
+            // How thick it is just here: felt from half a cell inside it.
+            let e = (d * 0.5).clamp(cell * 0.03, cell * 0.25);
+            let n = f.slope(g, at(x), e);
+            let thick = cell * 0.5 - f.at(g, at(x) - n * (d + cell * 0.5)).d;
+            if d < (cell * 1.12 - thick) * 0.5 {
+                d = -cell * 1e-3;
+            }
+        }
         if d >= 0.0 {
             x = x.saturating_add(((d / cell * 0.6) as i32).max(1));
             continue;

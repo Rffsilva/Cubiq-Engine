@@ -41,6 +41,18 @@ pub struct Body {
 /// The layer of what is too small for voxels: brows, lashes.
 pub const FINE: u32 = u32::MAX;
 
+/// An eye in the model, with its brow.
+pub struct Eye {
+    /// The middle of the pupil.
+    pub at: Vec3,
+    pub front: Vec3,
+    /// Away from the nose.
+    pub out: Vec3,
+    pub part: usize,
+    /// Three places along the brow, from the nose, and its colour.
+    pub brow: Option<([Vec3; 3], Paint)>,
+}
+
 /// Clothes and hair as sheets round a figure, bound to its joints as its
 /// skin is.
 #[derive(Clone, Debug, Default)]
@@ -168,7 +180,7 @@ pub fn usual(p: &Person) -> [Colour; 3] {
     [skin, suit, eyes]
 }
 
-const WHITE: Vec3 = Vec3::new(0.90, 0.88, 0.85);
+pub(crate) const WHITE: Vec3 = Vec3::new(0.90, 0.88, 0.85);
 
 /// The colour of one corner of the figure's part `name`.
 fn tint(name: &str, front: f32, c: [Vec3; 3]) -> Option<Vec3> {
@@ -453,6 +465,66 @@ impl Body {
         let shown = self.shown(m);
         let on = o.faces.iter().enumerate().filter(|(_, t)| shown[self.with[o.joint_of(t)]]);
         on.map(|(i, _)| o.layer.get(i).copied().unwrap_or(0)).collect()
+    }
+
+    /// Where the eyes and brows of a (posed) model are.
+    pub fn eyes(&self, m: &Model) -> Vec<Eye> {
+        let f = &self.figure;
+        let shown = self.shown(m);
+        let to = self.moves(m);
+        let rest = f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO);
+        let Some(part) = f.part("eye") else { return vec![] };
+        let (at, _) = f.posed(&to);
+        let (still, normal) = f.posed(&rest);
+        // The middles of the faces of brows; lashes are of the same layer.
+        let brows: Vec<(Vec3, Paint)> = self.outfit.as_ref().map_or(vec![], |o| {
+            let all = o.posed(&to).0;
+            let own = o.faces.iter().zip(&o.layer).filter(|(_, l)| **l == FINE);
+            own.map(|(t, _)| (t.iter().map(|i| all[*i as usize]).sum::<Vec3>() / 3.0, o.paint[t[0] as usize]))
+                .collect()
+        });
+        let mut out = Vec::new();
+        for side in [1.0f32, -1.0] {
+            let mut pupil: Vec<usize> = part.levels[0].iter().flatten().map(|i| *i as usize).collect();
+            pupil.retain(|i| still[*i].z * side > 0.0 && normal[*i].x > 0.97);
+            pupil.sort_unstable();
+            pupil.dedup();
+            let Some(first) = pupil.first() else { continue };
+            let j = main_joint(f, *first);
+            if !shown[self.with[j]] {
+                continue;
+            }
+            let turn = to[j] * rest[j].inverse();
+            let way = |v: Vec3| turn.transform_vector3(v).normalize_or(v);
+            let mid = pupil.iter().map(|i| at[*i]).sum::<Vec3>() / pupil.len() as f32;
+            let (front, up, out_way) = (way(Vec3::X), way(Vec3::Y), way(Vec3::Z * side));
+            let near: Vec<(Vec3, Paint)> = brows
+                .iter()
+                .map(|(p, c)| (*p - mid, *c))
+                .filter(|(p, _)| (0.009..0.05).contains(&p.dot(up)) && p.dot(out_way).abs() < 0.04)
+                .map(|(p, c)| (Vec3::new(p.dot(front), p.dot(up), p.dot(out_way)), c))
+                .collect();
+            let brow = (near.len() > 3).then(|| {
+                let (a, b) = near.iter().fold((f32::MAX, f32::MIN), |m, p| (m.0.min(p.0.z), m.1.max(p.0.z)));
+                let bins = [0.1f32, 0.5, 0.9].map(|t| {
+                    let z = a + (b - a) * t;
+                    let k = near.iter().map(|p| (1.0 / ((p.0.z - z).abs() + 0.001), p.0));
+                    let (n, s) = k.fold((0.0, Vec3::ZERO), |m, (w, p)| (m.0 + w, m.1 + p * w));
+                    let q = s / n;
+                    mid + front * q.x + up * q.y + out_way * z
+                });
+                let rgb = near.iter().map(|p| p.1.rgb).sum::<Vec3>() / near.len() as f32;
+                (bins, Paint { rgb, ..near[0].1 })
+            });
+            out.push(Eye {
+                at: mid,
+                front,
+                out: out_way,
+                part: self.part_of(j),
+                brow,
+            });
+        }
+        out
     }
 
     /// Which joints still have their piece of the body.
