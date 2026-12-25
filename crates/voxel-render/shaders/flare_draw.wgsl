@@ -39,7 +39,8 @@ struct Look {
     right: vec3<f32>,
     depth_h: f32,
     up: vec3<f32>,
-    _a: f32,
+    // Share of the picture's breadth it is drawn at.
+    coarse: f32,
     jitter: vec2<f32>,
     size: vec2<f32>,
 }
@@ -100,7 +101,7 @@ fn to_clip(p: vec3<f32>) -> vec4<f32> {
 
 fn on_screen(p: vec3<f32>) -> vec2<f32> {
     let c = to_clip(p);
-    return c.xy / max(c.w, 0.05) * 0.5 * look.size;
+    return c.xy / max(c.w, 0.05) * 0.5 * look.size * look.coarse;
 }
 
 @vertex
@@ -243,7 +244,7 @@ fn roughen(q: Quad, p: vec2<f32>, seed: f32, cells: f32, amount: f32) -> vec2<f3
 // crisp without stairs. `melt`: metres over which the shape sinks in.
 fn in_front(at: vec3<f32>, slope: vec3<f32>, frag: vec2<f32>, melt: f32, lift: f32) -> f32 {
     let size = vec2<f32>(look.depth_w, look.depth_h);
-    let px = frag / look.size * size - 0.5 - look.jitter;
+    let px = frag / (look.size * look.coarse) * size - 0.5 - look.jitter;
     let base = floor(px);
     let f = px - base;
     let k = dot(slope, at);

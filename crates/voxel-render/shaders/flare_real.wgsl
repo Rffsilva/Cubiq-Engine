@@ -54,7 +54,25 @@ fn real_flame(q: Quad, uv: vec2<f32>, s: f32) -> Ink {
     return Ink(vec4<f32>(hot(q, glow), q.body.a), 1.0, a);
 }
 
+// Haze: smoke so soft that only its large shapes show, at a third the cost.
+fn real_haze(q: Quad, p: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
+    let r = length(p);
+    let at = p * cells_of(q, 2.2) * 0.75 + s;
+    let t = q.time * 0.12;
+    let z = at + (noise(at * 1.3 + t) - 0.5) * (0.9 + 1.2 * q.rough);
+    let n = noise(z * 1.6 + 7.0) * 0.6 + noise(z * 3.4 - t) * 0.3 + noise(z * 7.1 + 3.0) * 0.14;
+    let thick = (1.0 - r) * 1.3 + (n - 0.5) * 0.85 - 0.12 - q.eaten * 1.1;
+    let lit = clamp(0.45 + (n - 0.5) * 0.9 + 0.3 * dot(p, light), 0.0, 1.0);
+    var c = mix(q.edge.rgb, q.body.rgb, smoothstep(0.1, 0.55, lit));
+    c = mix(c, q.core.rgb, smoothstep(0.55, 1.0, lit));
+    let a = (1.0 - exp(-max(thick, 0.0) * mix(3.2, 0.9, q.soft))) * smoothstep(1.0, 0.72, r);
+    return Ink(vec4<f32>(c, q.body.a), 1.0, a * (1.0 - 0.6 * q.eaten));
+}
+
 fn real_smoke(q: Quad, p: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
+    if (q.soft > 0.6) {
+        return real_haze(q, p, s, light);
+    }
     let t = q.time * 0.12;
     let cells = cells_of(q, 2.2);
     let r = length(p);
