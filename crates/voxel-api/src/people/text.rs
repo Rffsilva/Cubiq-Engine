@@ -10,13 +10,18 @@ use voxel_clay::{Model, Paint};
 
 use super::hair::{self, Hair, Skull};
 use super::shape::Shell;
-use super::wear::Map;
-use super::{Person, colour, corners, pieces};
+use super::wear::{Kind, Map};
+use super::{Person, bulk, colour, corners, pieces};
 
-const STYLES: &str = "none crop swept bob long ponytail bun topknot";
-const KINDS: &str = "top trousers belt socks shoes skirt sleeves";
+const STYLES: &str = "none crop swept bob long ponytail bun topknot curly afro braids";
+const BEARDS: &str = "none moustache goatee full";
+const KINDS: &str = "top jacket coat trousers jumpsuit overalls belt socks shoes boots trainers skirt sleeves";
 /// `wear` keys of the piece itself, and of how it hangs.
-const PIECE: [&str; 8] = ["loose", "arms", "legs", "low", "neck", "creases", "trim", "stuff"];
+const PIECE: [&str; 14] = [
+    "loose", "arms", "legs", "low", "cut", "neck", "front", "gap", "pockets", "cuffs", "buttons", "creases", "trim", "stuff",
+];
+/// Words for how wide a leg or a sleeve ends beside where it starts.
+const CUTS: [(&str, f32); 3] = [("tight", 0.5), ("straight", 0.8), ("wide", 1.25)];
 const HANG: [&str; 8] = ["up", "length", "top", "hem", "arc", "pleats", "pleat_depth", "joints"];
 
 fn hex(c: Vec3) -> String {
@@ -102,7 +107,19 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
         for (k, v) in &s.values {
             match k.as_str() {
                 "length" => p["hair_length"] = json!(number(s, k, v)?.clamp(0.0, 1.2)),
-                _ => return no(s, format!("hair has no '{k}': a style, a colour, length= (metres, what hangs)")),
+                "beard" => {
+                    let w = word(s, k, v)?;
+                    if !BEARDS.split(' ').any(|b| b == w) {
+                        return no(s, format!("there is no beard '{w}': {BEARDS}"));
+                    }
+                    p["beard"] = w.into();
+                }
+                "beard_length" => p["beard_length"] = json!(number(s, k, v)?.clamp(0.0, 0.5)),
+                "beard_color" => p["beard_colour"] = word(s, k, v)?.into(),
+                _ => {
+                    let keys = "a style, a colour, length= (metres, what hangs), beard= beard_length= beard_color=";
+                    return no(s, format!("hair has no '{k}': {keys}"));
+                }
             }
         }
     }
@@ -110,8 +127,11 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
         p["wear"] = wear.iter().map(piece).collect::<Result<Vec<Json>, String>>()?.into();
     }
     let p: Person = serde_json::from_value(p).map_err(|e| e.to_string())?;
+    if let (Some(c), Some(s)) = (&p.beard_colour, &dress.hair) {
+        colour(c).or_else(|e| no(s, e))?;
+    }
     for (i, w) in p.wear.iter().enumerate() {
-        for c in std::iter::once(&w.colour).chain(&w.trim) {
+        for c in std::iter::once(&w.colour).chain(&w.trim).chain(&w.buttons) {
             colour(c).or_else(|e| match dress.wear.as_ref().and_then(|l| l.get(i)) {
                 Some(s) => no(s, e),
                 None => Err(e),
@@ -141,11 +161,42 @@ fn piece(s: &Said) -> Result<Json, String> {
     for (k, v) in &s.values {
         let key = k.as_str();
         if PIECE.contains(&key) {
+            let sort: Kind = serde_json::from_value(kind.as_str().into()).map_err(|e| e.to_string())?;
+            let fits = match key {
+                "neck" | "front" | "gap" | "pockets" | "buttons" | "cuffs" => sort.top(),
+                "cut" => sort.top() || sort.legs(),
+                _ => true,
+            };
+            if !fits {
+                return no(
+                    s,
+                    format!(
+                        "{key} is for {}, not for {kind}",
+                        if key == "cut" {
+                            "what has sleeves or legs"
+                        } else {
+                            "a top, jacket, coat or jumpsuit"
+                        }
+                    ),
+                );
+            }
             out[key] = match key {
-                "neck" | "trim" | "stuff" => {
+                "cut" => match v {
+                    Value::Words(w) => match w.first().and_then(|w| CUTS.iter().find(|c| c.0 == w)) {
+                        Some(c) => json!(c.1),
+                        None => return no(s, "cut is tight, straight, wide, or how wide it ends beside its start: 0.5 to 2"),
+                    },
+                    _ => json!(number(s, k, v)?.clamp(0.3, 2.0)),
+                },
+                "pockets" => match number(s, k, v)? {
+                    n if n == 0.0 || n == 1.0 || n == 2.0 || n == 4.0 => json!(n as u32),
+                    _ => return no(s, "pockets is 0, 1, 2 (on the chest) or 4 (two more at the hips)"),
+                },
+                "neck" | "trim" | "stuff" | "front" | "buttons" => {
                     let w = word(s, k, v)?;
                     let of = match key {
-                        "neck" => "round vee crossed high",
+                        "neck" => "round vee crossed high collar lapels hood",
+                        "front" => "plain buttons zip open",
                         "stuff" => "cloth silk leather",
                         _ => "",
                     };
@@ -217,16 +268,26 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
                 ..Paint::default()
             });
         }
+        let layer = out.layer.last().map_or(0, |l| l + 1);
+        out.layer.extend(s.faces.iter().map(|_| layer));
         out.faces.extend(s.faces.iter().map(|t| t.map(|i| i + n)));
     };
-    for q in pieces(&p, &f, &all, &Map::new(&f))? {
+    let map = Map::new(&f);
+    for q in pieces(&p, &f, &all, &map)? {
         add(&q.shell[0], q.look.colour.into(), q.look.rough, false);
     }
+    for (c, shell) in bulk(&p, &f, &all)? {
+        add(&shell[0], c, 0.8, true);
+    }
     if p.hair != Hair::None {
+        // Here no strands are painted on the skin under them.
+        add(&hair::scalp(&f, &Skull::new(&f)), colour(&p.hair_colour)?, 0.8, true);
         let long = p.hair_length.unwrap_or(p.hair.length());
         let s = hair::grow(&f, &Skull::new(&f), p.hair, long, 1);
         add(&s, colour(&p.hair_colour)?, 0.5, true);
     }
+    // Skin that is well under cloth is not drawn.
+    out.hides = all.iter().map(|c| p.wear.iter().any(|w| map.inside(w, c) > 0.02)).collect();
     put_on(m, out, p.covered());
     Ok(())
 }

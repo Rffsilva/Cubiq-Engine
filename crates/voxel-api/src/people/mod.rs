@@ -8,6 +8,7 @@ pub mod paint;
 pub mod rigged;
 pub mod shape;
 pub mod solid;
+pub mod tailor;
 pub mod text;
 pub mod wear;
 
@@ -21,9 +22,10 @@ use serde::{Deserialize, Serialize};
 use voxel_core::smooth::{Rod, SmoothLook, SmoothMesh, SmoothPart, Surface};
 use voxel_human::Figure;
 
-use hair::{Hair, Skull};
+use hair::{Beard, Hair, Skull};
 use paint::{Picture, Tone};
 use shape::{Corner, Rays, Shell};
+use tailor::Dye;
 use wear::{Kind, Map, Neck, Stuff, Wear};
 
 /// A person in words and numbers.
@@ -53,6 +55,14 @@ pub struct Person {
     /// Length of the hair that hangs, metres.
     #[serde(default)]
     pub hair_length: Option<f32>,
+    /// On the face, in the hair's colour unless `beard_colour` says more.
+    #[serde(default)]
+    pub beard: Beard,
+    /// How long it is at the chin, metres.
+    #[serde(default)]
+    pub beard_length: Option<f32>,
+    #[serde(default)]
+    pub beard_colour: Option<String>,
     /// Clothes, from the skin outward.
     #[serde(default = "clothes")]
     pub wear: Vec<Wear>,
@@ -99,7 +109,7 @@ fn clothes() -> Vec<Wear> {
     vec![
         of(serde_json::json!({"kind": "shoes", "colour": "#3a2c22", "stuff": "leather"})),
         of(serde_json::json!({"kind": "trousers", "colour": "#39424e"})),
-        of(serde_json::json!({"kind": "top", "colour": "#b9b4a8", "arms": 0.42})),
+        of(serde_json::json!({"kind": "top", "colour": "#b9b4a8", "arms": 0.42, "cut": 0.85})),
     ]
 }
 
@@ -271,7 +281,10 @@ impl Person {
     pub fn covered(&self) -> bool {
         let on = |k: &[Kind]| self.wear.iter().any(|w| k.contains(&w.kind));
         let woman = voxel_human::parse(&self.body).is_ok_and(|b| b.female > 0.5);
-        on(&[Kind::Trousers, Kind::Skirt]) && (!woman || on(&[Kind::Top]))
+        let legs = self.wear.iter().any(|w| w.kind.legs()) || on(&[Kind::Skirt]);
+        // An open front leaves the chest to what is under it.
+        let chest = |w: &Wear| w.kind.top() && w.front() != wear::Front::Open;
+        legs && (!woman || self.wear.iter().any(chest))
     }
 }
 
@@ -313,18 +326,28 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
             Some(t) => colour(t)?,
             None => main * 0.8,
         };
-        let shell = [0, 1, 2, 3].map(|l| wear::cut(f, all, map, w, over, gap, l));
-        if w.kind == Kind::Shoes {
+        let raw = [0, 1, 2, 3].map(|l| wear::sew(f, all, map, w, over, gap, l));
+        let shell = [0, 1, 2, 3].map(|l| {
+            let mut s = raw[l].clone();
+            wear::hem(&mut s, w, l);
+            s
+        });
+        if w.kind.shoe() {
+            let sole = match w.kind {
+                _ if w.trim.is_some() => trim,
+                Kind::Trainers => Vec3::splat(0.75),
+                _ => Vec3::splat(0.02),
+            };
             pieces.push(Piece {
-                shell: shell.each_ref().map(wear::sole),
-                look: look(if w.trim.is_some() { trim } else { Vec3::splat(0.02) }, Stuff::Leather),
+                shell: [0, 1, 2, 3].map(|l| wear::sole(all, f.part("tights").map_or(&[][..], |p| &p.levels[0]), map, w, gap, l)),
+                look: look(sole, Stuff::Leather),
             });
         }
         pieces.push(Piece {
             shell,
             look: look(main, w.stuff),
         });
-        if w.kind == Kind::Top && w.neck != Neck::Round {
+        if w.kind.top() && matches!(w.neck(), Neck::Vee | Neck::Crossed | Neck::High) {
             pieces.push(Piece {
                 shell: [0, 1, 2, 3].map(|l| {
                     if l < 3 {
@@ -336,8 +359,44 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 look: look(trim, w.stuff),
             });
         }
+        let sewn = tailor::Sewn { f, all, map, w, over, gap };
+        for (dye, shell) in tailor::details(&sewn, &raw) {
+            let look = match dye {
+                Dye::Cloth => look(if w.trim.is_some() { trim } else { main * 0.86 }, w.stuff),
+                Dye::Button => {
+                    let of = w.buttons.as_deref().map(colour).transpose()?;
+                    // Seen on any cloth: pale on dark, dark on pale.
+                    let light = main.dot(Vec3::new(0.3, 0.6, 0.1)) > 0.30;
+                    look(of.unwrap_or(Vec3::splat(if light { 0.10 } else { 0.55 })), Stuff::Leather)
+                }
+                Dye::Laces => {
+                    let light = main.dot(Vec3::new(0.3, 0.6, 0.1)) > 0.30;
+                    let usual = Vec3::splat(if light { 0.25 } else { 0.75 });
+                    look(if w.trim.is_some() { trim } else { usual }, Stuff::Cloth)
+                }
+            };
+            pieces.push(Piece { shell, look });
+        }
     }
     Ok(pieces)
+}
+
+/// Hair that is a shape and not ribbons, with its colour: an afro, plaits, a
+/// beard.
+fn bulk(p: &Person, f: &Figure, all: &[Corner]) -> Result<Vec<(Vec3, [Shell; 4])>, String> {
+    let skull = Skull::new(f);
+    let of = colour(&p.hair_colour)?;
+    let mut out = Vec::new();
+    if matches!(p.hair, Hair::Afro | Hair::Curly | Hair::Braids) {
+        let long = p.hair_length.unwrap_or(p.hair.length());
+        out.push((of, [0, 1, 2, 3].map(|l| hair::solid(f, &skull, p.hair, long, l))));
+    }
+    if p.beard != Beard::None {
+        let c = p.beard_colour.as_deref().map(colour).transpose()?.unwrap_or(of);
+        let long = p.beard_length.unwrap_or(0.012);
+        out.push((c, [0, 1, 2, 3].map(|l| hair::beard(f, &skull, all, p.beard, long, l))));
+    }
+    Ok(out)
 }
 
 /// A person on a body of its own, with more joints than a body has.
@@ -540,6 +599,18 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
         parts.push(SmoothPart {
             look: q.look,
             levels: q.shell.map(|s| add(&mut all, s)),
+        });
+    }
+    for (c, shell) in bulk(p, &f, &all)? {
+        parts.push(SmoothPart {
+            look: SmoothLook {
+                surface: Surface::Cloth,
+                colour: c.into(),
+                rough: 0.75,
+                two_sided: true,
+                ..Default::default()
+            },
+            levels: shell.map(|s| add(&mut all, s)),
         });
     }
     if p.hair != Hair::None {

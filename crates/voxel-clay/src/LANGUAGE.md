@@ -164,15 +164,31 @@ against the body are worked out held away from it, so they do not stick.
 They are cut and grown on the real body, bend with it, and need a `person`
 line. Colours are `#rrggbb` or the name of a `color` above.
 
-- `hair`: none crop swept bob long ponytail bun topknot; `length` in metres
-  of what hangs.
+- `hair`: none crop swept bob long ponytail bun topknot curly afro braids;
+  `length` in metres of what hangs, or of an afro how far it stands out.
+  `beard=` moustache goatee full, with `beard_length` (metres at the chin)
+  and `beard_color`: `hair afro #1c1410 beard=goatee`.
 - `wear` one line for each piece, in the order they are put on, each over
-  the last: top trousers belt socks shoes skirt sleeves. All take `stuff`
+  the last: top jacket coat trousers jumpsuit overalls belt socks shoes
+  boots trainers skirt sleeves. All take `stuff`
   (cloth silk leather), `trim` (a second colour), `loose` (metres off the
-  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints, or how
-  high a belt is.
+  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints
+  (0.1 the hips, 0.45 the knees), or how high a belt is. A top listed before
+  the trousers is tucked in.
   `arms` and `legs` say how far down it reaches, 1 = wrist or ankle; `neck`
-  of a top is round vee crossed high.
+  of a top is round vee crossed high collar lapels hood.
+- `cut` of legs and sleeves: tight (follows the body), straight, wide, or a
+  number: how wide it ends beside its start. Trousers, jackets, coats and
+  jumpsuits are straight when nothing is said, a top is tight.
+- What has sleeves also takes `front` (plain buttons zip open), `gap`
+  (metres an open front stands open), `pockets` (1 or 2 on the chest, 4 with
+  the hips), `cuffs` (their height; a shirt has them) and `buttons` (colour
+  of buttons or zip). A jacket (to the hips) and a coat (to the knees) have
+  lapels and are open unless you say otherwise.
+
+      wear top #f0ece0 neck=collar front=buttons pockets=2
+      wear coat #6a4a30 front=open gap=0.15
+      wear jumpsuit #e8701a front=zip
 - `skirt` and `sleeves` hang: `up` (metres of the waist over the hips),
   `length`, `top` and `hem` (half its depth, half its width), `arc=from,to`
   (degrees it goes round, 0 = front), `pleats`, `pleat_depth`, `joints`

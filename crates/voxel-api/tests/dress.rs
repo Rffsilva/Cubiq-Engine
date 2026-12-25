@@ -160,3 +160,97 @@ fn voxels_unless_the_text_says_smooth() {
     assert!(!smooth("person man\nwear trousers #333") && !smooth("body human height=1.75"));
     assert!(smooth("output smooth\nperson man") && smooth("output smooth\nball size=1"));
 }
+
+#[test]
+fn new_clothes_say_what_is_wrong_with_them() {
+    for (line, says) in [
+        ("wear trousers #333333 cut=baggy", "tight, straight, wide"),
+        ("wear belt #333333 cut=wide", "sleeves or legs"),
+        ("wear trousers #333333 pockets=2", "not for trousers"),
+        ("wear top #333333 pockets=3", "0, 1, 2"),
+        ("wear top #333333 front=shut", "plain buttons zip open"),
+        ("wear top #333333 front=buttons buttons=pale", "not a colour"),
+        ("hair crop #111111 beard=wizard", "moustache goatee full"),
+        ("hair crop #111111 beard=full beard_color=grey_", "not a colour"),
+    ] {
+        let e = fault(line);
+        assert!(e.contains(says) && e.contains("line 3"), "{line}: {e}");
+    }
+}
+
+/// The clothes and hair of a text, standing at rest.
+fn outfit(lines: &str) -> std::sync::Arc<voxel_clay::body::Outfit> {
+    let m = clay::parse(&format!("model a\nperson man height=1.8\nhair none\n{lines}"), None).expect("reads");
+    m.body.expect("a body").outfit.expect("dressed")
+}
+
+/// Half the width of what is worn between two heights, one side.
+fn wide(o: &voxel_clay::body::Outfit, low: f32, high: f32) -> f32 {
+    let side = |p: &&glam::Vec3| p.y > low && p.y < high && p.z > 0.0;
+    let (a, b) =
+        o.at.iter()
+            .filter(side)
+            .fold((f32::MAX, 0.0f32), |(a, b), p| (a.min(p.z), b.max(p.z)));
+    (b - a) * 0.5
+}
+
+#[test]
+fn legs_end_as_wide_as_their_cut_says() {
+    let shin = |cut: &str| wide(&outfit(&format!("wear trousers #333333{cut}")), 0.14, 0.20);
+    let (tight, plain, straight, wide) = (shin(" cut=tight"), shin(""), shin(" cut=straight"), shin(" cut=1.2"));
+    assert_eq!(plain, straight, "straight when nothing is said");
+    assert!(tight < straight * 0.9 && straight < wide * 0.9, "{tight} {straight} {wide}");
+}
+
+#[test]
+fn a_coat_is_one_cloth_down_to_where_it_ends() {
+    let long = |low: f32| {
+        let o = outfit(&format!("wear trousers #333333\nwear coat #aa2020 low={low}"));
+        let coat = |i: &u32| o.paint[*i as usize].rgb.x > 0.4;
+        let y = o.faces.iter().flatten().filter(|i| coat(i)).map(|i| o.at[*i as usize].y);
+        y.fold(f32::MAX, f32::min)
+    };
+    let (hips, knees) = (long(0.10), long(0.45));
+    assert!((hips - knees - 0.35).abs() < 0.02, "{hips} {knees}");
+}
+
+#[test]
+fn nothing_shows_through_an_open_front_but_the_shirt() {
+    let o = outfit("wear trousers #333333\nwear top #20a020\nwear jacket #aa2020 gap=0.12");
+    let red = |i: usize| o.paint[i].rgb.x > 0.4;
+    let ahead = o.at.iter().enumerate().filter(|(_, p)| p.x > 0.05 && p.y > 1.05 && p.y < 1.3);
+    let near = ahead.filter(|(i, _)| red(*i)).map(|(_, p)| p.z.abs()).fold(f32::MAX, f32::min);
+    assert!((0.03..0.08).contains(&near), "{near}");
+}
+
+#[test]
+fn buttons_pockets_and_cuffs_are_pieces_of_their_own() {
+    let layers = |l: &str| outfit(l).layer.iter().max().expect("cloth") + 1;
+    let plain = layers("wear top #333333 arms=1");
+    // Collar and cuffs.
+    assert_eq!(layers("wear top #333333 arms=1 neck=collar"), plain + 2);
+    // The strip and the buttons on it.
+    assert_eq!(layers("wear top #333333 arms=1 front=buttons"), plain + 2);
+    // Each has a patch, a flap and a button.
+    assert_eq!(layers("wear top #333333 arms=1 pockets=2"), plain + 6);
+}
+
+#[test]
+fn an_afro_is_a_ball_and_a_beard_goes_with_the_jaw() {
+    let top = |hair: &str| {
+        let m = clay::parse(&format!("model a\nperson man\nhair {hair} #111111\nwear none"), None).expect("reads");
+        let o = m.body.expect("a body").outfit.expect("hair");
+        o.at.iter().map(|p| p.y).fold(0.0, f32::max)
+    };
+    let more = top("afro length=0.1").max(0.0) - top("crop");
+    assert!((0.04..0.12).contains(&more), "{more}");
+    let p = person("model a\nperson man\nhair none beard=full\nwear trousers #333333");
+    let made = voxel_api::people::make(&p).expect("a man");
+    let jaw = made.figure.find("jaw").expect("a jaw") as u8;
+    let beard = made.meshes[0].is.parts.last().expect("a beard");
+    let on = beard.levels[0].iter().flatten().filter(|i| {
+        let v = &made.meshes[0].is.vertices[**i as usize];
+        (0..4).any(|k| v.joint[k] == jaw && v.weight[k] > 60)
+    });
+    assert!(on.count() * 3 > beard.levels[0].len(), "it opens with the mouth");
+}
