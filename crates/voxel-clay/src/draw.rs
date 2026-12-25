@@ -188,6 +188,24 @@ fn sky(n: Vec3) -> Vec3 {
     Vec3::new(0.30, 0.27, 0.25).lerp(Vec3::new(0.72, 0.80, 0.95), t * t * (3.0 - 2.0 * t))
 }
 
+/// What a polished surface mirrors when it looks along `d`: a pale sky that
+/// deepens upward, far hills, and the ground. The rougher, the softer.
+fn world(d: Vec3, rough: f32) -> Vec3 {
+    let soft = 0.012 + rough * 0.25 + rough * rough * 0.9;
+    let over = |t: f32| {
+        let t = (t / soft * 0.5 + 0.5).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let high = d.y.max(0.0).powf(0.7);
+    let above = Vec3::new(1.0, 1.0, 0.99).lerp(Vec3::new(0.42, 0.53, 0.74), high);
+    let low = (-d.y).max(0.0).sqrt();
+    let below = Vec3::new(0.62, 0.60, 0.57).lerp(Vec3::new(0.10, 0.095, 0.09), low);
+    let round = d.z.atan2(d.x);
+    let hills = 0.075 + 0.03 * (round * 3.0).sin() + 0.018 * (round * 7.0 + 1.0).sin();
+    let far = over(d.y) * (1.0 - over(d.y - hills)) / (1.0 + rough * 5.0);
+    below.lerp(above, over(d.y)).lerp(Vec3::new(0.10, 0.115, 0.12), far * 0.85)
+}
+
 /// Which pixels show the model: true where it is.
 pub fn cover(m: &Mesh, v: &View) -> (Vec<bool>, Vec<f32>) {
     let c = camera(v, m, v.width, v.height);
@@ -382,11 +400,14 @@ fn draw_with(m: &Mesh, v: &View, style: &Style, baked: Option<&crate::bake::Bake
         let half = (sun + eye).normalize();
         let pow = 2.0 / (rough * rough * rough * rough).max(1e-4) - 1.0;
         let tint = Vec3::splat(0.04).lerp(rgb, metal);
-        let fres = (1.0 - n.dot(eye).max(0.0)).powi(5) * (1.0 - rough) * 0.6;
+        let fres = (1.0 - n.dot(eye).max(0.0)).powi(5) * (1.0 - rough).powi(2) * (1.0 - metal * 0.7);
         let spec = n.dot(half).max(0.0).powf(pow.min(900.0)) * (pow.min(900.0) + 8.0) / 25.0 * s;
         let mirror = eye - n * 2.0 * eye.dot(n);
-        let env = sky(-mirror).lerp(sky(n), rough) * (0.5 + 0.9 * (-mirror).y.max(0.0));
-        let shine = tint * spec.min(12.0) + (tint * (0.35 + metal * 1.15) + Vec3::splat(fres)) * env * o;
+        // A coat of varnish mirrors a little from the front, all of it from
+        // the side; a metal mirrors everything in its own colour.
+        let env = world(-mirror, rough) * (0.45 + 0.55 * metal.max((1.0 - rough).powi(2)));
+        let coat = 0.35 + metal * 0.75 + (1.0 - metal) * (1.0 - rough).powi(3) * 1.4;
+        let shine = tint * spec.min(12.0) + (tint * coat + Vec3::splat(fres)) * env * o;
         // A little light from behind lifts it off the background.
         let rim = (1.0 - n.dot(eye).max(0.0)).powi(3) * (0.5 + 0.5 * n.y) * 0.22;
         out += rgb * rim * 0.9 + rgb * glow * 2.2;
