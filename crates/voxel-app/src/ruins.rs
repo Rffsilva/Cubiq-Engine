@@ -10,11 +10,15 @@ use std::time::{Duration, Instant};
 use glam::{DVec3, IVec3};
 use voxel_api::collapse::{self, Collapse, Detail};
 use voxel_gen::VoxelModel;
-use voxel_render::objects::ReadyModel;
+use voxel_render::objects::{ReadyModel, close_boxes};
 use voxel_render::{ObjectInstance, ObjectsGpu};
 
 /// Time a frame may spend on uploading pieces.
 const PER_FRAME: Duration = Duration::from_millis(2);
+/// Bytes of pieces a frame may upload; one piece may go over it.
+const BYTES: u64 = 1 << 20;
+/// Most boxes a piece is drawn as.
+const BOXES: usize = 5;
 /// Pieces are shown this long before the building gives way, seconds: the
 /// change of the world does not wait for the clock pictures are drawn by.
 const EARLY: f64 = 0.15;
@@ -38,8 +42,10 @@ pub struct Building {
 }
 
 struct Piece {
-    /// Not uploaded yet.
-    ready: Option<ReadyModel>,
+    /// Its boxes, not uploaded yet.
+    ready: Vec<ReadyModel>,
+    /// Middle of each box, metres from the middle of the piece.
+    boxes: Vec<DVec3>,
     middle: DVec3,
     size: DVec3,
     voxel: f64,
@@ -68,20 +74,29 @@ pub struct Ruins {
 fn cut((model, how, detail, done): Job) {
     let pieces = collapse::chunks(&model, &how, detail)
         .into_iter()
-        .filter_map(|c| {
-            Some(Piece {
-                ready: Some(ReadyModel::new(c.size, &c.voxels).ok()?),
+        .map(|c| {
+            let whole = c.size.as_dvec3();
+            let (mut ready, mut boxes) = (Vec::new(), Vec::new());
+            for (lo, size, voxels) in close_boxes(c.size, &c.voxels, BOXES) {
+                if let Ok(m) = ReadyModel::new(size, &voxels) {
+                    ready.push(m);
+                    boxes.push((lo.as_dvec3() + (size.as_dvec3() - whole) * 0.5) * c.voxel);
+                }
+            }
+            Piece {
+                ready,
+                boxes,
                 middle: c.middle,
-                size: c.size.as_dvec3() * c.voxel,
+                size: whole * c.voxel,
                 voxel: c.voxel,
-            })
+            }
         })
         .collect();
     let _ = done.send(pieces);
 }
 
-fn piece_id(entity: u32, i: usize) -> u64 {
-    IDS | (entity as u64) << 8 | i as u64
+fn piece_id(entity: u32, i: usize, part: usize) -> u64 {
+    IDS | (entity as u64) << 16 | (i as u64) << 8 | part as u64
 }
 
 impl Ruins {
@@ -143,7 +158,9 @@ impl Ruins {
         self.list.retain(|id, r| {
             let stays = here(*id);
             if !stays {
-                (0..r.pieces.len()).for_each(|i| objects.remove_model(piece_id(*id, i)));
+                for (i, p) in r.pieces.iter().enumerate() {
+                    (0..p.boxes.len()).for_each(|k| objects.remove_model(piece_id(*id, i, k)));
+                }
             }
             stays
         });
@@ -160,6 +177,8 @@ impl Ruins {
     ) -> Vec<ObjectInstance> {
         let mut out = Vec::new();
         let due = Instant::now() + PER_FRAME;
+        let mut bytes = 0;
+        let mut new = Vec::new();
         for (id, r) in &mut self.list {
             if let Some(rx) = &r.cutting
                 && let Ok(p) = rx.try_recv()
@@ -169,24 +188,21 @@ impl Ruins {
             }
             let age = t - r.how.start as f64 * voxel_sim::DT;
             for (i, p) in r.pieces.iter_mut().enumerate() {
-                if p.ready.is_some() && Instant::now() < due {
-                    let m = p.ready.take().expect("asked just now");
-                    // Without room a piece is missing: dust hides it.
-                    if let Err(e) = objects.put_ready(queue, piece_id(*id, i), m, true) {
-                        log::warn!("a piece of a building: {e}");
-                    }
+                if !p.ready.is_empty() && bytes < BYTES && Instant::now() < due {
+                    bytes += p.ready.iter().map(ReadyModel::bytes).sum::<u64>();
+                    new.extend(p.ready.drain(..).enumerate().map(|(k, m)| (piece_id(*id, i, k), m)));
                 }
-                if p.ready.is_some() || age < -EARLY {
+                if !p.ready.is_empty() || age < -EARLY {
                     continue;
                 }
                 if let Some((at, turn)) = collapse::piece_at(&r.how, i, p.middle, p.size, age) {
-                    out.push(ObjectInstance {
-                        model: piece_id(*id, i),
-                        position: r.foot + at,
+                    out.extend(p.boxes.iter().enumerate().map(|(k, middle)| ObjectInstance {
+                        model: piece_id(*id, i, k),
+                        position: r.foot + at + turn * *middle,
                         rotation: turn,
                         voxel_size: p.voxel,
                         warp: glam::DMat3::IDENTITY,
-                    });
+                    }));
                 }
             }
             self.puffs.clear();
@@ -202,6 +218,12 @@ impl Ruins {
                     warp: glam::DMat3::IDENTITY,
                 }));
             }
+        }
+        // Without room a piece is missing: dust hides it.
+        if !new.is_empty()
+            && let Err(e) = objects.put_all_ready(queue, new)
+        {
+            log::warn!("pieces of a building: {e}");
         }
         out
     }

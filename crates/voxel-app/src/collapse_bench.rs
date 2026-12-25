@@ -44,6 +44,10 @@ pub struct CollapseBenchArgs {
     /// Time each pass on its own instead, standing and at the height of it.
     #[arg(long)]
     pub passes: bool,
+    /// Stop the fall this many seconds in and measure that moment, with
+    /// nothing else going on.
+    #[arg(long)]
+    pub hold: Option<f64>,
     /// Traced resolution, relative to the preset's.
     #[arg(long, default_value_t = 1.0)]
     pub scale: f32,
@@ -169,8 +173,9 @@ fn town(common: &Common, args: &CollapseBenchArgs, dir: &std::path::Path) -> Res
     let mut last = t0;
     loop {
         let begin = Instant::now();
-        let t = (begin - t0).as_secs_f64();
-        if t > end {
+        let real = (begin - t0).as_secs_f64();
+        let t = real.min(args.hold.unwrap_or(f64::MAX));
+        if real > args.hold.map_or(end, |h| h + 6.0) {
             break;
         }
         for i in 0..args.houses {
@@ -244,7 +249,10 @@ fn town(common: &Common, args: &CollapseBenchArgs, dir: &std::path::Path) -> Res
         eng.renderer.render(&view, size, &input);
         let ordered = drawing.elapsed().as_secs_f64() * 1e3;
         eng.renderer.wait();
-        let peak = t > 1.0 + args.seconds * 0.5 && t < 1.5 + args.seconds;
+        let peak = match args.hold {
+            Some(h) => real > h + 3.0,
+            None => t > 1.0 + args.seconds * 0.5 && t < 1.5 + args.seconds,
+        };
         if args.passes && (t < 0.9 || peak) {
             let times = eng.renderer.split_times();
             let submit = times.iter().find(|p| p.name == "submit").map_or(0.0, |p| p.ms);
@@ -255,14 +263,18 @@ fn town(common: &Common, args: &CollapseBenchArgs, dir: &std::path::Path) -> Res
             }
         }
         let ms = begin.elapsed().as_secs_f64() * 1e3;
-        if t < 0.9 { &mut still } else { &mut falling }.push(ms);
+        if t < 0.9 {
+            still.push(ms);
+        } else if args.hold.is_none_or(|h| real > h + 3.0) {
+            falling.push(ms);
+        }
         steps.push((t, ms, shown));
         last = begin;
     }
     if still.is_empty() || falling.is_empty() {
         return Err("too slow to measure: no frame was finished in time".into());
     }
-    if !fallen.iter().all(|f| *f) {
+    if args.hold.is_none() && !fallen.iter().all(|f| *f) {
         return Err("too slow to measure: some houses never fell".into());
     }
     for v in [&mut still, &mut falling, &mut cpu] {

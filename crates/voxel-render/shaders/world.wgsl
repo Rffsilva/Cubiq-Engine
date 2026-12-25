@@ -123,9 +123,6 @@ const OPT_OBJECTS: bool = true;
 const OPT_PAIR_SKIP: bool = true;
 // The same for the voxels of moving objects.
 const OPT_OBJ_PAIR_SKIP: bool = true;
-// Primary rays look for objects before they walk the world, which then ends
-// at the object, not far behind it.
-const OPT_OBJECTS_FIRST: bool = false;
 // Largest aligned skip size (voxels) at which the walk reads the empty
 // cell's box hint and leaves through the box's faces instead of the cell's:
 // 0 = never, 32 = empty bricks only, 128 = empty sectors too.

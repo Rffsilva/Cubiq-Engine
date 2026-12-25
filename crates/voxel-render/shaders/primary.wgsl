@@ -250,14 +250,10 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     // REUSE CALL }
     var h: Hit;
     var steps = 0u;
-    var oh = obj_miss(MISS_T);
-    if (OPT_OBJECTS_FIRST && !OPT_REUSE_TILES) {
-        oh = trace_objects(vec3<f32>(0.0), d, MISS_T, false);
-    }
     if (!OPT_REUSE_TILES) {
         // Reuse compiled out: one plain trace (the loop below and its
         // variable bounds cost 4-7% of this pass on the M5).
-        h = trace(vec3<f32>(0.0), d, t0, oh.t, 0u, p);
+        h = trace(vec3<f32>(0.0), d, t0, MISS_T, 0u, p);
         steps = h.steps;
     }
     for (var phase = 0; phase < select(0, 2, OPT_REUSE_TILES); phase++) {
@@ -300,10 +296,8 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     // half of the steps image so shadow and shade can find their normals.
     steps = min(steps, 0xffffu);
     // SUBMERGED STEPS
-    if (!OPT_OBJECTS_FIRST || OPT_REUSE_TILES) {
-        oh = trace_objects(vec3<f32>(0.0), d, t, false);
-    }
-    if (oh.hit && oh.t < t) {
+    let oh = trace_objects(vec3<f32>(0.0), d, t, false);
+    if (oh.hit) {
         t = oh.t;
         let variation = hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u;
         id = pack_id(oh.face, 0u, oh.material, variation, false);
