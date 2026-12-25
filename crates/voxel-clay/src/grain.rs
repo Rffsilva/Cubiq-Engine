@@ -152,6 +152,8 @@ impl Lie {
             return c.depth;
         }
         let share = match c.surface {
+            // A sheet is bent as a whole, however thin.
+            Surface::Corrugated => return self.size(c) * 0.2,
             Surface::Cloth => 0.04,
             Surface::Bark | Surface::Rock => 0.16,
             Surface::Layers => 0.25,

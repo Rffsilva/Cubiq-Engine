@@ -213,6 +213,7 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
         hidden(&mut r, model);
         buried(&mut r, model, big);
         thin(&mut r, model, big);
+        torn(&mut r, model);
         clashes(&mut r, m, model, big);
         under_cloth(&mut r, model);
         contrast(&mut r, model);
@@ -646,7 +647,7 @@ fn buried(r: &mut Report, m: &Model, big: f32) {
         } else {
             let what = match t.op {
                 _ if t.lay == crate::model::Lay::Line => format!("the {}", t.word),
-                _ if t.lay == crate::model::Lay::Inlay => "the inlay".to_string(),
+                _ if t.lay.is_pane() => "the inlay".to_string(),
                 Op::Cut => "the cut".to_string(),
                 Op::Paint => "the paint".to_string(),
                 Op::Press(by) if by < 0.0 => "the dent".to_string(),
@@ -845,6 +846,90 @@ fn loose(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
             ),
             line,
         });
+    }
+}
+
+/// Cuts that come out again on the far side: through one wall of something
+/// hollow and the next too, or only just through.
+fn torn(r: &mut Report, m: &Model) {
+    let mut told: Vec<usize> = Vec::new();
+    for (k, cut) in m.items.iter().enumerate() {
+        // A pipe's own bore, and rows of holes in a thin sheet, are meant.
+        if cut.op != Op::Cut || told.contains(&cut.line) || told.len() >= 6 {
+            continue;
+        }
+        let adds: Vec<&Item> = m.items[..k]
+            .iter()
+            .filter(|o| o.op == Op::Add && o.part == cut.part && cut.within.iter().all(|w| o.within.contains(w)))
+            .collect();
+        if adds.iter().any(|o| o.line == cut.line) {
+            continue;
+        }
+        let carved: Vec<&Item> = m.items[..k].iter().filter(|o| o.op == Op::Cut && o.part == cut.part).collect();
+        let solid = |p: Vec3| {
+            adds.iter().any(|o| {
+                let d = o.shape.distance(o.back.transform_point3(p)) * o.stretch;
+                d < 0.0 && (o.hollow <= 0.0 || d > -o.hollow)
+            }) && !carved.iter().any(|o| o.line != cut.line && o.distance(p) < 0.0)
+        };
+        let (lo, hi) = cut.shape.bounds();
+        let mid = (lo + hi) * 0.5;
+        // Rings and bent tubes have nothing in their middle.
+        if cut.shape.distance(mid) > 0.0 {
+            continue;
+        }
+        for axis in 0..3 {
+            let n = 160;
+            let at = |i: usize| {
+                let mut p = mid;
+                p[axis] = lo[axis] + (hi - lo)[axis] * (i as f32 + 0.5) / n as f32;
+                cut.frame.transform_point3(p)
+            };
+            let full: Vec<bool> = (0..n).map(|i| solid(at(i))).collect();
+            // Stretches of solid along the cut, by their first and last step.
+            let mut runs: Vec<(usize, usize)> = Vec::new();
+            for i in (0..n).filter(|i| full[*i]) {
+                match runs.last_mut() {
+                    Some(l) if l.1 + 1 == i => l.1 = i,
+                    _ => runs.push((i, i)),
+                }
+            }
+            let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
+                continue;
+            };
+            let (before, after) = (first.0, n - 1 - last.1);
+            let long = last.1 - first.0 + 1;
+            // It goes in from outside on one side, and out on the other.
+            if before == 0 || after == 0 {
+                continue;
+            }
+            let wide = (0..3)
+                .filter(|a| *a != axis)
+                .map(|a| (hi - lo)[a] * cut.stretch)
+                .fold(f32::MAX, f32::min);
+            let deep = long as f32 / n as f32 * at(0).distance(at(n - 1));
+            let two = runs.len() > 1 && runs[1].0 - runs[0].1 > n / 20;
+            let barely = deep > wide * 0.5 && before.min(after) * 8 < long && before.max(after) > before.min(after) * 3;
+            if two || barely {
+                let p = at(if before < after || two { last.1 } else { first.0 });
+                let how = if two {
+                    "through a second wall behind the first"
+                } else {
+                    "just out on the far side"
+                };
+                r.problems.push(Problem {
+                    weight: Weight::Check,
+                    kind: "torn",
+                    text: format!(
+                        "this cut goes right through '{}' and {how}, near {:.2},{:.2},{:.2}. Make it shorter if only one opening is meant.",
+                        m.parts[cut.part].name, p.x, p.y, p.z
+                    ),
+                    line: cut.line,
+                });
+                told.push(cut.line);
+                break;
+            }
+        }
     }
 }
 

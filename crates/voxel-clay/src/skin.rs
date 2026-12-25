@@ -34,6 +34,17 @@ struct Node {
     reach: f32,
 }
 
+/// `atan2`, right to 0.004 and much faster: [`Skin::winding`] only has
+/// to tell inside from outside.
+fn turn(y: f32, x: f32) -> f32 {
+    let (a, b) = (x.abs(), y.abs());
+    let r = a.min(b) / a.max(b).max(1e-37);
+    let t = r * (std::f32::consts::FRAC_PI_4 + 0.273 * (1.0 - r));
+    let t = if b > a { std::f32::consts::FRAC_PI_2 - t } else { t };
+    let t = if x < 0.0 { std::f32::consts::PI - t } else { t };
+    if y < 0.0 { -t } else { t }
+}
+
 pub fn closest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, Vec3) {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
@@ -263,7 +274,7 @@ impl Skin {
                     let [a, b, c] = self.corners(f as usize).map(|q| q - p);
                     let (la, lb, lc) = (a.length(), b.length(), c.length());
                     let den = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
-                    sum += 2.0 * a.dot(b.cross(c)).atan2(den);
+                    sum += 2.0 * turn(a.dot(b.cross(c)), den);
                 }
             } else {
                 stack.push(n.first as usize);

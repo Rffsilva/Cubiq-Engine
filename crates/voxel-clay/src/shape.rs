@@ -213,7 +213,7 @@ fn ellipsoid(p: Vec3, r: Vec3) -> f32 {
 }
 
 /// Signed distance to a closed outline; edges lying on x = 0 may be left out.
-fn outline(p: Vec2, line: &[Vec2], skip_axis: bool) -> f32 {
+pub fn outline(p: Vec2, line: &[Vec2], skip_axis: bool) -> f32 {
     let mut d = f32::MAX;
     let mut inside = false;
     let n = line.len();
@@ -658,6 +658,52 @@ pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
 }
 
 impl Shape {
+    /// What is taken out of a tube or cylinder to leave a pipe with open
+    /// ends and a wall this thick.
+    pub fn bored(&self, wall: f32) -> Option<Shape> {
+        match self {
+            Shape::Tube { stops, .. } => {
+                let mut inner = stops.clone();
+                for s in &mut inner {
+                    (s.wide, s.thin) = ((s.wide - wall).max(wall * 0.05), (s.thin - wall).max(wall * 0.05));
+                }
+                let n = inner.len();
+                let closed = stops[0].at.distance(stops[n - 1].at) < 1e-6;
+                if !closed {
+                    // Out past both ends, so that nothing closes them.
+                    for (end, next) in [(0, 1), (n - 1, n - 2)] {
+                        let way = (stops[end].at - stops[next].at).normalize_or_zero();
+                        inner[end].at += way * stops[end].wide.max(stops[end].thin);
+                    }
+                }
+                Some(Shape::Tube {
+                    stops: inner,
+                    flat: !closed,
+                })
+            }
+            Shape::Cyl { r0, r1, h, .. } => {
+                // A cylinder begins at 0, so its bore does too: as a tube it
+                // may begin before.
+                let more = r0.max(*r1);
+                let slope = (r1 - r0) / h;
+                let stop = |y: f32| {
+                    let r = (r0 + slope * y - wall).max(wall * 0.05);
+                    Stop {
+                        at: Vec3::Y * y,
+                        wide: r,
+                        thin: r,
+                        side: Vec3::Z,
+                    }
+                };
+                Some(Shape::Tube {
+                    stops: vec![stop(-more), stop(h + more)],
+                    flat: true,
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Half thickness of a tube at the place on it nearest to `p`.
     pub fn thickness(&self, p: Vec3) -> f32 {
         let Shape::Tube { stops, .. } = self else {

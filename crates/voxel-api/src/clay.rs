@@ -647,7 +647,7 @@ fn kind(p: &Paint) -> usize {
         Surface::Fur | Surface::Hair => 3,
         Surface::Bark | Surface::Horn => 4,
         Surface::Cloth => 5,
-        Surface::Worn | Surface::Hammered => 6,
+        Surface::Worn | Surface::Hammered | Surface::Corrugated => 6,
         _ => 0,
     };
     // Glass is glass, whatever it feels like: a kind for each tenth.

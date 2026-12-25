@@ -554,7 +554,7 @@ fn even_out(i: &mut Item, cell: f32) {
                 }
             }
             let smooth = made.smooth && mean.max_element() >= 3.5;
-            if let Some(new) = crate::loft::loft(&stops, made.plane, smooth, made.straight) {
+            if let Some(new) = crate::loft::loft(&stops, made.plane, smooth, made.way) {
                 *form = std::sync::Arc::new(new);
             }
         }
@@ -696,7 +696,7 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
         small[k] = e[0] * e[1] <= 12.0 && e[1] <= 5.0 || e[0] < ONE;
         if i.lay != Lay::No {
             let wide = i.shape.thinnest() * i.stretch / cell;
-            if i.lay == Lay::Inlay && i.op == Op::Paint && e[1] < 1.8 && e[2] < 2.6 {
+            if i.lay.is_pane() && i.op == Op::Paint && e[1] < 1.8 && e[2] < 2.6 {
                 // A lamp or an eye this small must not fall between voxels.
                 dots.push(Dot {
                     at: z.mid,

@@ -336,6 +336,7 @@ impl Reader {
                     n: 1.0,
                     of: 1.0,
                     side: s,
+                    own: vec![],
                 };
                 let mut e = with_here(&e, &h);
                 e.insert("r".into(), Val::Num(r));
@@ -379,6 +380,7 @@ impl Reader {
                                     n: 1.0,
                                     of: 1.0,
                                     side,
+                                    own: vec![],
                                 });
                             }
                             if to.len() == before {
@@ -417,6 +419,7 @@ impl Reader {
                 n: 1.0,
                 of: 1.0,
                 side: 0.0,
+                own: vec![],
             };
             let t = format!("ring r={},{} thick={},{} color={c}", d * 1.0, w * 1.0, w * 0.16, w * 0.34);
             self.text(l, &t, &mut with_here(&e, &h), h)?;

@@ -213,6 +213,16 @@ pub enum Lay {
     /// Its outline is pressed or painted through onto the skin, with a
     /// sharp rim.
     Inlay,
+    /// An inlay out of a whole drawing: already where it belongs, and what
+    /// overlaps in it is pressed once.
+    Stamp,
+}
+
+impl Lay {
+    /// Pressed or painted by its outline.
+    pub fn is_pane(self) -> bool {
+        matches!(self, Lay::Inlay | Lay::Stamp)
+    }
 }
 
 /// What paint keeps to: one colour, or some parts.
@@ -244,6 +254,16 @@ pub struct Item {
     /// Paint that colours only this.
     pub only: Option<Only>,
     pub line: usize,
+}
+
+impl Model {
+    /// How thick the wall of an open pipe is: its bore comes right after it.
+    pub fn wall(&self, i: usize) -> Option<f32> {
+        let (it, bore) = (&self.items[i], self.items.get(i + 1)?);
+        let pipe = bore.op == Op::Cut && matches!(it.word, "tube" | "cyl") && bore.word == it.word && bore.line == it.line;
+        (pipe && !it.within.is_empty() && bore.within == it.within && bore.frame == it.frame)
+            .then(|| (it.shape.thinnest() - bore.shape.thinnest()).max(1e-5) * 0.5 * it.stretch)
+    }
 }
 
 impl Item {
@@ -350,6 +370,8 @@ pub enum Surface {
     Husk,
     /// A root's: creases and scars across it.
     Rings,
+    /// Sheet metal in even waves.
+    Corrugated,
 }
 
 impl Surface {
@@ -430,6 +452,7 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("layers", Surface::Layers),
     ("husk", Surface::Husk),
     ("rings", Surface::Rings),
+    ("corrugated", Surface::Corrugated),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
