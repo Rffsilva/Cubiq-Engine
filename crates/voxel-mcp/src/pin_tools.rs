@@ -674,6 +674,7 @@ impl VoxelServer {
                 width: w,
                 height: h,
                 view: Default::default(),
+                frames: None,
             };
             let (mut imgs, _, _, info) = self.render_world_views(ct, None, vec![req]).await?;
             if info.software {
@@ -931,6 +932,7 @@ impl VoxelServer {
                     width: w,
                     height: h,
                     view: a.view,
+                    frames: None,
                 })
                 .collect();
             let (mut imgs, root, dir, info) = self.render_world_views(ct, None, views).await?;

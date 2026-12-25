@@ -14,7 +14,7 @@ The landing page: plain HTML, CSS and one script, with no build step. Look at it
 - Cloudflare publishes this folder when a change to it reaches `main` (Worker `cubiq-engine`, root directory `site`).
 - To publish by hand: `npx wrangler deploy` in this folder.
 - The pictures come from release 0.7.0, those of Loamhold and Moonlit Blade from the studio's `media/`; the films from Emberwick, Moonlit Blade and
-  `examples/demos/breakers-yard`. `flare-duel.mp4` is seconds 7 to 10 of our own epic battle film, without sound.
+  `examples/demos/breakers-yard`. `housecat-trailer.mp4` is the trailer from the studio's `sources/housecat/trailer`, made smaller. `flare-duel.mp4` is seconds 7 to 10 of our own epic battle film, without sound.
 - `media/engine-start.mp3` is Hum, not the recording: `sound_match` wrote it after Frederik_Sunne's engine start
   (freesound.org/people/Frederik_Sunne/sounds/324138, CC BY, in the V8 version of the CC-Sounds pack in Fris0uman/CDDA-Soundpacks)
   and scored it 93 of 100. Keep the credit on the page. The bars in `site.js` are its loudness; compute them again with a new sound.

@@ -722,6 +722,32 @@ impl Reader {
     }
 }
 
+/// What is used without an id of its own goes by its words: "New game" is
+/// `new_game`, a second one `new_game_2`.
+fn name_by_text(n: &mut Node, ids: &mut BTreeMap<String, usize>) {
+    let used = matches!(
+        n.kind.what,
+        What::Button | What::Toggle | What::Slider | What::Choice | What::Input | What::Slot
+    );
+    if used && !n.named && !n.text.contains('{') {
+        let words = n.text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty());
+        let slug = words.map(|w| w.to_lowercase()).collect::<Vec<_>>().join("_");
+        if !slug.is_empty() && slug.len() <= 40 {
+            let mut id = slug.clone();
+            let mut k = 2;
+            while ids.contains_key(&id) {
+                id = format!("{slug}_{k}");
+                k += 1;
+            }
+            ids.insert(id.clone(), n.line);
+            n.id = id;
+        }
+    }
+    for k in &mut n.kids {
+        name_by_text(k, ids);
+    }
+}
+
 /// Is a setting's value well formed?
 fn check(k: &str, v: &str) -> Result<(), String> {
     let num = || v.parse::<f32>().map(|_| ()).map_err(|_| format!("'{v}' is not a number"));
@@ -898,6 +924,9 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
     }
     if r.count == 0 {
         return Err(fault(*n0, "nothing on the screen yet: add a text, bar, panel, button ..."));
+    }
+    for x in out.nodes.iter_mut().chain(out.pages.iter_mut().flat_map(|p| p.nodes.iter_mut())) {
+        name_by_text(x, &mut r.ids);
     }
     // Pages and ids that clicks and the focus name.
     let pages: Vec<String> = out.pages.iter().map(|p| p.name.clone()).collect();

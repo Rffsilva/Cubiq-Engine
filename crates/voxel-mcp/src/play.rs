@@ -625,6 +625,9 @@ pub struct PlayState {
     /// working, not frozen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub busy: Vec<String>,
+    /// Slow motion now (`game.time_scale`): "main: x0.25, except 12".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub slow_motion: Vec<String>,
 }
 
 /// A character's body as it is now (a script may have made it bigger,
@@ -646,6 +649,11 @@ pub struct BodyLine {
     /// `slow: speed x0.5, 2.0 s left`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<String>,
+    /// How fast time runs for it, when not as usual (`game.time_scale`):
+    /// 0.25 is four times slower, 0 stands still. Its speeds above are
+    /// slowed with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_scale: Option<f64>,
 }
 
 impl BodyLine {
@@ -659,8 +667,13 @@ impl BodyLine {
             scale: e.scale.unwrap_or(1.0),
             walk: r3(p.walk_speed),
             run: r3(p.run_speed),
-            jump: r3(p.jump_speed * p.jump_speed / (2.0 * p.gravity)),
+            jump: if p.gravity > 0.0 {
+                r3(p.jump_speed * p.jump_speed / (2.0 * p.gravity))
+            } else {
+                0.0
+            },
             effects: e.effects.iter().map(|m| describe_effect(m, sim.tick)).collect(),
+            time_scale: e.slow.map(r3),
         })
     }
 }
@@ -2074,6 +2087,7 @@ impl PlaySession {
                 None => self.core.session.lighting().ok().and_then(|l| l.time),
             },
             busy: self.core.busy.list.iter().map(|b| b.describe()).collect(),
+            slow_motion: self.core.sim.slows.list.iter().map(|s| s.describe(self.core.sim.tick)).collect(),
         }
     }
 

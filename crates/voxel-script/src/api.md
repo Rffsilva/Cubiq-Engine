@@ -161,6 +161,26 @@ end)
 - `game.cancel(id)`: stop a timer.
 - `game.random()`: a number in [0, 1); `game.random(n)`: an integer 1..n;
   `game.random(a, b)`: an integer a..b.
+- `game.time_scale(scale, {except, only, at, radius, fade, name})`:
+  slow motion. Time runs `scale` times as fast (0.25 is four times
+  slower, 0 stands still, at most 4) for every entity, sound and effect,
+  except the entity ids in `except` (one id or a list); with `only`,
+  just for those; with `at` (a position or an entity id) and `radius`
+  (metres), just in that ball. `fade` (seconds, up to 60) eases there
+  from what showed. Each `name` (default `"main"`) is one slow: setting
+  it again replaces it, several multiply where they meet, and
+  `game.time_scale(1, {name = ...})` ends one. What slows: physics
+  bodies, projectiles (and their life), walking NPCs, players' movement
+  (jumps go as high, only slower), clips (`game.play`, `clip_speed` stays
+  the speed you gave), the `dt` of the entity's own `tick(self, dt)`,
+  sounds (lower and slower) and particles and flares. Timers,
+  `game.time()` and `game.tick()` keep the real clock.
+  `game.time_scale()` (or with `{name = ...}`) gives that slow's scale
+  now.
+- `game.time_scale_of(id)`: how fast time runs for an entity now (1:
+  as usual).
+- `game.time_scales()`: every slow: `{name, scale, now, except, only, at,
+  radius, fading}` (`fading`: seconds of fade left).
 
 ### Messages
 - `game.log(...)` (and `print(...)`): a line in the server console.

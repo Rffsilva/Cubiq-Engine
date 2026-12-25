@@ -428,6 +428,7 @@ impl VoxelServer {
                 width: w,
                 height: h,
                 view: Default::default(),
+                frames: None,
             }];
             let (mut imgs, root, dir, rinfo) = self.render_world_views(ct.clone(), None, views).await?;
             let mut img = imgs.remove(0);

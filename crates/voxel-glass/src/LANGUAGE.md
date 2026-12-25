@@ -76,7 +76,8 @@ page leave
   `{i}` (from 1); `as=quest` renames `it`. Copies have ids `item.1`, `item.2`.
 - `set=tab:stats` sets a value on this screen only when clicked; a `tab`
   whose `set` holds is `on`. `go=PAGE` and `go=back` change the page. A click
-  is told to the game as well, by id.
+  is told to the game as well, by id; one written without an id goes by its
+  words: "New game" is `new_game`.
 
 ## Where and how large
 
