@@ -269,6 +269,64 @@ pub fn fill(text: &str, get: &dyn Fn(&str) -> Option<Value>) -> String {
     out
 }
 
+/// The first `<colour>` of a text that a `</>` ends: where it starts, its
+/// name, what it holds, and where the text goes on.
+fn mark(text: &str) -> Option<(usize, &str, &str, usize)> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find('<').map(|i| i + from) {
+        let rest = &text[i + 1..];
+        if let Some(j) = rest.find('>') {
+            let name = &rest[..j];
+            let sound = !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '#' | '/' | '-'));
+            if sound
+                && !name.starts_with('/')
+                && let Some(k) = rest[j + 1..].find("</>")
+            {
+                return Some((i, name, &rest[j + 1..j + 1 + k], i + 1 + j + 1 + k + 3));
+            }
+        }
+        from = i + 1;
+    }
+    None
+}
+
+/// Names of the colours a text gives some of its words (`<gold>40</>`).
+pub fn marks(mut text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    while let Some((_, name, _, end)) = mark(text) {
+        out.push(name);
+        text = &text[end..];
+    }
+    out
+}
+
+/// A text without its colours, and which characters (from, to) have one.
+/// What names no colour stays as it is.
+pub fn coloured(text: &str, colour: &dyn Fn(&str) -> Option<crate::paint::Rgba>) -> (String, Vec<(usize, usize, crate::paint::Rgba)>) {
+    let (mut out, mut inks, mut n, mut rest) = (String::new(), Vec::new(), 0, text);
+    while let Some((i, name, inside, end)) = mark(rest) {
+        match colour(name) {
+            Some(c) => {
+                out.push_str(&rest[..i]);
+                out.push_str(inside);
+                let from = n + rest[..i].chars().count();
+                n = from + inside.chars().count();
+                inks.push((from, n, c));
+            }
+            None => {
+                out.push_str(&rest[..end]);
+                n += rest[..end].chars().count();
+            }
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    (out, inks)
+}
+
 /// The value names a text shows.
 pub fn names(text: &str) -> Vec<String> {
     let mut out = Vec::new();

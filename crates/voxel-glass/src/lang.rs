@@ -589,7 +589,9 @@ pub fn look_with(name: &str, colours: &[(usize, Vec<(String, String)>)], find: F
                 _ => {
                     return Err(fault(
                         1,
-                        format!("look '{name}' line {n}: a look holds color, style and margin lines"),
+                        format!(
+                            "look '{name}' line {n}: a look holds color, style and margin lines, such as `style button.primary fill=accent`"
+                        ),
                     ));
                 }
             }
@@ -636,7 +638,8 @@ impl Reader {
                     node.text = s.clone();
                 }
                 Token::Word(w) if w.starts_with('.') => {
-                    let known = self.look.rules.iter().any(|r| r.on == *w);
+                    let of = format!("{}{w}", kind.name);
+                    let known = self.look.rules.iter().any(|r| r.on == *w || r.on == of);
                     if !known {
                         let names = self.look.rules.iter().map(|r| r.on.as_str()).filter(|o| o.starts_with('.'));
                         return Err(fault(n, format!("no style '{w}': add a line 'style {w} ...'{}", near(w, names))));
@@ -906,6 +909,13 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
             && wrong.is_none()
         {
             wrong = Some(fault(x.line, format!("no page '{g}'{}", near(g, pages.iter().map(|p| p.as_str())))));
+        }
+        for m in crate::data::marks(&x.text) {
+            if let Err(e) = style::ink(m, &r.look.colours)
+                && wrong.is_none()
+            {
+                wrong = Some(fault(x.line, format!("<{m}>...</> colours words: {e}")));
+            }
         }
         for d in ["up", "down", "left", "right"] {
             if let Some(i) = x.get(d)

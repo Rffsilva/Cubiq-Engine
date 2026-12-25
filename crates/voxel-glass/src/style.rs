@@ -75,6 +75,50 @@ impl Paint {
 }
 
 /// From one colour to another; a clear one lends its opacity only.
+/// How much light a colour gives, 0 to 1.
+pub fn light(c: [f32; 3]) -> f32 {
+    let l = |v: f32| if v <= 0.04 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2])
+}
+
+/// How far apart two lights are, 1 to 21.
+pub fn contrast(a: f32, b: f32) -> f32 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// What is seen of a colour laid over another.
+pub fn over(a: Rgba, b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] * a[3] + b[i] * (1.0 - a[3]))
+}
+
+/// The contrast letters of a height need: it nearly fails and it reads well.
+pub fn wanted(size: f32) -> (f32, f32) {
+    if size >= 30.0 { (2.0, 3.0) } else { (2.6, 4.2) }
+}
+
+/// The nearest colour to `c` that reads on every ground it may lie on: darker
+/// or lighter, and less see-through, only as far as it takes.
+pub fn readable(c: Rgba, grounds: &[[f32; 3]], want: f32) -> Rgba {
+    let far = |c: Rgba| {
+        let each = grounds.iter().map(|g| contrast(light(over(c, *g)), light(*g)));
+        each.fold(f32::MAX, f32::min)
+    };
+    if far(c) >= want {
+        return c;
+    }
+    let toward = |end: f32, t: f32| [lerp(c[0], end, t), lerp(c[1], end, t), lerp(c[2], end, t), lerp(c[3], 1.0, t)];
+    // The way it already leans first.
+    let mean = |f: &dyn Fn([f32; 3]) -> f32| grounds.iter().map(|g| f(*g)).sum::<f32>();
+    let up = mean(&|g| light(over(c, g))) >= mean(&light);
+    let ends = if up { [1.0, 0.0] } else { [0.0, 1.0] };
+    ends.into_iter()
+        .find_map(|e| (1..=24).map(|k| toward(e, k as f32 / 24.0)).find(|c| far(*c) >= want))
+        .unwrap_or_else(|| {
+            let [a, b] = ends.map(|e| toward(e, 1.0));
+            if far(b) > far(a) { b } else { a }
+        })
+}
+
 pub fn blend(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let (a, b) = match (a[3] <= 0.0, b[3] <= 0.0) {
         (true, false) => ([b[0], b[1], b[2], 0.0], b),
@@ -130,7 +174,7 @@ macro_rules! style {
 }
 
 style! {
-    font: String, size: f32, color: Paint, track: f32, lead: f32, upper: bool,
+    font: String, size: f32, color: Paint, track: f32, lead: f32, upper: bool, readable: bool,
     /// Drawn line round the letters: width, paint.
     outline: (f32, Paint),
     /// Of the letters: right, down, softness, paint.
@@ -289,6 +333,7 @@ pub const KEYS: &[&str] = &[
     "track",
     "lead",
     "upper",
+    "readable",
     "outline",
     "drop",
     "halo",
@@ -462,6 +507,7 @@ impl Style {
             "track" => self.track = Some(number(v, -0.2, 2.0)?),
             "lead" => self.lead = Some(number(v, 0.5, 4.0)?),
             "upper" => self.upper = Some(v != "no"),
+            "readable" => self.readable = Some(v != "no"),
             "text" => self.text_align = Some(side(v)?),
             "outline" if off => self.outline = Some((0.0, Paint::plain(paint::CLEAR))),
             "outline" => {

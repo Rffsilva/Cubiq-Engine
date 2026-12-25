@@ -207,7 +207,7 @@ fn dressed(text: &str, look: Option<&str>) -> String {
         })
         .collect();
     if !done {
-        let at = out.iter().position(|l| l.starts_with("screen ")).map_or(0, |i| i + 1);
+        let at = out.iter().position(|l| l.starts_with("glass ")).map_or(0, |i| i + 1);
         out.insert(at, format!("look {look}"));
     }
     out.join("\n") + "\n"

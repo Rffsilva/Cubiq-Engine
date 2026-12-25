@@ -45,28 +45,31 @@ fn ready_screens_are_good() {
 
 #[test]
 fn every_screen_works_in_every_look() {
-    let mut bad = vec![];
-    for (n, t) in SCREENS
+    let all: Vec<(&str, &str, &str)> = SCREENS
         .iter()
-        .filter(|s| ["title", "inventory", "settings", "adventure_hud", "dialogue"].contains(&s.0))
-    {
-        for (l, _) in LOOKS {
-            let t: String = t
-                .lines()
-                .map(|x| {
-                    if x.starts_with("look ") {
-                        format!("look {l}\n")
-                    } else {
-                        format!("{x}\n")
-                    }
-                })
-                .collect();
-            let g = read(&t);
-            for x in check(&g, &fonts(), &g.preview).iter().filter(|x| x.level == "bad") {
-                bad.push(format!("{n} in {l}: line {} {}: {}", x.line, x.page, x.what));
+        .flat_map(|(n, t)| LOOKS.iter().map(move |(l, _)| (*n, *t, *l)))
+        .collect();
+    let one = |(n, t, l): &(&str, &str, &str)| {
+        let lines = t.lines().map(|x| {
+            if x.starts_with("look ") {
+                format!("look {l}")
+            } else {
+                x.to_string()
             }
-        }
-    }
+        });
+        let g = read(&lines.collect::<Vec<_>>().join("\n"));
+        let notes = check(&g, &fonts(), &g.preview);
+        let bad = notes.iter().filter(|x| x.level == "bad");
+        bad.map(|x| format!("{n} in {l}: line {} {}: {}", x.line, x.page, x.what))
+            .collect::<Vec<_>>()
+    };
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let parts: Vec<_> = all
+            .chunks(all.len().div_ceil(4))
+            .map(|c| s.spawn(move || c.iter().flat_map(one).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    });
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 

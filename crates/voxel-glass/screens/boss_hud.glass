@@ -3,7 +3,7 @@ look ember
 hud
 preview boss="Orvath, the Hollow King" hp=6120 max=9000 health=58 stamina=34 flasks=4 souls=18420 warn=true
 
-col at=bottom y=-70 w=1080 gap=10 across=fill
+col at=bottom y=-96 w=1000 gap=10 across=fill
   row along=apart across=end
     heading "{boss}"
     small "{hp:,}"

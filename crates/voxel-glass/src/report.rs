@@ -8,8 +8,9 @@ use serde::Serialize;
 
 use crate::font::Fonts;
 use crate::lang::{Glass, Node, Sort, What};
-use crate::paint::{GLYPH, Picture, Rgba};
+use crate::paint::{GLYPH, Picture};
 use crate::scene::{Hit, Stage, View, Way, next};
+use crate::style::{contrast, light, over, wanted};
 
 /// One thing to better.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -22,20 +23,6 @@ pub struct Note {
     /// The line of the text, 0 for the whole screen.
     pub line: usize,
     pub what: String,
-}
-
-fn light(c: [f32; 3]) -> f32 {
-    let l = |v: f32| if v <= 0.04 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-    0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2])
-}
-
-/// How far apart two lights are, 1 to 21.
-pub fn contrast(a: f32, b: f32) -> f32 {
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-fn over(a: Rgba, b: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| a[i] * a[3] + b[i] * (1.0 - a[3]))
 }
 
 /// The mean colour of a picture in a rectangle.
@@ -103,6 +90,19 @@ pub fn check(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values) -> Vec<Note>
             format!("no example for the values {}: add them to a preview line", missing.join(", ")),
         );
     }
+    let mut faces: Vec<(usize, String)> = g.look.rules.iter().filter_map(|r| Some((0, r.style.font.clone()?))).collect();
+    g.each(&mut |n| faces.extend(n.style.font.clone().map(|f| (n.line, f))));
+    for (line, f) in faces {
+        if fonts.find(&f).is_none() {
+            let all = crate::font::FONTS.iter().map(|f| f.0);
+            say(
+                true,
+                "",
+                line,
+                format!("no font '{f}'{}: it shows in barlow", crate::lang::near(&f, all)),
+            );
+        }
+    }
     let pages: Vec<String> = if g.pages.is_empty() {
         vec![String::new()]
     } else {
@@ -123,11 +123,72 @@ pub fn check(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values) -> Vec<Note>
             );
         }
     }
+    tidy(g, &mut say);
     for page in &pages {
         one_page(g, fonts, values, page, &mut say);
     }
     out.sort_by_key(|n| (n.level != "bad", n.line));
     out
+}
+
+/// Things that stand crooked: many turns, or neighbours nudged every way.
+fn tidy(g: &Glass, say: Say) {
+    let telling = |n: &Node| !matches!(n.kind.what, What::Picture | What::Icon) && n.kind.name != "shape";
+    let turn = |n: &Node| n.style.turn.unwrap_or(0.0).abs() as i32;
+    let mut turns = BTreeSet::new();
+    g.each(&mut |n| {
+        if telling(n) && turn(n) != 0 {
+            turns.insert(turn(n));
+        }
+    });
+    if turns.len() > 2 {
+        say(
+            false,
+            "",
+            0,
+            format!(
+                "things are turned {} different ways; one or two make a style, more look like a mistake",
+                turns.len()
+            ),
+        );
+    }
+    g.each(&mut |n| {
+        if n.kind.name == "stack" {
+            return;
+        }
+        let far = |c: &&Node| telling(c) && !c.has("at") && ["x", "y"].iter().any(|k| c.num(k).unwrap_or(0.0).abs() > 60.0);
+        if let Some(c) = n.kids.iter().find(far) {
+            say(
+                false,
+                "",
+                c.line,
+                format!(
+                    "this {} is nudged far out of its {}; put it where it belongs or pin it with at=",
+                    c.kind.name, n.kind.name
+                ),
+            );
+        }
+        let nudged = |k: &str| {
+            n.kids
+                .iter()
+                .filter(|c| telling(c) && !c.has("at"))
+                .filter_map(|c| c.num(k).filter(|v| *v != 0.0))
+                .map(|v| v as i32)
+                .collect::<BTreeSet<_>>()
+                .len()
+        };
+        if nudged("x") > 1 || nudged("y") > 1 {
+            say(
+                false,
+                "",
+                n.line,
+                format!(
+                    "what stands in this {} is nudged by different x or y: it no longer lines up; use gap, pad or along",
+                    n.kind.name
+                ),
+            );
+        }
+    });
 }
 
 type Say<'a> = &'a mut dyn FnMut(bool, &str, usize, String);
@@ -174,6 +235,18 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
                 format!("{}: letters {} high are too small to read; 20 at least", name(h), h.font as i32),
             );
         }
+        if h.font > 110.0 && !matches!(h.kind, "title" | "heading" | "number") {
+            say(
+                false,
+                page,
+                h.line,
+                format!(
+                    "{}: letters {} high shout over everything else; a heading is 40 to 110",
+                    name(h),
+                    h.font as i32
+                ),
+            );
+        }
         if h.off || whole {
             continue;
         }
@@ -188,7 +261,7 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
             }
             worst = worst.min(c);
         }
-        let (bad, want) = if h.font >= 30.0 { (2.0, 3.0) } else { (2.6, 4.2) };
+        let (bad, want) = wanted(h.font);
         if worst < want {
             say(
                 worst < bad,
@@ -210,6 +283,29 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
             let telling = x.click || !x.text.is_empty() || matches!(x.what, What::Bar | What::Ring | What::Slot);
             if telling && (r[0] < -1.0 || r[1] < -1.0 || r[0] + r[2] > w + 1.0 || r[1] + r[3] > h + 1.0) {
                 say(true, page, x.line, format!("{}: runs off a window of {size}", name(x)));
+            }
+            // Letters need air: from the edge of what holds them and from each other.
+            if w == 1920.0
+                && let Some(p) = x.parent.map(|p| &hits[p])
+                && x.what == What::Text
+                && !x.text.is_empty()
+                && matches!(p.kind, "panel" | "card" | "plate")
+                && (r[0] - p.rect[0] < 4.0 || p.rect[0] + p.rect[2] - r[0] - r[2] < 4.0)
+            {
+                say(
+                    false,
+                    page,
+                    x.line,
+                    format!("{}: touches the edge of its {}; give that pad=16 or more", name(x), p.kind),
+                );
+            }
+            if w == 1920.0 && matches!(x.kind, "button" | "tab") && !x.text.is_empty() && r[3] < x.font * 1.35 {
+                say(
+                    false,
+                    page,
+                    x.line,
+                    format!("{}: its letters fill it from top to bottom; give it pad or h", name(x)),
+                );
             }
             if let Some(p) = x.parent.map(|p| &hits[p])
                 && telling
@@ -248,6 +344,21 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
                     );
                 }
             }
+        }
+    }
+    for h in hits.iter().filter(|h| h.what == What::Slot && !h.click) {
+        if h.rect[3] < 34.0 || h.rect[2] < 34.0 {
+            say(
+                false,
+                page,
+                h.line,
+                format!(
+                    "{}: {:.0} x {:.0} is too small to know the item; 48 at least",
+                    name(h),
+                    h.rect[2],
+                    h.rect[3]
+                ),
+            );
         }
     }
     for h in hits.iter().filter(|h| h.click && !h.off) {

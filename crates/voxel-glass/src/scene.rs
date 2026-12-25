@@ -10,7 +10,7 @@ use crate::data::{self, Cond, Entry, Scope, Values, plain, truthy};
 use crate::font::{Fonts, REACH, Sheet, Words};
 use crate::lang::{Glass, Node, State, What};
 use crate::paint::{self, Picture, Prim, Rgba, Sheets, centre};
-use crate::style::{Corner, Paint, Side, Style, hex};
+use crate::style::{Corner, Ink, Paint, Side, Style, contrast, hex, light, over, readable, wanted};
 
 /// Own value that holds the pages a player came through.
 const BEFORE: &str = "pages_before";
@@ -273,6 +273,8 @@ struct Inst<'a> {
     key: String,
     style: Style,
     text: String,
+    /// Which characters have a colour of their own.
+    inks: Vec<(usize, usize, Rgba)>,
     kids: Vec<Inst<'a>>,
     words: Option<(f32, Words)>,
     icon: Option<String>,
@@ -439,6 +441,7 @@ impl Stage {
             prims: Vec::new(),
             hits: Vec::new(),
             within: None,
+            ground: None,
             s,
             view,
         };
@@ -952,7 +955,11 @@ impl<'a> Expand<'_, 'a> {
             Some(x) => Some(Value::from(*x)),
             None => scope.get(name),
         };
-        let mut text = data::fill(&n.text, &get);
+        let look = self.look;
+        let (mut text, inks) = data::coloured(&data::fill(&n.text, &get), &|c| match crate::style::ink(c, &look.colours) {
+            Ok(crate::style::Ink::Plain(c)) => Some(c),
+            _ => None,
+        });
         // From plain through each state it is partly in.
         let mut style = base;
         let mut have: Vec<State> = Vec::new();
@@ -980,6 +987,7 @@ impl<'a> Expand<'_, 'a> {
             node: n,
             key,
             text,
+            inks,
             kids: vec![],
             words: None,
             icon: n.get("icon").map(|i| data::fill(i, &get)).filter(|i| !i.is_empty()),
@@ -1030,6 +1038,12 @@ enum Flow {
     Over,
 }
 
+/// A thing in a row, column or grid, moved from its place by `x` and `y`;
+/// the others stay where they are.
+fn moved(n: &Node, r: [f32; 4]) -> [f32; 4] {
+    [r[0] + n.num("x").unwrap_or(0.0), r[1] + n.num("y").unwrap_or(0.0), r[2], r[3]]
+}
+
 fn flow(n: &Node) -> Flow {
     match n.kind.name {
         "row" | "plate" | "button" | "tab" => Flow::Across,
@@ -1038,6 +1052,9 @@ fn flow(n: &Node) -> Flow {
         _ => Flow::Down,
     }
 }
+
+/// A dark and a light world to lay a see-through box over.
+const WORLDS: [[f32; 3]; 2] = [[0.15; 3], [0.78; 3]];
 
 struct Out<'a> {
     stage: &'a mut Stage,
@@ -1048,6 +1065,9 @@ struct Out<'a> {
     view: &'a View,
     /// The box being filled, among the hits.
     within: Option<usize>,
+    /// The colour behind what is drawn now, over a dark and over a light world;
+    /// none where nothing but the world is there.
+    ground: Option<[[f32; 3]; 2]>,
 }
 
 fn place_of(at: &str) -> (f32, f32) {
@@ -1285,7 +1305,7 @@ impl Out<'_> {
                     } else {
                         m[1]
                     };
-                    self.put(k, [c[0] + (c[2] - w) * 0.5, c[1] + (c[3] - h) * 0.5, w, h]);
+                    self.put(k, moved(k.node, [c[0] + (c[2] - w) * 0.5, c[1] + (c[3] - h) * 0.5, w, h]));
                 }
             }
             Flow::Grid(cols) => {
@@ -1320,10 +1340,8 @@ impl Out<'_> {
                         } else {
                             w
                         };
-                        self.put(
-                            k,
-                            [c[0] + (step + gap) * j as f32, y, w, if across == Side::Fill { h } else { m[1] }],
-                        );
+                        let high = if across == Side::Fill { h } else { m[1] };
+                        self.put(k, moved(k.node, [c[0] + (step + gap) * j as f32, y, w, high]));
                     }
                     y += h + gap;
                 }
@@ -1384,7 +1402,7 @@ impl Out<'_> {
                     } else {
                         [c[0] + p, c[1] + q, a, b2]
                     };
-                    self.put(k, rect);
+                    self.put(k, moved(k.node, rect));
                     p += a + step;
                 }
             }
@@ -1425,10 +1443,15 @@ impl Out<'_> {
     fn put(&mut self, i: &mut Inst, r: [f32; 4]) {
         let from = self.prims.len();
         let hit_from = self.hits.len();
-        let st = i.style.clone();
+        let mut st = i.style.clone();
         let s = self.s;
         let px = r.map(|v| v * s);
         let what = i.node.kind.what;
+        let behind = self.ground;
+        self.ground = self.beneath(&st);
+        if !matches!(what, What::Bar | What::Ring | What::Icon | What::Picture | What::Slot) {
+            self.legible(&mut st, &mut i.inks);
+        }
         // Things without a name of their own count as one with their box,
         // but text and bars are always worth telling.
         let solid = st.fill.is_some() || st.pattern.is_some();
@@ -1478,7 +1501,56 @@ impl Out<'_> {
             self.lay(i, r);
             self.within = outer;
         }
+        self.ground = behind;
         self.move_about(i, r, &st, from, hit_from);
+    }
+
+    /// The colour a box leaves behind what stands in it.
+    fn beneath(&self, st: &Style) -> Option<[[f32; 3]; 2]> {
+        let Some(f) = &st.fill else { return self.ground };
+        let [a, c, b] = f.three(&|_| None);
+        // One that fades away is there for some of what stands in it only.
+        if (a[3] - b[3]).abs().max((c[3] - a[3]).abs()) > 0.3 {
+            return None;
+        }
+        match self.ground {
+            // Nearly clear: the world decides, so the look's own colour stays.
+            None if c[3] < 0.45 => None,
+            g => Some(g.unwrap_or(WORLDS).map(|g| over(c, g))),
+        }
+    }
+
+    /// Letters keep a colour that reads on what is behind them, whatever the
+    /// look and the game chose, unless `readable=no`.
+    fn legible(&self, st: &mut Style, inks: &mut [(usize, usize, Rgba)]) {
+        if st.readable == Some(false) {
+            return;
+        }
+        let want = wanted(st.size.unwrap_or(28.0) * self.s).1 * 1.2;
+        let line = match (&st.outline, &st.drop) {
+            (Some(o), _) if o.0 >= 2.0 => Some(o.1.three(&|_| None)[0]),
+            (_, Some(d)) => Some(d.1.three(&|_| None)[0]),
+            _ => None,
+        };
+        // Right over the world, letters must at least part from their own edge.
+        let Some(ground) = self.ground.or(line.filter(|e| e[3] >= 0.6).map(|e| WORLDS.map(|g| over(e, g)))) else {
+            return;
+        };
+        let edge = line.filter(|e| e[3] > 0.3).map(|e| ground.map(|g| light(over(e, g))));
+        let fix = |c: Rgba| match edge {
+            Some(e) if (0..2).all(|i| contrast(light(over(c, ground[i])), e[i]) >= want) => c,
+            _ => readable(c, &ground, want),
+        };
+        for k in inks {
+            k.2 = fix(k.2);
+        }
+        if let Some(p) = &mut st.color {
+            for ink in &mut p.stops {
+                if let Ink::Plain(c) = ink {
+                    *c = fix(*c);
+                }
+            }
+        }
     }
 
     /// The box of a thing: shadow, glow, fill, edge and marks.
@@ -1596,7 +1668,18 @@ impl Out<'_> {
     }
 
     /// Letters at a place (units), each layer of all letters before the next.
-    fn letters(&mut self, w: &Words, x: f32, y: f32, width: f32, align: Side, st: &Style, color: Option<&Paint>) {
+    #[allow(clippy::too_many_arguments)]
+    fn letters(
+        &mut self,
+        w: &Words,
+        x: f32,
+        y: f32,
+        width: f32,
+        align: Side,
+        st: &Style,
+        color: Option<&Paint>,
+        inks: &[(usize, usize, Rgba)],
+    ) {
         if self.stage.dry {
             return;
         }
@@ -1605,6 +1688,7 @@ impl Out<'_> {
         let ink = color.or(st.color.as_ref()).unwrap_or(&white);
         let caps = self.stage.fonts.caps(self.font(st)) * w.size;
         let mut base = Vec::with_capacity(w.letters());
+        let mut own = Vec::new();
         for (lw, line) in &w.lines {
             let from = match align {
                 Side::Middle => (width - lw) * 0.5,
@@ -1641,6 +1725,9 @@ impl Out<'_> {
                     if ink.round { -ink.mid } else { ink.mid },
                 ];
                 base.push(p);
+                if let Some(k) = inks.iter().find(|k| (k.0..k.1).contains(&l.n)) {
+                    own.push((base.len() - 1, k.2));
+                }
             }
         }
         let most = REACH * w.size * s * 0.92;
@@ -1682,6 +1769,9 @@ impl Out<'_> {
         let c = ink.three(&|_| None);
         for b in &mut base {
             b.fill = c;
+        }
+        for (i, c) in own {
+            base[i].fill = [c; 3];
         }
         self.prims.extend(base);
     }
@@ -1779,7 +1869,16 @@ impl Out<'_> {
             font: Some("condensed-bold".into()),
             ..Default::default()
         };
-        self.letters(&w, r[0], cy - w.height * 0.5, width, Side::Middle, &own, Some(&Paint::plain(c)));
+        self.letters(
+            &w,
+            r[0],
+            cy - w.height * 0.5,
+            width,
+            Side::Middle,
+            &own,
+            Some(&Paint::plain(c)),
+            &[],
+        );
         width
     }
 
@@ -1821,6 +1920,7 @@ impl Out<'_> {
                     && let Some((t, c)) = self.stage.typed.get(&i.key)
                 {
                     (i.text, i.words, caret) = (t.clone(), None, *c);
+                    i.inks.clear();
                 }
                 let hint = what == What::Input && i.text.is_empty();
                 if hint {
@@ -1852,7 +1952,16 @@ impl Out<'_> {
                     }
                     p
                 });
-                self.letters(&w, c[0] + side + from, mid - w.height * 0.5, w.width, align, &own, faint.as_ref());
+                self.letters(
+                    &w,
+                    c[0] + side + from,
+                    mid - w.height * 0.5,
+                    w.width,
+                    align,
+                    &own,
+                    faint.as_ref(),
+                    &i.inks,
+                );
                 if let Some(n) = caret
                     && self.view.time.fract() < 0.6
                 {
@@ -1879,7 +1988,7 @@ impl Out<'_> {
             }
             What::Key => {
                 let w = self.words(i, 1e6).clone();
-                self.letters(&w, c[0], mid - w.height * 0.5, c[2], Side::Middle, st, None);
+                self.letters(&w, c[0], mid - w.height * 0.5, c[2], Side::Middle, st, None, &[]);
             }
             What::Bar => self.bar(i, r, st),
             What::Ring => {
@@ -1938,7 +2047,7 @@ impl Out<'_> {
                     );
                 } else if !i.text.is_empty() {
                     let w = self.words(i, 1e6).clone();
-                    self.letters(&w, r[0], r[1] + r[3] * 0.5 - w.height * 0.5, r[2], Side::Middle, st, None);
+                    self.letters(&w, r[0], r[1] + r[3] * 0.5 - w.height * 0.5, r[2], Side::Middle, st, None, &[]);
                 }
             }
             What::Slot => self.slot(i, r, st),
@@ -2028,7 +2137,16 @@ impl Out<'_> {
             } else {
                 st.size.unwrap_or(28.0) * 0.5
             };
-            self.letters(&w, r[0] + edge, r[1] + (r[3] - w.height) * 0.5, r[2] - edge * 2.0, align, st, None);
+            self.letters(
+                &w,
+                r[0] + edge,
+                r[1] + (r[3] - w.height) * 0.5,
+                r[2] - edge * 2.0,
+                align,
+                st,
+                None,
+                &[],
+            );
         }
     }
 
@@ -2091,7 +2209,7 @@ impl Out<'_> {
         let t = i.value.as_ref().map(plain).unwrap_or_default();
         let t = if st.upper == Some(true) { t.to_uppercase() } else { t };
         let words = self.stage.fonts.lay(&t, self.font(st), size, st.track.unwrap_or(0.0), 1.2, 1e6);
-        self.letters(&words, x, y - words.height * 0.5, w, Side::Middle, st, None);
+        self.letters(&words, x, y - words.height * 0.5, w, Side::Middle, st, None, &[]);
     }
 
     fn slot(&mut self, i: &mut Inst, r: [f32; 4], st: &Style) {
@@ -2190,7 +2308,16 @@ impl Out<'_> {
             ..Default::default()
         };
         let words = self.stage.fonts.lay(t, self.font(&st), size, 0.0, 1.0, 1e6);
-        self.letters(&words, x, cy - words.height * 0.5, w, align, &st, Some(&Paint::plain([1.0; 4])));
+        self.letters(
+            &words,
+            x,
+            cy - words.height * 0.5,
+            w,
+            align,
+            &st,
+            Some(&Paint::plain([1.0; 4])),
+            &[],
+        );
     }
 
     /// Coming in, going, looping, reacting, growing under the focus: move
@@ -2377,6 +2504,7 @@ impl Out<'_> {
         let node = i.node;
         let color = |s: &Style| s.color.clone();
         let fake = Inst {
+            inks: vec![],
             node,
             key: String::new(),
             style: boxed.clone(),
@@ -2400,7 +2528,7 @@ impl Out<'_> {
             want: [0.0; 2],
         };
         self.boxed(&fake, [x, y, w, h].map(|v| v * self.s), &boxed);
-        self.letters(&a, x + p[0], y + p[1], a.width, Side::Start, &head, color(&head).as_ref());
+        self.letters(&a, x + p[0], y + p[1], a.width, Side::Start, &head, color(&head).as_ref(), &[]);
         self.letters(
             &b,
             x + p[0],
@@ -2409,6 +2537,7 @@ impl Out<'_> {
             Side::Start,
             &small,
             color(&small).as_ref(),
+            &[],
         );
         Some(())
     }

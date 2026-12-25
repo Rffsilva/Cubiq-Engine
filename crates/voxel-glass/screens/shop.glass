@@ -2,7 +2,7 @@ glass shop "A shop: goods with prices, what you can afford, and one clear way to
 look parchment
 menu
 preview keeper="Barnaby's odds and ends" gold=340 count=1 picked="Storm lantern" about="Burns in rain and under water. Goes out in the presence of liars." price=120 left=2
-preview goods=[{"icon":"lamp","name":"Storm lantern","price":120,"on":true},{"icon":"flask","name":"Healing draught","price":45},{"icon":"map-trifold","name":"Map of the fens","price":80},{"icon":"key","name":"Rusty key","price":15},{"icon":"sword","name":"Tide blade","price":900,"dear":true}]
+preview goods=[{"icon":"lamp","name":"Storm lantern","price":120,"on":true},{"icon":"flask","name":"Healing draught","price":45},{"icon":"map-trifold","name":"Map of the fens","price":80},{"icon":"key","name":"Rusty key","price":15},{"icon":"sword","name":"Tide blade","price":900,"dear":true},{"icon":"book-open","name":"Tide tables","price":30}]
 
 veil
 row at=center gap=22 across=fill
@@ -13,13 +13,15 @@ row at=center gap=22 across=fill
         icon coins .gold
         number "{gold:,}" count react=gold,punch
     rule
-    col gap=8 stagger=0.04
-      button good each=goods on=it.on enter=rise,0.2 pad=14,8
-        icon "{it.icon}" icon_size=38
-        text "{it.name}" grow=1 color=ink
-        text "{it.price}" .bad if=it.dear
-        text "{it.price}" color=ink if=!it.dear
-        icon coins .gold icon_size=24
+    grid cols=3 gap=12 stagger=0.04
+      button good each=goods on=it.on enter=rise,0.2 pad=12,12 h=236
+        col gap=8 across=middle along=middle w=full
+          icon "{it.icon}" icon_size=84 icon_color=accent
+          text "{it.name}" text=center color=ink size=24 w=full
+          row gap=6
+            icon coins .gold icon_size=24
+            text "{it.price}" .bad if=it.dear
+            text "{it.price}" color=ink if=!it.dear
   panel w=460
     stack h=190
       shape w=full h=full fill=accent/16>accent/3

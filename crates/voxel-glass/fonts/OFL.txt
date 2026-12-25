@@ -1,5 +1,5 @@
 The fonts in this folder, each under the SIL Open Font License 1.1 (text at the end).
-All but Marcellus, Almendra, Russo One, Orbitron, Share Tech Mono and Press Start 2P (kept as they are) are cut to Latin and Cyrillic letters and, where they were variable, to one weight.
+All but Marcellus, Almendra, Russo One, Orbitron, Share Tech Mono, Kreon and Press Start 2P (kept as they are) are cut to Latin and Cyrillic letters and, where they were variable, to one weight.
 
 - cinzel: Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
 - marcellus: Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI) (astigma@astigmatic.com), with Reserved Font Names "Marcellus"
@@ -23,6 +23,8 @@ All but Marcellus, Almendra, Russo One, Orbitron, Share Tech Mono and Press Star
 - silkscreen: Copyright 2001 The Silkscreen Project Authors (https://github.com/googlefonts/silkscreen)
 - vt323: Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com)
 - almendra: Copyright (c) 2011-2012, Ana Sanfelippo (anasanfe@gmail.com), with Reserved Font Name 'Almendra'
+- kreon: Copyright 2018 The Kreon Project Authors (https://github.com/googlefonts/kreon), with Reserved Font Name "Kreon".
+- alegreyasans: Copyright 2013 The Alegreya Sans Project Authors (https://github.com/huertatipografica/Alegreya-Sans)
 - sharetechmono: Copyright (c) 2012, Carrois Type Design, Ralph du Carrois (post@carrois.com www.carrois.com), with Reserved Font Name 'Share'
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

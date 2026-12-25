@@ -36,6 +36,8 @@ pub const FONTS: &[(&str, &[u8])] = fonts![
     "silkscreen",
     "press-start",
     "vt323",
+    "kreon",
+    "alegreya",
 ];
 
 const ICONS: &[u8] = include_bytes!("../fonts/icons.ttf");
@@ -206,6 +208,7 @@ impl Fonts {
         // Capitals sit in the middle of their line.
         let base = size * lead * 0.5 + size * face.caps * 0.5;
         let _ = (face.ascent, face.descent);
+        let mut n = 0;
         for para in text.split('\n') {
             let mut line: Vec<Letter> = Vec::new();
             let mut x = 0.0f32;
@@ -213,6 +216,7 @@ impl Fonts {
             let mut word = 0usize; // where the current word starts in `line`
             let mut chars = para.chars().peekable();
             while let Some(c) = chars.next() {
+                n += 1;
                 let Some((gf, g)) = self
                     .glyph(f, c)
                     .or_else(|| self.glyph(f, '\u{25A1}'))
@@ -249,11 +253,14 @@ impl Fonts {
                     x,
                     y: 0.0,
                     end: x + adv - track * size,
+                    n: n - 1,
                 });
                 x += adv;
                 last = Some((gf, g));
             }
             out.push(line, base);
+            // The line break.
+            n += 1;
         }
         out.height = out.lines.len() as f32 * out.line;
         out
@@ -320,6 +327,8 @@ pub struct Letter {
     pub y: f32,
     /// Where it ends.
     pub end: f32,
+    /// Which character of the text it is.
+    pub n: usize,
 }
 
 /// Text broken into lines.

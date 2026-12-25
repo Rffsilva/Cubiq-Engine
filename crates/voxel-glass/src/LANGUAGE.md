@@ -68,6 +68,8 @@ page leave
   `{share:%}` 0.4 as 40%; `{x:0.0}` one decimal; `{n:00}` two digits;
   `{t:clock}` 1:05; `{n:short}` 12.4K; `{n:roman}` XII. `{it.name}` reads a
   table. `count` makes a number run to its new value.
+- `<gold>40</>` gives some words a colour of the look, or `<#ff5e6e>`: "Deals
+  <bad>12</> damage". One or two a text, for what must not be missed.
 - `if=gold>=10&!dead`, `on=...` (picked out), `off=...` (cannot be used).
   Compare with `= != < > <= >=`; join with `&` and `|`.
 - `each=items` repeats a thing for every entry: inside, `{it.name}` and
@@ -80,7 +82,8 @@ page leave
 
 - A thing right on the screen or in a `stack` is pinned: `at=top_left top
   top_right left center right bottom_left bottom bottom_right`, moved by `x=`
-  and `y=`. Anything with `at` inside a box is pinned to that box.
+  and `y=`. Anything with `at` inside a box is pinned to that box. In a row,
+  column or grid `x=` and `y=` nudge one thing and leave the others alone.
 - `w` and `h`: units, `50%` or `full`; `min_w max_w min_h`; `grow=1` takes
   the room that is left; `pad=20` or `pad=ACROSS,DOWN` or four sides.
 
@@ -103,6 +106,7 @@ on the world, not on a panel, also have the class `open`.
 |---|---|
 | `fill=` `color=` | a paint: `#101820`, `accent`, `accent/40` (40% there), `a>b` (fading down), `a>b@0.3>c`, with `:right :diag :90 :round`; `{it.color}` from a value |
 | `font size track lead upper text` | letters: font, height, spacing (0.1), line height, capitals, side |
+| `readable=no` | letters keep their exact colour; without it a colour that does not read on its box gets darker or lighter, just enough |
 | `outline=4,black` `drop=0,3,8,black/60` `halo=12,accent/50` | round the letters: line, shadow, glow |
 | `corner=round,12` | or `cut,14` `notch,10` `point,16`, only some: `cut,20,tr,bl`; `pill ellipse diamond square` |
 | `line=2,edge>clear` `double=1,6,gold` `inner=20,black/40` | edge, second edge, light from the edge inwards |
@@ -111,8 +115,16 @@ on the world, not on a panel, also have the class `open`.
 | `pattern=scan,4,black/20` | `stripes dots grid scan noise hexes paper halftone shine brush checks rays` |
 | `lean=-12` `turn=-4` `rough=6` | slanted, turned, torn edges |
 | `frost=0.6` `opacity=0.5` `scale=1.05` `shift=0,4` `ease=0.12` | glass, see-through, size and place, seconds between states |
+| `shadow=none` | `none` takes a setting of the look away again |
 | `full ghost pieces piece_gap thick` | bars and rings |
 | `icon_size icon_color` | icons |
+
+Fonts (`font=`), and a game's own by file name (`assets/fonts/NAME.ttf`):
+plain `barlow barlow-bold condensed condensed-bold condensed-slant alegreya`;
+technical `rajdhani rajdhani-bold chakra chakra-bold orbitron tech-mono`;
+loud `bebas anton oswald teko russo bangers lilita fredoka`; old `cinzel
+marcellus garamond uncial almendra kreon`; pixels `pixelify silkscreen
+press-start vt323`.
 
 Classes every look knows: `.primary` (one per screen), `.quiet`, `.danger`,
 `.good .bad .gold .accent .faint`, `.health .mana .stamina .shield .xp` for
@@ -137,4 +149,4 @@ A look of your own: `look NAME from ember "what it is like"`, then `color` and
 9. Leave room: text gets a third longer in other languages.
 10. Keep one look. Change its colours rather than styling each thing.
 
-`glass_check` tells which of these a screen breaks.
+`glass_save` and `glass_preview` tell which of these a screen breaks.
