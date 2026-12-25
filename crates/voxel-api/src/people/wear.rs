@@ -244,6 +244,9 @@ pub struct Wear {
     /// Soft folds round the hem.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folds: Option<u32>,
+    /// How far the hem is torn, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ragged: Option<f32>,
     /// How high the heels of heels, boots and sandals are, metres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub high: Option<f32>,
@@ -377,6 +380,8 @@ pub struct Map {
     pub tall: f32,
     arms: Vec<bool>,
     pub crotch: f32,
+    /// Where the trunk ends between the legs.
+    fork: f32,
     torso: Hang,
     legs: [Hang; 2],
     /// How thick the upper arm is.
@@ -560,6 +565,19 @@ impl Map {
             .filter(|p| p.z.abs() < 0.012 && p.y > knee.y)
             .map(|p| p.y)
             .fold(hip.y, f32::min);
+        // Strong thighs touch below it.
+        let fork = f
+            .part("tights")
+            .iter()
+            .flat_map(|p| p.levels[0].iter().flatten())
+            .map(|i| *i as usize)
+            .filter(|i| f.at[*i].z.abs() < 0.012 && f.at[*i].y > crotch - 0.001)
+            .filter(|i| {
+                let on = (0..4).filter(|k| f.joints[f.joint[*i][*k] as usize].name.starts_with("leg"));
+                on.map(|k| f.weight[*i][k]).sum::<f32>() < 0.5
+            })
+            .map(|i| f.at[i].y)
+            .fold(hip.y, f32::min);
         let torso = Hang::new(
             &tights,
             crotch - 0.16,
@@ -625,6 +643,7 @@ impl Map {
             instep,
             sleeve: 0.0,
             crotch,
+            fork,
             torso,
             legs,
             hip: at("hips").y,
@@ -926,7 +945,7 @@ impl Map {
     /// Where the lower edge of a top is on the body: what is longer hangs
     /// free from there, or it would go between the legs.
     fn edge(&self, w: &Wear) -> f32 {
-        (self.hip - w.low()).max(self.crotch + 0.045)
+        (self.hip - w.low()).max(self.crotch + 0.045).max(self.fork + 0.022)
     }
 
     /// Metres beside the opening of a front that is not closed.
@@ -1332,6 +1351,7 @@ fn tail(f: &Figure, s: &mut Shell, body: &[Corner], m: &Map, w: &Wear, cut: f32,
         .map(|i| (stand[i], i))
         .collect();
     let rows = ((long / 0.022).ceil() as usize).max(2);
+    let mut at_hem = f32::MAX;
     // It widens as it is cut; the straight legs under it need room.
     let flare = if w.round() { w.widens(long) } else { ((cut - 0.45) * 0.30).max(0.02) };
     let folds = if w.round() { w.folds.unwrap_or(9) } else { 0 };
@@ -1352,6 +1372,7 @@ fn tail(f: &Figure, s: &mut Shell, body: &[Corner], m: &Map, w: &Wear, cut: f32,
         for r in 1..=rows {
             let t = r as f32 / rows as f32;
             let y = (start.y - long * t).max(floor);
+            at_hem = at_hem.min(y);
             let room = room - 0.020 * (1.0 - soft(long * t / 0.12));
             let need = legs.iter().filter(|q| (q.0.y - y).abs() < 0.03).map(|q| {
                 let q = Vec2::new(q.0.x - mid.x, q.0.z - mid.z);
@@ -1430,6 +1451,23 @@ fn tail(f: &Figure, s: &mut Shell, body: &[Corner], m: &Map, w: &Wear, cut: f32,
         if by.determinant().abs() > 0.2 {
             s.corners[i].at = by.inverse().transform_point3(at[i]);
         }
+    }
+    if let Some(torn) = w.ragged.filter(|r| *r > 0.0) {
+        // Slits of all widths and depths, up from the hem.
+        const SLITS: f32 = 17.0;
+        s.cut(|c| {
+            let p = mix(c).transform_point3(c.at);
+            let turn = ((p.z - mid.z).atan2(p.x - mid.x) / std::f32::consts::TAU).rem_euclid(1.0);
+            // Not one as wide as the next.
+            let turn = turn * SLITS + (rough(Vec3::new((turn * std::f32::consts::TAU).cos() * 2.5, (turn * std::f32::consts::TAU).sin() * 2.5, 3.0), 7) - 0.5) * 5.0;
+            let k = turn.floor();
+            let own = |n: u32| rough(Vec3::new(k * 7.3 + 0.5, 0.5, 0.5), n);
+            let half = 0.25 + 0.25 * own(5);
+            let near = 1.0 - (turn - k - 0.5).abs() / half;
+            let small = (rough(Vec3::new(turn * 3.0, 0.0, 0.0), 9) - 0.3).max(0.0) * 0.12;
+            let slit = near.max(0.0) * (0.25 + 1.1 * own(6)) * 0.55 + small;
+            (p.y - (at_hem - 0.002) - slit * torn * long.min(0.8)) * 0.5
+        });
     }
     s.normals();
 }

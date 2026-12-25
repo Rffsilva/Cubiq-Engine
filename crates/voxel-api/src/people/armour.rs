@@ -27,6 +27,16 @@ pub enum Place {
 }
 
 impl Place {
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::Chest => "chest",
+            Place::Shoulders => "shoulders",
+            Place::Forearms => "forearms",
+            Place::Thighs => "thighs",
+            Place::Shins => "shins",
+        }
+    }
+
     /// The joint each side of it goes with.
     pub fn joint(self) -> &'static str {
         match self {

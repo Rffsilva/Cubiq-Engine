@@ -71,6 +71,10 @@ pub struct Outfit {
     pub hides: Vec<bool>,
     /// The layers under this one are clothes, the others hair.
     pub cloth: u32,
+    /// Stiff plates among them: layer, where it is worn, line of the text.
+    pub plates: Vec<(u32, &'static str, usize)>,
+    /// Layers that are the trim of a plate.
+    pub trims: Vec<u32>,
 }
 
 /// The clothes as somebody stands, by limbs as [`Body::skins`].
@@ -527,9 +531,54 @@ impl Body {
 
     /// The clothes alone, to lay things on them.
     pub fn cloth(&self, m: &Model) -> Option<Cloth> {
+        self.cloth_of(m, |_| true)
+    }
+
+    /// How much of a plate's outside lies under soft cloth, 0 to 1, and how
+    /// deep at most: of each side of it, the one that is worse.
+    pub fn plate_under(&self, m: &Model, layer: u32, soft: &[Cloth]) -> (f32, f32) {
+        let Some(o) = &self.outfit else { return (0.0, 0.0) };
+        let at = o.posed(&self.moves(m)).0;
+        let mut worst = (0.0, 0.0);
+        for side in [-1.0f32, 1.0] {
+            let (mut n, mut under, mut deep) = (0, 0, 0.0f32);
+            for (t, _) in o.faces.iter().zip(&o.layer).filter(|f| *f.1 == layer).step_by(5) {
+                let p = t.map(|i| at[i as usize]);
+                let mid = (p[0] + p[1] + p[2]) / 3.0;
+                let out = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
+                let joint = &self.figure.joints[o.joint_of(t)].name;
+                if joint.ends_with(if side > 0.0 { "_l" } else { "_r" }) {
+                    continue;
+                }
+                n += 1;
+                let on = limb(m, self.part_of(o.joint_of(t)));
+                let over = soft.iter().filter_map(|c| c.over(on, mid, 0.05));
+                let up = over.filter(|o| o.1.dot(out) > 0.3).map(|o| o.0).fold(0.0, f32::min);
+                if up < -0.002 {
+                    under += 1;
+                    deep = deep.max(-up);
+                }
+            }
+            let share = under as f32 / n.max(1) as f32;
+            if share > worst.0 {
+                worst = (share, deep);
+            }
+        }
+        worst
+    }
+
+    /// Each piece of the clothes that is no plate nor the trim of one.
+    pub fn soft_cloths(&self, m: &Model) -> Vec<Cloth> {
+        let Some(o) = &self.outfit else { return Vec::new() };
+        let hard = |l: u32| o.trims.contains(&l) || o.plates.iter().any(|p| p.0 == l);
+        (0..o.cloth).filter(|l| !hard(*l)).filter_map(|l| self.cloth_of(m, |k| k == l)).collect()
+    }
+
+    fn cloth_of(&self, m: &Model, keep: impl Fn(u32) -> bool) -> Option<Cloth> {
         let o = self.outfit.as_ref().filter(|o| o.cloth > 0)?;
         let (at, normal) = o.posed(&self.moves(m));
-        let all: Vec<[u32; 3]> = o.faces.iter().zip(&o.layer).filter(|f| *f.1 < o.cloth).map(|f| *f.0).collect();
+        let layers = o.faces.iter().zip(&o.layer);
+        let all: Vec<[u32; 3]> = layers.filter(|f| *f.1 < o.cloth && keep(*f.1)).map(|f| *f.0).collect();
         let skins = (0..3)
             .map(|k| {
                 let upper = ["", "arm_l", "arm_r"][k];

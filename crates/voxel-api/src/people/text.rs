@@ -21,10 +21,10 @@ const KINDS: &str = "top jacket coat dress skirt trousers jumpsuit overalls belt
 const PLACES: &str = "chest shoulders forearms thighs shins";
 const PRINTS: [&str; 3] = ["stripes", "chevron", "check"];
 /// `wear` keys of the piece itself, and of how it hangs.
-const PIECE: [&str; 29] = [
+const PIECE: [&str; 30] = [
     "loose", "arms", "legs", "low", "cut", "neck", "front", "gap", "pockets", "cuffs", "buttons", "creases", "trim", "stuff", "stripes",
     "chevron", "check", "every", "amount", "run", "rough", "metal", "edge", "face", "flare", "folds",
-    "high", "seams", "panels",
+    "high", "ragged", "seams", "panels",
 ];
 /// Words for where a dress or a skirt ends, from the floor (0) to the hips.
 const ENDS: [(&str, f32); 4] = [("short", 0.66), ("knee", 0.50), ("calf", 0.30), ("ankle", 0.09)];
@@ -275,7 +275,7 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                 "cuffs" => sort.top() || sort == Kind::Gloves,
                 "neck" | "front" | "gap" | "buttons" => sort.top(),
                 "edge" | "face" => few(sort).is_some(),
-                "flare" | "folds" => round,
+                "flare" | "folds" | "ragged" => round,
                 "high" => matches!(sort, Kind::Heels | Kind::Boots | Kind::Sandals),
                 "seams" | "panels" => matches!(sort, Kind::Top | Kind::Trousers | Kind::Jumpsuit),
                 "stripes" | "chevron" | "check" | "every" | "amount" | "run" => !sort.shoe(),
@@ -292,7 +292,7 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                             "pockets" => "trousers, a top, jacket, coat or jumpsuit",
                             "edge" => "a plate or a helmet",
                             "face" => "a helmet",
-                            "flare" | "folds" => "a dress, or a skirt without up= top= hem= arc= pleats= joints=",
+                            "flare" | "folds" | "ragged" => "a dress, or a skirt without up= top= hem= arc= pleats= joints=",
                             "high" => "heels, boots and sandals",
                             "seams" | "panels" => "a top, trousers or a jumpsuit",
                             _ if PRINTS.contains(&key) || ["every", "amount", "run"].contains(&key) => "cloth",
@@ -351,6 +351,10 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                 "folds" => match number(s, k, v)? {
                     n if (0.0..=40.0).contains(&n) => json!(n.round() as u32),
                     _ => return no(s, "folds is how many go round the hem, 0 to 40"),
+                },
+                "ragged" => match number(s, k, v)? {
+                    n if (0.0..=1.0).contains(&n) => json!(n),
+                    _ => return no(s, "ragged is how far the hem is torn, 0 to 1"),
                 },
                 "high" => match number(s, k, v)? {
                     n if (0.0..=0.12).contains(&n) => json!(n),
@@ -437,6 +441,14 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
     Ok(places.into_iter().map(on).collect())
 }
 
+/// The line of a plate, which may name several places.
+fn plate_line(said: &[Said], p: &Person, i: usize) -> Option<usize> {
+    let nth = p.wear[..i].iter().filter(|w| w.kind == Kind::Plate).count();
+    let lines = said.iter().filter(|s| s.words.first().is_some_and(|w| w == "plate"));
+    let places = lines.flat_map(|s| s.words[1..].iter().filter(|w| !w.starts_with('#')).map(|_| s.line));
+    places.into_iter().nth(nth)
+}
+
 /// Makes hair and clothes for the person of a Clay model that names any,
 /// and puts them on.
 pub fn dress(m: &mut Model) -> Result<(), String> {
@@ -491,7 +503,8 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
     }
     let mut cloth = 0;
     for q in pieces(&p, &f, &all, &map)? {
-        cloth += !q.same as u32;
+        cloth += (!q.same && !q.fine) as u32;
+        let first = out.layer.len();
         add(
             &mut out,
             &q.shell[0],
@@ -500,8 +513,21 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
             false,
             q.same,
         );
+        if q.fine {
+            out.layer[first..].fill(FINE);
+            continue;
+        }
+        let last = out.layer.last().copied();
+        if let (true, Some(l)) = (q.trim, last) {
+            out.trims.push(l);
+        }
+        if let (Some(i), Some(l)) = (q.plate, last) {
+            let on = p.wear[i].on.unwrap_or(super::armour::Place::Chest).name();
+            let line = m.dress.as_ref().and_then(|d| d.wear.as_ref()).and_then(|w| plate_line(w, &p, i));
+            out.plates.push((l, on, line.unwrap_or(0)));
+        }
     }
-    out.cloth = out.layer.last().map_or(0, |l| l + 1);
+    out.cloth = out.layer.iter().filter(|l| **l != FINE).max().map_or(0, |l| l + 1);
     for (c, shell) in bulk(&p, &f, &all)? {
         add(&mut out, &shell[0], c, (0.8, 0.0), true, false);
     }

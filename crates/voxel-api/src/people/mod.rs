@@ -413,6 +413,12 @@ struct Piece {
     look: SmoothLook,
     /// Another colour of the piece before it, not a thing over it.
     same: bool,
+    /// The plate itself, by its place among what is worn.
+    plate: Option<usize>,
+    /// The edge of a plate or a helmet.
+    trim: bool,
+    /// Too thin for voxels.
+    fine: bool,
 }
 
 /// Everything a person wears, each piece a little outside the last.
@@ -479,6 +485,9 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 shell: [0, 1, 2, 3].map(|l| wear::sole(all, f.part("tights").map_or(&[][..], |p| &p.levels[0]), map, w, gap, l)),
                 look: look(sole, Stuff::Leather),
                 same: false,
+                plate: None,
+                trim: false,
+                fine: false,
             });
         }
         match &w.print {
@@ -505,6 +514,9 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                             shell,
                             look: look(c, w.stuff()),
                             same: k > 0,
+                            plate: None,
+                            trim: false,
+                            fine: false,
                         });
                     }
                 }
@@ -513,6 +525,9 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 shell,
                 look: look(main, w.stuff()),
                 same: false,
+                plate: (w.kind == Kind::Plate).then_some(i),
+                trim: false,
+                fine: false,
             }),
         }
         if w.kind.top() && matches!(w.neck(), Neck::Vee | Neck::Crossed | Neck::High) {
@@ -526,6 +541,9 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 }),
                 look: look(trim, w.stuff()),
                 same: false,
+                plate: None,
+                trim: false,
+                fine: false,
             });
         }
         let sewn = tailor::Sewn { f, all, map, w, over, gap };
@@ -546,7 +564,14 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                     look(if w.trim.is_some() { trim } else { usual }, Stuff::Cloth)
                 }
             };
-            pieces.push(Piece { shell, look, same: false });
+            pieces.push(Piece {
+                shell,
+                look,
+                same: false,
+                plate: None,
+                trim: matches!(w.kind, Kind::Plate | Kind::Helmet),
+                fine: dye == tailor::Dye::Seam,
+            });
         }
     }
     Ok(pieces)
