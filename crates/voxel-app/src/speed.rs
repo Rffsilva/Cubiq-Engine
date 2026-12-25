@@ -47,6 +47,10 @@ pub struct SpeedArgs {
     /// the camera, for example 1,8,64.
     #[arg(long, value_delimiter = ',')]
     pub people: Vec<u32>,
+    /// Also time the first scene with these ready effects five metres before
+    /// the camera, for example campfire,smoke_plume:4 (four at once).
+    #[arg(long, value_delimiter = ',')]
+    pub effects: Vec<String>,
     /// Skip the raw ray speed test (a few seconds).
     #[arg(long)]
     pub no_calibration: bool,
@@ -281,6 +285,62 @@ impl Bench<'_> {
         Time::of(ms)
     }
 
+    /// Frames with `many` of one effect playing side by side.
+    fn effects(&mut self, flare: &voxel_flare::Flare, many: u32) -> Time {
+        use glam::DVec3;
+        use voxel_flare::{Frame, Play, Spot, Stage, View};
+        struct At(DVec3);
+        impl Stage for At {
+            fn spot(&self, _: &str, _: f64) -> Option<Spot> {
+                Some(Spot::at(self.0))
+            }
+        }
+        let (frames, mut ms) = (self.args.frames, Vec::new());
+        let aspect = self.size.0 as f32 / self.size.1 as f32;
+        self.views(1.0, Toggles::default(), |b| {
+            let cam = &b.eng.camera;
+            let (forward, right, up) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+            let eye = cam.pos.to_metres();
+            let view = View {
+                eye,
+                forward,
+                right,
+                up,
+                hfov: cam.hfov,
+                aspect,
+            };
+            let flat = DVec3::new(forward.x as f64, 0.0, forward.z as f64).normalize_or(DVec3::X);
+            let side = flat.cross(DVec3::Y);
+            // A loop in full swing, what ends at its fullest.
+            let start = if flare.loops {
+                flare.tail().min(8.0)
+            } else {
+                flare.length().unwrap_or(1.0) * 0.35
+            };
+            let frame = |i: u32| {
+                let mut f = Frame::default();
+                for k in 0..many {
+                    let x = (k as f64 - (many as f64 - 1.0) * 0.5) * 1.5;
+                    let play = Play {
+                        seed: k + 1,
+                        ..Play::default()
+                    };
+                    let now = start + i as f64 / 120.0;
+                    voxel_flare::play(flare, &play, now, &view, &At(eye + flat * 5.0 + side * x - DVec3::Y * 1.5), &mut f);
+                }
+                f.finish();
+                b.eng.set_flares(&f, aspect);
+                let t = Instant::now();
+                b.draw(i);
+                b.eng.renderer.wait();
+                t.elapsed().as_secs_f64() * 1e3
+            };
+            ms.push((0..frames + 3).map(frame).skip(3).collect());
+        });
+        self.eng.set_flares(&Frame::default(), aspect);
+        Time::of(ms)
+    }
+
     fn passes(&mut self) -> Vec<Named> {
         let mut all: Vec<(&'static str, Vec<Vec<f64>>)> = Vec::new();
         let mut view = 0;
@@ -399,7 +459,21 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
         } else {
             Vec::new()
         };
-        let variants = variants.into_iter().chain(people).collect();
+        let mut effects = Vec::new();
+        for ask in args.effects.iter().filter(|_| i == 0) {
+            let (name, many) = ask.split_once(':').unwrap_or((ask, "1"));
+            let ready = |n: &str| voxel_flare::BUILTIN.iter().find(|(m, _)| *m == n).map(|(_, t)| (*t).to_string());
+            let flare = ready(name).and_then(|t| voxel_flare::parse_with(&t, &ready).ok());
+            let (Some(flare), Ok(many)) = (flare, many.parse()) else {
+                eprintln!("speed: --effects takes names of ready effects, as campfire or campfire:4, not '{ask}'");
+                return 1;
+            };
+            effects.push(Named {
+                name: format!("{many} {name}"),
+                time: b.effects(&flare, many),
+            });
+        }
+        let variants = variants.into_iter().chain(people).chain(effects).collect();
         let s = SceneSpeed {
             scene: scene.to_string(),
             scale_for_60: scale_for(&frames, FRAME_BUDGET_MS),
