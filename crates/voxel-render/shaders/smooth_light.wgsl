@@ -158,21 +158,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // Which figure this is, for its rods and light: drawn with the pixel,
     // as balls of figures that stand on each other overlap.
-    let drawn = tag / 8u;
-    let who = select(-1, i32(drawn), drawn < people.count);
+    let figure = tag / 8u;
+    let who = select(-1, i32(figure), figure < people.count);
     let sun = frame.sun;
     let rnd = gi_random(gid.x, gid.y, 91u);
     let texel = select(0.004, people.figures[max(who, 0)].tile.w, who >= 0);
     let facing = dot(ng, sun);
+    // The drawn look has a light of its own (TOON below): what only the
+    // real one needs is not worked out for it.
+    let drawn = light.toon > 0.5;
+    // Where it asks for the sun at all: see `sunny`.
+    let asks = select(facing > -0.35 || hair, dot(n, sun) > 0.1, drawn);
     // Sun: past the figures (soft), then past the world.
     var lit = 0.0;
     if ((frame.flags & FLAG_SHADOWS) == 0u) {
         lit = 1.0;
-    } else if (facing > -0.35 || hair) {
+    } else if (asks) {
         let lift = texel * (1.6 + 2.5 * (1.0 - max(facing, 0.0)));
         let off = p + ng * lift + sun * (texel * select(1.0, 6.0, hair));
         lit = smooth_sun(off, rnd.x, texel * select(1.6, 3.0, hair));
-        if (lit > 0.0) {
+        if (lit > select(0.0, 0.4, drawn)) {
             let tang = normalize(cross(sun, vec3<f32>(0.0, 1.0, 0.0001)));
             let sd = normalize(sun + (tang * (rnd.y - 0.5) + cross(sun, tang) * (rnd.z - 0.5)) * 0.008);
             let o = p + ng * 0.02;
@@ -183,14 +188,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
     // From round about.
-    let amb = (around(p, normalize(mix(ng, n, 0.6)), who) + lamp_light(p, normalize(mix(ng, n, 0.6)))) * open * mix(1.0, dent, 0.7);
+    var amb = vec3<f32>(0.0);
     let nl = dot(n, sun);
     let nv = max(dot(n, v), 0.0);
     let bounce = reflect(d, n);
     // The sky seen in it, dimmed where the way out is blocked.
-    let mirror = mix(sky(bounce), around(p, bounce, who) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
+    var mirror = vec3<f32>(0.0);
+    if (!drawn) {
+        let soft_n = normalize(mix(ng, n, 0.6));
+        amb = (around(p, soft_n, who) + lamp_light(p, soft_n)) * open * mix(1.0, dent, 0.7);
+        mirror = mix(sky(bounce), around(p, bounce, who) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
+    }
     var col = vec3<f32>(0.0);
-    if (surface == 1u) {
+    if (drawn) {
+        // Lit below.
+    } else if (surface == 1u) {
         let albedo = pow(seen.rgb, vec3<f32>(1.04, 1.12, 1.10)) * vec3<f32>(0.70, 0.66, 0.70);
         // Skin: light goes in and comes out a little farther on, red the
         // farthest, so the edge of a shadow is soft and warm.
@@ -249,11 +261,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // direction tied to the camera; the shadow side is a tint, sunlight
     // has a hard edge, and a line is drawn where the figure ends or one
     // part passes in front of another.
-    if (light.toon > 0.5) {
+    if (drawn) {
         let up = vec3<f32>(0.0, 1.0, 0.0);
         let key = normalize(up + v * 0.75 + cross(v, up) * 0.55);
         let mid = normalize(up * 0.8 + v);
         let round_about = around_flat(p, mid, who) + lamp_light(p, mid);
+        // Nothing below 0.1 and 0.4: the rays above are left out there.
         let sunny = smoothstep(0.1, 0.16, nl) * smoothstep(0.4, 0.6, lit);
         let level = toon_level(dot(normalize(mix(ng, n, 0.3)), key), sunny, light.toon_tones);
         let shade = mix(light.toon_shadow, vec3<f32>(1.0), level);

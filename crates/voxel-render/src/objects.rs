@@ -104,6 +104,156 @@ fn brick_materials(dims: IVec3, data: &[u32]) -> Vec<BrickMaterials> {
     out
 }
 
+/// A model with its coarser copies, ready to upload (see
+/// [`ObjectsGpu::put_ready`]). Making one takes milliseconds for a large
+/// model and needs no GPU: do it on another thread.
+pub struct ReadyModel {
+    dims: IVec3,
+    /// Finest first: size, words with base 0, and what is in its bricks.
+    levels: Vec<(IVec3, Vec<u32>, Vec<BrickMaterials>)>,
+    seen: MaterialSet,
+}
+
+impl ReadyModel {
+    /// `voxels` are dense, x fastest; 0 and u16::MAX are empty.
+    pub fn new(dims: IVec3, voxels: &[u16]) -> Result<Self, String> {
+        if dims.min_element() < 1 || dims.max_element() > MAX_EDGE {
+            return Err(format!("model size {dims} is out of range"));
+        }
+        if voxels.len() != (dims.x * dims.y * dims.z) as usize {
+            return Err("model voxel count does not match its size".into());
+        }
+        let mut seen = MaterialSet::default();
+        voxels.iter().for_each(|&m| seen.add(m));
+        let mut levels = Vec::new();
+        let mut now = (dims, std::borrow::Cow::Borrowed(voxels));
+        loop {
+            let data = encode_model(now.0, &now.1, 0);
+            let bricks = brick_materials(now.0, &data);
+            levels.push((now.0, data, bricks));
+            // One brick is as cheap as it gets.
+            if now.0.max_element() <= 8 || levels.len() > MAX_COARSER as usize {
+                return Ok(Self { dims, levels, seen });
+            }
+            let (d, v) = halve_model(now.0, &now.1);
+            now = (d, v.into());
+        }
+    }
+
+    /// Bytes it takes in the pool.
+    pub fn bytes(&self) -> u64 {
+        self.levels.iter().map(|l| l.1.len() as u64 * 4).sum()
+    }
+}
+
+/// A box of a model: its lowest corner in it, its size and voxels.
+pub type Part = (IVec3, IVec3, Vec<u16>);
+
+/// A model as up to `most` boxes that lie close round what is solid. Rays
+/// have to walk through the empty part of a model's box, so an L of two
+/// thin walls draws much faster as two flat boxes.
+pub fn close_boxes(dims: IVec3, voxels: &[u16], most: usize) -> Vec<Part> {
+    let at = |v: IVec3| (v.x + dims.x * (v.y + dims.y * v.z)) as usize;
+    // What a box holds: how much in each slice along each axis.
+    struct Cell {
+        lo: IVec3,
+        hi: IVec3,
+        slices: [Vec<u32>; 3],
+        empty: i64,
+    }
+    let look = |lo: IVec3, hi: IVec3| -> Option<Cell> {
+        let mut s = [0, 1, 2].map(|a| vec![0u32; (hi[a] - lo[a]) as usize]);
+        for z in lo.z..hi.z {
+            for y in lo.y..hi.y {
+                let row = &voxels[at(IVec3::new(lo.x, y, z))..][..(hi.x - lo.x) as usize];
+                let mut n = 0;
+                for (x, m) in row.iter().enumerate() {
+                    let full = u32::from(solid(*m));
+                    s[0][x] += full;
+                    n += full;
+                }
+                s[1][(y - lo.y) as usize] += n;
+                s[2][(z - lo.z) as usize] += n;
+            }
+        }
+        let (mut a, mut b) = (lo, hi);
+        for axis in 0..3 {
+            let first = s[axis].iter().position(|n| *n > 0)? as i32;
+            let last = s[axis].iter().rposition(|n| *n > 0)? as i32;
+            (a[axis], b[axis]) = (lo[axis] + first, lo[axis] + last + 1);
+            s[axis] = s[axis][first as usize..=last as usize].to_vec();
+        }
+        let count: i64 = s[0].iter().map(|n| *n as i64).sum();
+        let empty = (b - a).as_i64vec3().element_product() - count;
+        Some(Cell {
+            lo: a,
+            hi: b,
+            slices: s,
+            empty,
+        })
+    };
+    // Where the slices change most, as where a wall ends: the axis and the
+    // first slice of the far side.
+    let cut = |c: &Cell| -> Option<(usize, i32)> {
+        let size = c.hi - c.lo;
+        // Small boxes and full ones are as good as they get.
+        if c.empty < 2048 || c.empty * 2 < size.as_i64vec3().element_product() {
+            return None;
+        }
+        let best = (0..3).flat_map(|a| {
+            let area = (size.as_i64vec3().element_product() / size[a] as i64) as f64;
+            (1..c.slices[a].len()).map(move |k| (a, k, area))
+        });
+        let best = best.map(|(a, k, area)| (c.slices[a][k].abs_diff(c.slices[a][k - 1]) as f64 / area, a, k));
+        let (jump, axis, k) = best.max_by(|x, y| x.0.total_cmp(&y.0))?;
+        (jump > 0.15).then_some((axis, c.lo[axis] + k as i32))
+    };
+    let mut done: Vec<Cell> = Vec::new();
+    let mut open: Vec<Cell> = look(IVec3::ZERO, dims).into_iter().collect();
+    while let Some(i) = (0..open.len()).max_by_key(|i| open[*i].empty) {
+        let c = open.swap_remove(i);
+        let at = if done.len() + open.len() + 2 > most { None } else { cut(&c) };
+        let Some((axis, k)) = at else {
+            done.push(c);
+            continue;
+        };
+        let (mut mid_hi, mut mid_lo) = (c.hi, c.lo);
+        (mid_hi[axis], mid_lo[axis]) = (k, k);
+        open.extend([look(c.lo, mid_hi), look(mid_lo, c.hi)].into_iter().flatten());
+    }
+    done.into_iter()
+        .map(|c| {
+            let size = c.hi - c.lo;
+            let mut out = Vec::with_capacity(size.element_product() as usize);
+            for z in c.lo.z..c.hi.z {
+                for y in c.lo.y..c.hi.y {
+                    out.extend_from_slice(&voxels[at(IVec3::new(c.lo.x, y, z))..][..size.x as usize]);
+                }
+            }
+            (c.lo, size, out)
+        })
+        .collect()
+}
+
+/// Uploads gathered into few writes: each costs a buffer of its own.
+#[derive(Default)]
+struct Writes(Vec<(u32, Vec<u32>)>);
+
+impl Writes {
+    fn add(&mut self, at: u32, mut data: Vec<u32>) {
+        match self.0.last_mut() {
+            Some((from, all)) if *from + all.len() as u32 == at => all.append(&mut data),
+            _ => self.0.push((at, data)),
+        }
+    }
+
+    fn send(&self, queue: &wgpu::Queue, buffer: &wgpu::Buffer) {
+        for (at, data) in &self.0 {
+            queue.write_buffer(buffer, *at as u64 * 4, bytemuck::cast_slice(data));
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ModelSlot {
     /// The full model's size, voxels.
@@ -295,6 +445,53 @@ pub fn level_for(voxel_size: f64, distance: f64, pixel: f64) -> u32 {
     if n >= 2.0 { (n.log2().floor() as u32).min(MAX_COARSER) } else { 0 }
 }
 
+/// Levels of the hierarchy at most: the stack of trace_objects (world.wgsl).
+const BVH_DEPTH: u32 = 16;
+/// Places tried for each split.
+const BINS: usize = 12;
+
+/// Where to split `items` along `axis`, by their middles: the place where
+/// rays meet the fewest boxes (surface area times count on both sides).
+/// None if halving is all that keeps the hierarchy within `depth` levels.
+fn split_place(boxes: &[(Vec3, Vec3)], items: &[usize], axis: usize, from: f32, to: f32, depth: u32) -> Option<f32> {
+    if to <= from || depth >= BVH_DEPTH {
+        return None;
+    }
+    // A side of this many still ends in pairs in time.
+    let most = 2usize << (BVH_DEPTH - depth - 1);
+    const NONE: (usize, Vec3, Vec3) = (0, Vec3::MAX, Vec3::MIN);
+    let join = |a: (usize, Vec3, Vec3), b: (usize, Vec3, Vec3)| (a.0 + b.0, a.1.min(b.1), a.2.max(b.2));
+    let cost = |(n, lo, hi): (usize, Vec3, Vec3)| {
+        let d = (hi - lo).max(Vec3::ZERO);
+        n as f32 * (d.x * d.y + d.y * d.z + d.z * d.x)
+    };
+    let mut bins = [NONE; BINS];
+    let scale = BINS as f32 / (to - from);
+    for &i in items {
+        let (lo, hi) = boxes[i];
+        let k = (((lo[axis] + hi[axis]) * 0.5 - from) * scale) as usize;
+        let bin = &mut bins[k.min(BINS - 1)];
+        *bin = join(*bin, (1, lo, hi));
+    }
+    let mut right = [NONE; BINS + 1];
+    for k in (0..BINS).rev() {
+        right[k] = join(right[k + 1], bins[k]);
+    }
+    let mut left = NONE;
+    let mut best = None;
+    for k in 1..BINS {
+        left = join(left, bins[k - 1]);
+        if left.0 == 0 || right[k].0 == 0 || left.0.max(right[k].0) > most {
+            continue;
+        }
+        let c = cost(left) + cost(right[k]);
+        if best.is_none_or(|(b, _)| c < b) {
+            best = Some((c, k));
+        }
+    }
+    best.map(|(_, k)| from + k as f32 / scale)
+}
+
 /// Bounding volume hierarchy over boxes: nodes in the layout above, and
 /// the order the leaves reference items in.
 pub fn build_bvh(boxes: &[(Vec3, Vec3)]) -> (Vec<u32>, Vec<usize>) {
@@ -304,9 +501,9 @@ pub fn build_bvh(boxes: &[(Vec3, Vec3)]) -> (Vec<u32>, Vec<usize>) {
         return (Vec::new(), order);
     }
     nodes.push([0; NODE_WORDS]);
-    // (node, start, end) work list.
-    let mut work = vec![(0usize, 0usize, boxes.len())];
-    while let Some((n, s, e)) = work.pop() {
+    // (node, start, end, level) work list.
+    let mut work = vec![(0usize, 0usize, boxes.len(), 0u32)];
+    while let Some((n, s, e, depth)) = work.pop() {
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         let (mut clo, mut chi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for &i in &order[s..e] {
@@ -335,19 +532,27 @@ pub fn build_bvh(boxes: &[(Vec3, Vec3)]) -> (Vec<u32>, Vec<usize>) {
             } else {
                 2
             };
-            let m = (s + e) / 2;
-            order[s..e].select_nth_unstable_by(m - s, |&a, &b| {
-                let ca = boxes[a].0[axis] + boxes[a].1[axis];
-                let cb = boxes[b].0[axis] + boxes[b].1[axis];
-                ca.total_cmp(&cb).then(a.cmp(&b))
-            });
+            let middle = |i: usize| (boxes[i].0[axis] + boxes[i].1[axis]) * 0.5;
+            let mut m = s;
+            if let Some(place) = split_place(boxes, &order[s..e], axis, clo[axis], chi[axis], depth) {
+                for k in s..e {
+                    if middle(order[k]) < place {
+                        order.swap(k, m);
+                        m += 1;
+                    }
+                }
+            }
+            if m == s || m == e || (m - s).max(e - m) > 2usize << BVH_DEPTH.saturating_sub(depth + 1) {
+                m = (s + e) / 2;
+                order[s..e].select_nth_unstable_by(m - s, |&a, &b| middle(a).total_cmp(&middle(b)).then(a.cmp(&b)));
+            }
             let left = nodes.len();
             nodes.push([0; NODE_WORDS]);
             nodes.push([0; NODE_WORDS]);
             node[3] = left as u32;
             node[7] = 0;
-            work.push((left, s, m));
-            work.push((left + 1, m, e));
+            work.push((left, s, m, depth + 1));
+            work.push((left + 1, m, e, depth + 1));
         }
         nodes[n] = node;
     }
@@ -446,32 +651,46 @@ impl ObjectsGpu {
     }
 
     fn put_model(&mut self, queue: &wgpu::Queue, id: u64, dims: IVec3, voxels: &[u16], partly: bool) -> Result<u32, String> {
-        if dims.min_element() < 1 || dims.max_element() > MAX_EDGE {
-            return Err(format!("model size {dims} is out of range"));
+        self.put_ready(queue, id, ReadyModel::new(dims, voxels)?, partly)
+    }
+
+    /// Upload a model made ready before, replacing one with that id.
+    /// `partly`: as [`Self::set_model_that_fits`].
+    pub fn put_ready(&mut self, queue: &wgpu::Queue, id: u64, model: ReadyModel, partly: bool) -> Result<u32, String> {
+        let mut writes = Writes::default();
+        let done = self.place(&mut writes, id, model, partly);
+        writes.send(queue, &self.vox);
+        done
+    }
+
+    /// Several at once, which costs less than one by one. Each is as with
+    /// [`Self::set_model_that_fits`]; answers the last thing that went wrong.
+    pub fn put_all_ready(&mut self, queue: &wgpu::Queue, models: impl IntoIterator<Item = (u64, ReadyModel)>) -> Result<(), String> {
+        let mut writes = Writes::default();
+        let mut done = Ok(());
+        for (id, m) in models {
+            if let Err(e) = self.place(&mut writes, id, m, true) {
+                done = Err(e);
+            }
         }
-        if voxels.len() != (dims.x * dims.y * dims.z) as usize {
-            return Err("model voxel count does not match its size".into());
-        }
+        writes.send(queue, &self.vox);
+        done
+    }
+
+    fn place(&mut self, writes: &mut Writes, id: u64, model: ReadyModel, partly: bool) -> Result<u32, String> {
         self.remove_model(id);
-        voxels.iter().for_each(|&m| self.seen.add(m));
+        self.seen.add_all(&model.seen);
         let mut levels: Vec<LevelSlot> = Vec::new();
         let mut left_out = 0;
-        let mut now = (dims, std::borrow::Cow::Borrowed(voxels));
-        for level in 0..=MAX_COARSER {
-            let mut data = encode_model(now.0, &now.1, 0);
+        for (level, (dims, mut data, bricks)) in (0..).zip(model.levels) {
             let words = data.len() as u32;
             match self.ranges.alloc(words) {
                 Some(base) => {
-                    let table = ((now.0 + 7) / 8).element_product() as usize;
-                    self.bricks.insert((id, level), brick_materials(now.0, &data));
+                    let table = ((dims + 7) / 8).element_product() as usize;
+                    self.bricks.insert((id, level), bricks);
                     data[..table].iter_mut().filter(|r| **r != 0).for_each(|r| *r += base);
-                    queue.write_buffer(&self.vox, base as u64 * 4, bytemuck::cast_slice(&data));
-                    levels.push(LevelSlot {
-                        level,
-                        base,
-                        words,
-                        dims: now.0,
-                    });
+                    writes.add(base, data);
+                    levels.push(LevelSlot { level, base, words, dims });
                 }
                 None if partly => left_out += 1,
                 None => {
@@ -482,17 +701,11 @@ impl ObjectsGpu {
                     return Err(self.full());
                 }
             }
-            // One brick is as cheap as it gets.
-            if now.0.max_element() <= 8 {
-                break;
-            }
-            let (d, v) = halve_model(now.0, &now.1);
-            now = (d, v.into());
         }
         if levels.is_empty() {
             return Err(self.full());
         }
-        self.models.insert(id, ModelSlot { dims, levels });
+        self.models.insert(id, ModelSlot { dims: model.dims, levels });
         self.dirty = true;
         Ok(left_out)
     }
@@ -693,20 +906,20 @@ mod tests {
     #[test]
     fn a_full_scene_fits_the_shader() {
         // OBJ_NODE_MASK and the stack of trace_objects (world.wgsl).
-        let boxes: Vec<(Vec3, Vec3)> = (0..MAX_INSTANCES)
-            .map(|i| {
-                let p = Vec3::new((i * 7919 % 8191) as f32, 0.0, (i % 90) as f32);
-                (p, p + Vec3::ONE)
-            })
-            .collect();
-        let (nodes, _) = build_bvh(&boxes);
-        assert!(nodes.len() / NODE_WORDS <= 0x4000);
-        let mut work = vec![(0usize, 0)];
-        while let Some((n, depth)) = work.pop() {
-            assert!(depth <= 16);
-            if nodes[n * NODE_WORDS + 7] == 0 {
-                let first = nodes[n * NODE_WORDS + 3] as usize;
-                work.extend([(first, depth + 1), (first + 1, depth + 1)]);
+        let even = |i: usize| Vec3::new((i * 7919 % 8191) as f32, 0.0, (i % 90) as f32);
+        // Most of them ever closer together, which invites a lopsided tree.
+        let uneven = |i: usize| Vec3::new(1e6 * 0.99f32.powi(i as i32), 0.0, 0.0);
+        let all = |at: &dyn Fn(usize) -> Vec3| -> Vec<(Vec3, Vec3)> { (0..MAX_INSTANCES).map(|i| (at(i), at(i) + Vec3::ONE)).collect() };
+        for boxes in [all(&even), all(&uneven)] {
+            let (nodes, _) = build_bvh(&boxes);
+            assert!(nodes.len() / NODE_WORDS <= 0x4000);
+            let mut work = vec![(0usize, 0)];
+            while let Some((n, depth)) = work.pop() {
+                assert!(depth <= BVH_DEPTH);
+                if nodes[n * NODE_WORDS + 7] == 0 {
+                    let first = nodes[n * NODE_WORDS + 3] as usize;
+                    work.extend([(first, depth + 1), (first + 1, depth + 1)]);
+                }
             }
         }
     }
@@ -809,6 +1022,38 @@ mod tests {
             let now = v.iter().filter(|m| **m != 0).count() as f64 * 8f64.powi(k);
             assert!((now / full - 1.0).abs() < 0.08, "{k}: {}", now / full);
         }
+    }
+
+    #[test]
+    fn close_boxes_hold_every_voxel_and_little_air() {
+        // Three walls that meet in a corner.
+        let n = IVec3::new(60, 50, 40);
+        let mut v = vec![0u16; (n.x * n.y * n.z) as usize];
+        for (i, m) in v.iter_mut().enumerate() {
+            let i = i as i32;
+            let p = IVec3::new(i % n.x, i / n.x % n.y, i / n.x / n.y);
+            if p.min_element() < 4 {
+                *m = 1 + (i % 7) as u16;
+            }
+        }
+        let parts = close_boxes(n, &v, 6);
+        assert!((3..=6).contains(&parts.len()), "{}", parts.len());
+        let mut back = vec![0u16; v.len()];
+        let mut volume = 0;
+        for (lo, size, voxels) in &parts {
+            volume += size.element_product();
+            for (i, m) in voxels.iter().enumerate() {
+                let i = i as i32;
+                let p = *lo + IVec3::new(i % size.x, i / size.x % size.y, i / size.x / size.y);
+                let k = (p.x + n.x * (p.y + n.y * p.z)) as usize;
+                assert!(back[k] == 0 || *m == 0, "twice");
+                back[k] = back[k].max(*m);
+            }
+        }
+        assert!(back == v, "voxels lost");
+        assert!(volume * 4 < n.element_product(), "{volume} of {}", n.element_product());
+        assert_eq!(close_boxes(n, &v, 1).len(), 1);
+        assert!(close_boxes(n, &vec![0; v.len()], 6).is_empty());
     }
 
     #[test]

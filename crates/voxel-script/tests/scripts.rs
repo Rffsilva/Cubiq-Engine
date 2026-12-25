@@ -797,6 +797,7 @@ end)
                 clip: Some(voxel_api::session::figures::playing(a)),
                 motion: voxel_api::session::figures::STILL,
                 attached: &[],
+                collapse: None,
             };
             let t = core.sim.tick as f64 * voxel_sim::DT;
             poses.push((a.speed(), format!("{:?}", core.session.scene(&[f], t).0)));

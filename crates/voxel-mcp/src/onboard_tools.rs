@@ -82,6 +82,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "voxels_",
             "breaking_",
             "break_test",
+            "collapse_test",
         ],
     ),
     (
@@ -159,7 +160,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "review",
         "People judge it",
-        "Put sounds and animations up for a person to play, rate and comment, and read their answers and taste.",
+        "Put sounds and animations up for a person to rate, and read their answers and taste.",
         &["review_"],
     ),
     (
