@@ -91,6 +91,18 @@ over between calls, so use a saved play test (`play_test_run`) or
   have `body` (height, width, scale, walk/run speed and jump now, the
   effects) and `size` is the body as it is now, so a giant shows as one;
   `play_observe` says `big: 5.4 m tall (x3 size)` and lists effects.
+- Slow motion: `game.time_scale(0.25, {except = {cat}, fade = 0.3})`
+  slows everything but the cat (focus mode); 0 stands still, up to 4 is
+  faster. `only = {ids}` slows just those, `at = pos or id, radius = m`
+  just a place, and `name = "pond"` keeps several at once (they
+  multiply; the same name replaces; `game.time_scale(1, {fade = 0.5})`
+  goes back). Falling and thrown things, walkers, players' movement (and
+  their prediction), clips, a script's `tick(self, dt)` `dt`, sounds
+  (lower pitch, silent below x0.05) and particles and Flare effects all
+  go with it, each at the pace of its entity or place. `game.after`
+  timers and `game.time()` keep the real clock. `play_state` has
+  `slow_motion` and each slowed character's `body.time_scale`;
+  `play_observe` says `slow motion: main: x0.25, except 12`.
 - `game.biome(x, z)`: the biome's name at a place (layered and blocks
   worlds); `ground_height` gives `biome` per point too, and
   `world_describe` lists the area's `biomes` with their share and a point
@@ -342,7 +354,12 @@ go back to if they do not like the result.
   on the shaded side), `rim_colour` (a thin rim round figures), `ink`
   (`"ink"`: a black-and-white drawing with hatching in the shade;
   `"inverted"`: white on black) and `ink_keep` (the one colour ink keeps,
-  such as a cat's orange).
+  such as a cat's orange). Smooth figures leave a soft shadow on the
+  ground where they stand, smaller and fainter as they jump, so they do
+  not float (`contact_shadow` 0 to 1; default 0.75 with toon, 0 with real
+  light, where the sun's own shadows show it). The drawn look follows the
+  time of day: warm at dusk, blue at night; a look per time of day
+  (`look_save`) changes its colours further.
 - Named looks switch the whole picture in one tick. `look_save {"name":
   "ember", "look": {"figure_light": "toon", "toon_tones": 3, "line_swell":
   1.5, "rim_colour": "#ffb040", "sky_colour": "#401010", "fog_m": 120}}`
@@ -1028,6 +1045,13 @@ exactly that, and the engine counts whether it is so.
   is drawn smooth wherever an entity shows or carries it; stamped into the
   world it is voxels. Use it for what moves and is seen up close, not for
   hundreds of props: at most 256 smooth figures are drawn at once.
+  Pictures on smooth models are sized by what they are (people 2048 dots,
+  things up to 0.5 m 512, up to 2.5 m 1024); `output smooth size=512
+  faces=6000` chooses smaller (a 2048 picture costs about 60 MB while
+  drawn, 1024 a quarter). The files keep weights and picture places in
+  small numbers and the colour as a JPEG when that is smaller.
+  A model too big for its detail says its size in voxels and what to
+  change.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).
@@ -1680,6 +1704,33 @@ actor's Kata text. Their lamps light the scene and their shake moves the
 camera; in pictures with motion blur they stay sharp (`film_look` with
 `blur: true` shows such a picture, slower).
 
+### Filming a game being played
+
+`play_film` films the running MCP play session (`play_start`) to a video
+with the game's own figures, look, Flare effects, particles and sound, as
+a trailer or a cutscene for a store page. The game runs on for `seconds`
+while each picture is drawn at its own moment (between ticks too), so
+the film is smooth at any `fps`.
+
+- Stage the scene in the game's script first (game.play, game.walk_to,
+  game.flare, game.set_look, game.time_scale), or start it with
+  play_step's inputs; `inputs` here are held the whole film.
+- The camera: a fixed `camera`, `keys` flown smoothly as cutscenes take
+  them (t counts from the film's start), or a `bot`'s eyes.
+- It writes `.voxel/films/NAME/frame_00001.png...`, `sound.wav` (every
+  sound the game played, heard from the camera's first place) and, with
+  ffmpeg, `video.mp4`. The answer shows the middle picture. Defaults:
+  24 pictures a second at 1920 x 1080, 6 frames a picture; 120 seconds
+  at most a call.
+- Look at a few moments with `play_view` first: on a computer without a
+  graphics card a 1080p picture takes about a second.
+
+```json
+{"seconds": 8, "keys": [{"t": 0, "pos": [6, 2, 6], "look_at": [0, 1, 0], "fov": 40},
+                        {"t": 8, "pos": [-6, 3, 6], "look_at": [0, 1, 0]}],
+ "name": "trailer"}
+```
+
 ## Game screens (HUD and menus)
 
 - A screen is a list of elements (text, panel, bar, button, slot) pinned to an
@@ -2187,7 +2238,10 @@ after every larger change.
   right; `screens: true` draws the bot's game screen, HUD or menu, over
   the picture; its notes say when figures did not fit the renderer's
   model pool and were left out; from a `camera`, `back: 0.5` draws the
-  moment half a tick earlier, for films with 60 pictures a second)
+  moment half a tick earlier, for films with 60 pictures a second;
+  `width` and `height` go up to 2048, `frames` (1 to 64, default 16)
+  is how many frames a picture is built up over (fewer is faster), and
+  `inline: false` only saves the file)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,
