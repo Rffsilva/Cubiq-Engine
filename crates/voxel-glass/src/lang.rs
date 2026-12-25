@@ -930,6 +930,11 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
 }
 
 impl Glass {
+    /// Does it take the mouse (a menu), or stand over the game (a HUD)?
+    pub fn is_menu(&self) -> bool {
+        self.sort == Sort::Menu
+    }
+
     /// Every node, parents first.
     pub fn each<'a>(&'a self, f: &mut dyn FnMut(&'a Node)) {
         fn go<'a>(n: &'a [Node], f: &mut dyn FnMut(&'a Node)) {

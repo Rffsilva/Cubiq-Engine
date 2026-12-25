@@ -135,6 +135,9 @@ pub struct ClientCore {
     pub cutscene: Option<crate::proto::CutsceneCue>,
     /// The game screen this player is shown, with its values.
     pub ui: crate::proto::UiState,
+    /// What this player's screen set itself (its page, tabs, switches), for
+    /// clients without a window. Empty again when another screen shows.
+    pub ui_own: (Option<String>, std::collections::BTreeMap<String, serde_json::Value>),
     /// The conversation the server has this player in.
     pub dialogue: Option<crate::proto::DialogueView>,
     /// The items this player holds (name: count).
@@ -240,6 +243,7 @@ impl ClientCore {
             pointer_wait: None,
             cutscene: None,
             ui: Default::default(),
+            ui_own: Default::default(),
             dialogue: None,
             items: Default::default(),
             quests: Vec::new(),
@@ -331,6 +335,46 @@ impl ClientCore {
     /// [`crate::quests::inventory_values`]).
     pub fn inventory_values(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
         crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values)
+    }
+
+    /// The values the player's screen shows: the game's and its own.
+    pub fn ui_values(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
+        let mut v = self.ui.values.clone();
+        if self.ui_own.0 == self.ui.screen {
+            v.extend(self.ui_own.1.clone());
+        }
+        v
+    }
+
+    /// Click something on a screen no window shows: pages turn, switches
+    /// switch, and the game is told.
+    pub fn ui_press(&mut self, element: &str, right: bool, shift: bool) {
+        let screen = self.ui.screen.clone();
+        let layout = screen.as_ref().and_then(|n| self.session.ui_get(n).ok());
+        let Some(g) = layout.and_then(|l| l.glass) else {
+            return self.ui_click(element, right, shift);
+        };
+        if self.ui_own.0 != screen {
+            self.ui_own = (screen, Default::default());
+        }
+        for d in g.click(&self.ui.values, &mut self.ui_own.1, element) {
+            match d {
+                voxel_ui::glass::lang::Deed::Click(id) => self.ui_click(&id, right, shift),
+                voxel_ui::glass::lang::Deed::Change(id, v) => self.ui_input(&id, &voxel_ui::glass::told(&v)),
+            }
+        }
+    }
+
+    /// Type into an input of such a screen, or set a slider or switch.
+    pub fn ui_type(&mut self, element: &str, text: &str) {
+        let screen = self.ui.screen.clone();
+        if let Some(g) = screen.as_ref().and_then(|n| self.session.ui_get(n).ok()?.glass) {
+            if self.ui_own.0 != screen {
+                self.ui_own = (screen, Default::default());
+            }
+            g.set(&mut self.ui_own.1, element, text);
+        }
+        self.ui_input(element, text);
     }
 
     /// Click a button or slot of the game screen.

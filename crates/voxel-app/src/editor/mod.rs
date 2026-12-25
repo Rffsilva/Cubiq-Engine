@@ -13,6 +13,7 @@ mod dialogue;
 mod effects;
 mod entities;
 mod figures;
+mod glass;
 mod graphs;
 mod hands;
 mod library;
@@ -486,6 +487,8 @@ struct Gfx {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    /// One for each Glass screen shown at once.
+    glass: Vec<voxel_egui::glass::GlassPainter>,
     can_capture: bool,
     eng: Engine,
     egui_ctx: egui::Context,
@@ -928,6 +931,7 @@ impl EditorApp {
             egui_ctx,
             egui_state,
             painter,
+            glass: Vec::new(),
             sampler: Sampler::new(self.source.clone(), 0),
             textures: Default::default(),
         });
@@ -2183,6 +2187,9 @@ impl EditorApp {
         if let Some((l, v)) = &ui.inventory {
             ui.icons.fetch(l, v, |name| core.session.item_icon(name, screens::Icons::PX).ok());
         }
+        for l in ui.glass.borrow_mut().iter_mut() {
+            l.fetch(|name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
+        }
         let lost = game.client.lost();
         let mut show = None;
         if !game.shown && game.client.core.ready {
@@ -2885,6 +2892,33 @@ impl EditorApp {
         let (device, queue) = (&eng.renderer.ctx.device, &eng.renderer.ctx.queue);
         g.painter.update_textures(device, queue, &g.textures);
         let mut enc = device.create_command_encoder(&Default::default());
+        // Glass screens of the game stand between the world and egui.
+        if let Some(p) = &self.st.play {
+            for (i, l) in p.glass.borrow().iter().enumerate() {
+                let Some(stage) = l.stage.as_ref().filter(|_| !l.prims.is_empty()) else {
+                    continue;
+                };
+                if g.glass.len() <= i {
+                    g.glass
+                        .resize_with(i + 1, || voxel_egui::glass::GlassPainter::new(device, g.config.format));
+                }
+                g.glass[i].paint(
+                    device,
+                    queue,
+                    &mut enc,
+                    &view,
+                    &voxel_egui::glass::GlassFrame {
+                        prims: &l.prims,
+                        letters: &stage.sheet,
+                        pictures: &stage.pictures,
+                        size: [size.0, size.1],
+                        origin: l.origin,
+                        area: l.size,
+                        world: g.can_capture.then_some(&frame.texture),
+                    },
+                );
+            }
+        }
         g.painter.paint(
             device,
             queue,

@@ -295,7 +295,7 @@ fn info(placed: &[Placed]) -> Vec<PlacedInfo> {
 }
 
 /// Pictures side by side on a dark background, top aligned.
-fn side_by_side(imgs: &[Image]) -> Image {
+pub(crate) fn side_by_side(imgs: &[Image]) -> Image {
     let gap = 8;
     let w = imgs.iter().map(|i| i.width).sum::<u32>() + gap * (imgs.len() as u32 - 1);
     let h = imgs.iter().map(|i| i.height).max().unwrap_or(1);
@@ -313,6 +313,39 @@ fn side_by_side(imgs: &[Image]) -> Image {
     out
 }
 
+impl VoxelServer {
+    /// Where a preview looks from: the camera given, else a player's eyes at
+    /// the first spawn point (or the ground at 0, 0).
+    pub(crate) async fn eyes(&self, camera: Option<&CameraSpec>) -> Result<CameraPose, ApiError> {
+        match camera {
+            Some(c) => c.resolve("camera"),
+            None => {
+                self.session_call(|s| {
+                    let spawn = s
+                        .entity_list()
+                        .ok()
+                        .and_then(|l| l.into_iter().find(|e| e.kind == "spawn"))
+                        .map(|e| e.pos);
+                    let feet = match spawn {
+                        Some(p) => p,
+                        None => {
+                            let g = s.ground_height(&[[0.0, 0.0]], &voxel_api::Cancel::new(None))?;
+                            [0.0, g[0].height.unwrap_or(0.0), 0.0]
+                        }
+                    };
+                    Ok(CameraPose {
+                        position: [feet[0], feet[1] + 1.7, feet[2]],
+                        yaw_deg: 0.0,
+                        pitch_deg: -10.0,
+                        fov_deg: 70.0,
+                    })
+                })
+                .await
+            }
+        }
+    }
+}
+
 #[tool_router(router = screen_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
@@ -327,16 +360,17 @@ impl VoxelServer {
     #[tool(description = "One saved game screen, to read or change.", annotations(read_only_hint = true))]
     async fn screen_get(&self, ct: CancellationToken, Parameters(a): Parameters<ScreenName>) -> Result<Json<ScreenFile>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            Ok(ScreenFile {
-                screen: s.ui_get(&a.name)?,
-                name: a.name,
-            })
+            let screen = s.ui_get(&a.name)?;
+            if screen.glass.is_some() {
+                return Err(ApiError::invalid("name", format!("'{}' is written in Glass", a.name)).with_hint("read it with glass_get"));
+            }
+            Ok(ScreenFile { screen, name: a.name })
         })
         .await
     }
 
     #[tool(
-        description = "Save a game screen: a HUD (health bar, score, timer, messages) or a menu (buttons). Sizes and offsets are in units: pixels of a 1920x1080 screen; on other screens everything scales with the height, and each element stays pinned to its anchor (top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right). offset moves it from the anchor (x right, y down; the element's own matching corner sits there). Elements: {id, kind: text|panel|bar|button|slot|icon|input, anchor, offset [x,y], size [w,h], text (\"{name}\" shows a value scripts set), font (default 32), align (of the text in its box: left, center (default) or right), color \"#RRGGBB(AA)\" (text, or a bar's fill), background (box colour), value + max (bars: value name or number, max default 100), show_if (shown only while that value is set and not 0/\"\"/false)}. A slot shows an item: value names a value that is a prefab's name or a table {icon: prefab, count, left 0..1 (wear bar), tip, on (bright frame), dim}; click=true makes it clickable, follow=true draws it at the mouse (the carried stack), frame=false draws it flat (no light edge). An input is a field players type into: text is its starting text, hint shows while it is empty, max is how many letters it takes (default 100); scripts get \"ui_input\" (player, id, text, screen) on Enter or when the field is left, the game's keys rest while it has the focus, and bots type with play_step's type_in {\"input_id\": \"text\"}. A screen with buttons or clickable slots frees the mouse; a button with id \"close\" is also clicked by Esc. Drawn in order, later on top: list panels first. preview: example values for the editor and screen_preview. Example HUD and pause menu: {\"name\":\"hud\",\"screen\":{\"description\":\"health, coins, pause menu\",\"elements\":[{\"id\":\"health\",\"kind\":\"bar\",\"anchor\":\"bottom_left\",\"offset\":[40,-40],\"size\":[420,40],\"text\":\"{health} / 100\",\"font\":26,\"color\":\"#D83A3A\",\"background\":\"#000000A0\",\"value\":\"health\"},{\"id\":\"coins\",\"kind\":\"text\",\"anchor\":\"top_right\",\"offset\":[-40,30],\"size\":[400,60],\"text\":\"Coins: {coins}\",\"font\":40},{\"id\":\"menu_bg\",\"kind\":\"panel\",\"anchor\":\"center\",\"size\":[520,360],\"background\":\"#000000B0\",\"show_if\":\"paused\"},{\"id\":\"resume\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,-60],\"size\":[360,90],\"text\":\"Resume\",\"background\":\"#2B5D8CE6\",\"show_if\":\"paused\"},{\"id\":\"quit\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,60],\"size\":[360,90],\"text\":\"Quit\",\"background\":\"#8C2B2BE6\",\"show_if\":\"paused\"}],\"preview\":{\"health\":72,\"coins\":15,\"paused\":true}}}. Check it with screen_preview. Scripts: game.ui(player, \"hud\") shows it, game.ui_set(player, \"health\", 50) sets a value, and the \"ui_click\" event (player, button_id, screen, \"left\"|\"right\", shift) fires on button clicks.",
+        description = "Save a game screen as a list of elements placed by hand: a HUD (health bar, score, timer, messages) or a menu (buttons). (For good looking screens that lay themselves out use Glass: glass_language, glass_save.) Sizes and offsets are in units: pixels of a 1920x1080 screen; on other screens everything scales with the height, and each element stays pinned to its anchor (top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right). offset moves it from the anchor (x right, y down; the element's own matching corner sits there). Elements: {id, kind: text|panel|bar|button|slot|icon|input, anchor, offset [x,y], size [w,h], text (\"{name}\" shows a value scripts set), font (default 32), align (of the text in its box: left, center (default) or right), color \"#RRGGBB(AA)\" (text, or a bar's fill), background (box colour), value + max (bars: value name or number, max default 100), show_if (shown only while that value is set and not 0/\"\"/false)}. A slot shows an item: value names a value that is a prefab's name or a table {icon: prefab, count, left 0..1 (wear bar), tip, on (bright frame), dim}; click=true makes it clickable, follow=true draws it at the mouse (the carried stack), frame=false draws it flat (no light edge). An input is a field players type into: text is its starting text, hint shows while it is empty, max is how many letters it takes (default 100); scripts get \"ui_input\" (player, id, text, screen) on Enter or when the field is left, the game's keys rest while it has the focus, and bots type with play_step's type_in {\"input_id\": \"text\"}. A screen with buttons or clickable slots frees the mouse; a button with id \"close\" is also clicked by Esc. Drawn in order, later on top: list panels first. preview: example values for the editor and screen_preview. Example HUD and pause menu: {\"name\":\"hud\",\"screen\":{\"description\":\"health, coins, pause menu\",\"elements\":[{\"id\":\"health\",\"kind\":\"bar\",\"anchor\":\"bottom_left\",\"offset\":[40,-40],\"size\":[420,40],\"text\":\"{health} / 100\",\"font\":26,\"color\":\"#D83A3A\",\"background\":\"#000000A0\",\"value\":\"health\"},{\"id\":\"coins\",\"kind\":\"text\",\"anchor\":\"top_right\",\"offset\":[-40,30],\"size\":[400,60],\"text\":\"Coins: {coins}\",\"font\":40},{\"id\":\"menu_bg\",\"kind\":\"panel\",\"anchor\":\"center\",\"size\":[520,360],\"background\":\"#000000B0\",\"show_if\":\"paused\"},{\"id\":\"resume\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,-60],\"size\":[360,90],\"text\":\"Resume\",\"background\":\"#2B5D8CE6\",\"show_if\":\"paused\"},{\"id\":\"quit\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,60],\"size\":[360,90],\"text\":\"Quit\",\"background\":\"#8C2B2BE6\",\"show_if\":\"paused\"}],\"preview\":{\"health\":72,\"coins\":15,\"paused\":true}}}. Check it with screen_preview. Scripts: game.ui(player, \"hud\") shows it, game.ui_set(player, \"health\", 50) sets a value, and the \"ui_click\" event (player, button_id, screen, \"left\"|\"right\", shift) fires on button clicks.",
         annotations(idempotent_hint = true)
     )]
     async fn screen_save(&self, ct: CancellationToken, Parameters(a): Parameters<ScreenSave>) -> Result<Json<ScreenInfo>, ToolError> {
@@ -381,36 +415,14 @@ impl VoxelServer {
                 (None, Some(l)) => l,
                 _ => return Err(ApiError::invalid("name", "give name or screen, not both")),
             };
+            if layout.glass.is_some() {
+                return Err(ApiError::invalid("name", "it is written in Glass").with_hint("see it with glass_preview"));
+            }
             if let Some((f, m)) = layout.problems().into_iter().next() {
                 return Err(ApiError::invalid(format!("screen.{f}"), m));
             }
             let values = a.values.clone().unwrap_or_else(|| layout.preview.clone());
-            let camera: CameraPose = match &a.camera {
-                Some(c) => c.resolve("camera")?,
-                None => {
-                    self.session_call(|s| {
-                        let spawn = s
-                            .entity_list()
-                            .ok()
-                            .and_then(|l| l.into_iter().find(|e| e.kind == "spawn"))
-                            .map(|e| e.pos);
-                        let feet = match spawn {
-                            Some(p) => p,
-                            None => {
-                                let g = s.ground_height(&[[0.0, 0.0]], &voxel_api::Cancel::new(None))?;
-                                [0.0, g[0].height.unwrap_or(0.0), 0.0]
-                            }
-                        };
-                        Ok(CameraPose {
-                            position: [feet[0], feet[1] + 1.7, feet[2]],
-                            yaw_deg: 0.0,
-                            pitch_deg: -10.0,
-                            fov_deg: 70.0,
-                        })
-                    })
-                    .await?
-                }
-            };
+            let camera = self.eyes(a.camera.as_ref()).await?;
             let views = vec![ViewRequest {
                 camera,
                 width: w,

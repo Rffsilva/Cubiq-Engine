@@ -1100,10 +1100,7 @@ impl ServerCore {
                 let Some(screen) = self.clients.get(&id).and_then(|c| c.ui.screen.clone()) else {
                     return;
                 };
-                let ok = self
-                    .session
-                    .ui_get(&screen)
-                    .is_ok_and(|l| l.elements.iter().any(|e| e.id == element && e.clickable()));
+                let ok = self.session.ui_get(&screen).is_ok_and(|l| l.takes_click(&element));
                 if ok && self.pending_events.len() < 256 {
                     self.pending_events.push(SimEvent::UiClick {
                         entity,
@@ -1118,12 +1115,7 @@ impl ServerCore {
                 let Some(screen) = self.clients.get(&id).and_then(|c| c.ui.screen.clone()) else {
                     return;
                 };
-                let letters = self.session.ui_get(&screen).ok().and_then(|l| {
-                    l.elements
-                        .iter()
-                        .find(|e| e.id == element && e.kind == voxel_ui::Kind::Input)
-                        .map(|e| e.letters())
-                });
+                let letters = self.session.ui_get(&screen).ok().and_then(|l| l.takes_text(&element));
                 if let Some(n) = letters
                     && self.pending_events.len() < 256
                 {

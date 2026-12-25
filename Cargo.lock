@@ -4996,6 +4996,7 @@ dependencies = [
  "bytemuck",
  "egui",
  "egui-winit",
+ "voxel-glass",
  "wgpu",
  "winit",
 ]
@@ -5253,6 +5254,7 @@ dependencies = [
  "serde_json",
  "toml",
  "ttf-parser",
+ "voxel-glass",
 ]
 
 [[package]]

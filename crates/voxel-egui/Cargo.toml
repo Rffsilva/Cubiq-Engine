@@ -10,4 +10,5 @@ wgpu.workspace = true
 bytemuck.workspace = true
 egui.workspace = true
 egui-winit.workspace = true
+voxel-glass.workspace = true
 winit.workspace = true

@@ -137,6 +137,16 @@ pub struct Stage {
     pub hits: Vec<Hit>,
     /// The focus was moved with keys, not the pointer: draw it.
     keys: bool,
+    /// Only find out what is where: no letters are drawn.
+    pub dry: bool,
+    /// What is being typed into inputs (by id), and after how many letters
+    /// the caret stands in the one that has the keyboard.
+    pub typed: HashMap<String, (String, Option<usize>)>,
+    /// The pointer of the last picture: it takes the focus when it moves.
+    pointed: Option<[f32; 2]>,
+    /// What the game said about the values the screen set itself, and when
+    /// the screen set them: a later change by the game wins.
+    told: HashMap<String, (Option<Value>, Value, f64)>,
 }
 
 impl std::fmt::Debug for Stage {
@@ -174,6 +184,10 @@ impl Default for Album {
 }
 
 impl Album {
+    pub fn is_empty(&self) -> bool {
+        self.version == 1
+    }
+
     /// Give a picture that was `wanted`; None: there is none of that name.
     pub fn put(&mut self, name: &str, p: Option<&Picture>) {
         self.wanted.retain(|w| w != name);
@@ -308,6 +322,10 @@ impl Stage {
             name: String::new(),
             hits: vec![],
             keys: false,
+            dry: false,
+            typed: HashMap::new(),
+            pointed: None,
+            told: HashMap::new(),
         }
     }
 
@@ -324,6 +342,36 @@ impl Stage {
         self.name.clear();
         self.hits.clear();
         self.keys = false;
+        self.typed.clear();
+        self.pointed = None;
+        self.told.clear();
+    }
+
+    /// Is this the screen it draws now?
+    pub fn shows(&self, g: &Glass) -> bool {
+        !self.name.is_empty() && self.name == g.name
+    }
+
+    /// Values the game changed since the screen set its own win. The first
+    /// moment after is the game's answer to what was set, and is let by.
+    fn listen(&mut self, values: &Values, now: f64) {
+        let told = &mut self.told;
+        told.retain(|k, _| self.own.contains_key(k));
+        self.own.retain(|k, own| {
+            if k == BEFORE {
+                return true;
+            }
+            let new = values.get(k);
+            let t = told.entry(k.clone()).or_insert_with(|| (new.cloned(), own.clone(), now));
+            if t.1 != *own {
+                (t.1, t.2) = (own.clone(), now);
+            }
+            if t.0.as_ref() == new {
+                return true;
+            }
+            t.0 = new.cloned();
+            now - t.2 < 0.5
+        });
     }
 
     /// The page that shows: what a click or the game's value `page` chose,
@@ -341,6 +389,7 @@ impl Stage {
             self.name = g.name.clone();
         }
         self.sheet.tidy();
+        self.listen(values, view.time);
         let dt = self.last.map_or(0.0, |l| (view.time - l).clamp(0.0, 0.25)) as f32;
         self.last = Some(view.time);
         let s = view.size[1] / DESIGN * view.zoom;
@@ -353,10 +402,12 @@ impl Stage {
         }
         // The pointer takes the focus.
         if let Some(p) = view.pointer
+            && (view.down || self.pointed != view.pointer)
             && let Some(h) = self.at(p).map(|h| h.id.clone())
         {
             self.focus = Some(h);
         }
+        self.pointed = view.pointer;
         let scope = Scope {
             game: values,
             own: &self.own.clone(),
@@ -1546,6 +1597,9 @@ impl Out<'_> {
 
     /// Letters at a place (units), each layer of all letters before the next.
     fn letters(&mut self, w: &Words, x: f32, y: f32, width: f32, align: Side, st: &Style, color: Option<&Paint>) {
+        if self.stage.dry {
+            return;
+        }
         let s = self.s;
         let white = Paint::plain([1.0; 4]);
         let ink = color.or(st.color.as_ref()).unwrap_or(&white);
@@ -1634,6 +1688,9 @@ impl Out<'_> {
 
     /// An icon in the middle of a square, units.
     fn icon(&mut self, name: &str, cx: f32, cy: f32, size: f32, paint: &Paint, st: &Style) {
+        if self.stage.dry {
+            return;
+        }
         let s = self.s;
         let fonts = self.stage.fonts.clone();
         let Some(ch) = crate::font::icon(name) else { return };
@@ -1759,6 +1816,12 @@ impl Out<'_> {
                 let align = st
                     .text_align
                     .unwrap_or(if what == What::Button { Side::Middle } else { Side::Start });
+                let mut caret = None;
+                if what == What::Input
+                    && let Some((t, c)) = self.stage.typed.get(&i.key)
+                {
+                    (i.text, i.words, caret) = (t.clone(), None, *c);
+                }
                 let hint = what == What::Input && i.text.is_empty();
                 if hint {
                     i.text = i.node.get("hint").unwrap_or("").to_string();
@@ -1790,6 +1853,23 @@ impl Out<'_> {
                     p
                 });
                 self.letters(&w, c[0] + side + from, mid - w.height * 0.5, w.width, align, &own, faint.as_ref());
+                if let Some(n) = caret
+                    && self.view.time.fract() < 0.6
+                {
+                    let line = w.lines.first().filter(|_| !hint);
+                    let x = line.map_or(0.0, |(end, l)| if n == 0 { 0.0 } else { l.get(n - 1).map_or(*end, |l| l.end) });
+                    let mut q = Prim {
+                        at: [
+                            (c[0] + side + from + x + size * 0.05) * s,
+                            mid * s,
+                            (size * 0.035 * s).max(0.75),
+                            size * 0.55 * s,
+                        ],
+                        ..Default::default()
+                    };
+                    Self::filled(&mut q, &color);
+                    self.prims.push(q);
+                }
                 match what {
                     What::Toggle => self.toggle(i, c, size, st),
                     What::Slider => self.slider(i, r, size, st),

@@ -994,7 +994,16 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if menu {
             (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
             p.held_controls.clear();
-            let closes = p.screen.as_ref().is_some_and(|(l, v)| {
+            // A Glass screen has its own way back.
+            if stop
+                && let Some((l, v)) = &p.screen
+                && let Some(s) = &l.glass
+            {
+                let mut done = super::glass::Done::default();
+                stop = !p.glass.borrow_mut()[0].escape(s, v, &mut done);
+                p.did(done);
+            }
+            let closes = p.screen.as_ref().filter(|s| s.0.glass.is_none()).is_some_and(|(l, v)| {
                 l.place(1920.0, 1080.0, v)
                     .iter()
                     .any(|e| e.id == "close" && e.kind == voxel_ui::Kind::Button)
@@ -1079,8 +1088,15 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     if let Some(p) = &mut st.play {
         // The game screen: a click on one of its buttons goes to the game.
         let hover = resp.hover_pos();
+        let pointer = st.player.as_ref().is_none_or(|pl| !pl.grabbed);
+        let paused = st.player.as_ref().is_some_and(|pl| pl.paused) || st.together.open;
+        p.glass_frame(ui, rect, ppp, hover.filter(|_| pointer), paused, st.started.elapsed().as_secs_f64());
         let button = p.screen.as_ref().and_then(|(l, v)| {
             let h = hover?;
+            if l.glass.is_some() {
+                let g = p.glass.borrow();
+                return g[0].button(g[0].pixel(h, ppp));
+            }
             l.button_at(
                 (h.x - rect.min.x) as f64,
                 (h.y - rect.min.y) as f64,
@@ -1090,7 +1106,6 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             )
         });
         p.icons.upload(ui.ctx());
-        let pointer = st.player.as_ref().is_none_or(|pl| !pl.grabbed);
         if let Some(c) = &p.first_person.cursor
             && let Some(hit) = &st.tools.hover
             && hit.distance <= c.reach
@@ -1100,7 +1115,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             super::hands::draw_cursor(&ui.painter_at(rect), &cam, ppp, b, p.first_person.progress);
         }
         draw_marks(&ui.painter_at(rect), &cam, ppp, rect, &p.marks);
-        if let Some((l, v)) = &p.screen {
+        if let Some((l, v)) = p.screen.as_ref().filter(|s| s.0.glass.is_none()) {
             super::screens::draw(ui, rect, l, v, None, hover.filter(|_| pointer), &p.icons);
             let done = super::screens::play_inputs(ui, rect, l, v, &mut p.typing);
             p.ui_inputs.extend(done);
@@ -1116,13 +1131,16 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 p.inventory_open = !p.inventory_open;
             }
         }
-        if let Some((l, v)) = &p.inventory {
+        if let Some((l, v)) = p.inventory.as_ref().filter(|s| s.0.glass.is_none()) {
             super::screens::draw(ui, rect, l, v, None, hover, &p.icons);
         }
         // Player mode: the mouse points (instead of looking) while the game
         // screen has buttons, a conversation is open or the inventory shows.
         if let Some(pl) = &mut st.player {
             let buttons = p.screen.as_ref().is_some_and(|(l, v)| {
+                if l.glass.is_some() {
+                    return p.glass.borrow()[0].menu();
+                }
                 l.place(rect.width() as f64, rect.height() as f64, v)
                     .iter()
                     .any(|e| e.click || e.kind == voxel_ui::Kind::Input)
@@ -1196,6 +1214,10 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // What is under the free pointer: the element there, and whether
         // it catches clicks (a panel) so they do not reach the world.
         let (over, on_panel) = match (&p.screen, hover.filter(|_| pointer)) {
+            (Some((l, _)), Some(h)) if l.glass.is_some() => {
+                let g = p.glass.borrow();
+                g[0].under(g[0].pixel(h, ppp))
+            }
             (Some((l, v)), Some(h)) => l.under(
                 (h.x - rect.min.x) as f64,
                 (h.y - rect.min.y) as f64,
@@ -1279,7 +1301,12 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 p.press.push((which, aim));
             }
         }
-        if talking || p.inventory.is_some() {
+        if talking {
+        } else if p.inventory.is_some() {
+            // The inventory's own pages and tabs.
+            p.glass_click(1, hover.filter(|_| click), ppp);
+        } else if click && !grabbed && button.is_some() && p.screen.as_ref().is_some_and(|s| s.0.glass.is_some()) {
+            p.glass_click(0, hover, ppp);
         } else if (click || click2)
             && !grabbed
             && let Some(id) = button
@@ -1521,7 +1548,7 @@ fn key_down(i: &egui::InputState, name: &str) -> bool {
 }
 
 /// Did a key go down this frame? (Shift, Ctrl and Alt only count as held.)
-fn key_pressed(i: &egui::InputState, name: &str) -> bool {
+pub fn key_pressed(i: &egui::InputState, name: &str) -> bool {
     match name {
         "Shift" | "Ctrl" | "Alt" => false,
         "MouseLeft" => i.pointer.button_pressed(egui::PointerButton::Primary),

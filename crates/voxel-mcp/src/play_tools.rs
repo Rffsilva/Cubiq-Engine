@@ -573,6 +573,11 @@ impl VoxelServer {
                 draw_markers(&mut img, &camera, &markers, &mut notes);
             }
             match screen {
+                Some((name, layout, values)) if layout.glass.is_some() => {
+                    self.glass_over(&mut img, &layout, &values, tick as f64 / voxel_sim::TICK_HZ as f64)
+                        .await?;
+                    notes.push(format!("screen '{name}' drawn over the picture"));
+                }
                 Some((name, layout, values)) => {
                     let placed = layout.place(w as f64, h as f64, &values);
                     let want: std::collections::BTreeSet<(String, u32)> = placed
