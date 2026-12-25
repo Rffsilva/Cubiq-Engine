@@ -224,6 +224,12 @@ of one name that hang on each other (`tail tail2 tail3`, the links of a
 chain) are one tail in three pieces: `meant tail=1` and `meant tail=3` are
 both right.
 
+`meant kind=office_chair` says it should measure like a real one. The report
+then says where it is taller, thinner or bulkier than four of five real ones,
+at which height, too. Ask first what real ones measure: the tool
+`model_typical`, or `clay typical office chair` (about 390 kinds, each from at
+least 150 real models). Leave it out for things that are meant to be odd.
+
 `pose arm swing=30 spread=20` shows it posed, in Kata's words (`bend lean
 twist swing spread`), without changing the model at rest.
 

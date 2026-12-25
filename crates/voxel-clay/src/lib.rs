@@ -36,6 +36,7 @@ pub mod shape;
 pub mod skin;
 pub mod smooth;
 pub mod style;
+pub mod typical;
 pub mod voxels;
 pub mod web;
 

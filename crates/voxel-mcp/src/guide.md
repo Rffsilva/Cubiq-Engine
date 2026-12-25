@@ -1056,6 +1056,10 @@ exactly that, and the engine counts whether it is so.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).
+- `model_typical {"what": "office chair"}` says what real ones measure
+  (height against width, how full, where the mass sits, usual colours), from
+  about 390 kinds in several hundred thousand real models. Ask before you
+  write; `meant kind=office_chair` in the text then checks yours.
 - `model_picture {"file": "refs/art.png"}` reads a picture: colours ready
   to paste, how it is drawn, how wide the thing is at each height, its
   outline in letters. Then write the model, and

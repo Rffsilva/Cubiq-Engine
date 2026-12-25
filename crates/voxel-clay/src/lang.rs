@@ -1495,6 +1495,18 @@ impl Reader {
                     let Some((k, v)) = w.split_once('=') else {
                         return fault(l, format!("'{w}' should say how many"), "for example: meant wing=6 arm=3");
                     };
+                    if k == "kind" {
+                        if crate::typical::kind(v).is_none() {
+                            let near = crate::typical::near(v);
+                            let hint = match near.is_empty() {
+                                true => "leave it out".to_string(),
+                                false => format!("measured are: {}", near.join(", ")),
+                            };
+                            return fault(l, format!("no real '{v}' was measured"), hint);
+                        }
+                        self.model.kind = Some(v.into());
+                        continue;
+                    }
                     let v = number(v, env).or_else(|e| fault(l, e, ""))?;
                     self.model.meant.push((k.into(), v.round().max(0.0) as usize));
                 }

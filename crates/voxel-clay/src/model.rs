@@ -18,6 +18,8 @@ pub struct Model {
     pub style: Style,
     /// What it should have: ("wing", 6).
     pub meant: Vec<(String, usize)>,
+    /// What real thing it should measure like: "office chair".
+    pub kind: Option<String>,
     /// Turns of joints for looking at it, away from its rest.
     pub poses: Vec<(usize, Affine3A)>,
     pub notes: Vec<String>,
@@ -70,6 +72,7 @@ impl Model {
             colours: vec![],
             style: Style::default(),
             meant: vec![],
+            kind: None,
             poses: vec![],
             notes: vec![],
             body: None,

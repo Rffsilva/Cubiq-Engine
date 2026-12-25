@@ -151,6 +151,11 @@ async fn copies_a_file_and_reads_a_picture() {
     assert!(p["reading"].as_str().unwrap().contains("color c1 #"), "{p}");
     let k = ok(&mut c, "model_compare", json!({"name": "mug", "file": l["picture"]})).await;
     assert!(k["score"].as_f64().unwrap() > 70.0, "{k}");
+    let t = ok(&mut c, "model_typical", json!({"what": "office chair"})).await;
+    assert!(t["text"].as_str().unwrap().contains("real models measured"), "{t}");
+    assert!(t["next"].as_str().unwrap().contains("kind=office_chair"), "{t}");
+    let t = ok(&mut c, "model_typical", json!({})).await;
+    assert!(t["text"].as_str().unwrap().contains("lighthouse"), "{t}");
     let bad = c.call("model_picture", json!({"file": "voxel.toml"})).await.unwrap();
     assert!(!bad.ok);
 }
