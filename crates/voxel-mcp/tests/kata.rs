@@ -374,7 +374,9 @@ async fn a_movement_from_plain_words() {
     .await;
     assert_eq!(l["clip"]["looping"], json!(true), "{l}");
 
-    // Better nothing than something else.
-    let e = c.call("motion_design", json!({"words": "shears a sheep"})).await.unwrap();
+    let r = ok(&mut c, "motion_design", json!({"words": "shears a sheep"})).await;
+    assert_eq!(r["used"], json!("move/shear_sheep"));
+    // Better nothing than something else that is made.
+    let e = c.call("motion_design", json!({"words": "makes cheese"})).await.unwrap();
     assert!(!e.ok && e.text.contains("motion_write"), "{}", e.text);
 }
