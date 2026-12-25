@@ -1032,6 +1032,14 @@ exactly that, and the engine counts whether it is so.
   Armour that fits (`wear plate chest`), printed cloth, fists and things
   held in them (`part staff in hand_r`), `pose sit`, smiles and busts are
   words too: see "Real people" in the language.
+- A real animal is never sculpted either: the line
+  `animal tiger height=0.95 pose=walk` puts one in with its coat, eyes and
+  joints as parts (about 40 kinds: cats, dogs, horses, cattle, deer, bears,
+  birds, reptiles, fish). Numbers bend it (`leg neck bulk head ear tail`...),
+  so one kind makes many, toys too; `pose=sit`, `run` and `upright` (a
+  statue) are words, `collar=NAME` puts a collar on.
+  `model_language {"example": "animal"}` lists kinds, poses and numbers, and
+  shows how to write a kind of your own.
 - More people in one model, such as a statue group or two who hold hands,
   stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
   clothes, parts and a pose. They stand still; people who move are models
