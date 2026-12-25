@@ -92,7 +92,8 @@ fn tint(rgb: Vec3) -> Vec3 {
 /// The three main colours of what the faces show, each with its share.
 pub(crate) fn tones(r: &Real) -> Vec<(Vec3, f32)> {
     let mut dots: Vec<(Vec3, f32)> = Vec::new();
-    for (f, t) in r.faces.iter().enumerate() {
+    // A thousand or two of the faces tell enough.
+    for (f, t) in r.faces.iter().enumerate().step_by((r.faces.len() / 1000).max(1)) {
         let [a, b, c] = t.map(|i| r.points[i as usize]);
         let area = (b - a).cross(c - a).length();
         for w in [
@@ -122,7 +123,7 @@ pub(crate) fn tones(r: &Real) -> Vec<(Vec3, f32)> {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap_or((0.0, 0))
     };
-    while out.len() < 3 {
+    for _ in 0..2 {
         // Weighed by how much of it there is.
         let Some(far) = dots
             .iter()
