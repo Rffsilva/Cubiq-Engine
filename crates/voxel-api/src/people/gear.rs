@@ -192,18 +192,11 @@ pub fn backpack(f: &Figure, all: &[Corner], m: &Map, w: &Wear) -> Pack {
         .filter(|c| m.arm_share(c) < 0.2 && c.at.z.abs() < 0.10 && (top - 0.22 * k..top).contains(&c.at.y));
     let back = near.map(|c| c.at.x).fold(f32::MAX, f32::min) - m.bulk.get() - 0.004;
     let to = [Vec3::NEG_X, Vec3::Y, Vec3::Z];
-    let bag = |x: f32, up: f32, z: f32, half: [f32; 3], round: f32| {
-        slab(&like, Vec3::new(back - x, y + up, z), to, Vec3::from(half), round)
-    };
+    let bag =
+        |x: f32, up: f32, z: f32, half: [f32; 3], round: f32| slab(&like, Vec3::new(back - x, y + up, z), to, Vec3::from(half), round);
     let mut p = Pack {
         bags: bag(deep * 0.5, 0.0, 0.0, [deep * 0.5, high * 0.5, wide * 0.5], 0.042 * k),
-        flaps: bag(
-            deep * 0.52,
-            high * 0.45,
-            0.0,
-            [deep * 0.56, 0.048 * k, wide * 0.52],
-            0.034 * k,
-        ),
+        flaps: bag(deep * 0.52, high * 0.45, 0.0, [deep * 0.56, 0.048 * k, wide * 0.52], 0.034 * k),
         webs: Shell::default(),
         locks: Shell::default(),
         roll: Shell::default(),
@@ -240,13 +233,8 @@ pub fn backpack(f: &Figure, all: &[Corner], m: &Map, w: &Wear) -> Pack {
         ));
         // Down over the lid to the bottom.
         let z = s * wide * 0.25;
-        p.webs.join(bag(
-            deep + 0.001,
-            high * 0.10,
-            z,
-            [0.006 * k, high * 0.36, 0.011 * k],
-            0.003,
-        ));
+        p.webs
+            .join(bag(deep + 0.001, high * 0.10, z, [0.006 * k, high * 0.36, 0.011 * k], 0.003));
         p.webs.join(bag(
             deep * 0.56 + deep * 0.52,
             high * 0.44,
@@ -292,11 +280,7 @@ pub fn straps(f: &Figure, all: &[Corner], m: &Map, w: &Wear, level: usize) -> Sh
         let ahead = c.at.x > m.neck.x;
         // Outward to the arm as it goes down the chest.
         let mid = 0.066 * t + if ahead { 0.016 * t * soft((down - 0.05) / 0.12) } else { 0.0 };
-        (0.0145 * t - (z - mid).abs()).min(if ahead {
-            (0.185 - down) * t
-        } else {
-            (0.10 - down) * t
-        })
+        (0.0145 * t - (z - mid).abs()).min(if ahead { (0.185 - down) * t } else { (0.10 - down) * t })
     });
     s.normals();
     if level < 3 {
@@ -407,7 +391,11 @@ pub fn cape(f: &Figure, m: &Map, w: &Wear, level: usize) -> Shell {
     };
     let (stand, _) = f.posed(&lay.to);
     // What it hangs over: the trunk, the upper arms and the legs.
-    let under = |n: &str| ["chest", "spine", "hips", "collar", "arm", "leg", "knee", "neck", "breast"].iter().any(|k| n.starts_with(k));
+    let under = |n: &str| {
+        ["chest", "spine", "hips", "collar", "arm", "leg", "knee", "neck", "breast"]
+            .iter()
+            .any(|k| n.starts_with(k))
+    };
     let used: std::collections::BTreeSet<u32> = f
         .part("tights")
         .map(|p| p.levels[1].iter().flatten().copied().collect())
@@ -737,4 +725,3 @@ pub fn between_fingers(f: &Figure, corners: &[Corner], skin: bool) -> Vec<f32> {
         })
         .collect()
 }
-

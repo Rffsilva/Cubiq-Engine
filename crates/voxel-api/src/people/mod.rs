@@ -576,7 +576,14 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                         _ if light < 0.05 => main * 2.5 + 0.03,
                         _ => main * 0.28,
                     };
-                    look(if w.buttons.is_some() { colour(w.buttons.as_deref().unwrap_or(""))? } else { usual }, Stuff::Cloth)
+                    look(
+                        if w.buttons.is_some() {
+                            colour(w.buttons.as_deref().unwrap_or(""))?
+                        } else {
+                            usual
+                        },
+                        Stuff::Cloth,
+                    )
                 }
             };
             pieces.push(Piece {
@@ -585,7 +592,9 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 same: false,
                 plate: None,
                 trim: matches!(w.kind, Kind::Plate | Kind::Helmet),
-                fine: matches!(dye, Dye::Seam | Dye::Laces) || dye == Dye::Lock && w.kind.shoe() || dye == Dye::Web && w.kind == Kind::Helmet,
+                fine: matches!(dye, Dye::Seam | Dye::Laces)
+                    || dye == Dye::Lock && w.kind.shoe()
+                    || dye == Dye::Web && w.kind == Kind::Helmet,
                 sole: false,
             });
         }
@@ -614,7 +623,12 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
 fn under_helmet(p: &Person, s: &Skull, mut hair: Shell) -> Shell {
     for w in &p.wear {
         match w.kind {
-            Kind::Helmet => hair.cut(|c| 2.0 - armour::within(s, w, c.at)),
+            Kind::Helmet => hair.cut(|c| {
+                // What would hang out over the brow is tucked in.
+                let v = c.at - s.mid;
+                let brow = v.x > 0.0 && v.z.abs() < 1.2 * v.x && v.y > 0.02 * s.size;
+                (if brow { -20.0 } else { 2.0 }) - armour::within(s, w, c.at)
+            }),
             Kind::Hood => hair.cut(|c| 3.0 - armour::hooded(s, c.at)),
             _ => {}
         }

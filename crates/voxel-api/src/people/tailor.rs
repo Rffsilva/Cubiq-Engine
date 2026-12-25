@@ -8,7 +8,7 @@ use voxel_human::Figure;
 use super::armour::Face;
 use super::gear;
 use super::shape::{Corner, Shell};
-use super::wear::{Stuff, ARMHOLE, Front, Kind, LAPEL, Map, Neck, Wear, sew};
+use super::wear::{ARMHOLE, Front, Kind, LAPEL, Map, Neck, Stuff, Wear, sew};
 
 /// What colour a detail has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

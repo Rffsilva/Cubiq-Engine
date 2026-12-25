@@ -78,7 +78,18 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
                     let v = mesh.paint[mesh.faces[*f][c] as usize];
                     let (p, w) = (turn(at[c] - joint), turn(way[c].normalize_or(Vec3::Y)));
                     let rgb = v.rgb.to_array().map(|x| (lin(x) * 65535.0).round());
-                    let one = [p[0], p[1], p[2], w[0], w[1], w[2], rgb[0], rgb[1], rgb[2], ((1.0 - v.clear) * 65535.0).round()];
+                    let one = [
+                        p[0],
+                        p[1],
+                        p[2],
+                        w[0],
+                        w[1],
+                        w[2],
+                        rgb[0],
+                        rgb[1],
+                        rgb[2],
+                        ((1.0 - v.clear) * 65535.0).round(),
+                    ];
                     let one = one.map(f32::to_bits);
                     list.push(*known.entry(one).or_insert_with(|| {
                         all.push(one);
@@ -97,7 +108,11 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
             }
             bin.extend(all.iter().flat_map(|c| &c[..3]).flat_map(|v| v.to_le_bytes()));
             bin.extend(all.iter().flat_map(|c| &c[3..6]).flat_map(|v| v.to_le_bytes()));
-            bin.extend(all.iter().flat_map(|c| &c[6..]).flat_map(|v| (f32::from_bits(*v) as u16).to_le_bytes()));
+            bin.extend(
+                all.iter()
+                    .flat_map(|c| &c[6..])
+                    .flat_map(|v| (f32::from_bits(*v) as u16).to_le_bytes()),
+            );
             bin.extend(list.iter().flat_map(|v| v.to_le_bytes()));
             let sep = if n_views > 0 { "," } else { "" };
             let _ = write!(

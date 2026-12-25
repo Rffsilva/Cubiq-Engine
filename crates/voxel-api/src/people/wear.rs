@@ -316,6 +316,7 @@ impl Wear {
     }
     pub fn stuff(&self) -> Stuff {
         self.stuff.unwrap_or(match self.kind {
+            Kind::Helmet if self.face == Some(super::armour::Face::Combat) => Stuff::Cloth,
             Kind::Plate | Kind::Helmet => Stuff::Metal,
             Kind::Gloves => Stuff::Leather,
             _ => Stuff::Cloth,
@@ -1294,7 +1295,11 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
             gap + (loose - gap) * hang * leg * (1.0 + cap).max(0.4)
         })
         .collect();
-    let sides = if w.kind == Kind::Gloves { gear::finger_sides(f, &body) } else { Vec::new() };
+    let sides = if w.kind == Kind::Gloves {
+        gear::finger_sides(f, &body)
+    } else {
+        Vec::new()
+    };
     let thin = |i: usize| sides.get(i).map_or(1.0, |s| 1.0 - 0.92 * s);
     let apart = |c: &mut Corner, b: &Corner| {
         // The legs do not go through each other.

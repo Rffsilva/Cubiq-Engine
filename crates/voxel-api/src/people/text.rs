@@ -470,14 +470,24 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
             match v {
                 Value::Words(w) => match w.first().and_then(|w| ENDS.iter().find(|e| e.0 == w)) {
                     Some(e) => out["ends"] = json!(e.1),
-                    None => return no(s, "length is short, knee, calf, ankle, or metres from the waist (of a cape: the neck) down"),
+                    None => {
+                        return no(
+                            s,
+                            "length is short, knee, calf, ankle, or metres from the waist (of a cape: the neck) down",
+                        );
+                    }
                 },
                 _ => match number(s, k, v)? {
                     n if (0.3..=1.4).contains(&n) => {
                         out["ends"] = Json::Null;
                         out["long"] = json!(n);
                     }
-                    _ => return no(s, "length is 0.3 to 1.4 metres from the waist (of a cape: the neck) down, or short, knee, calf, ankle"),
+                    _ => {
+                        return no(
+                            s,
+                            "length is 0.3 to 1.4 metres from the waist (of a cape: the neck) down, or short, knee, calf, ankle",
+                        );
+                    }
                 },
             }
         } else if HANG.contains(&key) && hangs {
@@ -582,13 +592,7 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
     for q in pieces(&p, &f, &all, &map)? {
         cloth += (!q.same && !q.fine) as u32;
         let first = out.layer.len();
-        add(
-            &mut out,
-            &q.shell[0],
-            q.look.colour.into(),
-            (q.look.rough, q.look.metal),
-            q.same,
-        );
+        add(&mut out, &q.shell[0], q.look.colour.into(), (q.look.rough, q.look.metal), q.same);
         if q.fine {
             out.layer[first..].fill(FINE);
             continue;
@@ -652,7 +656,13 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
     }
     out.tint = super::paint::complexion(&f, &seen, colour(&p.skin)?, &p)?
         .into_iter()
-        .map(|c| if c == super::paint::THROAT { voxel_clay::body::THROAT } else { srgb(c) })
+        .map(|c| {
+            if c == super::paint::THROAT {
+                voxel_clay::body::THROAT
+            } else {
+                srgb(c)
+            }
+        })
         .collect();
     // Skin that is well under cloth is not drawn.
     let worn: Vec<_> = p.wear.iter().map(|w| map.settled(w)).collect();

@@ -44,7 +44,7 @@ fn what_is_not_said_stays_usual() {
 #[test]
 fn mistakes_name_their_line() {
     for (line, says) in [
-        ("wear cape #fff", "cannot be worn"),
+        ("wear toga #fff", "cannot be worn"),
         ("wear top", "needs a colour"),
         ("wear top #aa3030 pleats=3", "only a skirt"),
         ("wear top #aa3030 neck=wide", "round vee"),
@@ -290,7 +290,7 @@ fn dyes(o: &voxel_clay::body::Outfit) -> std::collections::BTreeMap<[u8; 3], usi
 
 #[test]
 fn a_print_is_two_colours_and_a_check_a_third_where_they_cross() {
-    let of = |print: &str| dyes(&outfit(&format!("wear top #ffffff{print}")));
+    let of = |print: &str| dyes(&outfit(&format!("wear top #ffffff creases=0{print}")));
     let (plain, striped, check) = (of(""), of(" stripes=#ff0000"), of(" check=#ff0000"));
     assert!(!plain.contains_key(&[255, 0, 0]) && striped.contains_key(&[255, 0, 0]));
     assert_eq!(striped.len(), plain.len() + 1);

@@ -515,7 +515,7 @@ fn sheets(
         }
     }
     for (c, (near, t)) in &list {
-        for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        for side in (0..9).map(|k| IVec3::new(k % 3 - 1, 0, k / 3 - 1)) {
             if let Some(i) = full.get(&(*c + side - lo)) {
                 cells[*i] = new(*c + side, *near, *t);
             }
