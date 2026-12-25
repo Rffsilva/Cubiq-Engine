@@ -17,8 +17,10 @@ use serde::Serialize;
 
 /// Where the library lives.
 pub const PACK_REPO: &str = "Rffsilva/Cubiq-Sounds";
-/// The commit (or branch) installed by default.
-pub const PACK_REF: &str = "main";
+/// The commit installed by default: the library this engine was tested
+/// with (10,968 recordings, 179 of 321 on the words-to-sound benchmark).
+/// `--ref main` or `install_ref` takes the newest instead.
+pub const PACK_REF: &str = "2469a4d5a88e27a1af11985db898505e5500c1c5";
 /// Overrides the folder the library is installed into and read from.
 pub const PACK_DIR_ENV: &str = "CUBIQ_SOUND_PACK_DIR";
 /// Overrides the archive address (a URL, or a local .tar.gz path).
