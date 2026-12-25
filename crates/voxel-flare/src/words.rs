@@ -267,6 +267,10 @@ const REAL: &[&str] = &["realistic", "real", "lifelike", "photorealistic", "phot
 
 /// Cuts a word to its stem, the same for the table and for what is asked.
 fn stem(w: &str) -> String {
+    // "Hollow Falls" is a place with a waterfall, not something that falls.
+    if w == "falls" {
+        return w.into();
+    }
     let mut s = w.to_string();
     let vowel = |s: &str| s.chars().any(|c| "aeiouy".contains(c));
     if s.len() > 4 && s.ends_with("ies") {

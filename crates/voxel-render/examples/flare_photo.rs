@@ -1,8 +1,11 @@
 //! Photographs effects one by one, alone and filling the picture, so that a
 //! program can hold them against pictures of real fire, smoke or lightning.
 //! `cargo run --release -p voxel-render --example flare_photo -- OUT_DIR [effect.flare ...]
-//! [--size 448] [--at 0.1,0.3,0.6] [--night|--day|--floor] [--film 15]`
+//! [--size 448] [--at 0.1,0.3,0.6] [--night|--day|--floor|--black|--white] [--film 15] [--outdoors]`
 //! Effects with a `light` line are taken by night, others by day, unless told.
+//! `--outdoors` puts ground under the effect and hills behind it, out of focus.
+//! `--black` and `--white` are plain: from the two, a program can cut the effect
+//! out and lay it over any photo.
 //! `--film` keeps the eye still and takes that many pictures a second, three
 //! seconds of a loop or the whole of what ends: for measuring how it moves.
 //! Without files: every ready effect. `--at`: shares of each effect's length.
@@ -109,6 +112,88 @@ fn sky(size: u32, day: bool, down: bool) -> Vec<u8> {
     out
 }
 
+/// Smooth noise, 0 to 1.
+fn noise(x: f32, y: f32) -> f32 {
+    let at = |i: f32, j: f32| {
+        let h = (i as i32 as u32).wrapping_mul(0x9e37_79b1) ^ (j as i32 as u32).wrapping_mul(0x85eb_ca77);
+        let h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+        ((h ^ (h >> 13)) & 0xffff) as f32 / 65535.0
+    };
+    let (i, j) = (x.floor(), y.floor());
+    let s = |v: f32| v * v * (3.0 - 2.0 * v);
+    let (u, v) = (s(x - i), s(y - j));
+    let row = |j: f32| at(i, j) + (at(i + 1.0, j) - at(i, j)) * u;
+    row(j) + (row(j + 1.0) - row(j)) * v
+}
+
+/// Several sizes of noise in one.
+fn rough(x: f32, y: f32) -> f32 {
+    (0..4)
+        .map(|k| noise(x * (1 << k) as f32, y * (1 << k) as f32 + 7.3 * k as f32) / (2 << k) as f32)
+        .sum()
+}
+
+/// A plain place out of doors as this eye sees it: ground at `floor`, hills, sky.
+fn outdoors(size: u32, day: bool, v: &View, floor: f64) -> Vec<u8> {
+    let (top, low, hill, soil, grass) = if day {
+        (
+            [104.0, 136.0, 178.0],
+            [200.0, 208.0, 214.0],
+            [112.0, 126.0, 132.0],
+            [128.0, 114.0, 92.0],
+            [88.0, 96.0, 64.0],
+        )
+    } else {
+        (
+            [6.0, 7.0, 13.0],
+            [24.0, 23.0, 32.0],
+            [9.0, 10.0, 14.0],
+            [17.0, 15.0, 14.0],
+            [10.0, 12.0, 10.0],
+        )
+    };
+    let mix = |a: [f32; 3], b: [f32; 3], k: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k.clamp(0.0, 1.0));
+    let wide = (v.hfov * 0.5).tan();
+    let high = (v.eye.y - floor).max(0.05) as f32;
+    let mut roll = 1u32;
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let s = |p: u32| (p as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let d = (v.forward + v.right * s(x) * wide - v.up * s(y) * wide).normalize();
+            let ridge = 0.02 + 0.09 * rough(d.x * 3.0 + 5.0, 1.0);
+            let c = if d.y < 0.0 {
+                let far = high / -d.y;
+                let (gx, gz) = (v.eye.x as f32 + d.x * far, v.eye.z as f32 + d.z * far);
+                let g = mix(soil, grass, rough(gx * 0.35, gz * 0.35) * 3.0 - 1.0);
+                // What is finer than a dot at that distance is left out.
+                let fine = (1.0 - far * 0.02).max(0.0);
+                let g = g.map(|c| c * (1.0 + fine * 0.7 * (rough(gx * 3.0, gz * 3.0) - 0.47)));
+                mix(g, hill, 1.0 - (-far / (high * 40.0)).exp())
+            } else {
+                let sky = mix(low, top, d.y * 1.8 + 0.25 * (rough(d.x * 2.0, d.y * 6.0) - 0.47));
+                mix(hill, sky, (d.y - ridge) / 0.012 + 0.5)
+            };
+            roll = roll.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let grain = (roll >> 24) as f32 / 255.0 * 5.0 - 2.5;
+            out.extend(c.map(|c| (c + grain) as u8));
+            out.push(255);
+        }
+    }
+    out
+}
+
+/// How low what is seen reaches: the ground is there, or at the root.
+fn lowest(f: &Frame, v: &View) -> f64 {
+    let mut ys: Vec<f64> = (f.quads.iter())
+        .filter(|q| q.shape != voxel_flare::Shape::Glow as u32 && q.body[3].max(q.core[3]) > 0.2 && q.eaten < 0.7)
+        .map(|q| v.eye.y + q.corner.iter().map(|c| c[1] as f64).sum::<f64>() * 0.25)
+        .collect();
+    ys.sort_by(f64::total_cmp);
+    let low = ys.get(ys.len() / 25).copied().unwrap_or(0.0);
+    if low < -0.8 { low * 1.6 } else { 0.0 }
+}
+
 fn save(path: &Path, size: u32, rgba: &[u8]) {
     let mut e = png::Encoder::new(std::fs::File::create(path).expect("create"), size, size);
     e.set_color(png::ColorType::Rgba);
@@ -120,6 +205,7 @@ fn save(path: &Path, size: u32, rgba: &[u8]) {
 fn main() {
     let (mut files, mut size, mut place) = (Vec::new(), 448u32, String::new());
     let mut film = None;
+    let mut open_air = false;
     let mut at = vec![0.08, 0.2, 0.4, 0.65];
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -129,8 +215,9 @@ fn main() {
                 let list = args.next().expect("--at 0.1,0.5");
                 at = list.split(',').map(|v| v.parse().expect("a share")).collect();
             }
+            "--outdoors" => open_air = true,
             "--film" => film = args.next().and_then(|v| v.parse::<f64>().ok()),
-            "--floor" | "--night" | "--day" => place = a,
+            "--floor" | "--night" | "--day" | "--black" | "--white" => place = a,
             _ => files.push(PathBuf::from(a)),
         }
     }
@@ -152,6 +239,8 @@ fn main() {
     let paper: Vec<u8> = (0..size * size)
         .flat_map(|i| [238 - (i / size * 14 / size) as u8, 241, 243, 255])
         .collect();
+    let v = if place == "--white" { 255 } else { 0 };
+    let plain: Vec<u8> = (0..size * size).flat_map(|_| [v, v, v, 255]).collect();
     let mut pass = FlarePass::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     for (name, text) in &texts {
         let flare = match voxel_flare::parse_with(text, &find) {
@@ -210,8 +299,13 @@ fn main() {
                 continue;
             };
             let f = draw(&v);
+            let land = (open_air && !white).then(|| outdoors(size, day, &v, lowest(&f, &v)));
             let back = if place == "--floor" {
                 Backdrop::Floor(0.0)
+            } else if place == "--black" || place == "--white" {
+                Backdrop::Image(&plain)
+            } else if let Some(land) = &land {
+                Backdrop::Image(land)
             } else {
                 Backdrop::Image(if white {
                     &paper
