@@ -4961,7 +4961,6 @@ dependencies = [
  "glam",
  "image",
  "png",
- "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5035,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-glass"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bytemuck",
  "image",

@@ -215,6 +215,8 @@ impl Shape {
         match self {
             Shape::Tube { stops, flat } => tube(p, stops, *flat, most),
             Shape::Text(t) => t.distance(p, most),
+            Shape::Skin(s) => s.distance_within(p, most),
+            Shape::Loft { form, .. } => form.skin.distance_within(p, most),
             Shape::Hull { planes, round, .. } => {
                 let d = planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round;
                 if d >= most { d } else { self.distance(p) }

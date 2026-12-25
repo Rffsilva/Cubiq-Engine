@@ -244,5 +244,8 @@ fn close(points: Vec<Vec3>, mut faces: Vec<[u32; 3]>, thin: f32) -> Option<Form>
         return None;
     }
     let faces = faces.into_iter().map(|f| f.map(|i| (i, 0))).collect();
-    Some(Form::of(Skin::new(points, faces, vec![[0; 3]], 0.0, 40.0), thin))
+    let mut skin = Skin::new(points, faces, vec![[0; 3]], 0.0, 40.0);
+    // Half of it, and room for where it folds.
+    skin.deepest = thin;
+    Some(Form::of(skin, thin))
 }
