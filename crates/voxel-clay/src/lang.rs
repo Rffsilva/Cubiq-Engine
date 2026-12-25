@@ -1264,6 +1264,34 @@ impl Reader {
                     Some("smooth") => true,
                     Some("voxels") => false,
                     _ => return fault(l, "output is `smooth` or `voxels`", "for example: output smooth"),
+                };
+                if !self.model.smooth && l.words.len() > 2 {
+                    return fault(l, "size= and faces= are for output smooth", "for example: output smooth size=1024");
+                }
+                for w in &l.words[2..] {
+                    let (k, v) = w.split_once('=').unwrap_or((w, ""));
+                    let n: Option<usize> = v.parse().ok();
+                    match (k, n) {
+                        ("size", Some(n)) if self.model.smooth && crate::smooth::SMOOTH_SIZES.contains(&n) => {
+                            self.model.smooth_size = Some(n)
+                        }
+                        ("faces", Some(n)) if self.model.smooth && (500..=100_000).contains(&n) => self.model.smooth_faces = Some(n),
+                        ("size", _) => {
+                            return fault(
+                                l,
+                                "size is the smooth picture's width: 256, 512, 1024, 2048 or 4096",
+                                "for example: output smooth size=1024 (small things need less)",
+                            );
+                        }
+                        ("faces", _) => return fault(l, "faces is 500 to 100000", "for example: output smooth faces=12000"),
+                        _ => {
+                            return fault(
+                                l,
+                                format!("output knows size= and faces=, not '{w}'"),
+                                "for example: output smooth size=1024",
+                            );
+                        }
+                    }
                 }
             }
             "part" => *here = self.part(l, env, scope)?,

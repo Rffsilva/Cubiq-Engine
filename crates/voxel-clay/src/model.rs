@@ -31,6 +31,10 @@ pub struct Model {
     pub smooth: bool,
     /// The text says itself how to show it; otherwise the game does.
     pub told: bool,
+    /// `output smooth size=1024 faces=12000`: dots along its picture and
+    /// faces of its finest copy, when the text chooses them.
+    pub smooth_size: Option<usize>,
+    pub smooth_faces: Option<usize>,
 }
 
 /// A person in a model of something else, or beside another person.
@@ -73,6 +77,8 @@ impl Model {
             figures: vec![],
             smooth: false,
             told: false,
+            smooth_size: None,
+            smooth_faces: None,
         }
     }
 

@@ -85,14 +85,29 @@ impl Default for Care {
     }
 }
 
+/// Widths a smooth model's picture may have (`output smooth size=`).
+pub const SMOOTH_SIZES: [usize; 5] = [256, 512, 1024, 2048, 4096];
+
 impl Care {
-    /// Enough for this model: a cup needs less than a dragon.
+    /// Enough for this model: a cup needs less than a dragon. People and
+    /// creatures are looked at closely; things get pictures by their size
+    /// (a picture of 2048 dots costs about 60 MB while drawn, one of 1024 a
+    /// quarter of that). `output smooth size= faces=` choose for themselves.
     pub fn fit(m: &Model) -> Self {
         let f = crate::field::Field::new(m);
-        if m.parts.len() < 3 && (f.hi - f.lo).max_element() < 0.8 {
-            Care { faces: 8_000, dots: 1024 }
+        let long = (f.hi - f.lo).max_element();
+        let by_size = if m.alive() {
+            Care::default()
+        } else if long <= 0.5 {
+            Care { faces: 6_000, dots: 512 }
+        } else if long <= 2.5 {
+            Care { faces: 12_000, dots: 1024 }
         } else {
             Care::default()
+        };
+        Care {
+            faces: m.smooth_faces.unwrap_or(by_size.faces),
+            dots: m.smooth_size.unwrap_or(by_size.dots),
         }
     }
 }
@@ -730,8 +745,45 @@ impl Smooth {
     }
 }
 
+/// Packed harder than pictures to look at: these are kept in files.
 fn png(width: usize, height: usize, rgb: Vec<u8>) -> Vec<u8> {
-    crate::draw::Picture { width, height, rgb }.png()
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, width as u32, height as u32);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    e.set_compression(png::Compression::High);
+    let ok = e.write_header().and_then(|mut w| w.write_image_data(&rgb));
+    debug_assert!(ok.is_ok());
+    out
+}
+
+fn jpeg(width: usize, height: usize, rgb: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    use image::ImageEncoder;
+    let e = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
+    let ok = e.write_image(rgb, width as u32, height as u32, image::ExtendedColorType::Rgb8);
+    debug_assert!(ok.is_ok());
+    out
+}
+
+/// Numbers from 0 to 1 as bytes, adding up as they did.
+fn unit_bytes(w: [f32; 4]) -> [u8; 4] {
+    let mut b = w.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+    // Rounding may lose or add a little: the largest takes it.
+    let sum: i32 = b.iter().map(|x| *x as i32).sum();
+    if sum > 0 && sum != 255 {
+        let k = (0..4).max_by_key(|i| b[*i]).unwrap_or(0);
+        b[k] = (b[k] as i32 + 255 - sum).clamp(0, 255) as u8;
+    }
+    b
+}
+
+/// Small whole numbers that stand for fractions, as plain glTF allows for
+/// weights and picture places (normals and tangents must stay floats).
+fn quantized(o: &mut voxel_human::glb::File, bytes: Vec<u8>, count: usize, kind: &str, of: u32) -> usize {
+    let slot = o.put(bytes, count, kind, of, Some(34962));
+    o.slots[slot]["normalized"] = true.into();
+    slot
 }
 
 /// All of a smooth model as one jointed GLB file, the body too: a mesh for
@@ -784,7 +836,7 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
             "POSITION": pos,
             "NORMAL": o.put(list(&mut normal.iter().flat_map(|p| turn(*p).to_array())), n, "VEC3", 5126, V),
             "JOINTS_0": o.put(joint.concat(), n, "VEC4", 5121, V),
-            "WEIGHTS_0": o.put(list(&mut weight.into_iter().flatten()), n, "VEC4", 5126, V),
+            "WEIGHTS_0": quantized(o, weight.iter().flat_map(|w| unit_bytes(*w)).collect(), n, "VEC4", 5121),
         })
     };
     let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
@@ -858,9 +910,27 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
                 .flat_map(|c| turn(c.tangent.truncate()).extend(c.tangent.w).to_array()),
         );
         attributes["TANGENT"] = o.put(t, n, "VEC4", 5126, Some(34962)).into();
-        let t = list(&mut s.corners.iter().flat_map(|c| c.uv.to_array()));
-        attributes["TEXCOORD_0"] = o.put(t, n, "VEC2", 5126, Some(34962)).into();
-        for rgb in [&s.colour, &s.lean, &s.shine] {
+        let t: Vec<u8> = s
+            .corners
+            .iter()
+            .flat_map(|c| {
+                c.uv.to_array()
+                    .map(|x| ((x.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes())
+            })
+            .flatten()
+            .collect();
+        attributes["TEXCOORD_0"] = quantized(&mut o, t, n, "VEC2", 5123).into();
+        // The colour as a JPEG when that is smaller (fine shading; flat
+        // colours pack better as PNG); the others stay exact (a shine of 0
+        // says that the dot glows).
+        let (jpg, png_colour) = (jpeg(s.width, s.height, &s.colour), png(s.width, s.height, s.colour.clone()));
+        let (colour, kind) = if jpg.len() < png_colour.len() {
+            (jpg, "image/jpeg")
+        } else {
+            (png_colour, "image/png")
+        };
+        images.push(json!({"bufferView": o.view(colour), "mimeType": kind}));
+        for rgb in [&s.lean, &s.shine] {
             let bytes = png(s.width, s.height, rgb.clone());
             images.push(json!({"bufferView": o.view(bytes), "mimeType": "image/png"}));
         }

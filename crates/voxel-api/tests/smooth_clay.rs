@@ -160,3 +160,18 @@ fn people_who_stand_in_a_smooth_model_come_with_it() {
     let (lo, hi) = bounds(&m.posed(&rig, &rig.rest(), DAffine3::IDENTITY, []));
     assert!((hi.y - lo.y - 2.1).abs() < 0.1, "{lo} {hi}");
 }
+
+#[test]
+fn a_big_model_with_a_moving_part_is_saved() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    // A flat chest 4 m wide with a lid that opens: at 8 mm voxels, the
+    // finest a rig of 4 m gets, it is more voxels than one prefab holds.
+    let text = "model chest\noutput smooth size=256 faces=2000\ncolor a #8a5a30\npart body at=0,0,0\n  box size=4,0.8,4 at=0,0.4,0 color=a\npart lid on body at=0,0.8,-2\n  box size=4,0.2,4 at=0,0.1,2 color=a";
+    let b = clay::build(text, Default::default(), true).unwrap();
+    let saved = s.clay_save("chest", &b, 16, true).unwrap();
+    assert!(saved.rig.is_some(), "{saved:?}");
+}

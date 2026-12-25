@@ -812,3 +812,22 @@ fn several_people_stand_in_one_model() {
     let e = refused("model t\nfigure a\nend");
     assert!(e.contains("line 2") && e.contains("nobody"), "{e}");
 }
+
+#[test]
+fn smooth_pictures_are_sized_by_the_thing() {
+    let cup = read("model cup\noutput smooth\ncolor a #808080\nball size=0.1 color=a");
+    assert_eq!(smooth::Care::fit(&cup).dots, 512);
+    let table = read("model table\noutput smooth\ncolor a #808080\nbox size=1.5,0.8,0.9 color=a");
+    assert_eq!(smooth::Care::fit(&table).dots, 1024);
+    let own = read("model cup\noutput smooth size=256 faces=2000\ncolor a #808080\nball size=0.1 color=a");
+    let c = smooth::Care::fit(&own);
+    assert_eq!((c.dots, c.faces), (256, 2000));
+    for bad in [
+        "output smooth size=300",
+        "output smooth faces=10",
+        "output voxels size=512",
+        "output smooth colour=1",
+    ] {
+        assert!(parse(&format!("model x\n{bad}\nball size=0.1")).is_err(), "{bad}");
+    }
+}

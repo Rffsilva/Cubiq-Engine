@@ -314,6 +314,10 @@ pub struct State {
     /// when they change; empty: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loops: Option<Vec<crate::loops::LoopView>>,
+    /// Slow motion (`game.time_scale`), all of it, sent when it changes;
+    /// empty: time runs as usual everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Vec<voxel_sim::Slow>>,
 }
 
 impl State {
@@ -346,6 +350,7 @@ impl State {
             marks: None,
             busy: None,
             loops: None,
+            time: None,
         }
     }
 }
@@ -822,7 +827,7 @@ impl EntityView {
         // A projectile is sent as its launch, which never changes.
         let flight = e.projectile.as_ref().map(|p| Flight {
             v: p.v0,
-            g: p.gravity,
+            g: p.drawn_gravity(),
             t: p.born,
         });
         Self {

@@ -12,6 +12,7 @@ struct Lamp {
 }
 
 const MAX_LAMPS: u32 = 16u;
+const MAX_CONTACTS: u32 = 16u;
 
 struct Light {
     sun_colour: vec3<f32>,
@@ -40,7 +41,8 @@ struct Light {
     toon: f32,
     // Width of that line, pixels of a picture 1080 high.
     outline_width: f32,
-    _pad: f32,
+    // How dark the ground is under smooth figures where they touch it.
+    contact: f32,
     // Colour of the shadow side (multiplies the figure's).
     toon_shadow: vec3<f32>,
     // 1: the line is a dark shade of the figure's colour, else outline_colour.
@@ -57,13 +59,39 @@ struct Light {
     // 0: colour; 1 or 2: ink, with hatching in the shade (present.wgsl
     // makes the picture black and white).
     ink: f32,
-    _pad3: f32,
+    contact_count: u32,
     lamps: array<Lamp, MAX_LAMPS>,
+    // Feet of smooth figures (metres from the camera) and how far round
+    // them their shadow reaches.
+    contacts: array<vec4<f32>, MAX_CONTACTS>,
 }
 
 // The toon look's tone, 0 (shade) to 1 (lit), for a surface facing the key
 // light by `k` (dot) and lit by the sun by `sunny` (0 to 1): two tones with
 // a clear edge, or up to five.
+// How deep the ground at p (metres from the camera, facing n) lies in the
+// soft shadow under a smooth figure that stands on it: 0 none, up to
+// light.contact. Smaller and fainter as the feet rise off it.
+fn contact_shade(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (light.contact <= 0.0 || n.y < 0.3) {
+        return 0.0;
+    }
+    var k = 0.0;
+    for (var i = 0u; i < min(light.contact_count, MAX_CONTACTS); i++) {
+        let c = light.contacts[i];
+        let above = c.y - p.y;
+        let reach = c.w * 3.0;
+        if (above < -0.25 || above > reach) {
+            continue;
+        }
+        let lift = clamp(above / reach, 0.0, 1.0);
+        let r = c.w * mix(1.0, 0.6, lift);
+        let d = length(p.xz - c.xz);
+        k = max(k, (1.0 - smoothstep(0.45 * r, r, d)) * (1.0 - lift));
+    }
+    return k * light.contact;
+}
+
 fn toon_level(k: f32, sunny: f32, tones: f32) -> f32 {
     if (tones < 2.5) {
         return max(smoothstep(0.08, 0.14, k), sunny);

@@ -49,6 +49,47 @@ pub struct Entry {
     pub measures: Measures,
     #[serde(skip)]
     pub bytes: u64,
+    /// What a listening model (YAMNet) heard in it: AudioSet classes and
+    /// scores, best first (index column `yamnet_top3`, when the library
+    /// has it).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<(String, f32)>,
+    /// Probability that it was synthesized rather than recorded, 0..1
+    /// (index column `synth_p`, when present).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synth_p: Option<f32>,
+    /// A recording of a real sound (true) or a designed / synthesized one
+    /// (false) (index column `recorded`, when present).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<bool>,
+}
+
+/// `class:score;class:score` (the `yamnet_top3` column) as pairs.
+pub fn parse_classes(s: &str) -> Vec<(String, f32)> {
+    s.split(';')
+        .filter_map(|c| {
+            let c = c.trim();
+            if c.is_empty() {
+                return None;
+            }
+            match c.rsplit_once(':') {
+                Some((n, v)) if v.trim().parse::<f32>().is_ok() => Some((n.trim().to_string(), v.trim().parse().unwrap_or(0.0))),
+                _ => Some((c.to_string(), 0.5)),
+            }
+        })
+        .collect()
+}
+
+fn write_classes(c: &[(String, f32)]) -> String {
+    c.iter().map(|(n, v)| format!("{n}:{v:.3}")).collect::<Vec<_>>().join(";")
+}
+
+fn parse_bool(s: &str) -> Option<bool> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => Some(true),
+        "0" | "false" | "no" => Some(false),
+        _ => None,
+    }
 }
 
 /// Cheap measures of a recording, standing in for listening.
@@ -314,6 +355,9 @@ impl Library {
                         tags: split_words(n),
                         measures: measure(&x, rate),
                         bytes: bytes.len() as u64,
+                        classes: Vec::new(),
+                        synth_p: None,
+                        recorded: None,
                     })
                 })
                 .collect();
@@ -359,7 +403,7 @@ pub fn split_words(s: &str) -> Vec<String> {
 }
 
 /// A crude English stem: "swooshes" and "swoosh", "hits" and "hit" meet.
-fn stem(w: &str) -> String {
+pub fn stem(w: &str) -> String {
     let w = w.to_lowercase();
     for (suf, keep) in [("ies", "y"), ("sses", "ss"), ("shes", "sh"), ("ches", "ch"), ("ing", ""), ("s", "")] {
         if let Some(b) = w.strip_suffix(suf)
@@ -374,7 +418,7 @@ fn stem(w: &str) -> String {
 
 // ------------------------------------------------------------- index files
 
-const COLUMNS: [&str; 15] = [
+const COLUMNS: [&str; 18] = [
     "id",
     "path",
     "licence",
@@ -390,6 +434,9 @@ const COLUMNS: [&str; 15] = [
     "noise",
     "low",
     "bytes",
+    "yamnet_top3",
+    "synth_p",
+    "recorded",
 ];
 
 fn clean(s: &str) -> String {
@@ -418,6 +465,9 @@ pub fn write_index(entries: &[Entry]) -> String {
             m.noise.to_string(),
             m.low.to_string(),
             e.bytes.to_string(),
+            clean(&write_classes(&e.classes)),
+            e.synth_p.map(|p| p.to_string()).unwrap_or_default(),
+            e.recorded.map(|r| if r { "1" } else { "0" }.to_string()).unwrap_or_default(),
         ];
         s.push_str(&row.join("\t"));
         s.push('\n');
@@ -470,6 +520,9 @@ pub fn read_index(text: &str) -> Result<Vec<Entry>, String> {
                 low: num("low"),
             },
             bytes: get("bytes").parse().unwrap_or(0),
+            classes: parse_classes(get("yamnet_top3")),
+            synth_p: get("synth_p").trim().parse().ok(),
+            recorded: parse_bool(get("recorded")),
         });
     }
     Ok(out)
@@ -701,6 +754,16 @@ pub fn build_index(root: &Path, o: &IndexOptions) -> Result<IndexReport, String>
             tags,
             measures,
             bytes: *bytes,
+            classes: get("yamnet_top3")
+                .map(|c| parse_classes(&c))
+                .or_else(|| old.get(p).map(|e| e.classes.clone()))
+                .unwrap_or_default(),
+            synth_p: get("synth_p")
+                .and_then(|v| v.trim().parse().ok())
+                .or_else(|| old.get(p).and_then(|e| e.synth_p)),
+            recorded: get("recorded")
+                .and_then(|v| parse_bool(&v))
+                .or_else(|| old.get(p).and_then(|e| e.recorded)),
         });
     }
     let still: HashSet<&String> = files.iter().map(|(p, _)| p).collect();
@@ -778,6 +841,64 @@ pub struct Found {
     pub file: String,
     /// How well it matches the words (higher is better).
     pub score: f32,
+    /// What a listening model heard in it (AudioSet classes, best first),
+    /// when the library's index has it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<(String, f32)>,
+    /// Probability that it is synthesized, when the index has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synth_p: Option<f32>,
+    /// A recording of a real sound (true) or a designed one (false), when
+    /// the index says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<bool>,
+    /// The searched words (stemmed) found in its name, tags or folders
+    /// themselves (not only a near word).
+    #[serde(skip)]
+    pub hits: Vec<String>,
+}
+
+impl Found {
+    fn of(e: &Entry, library: &str, score: f32, hits: Vec<String>) -> Self {
+        Found {
+            id: e.id.clone(),
+            licence: e.licence.clone(),
+            author: e.author.clone(),
+            source: e.source.clone(),
+            seconds: e.seconds,
+            tags: e.tags.clone(),
+            description: e.describe(),
+            measures: e.measures,
+            library: library.to_string(),
+            file: e.path.clone(),
+            score: (score * 100.0).round() / 100.0,
+            classes: e.classes.clone(),
+            synth_p: e.synth_p,
+            recorded: e.recorded,
+            hits,
+        }
+    }
+
+    /// The best score it has for any of these AudioSet classes (0 when
+    /// none, or when the index has no classes).
+    pub fn class_score(&self, classes: &[&str]) -> f32 {
+        self.classes
+            .iter()
+            .filter(|(c, _)| classes.iter().any(|x| x.eq_ignore_ascii_case(c)))
+            .map(|(_, v)| *v)
+            .fold(0.0, f32::max)
+    }
+
+    /// Recorded rather than synthesized, as far as the index says: 1 for
+    /// a recording, 0 for a designed sound, 0.5 when it does not say.
+    pub fn recorded_score(&self) -> f32 {
+        match (self.recorded, self.synth_p) {
+            (Some(false), _) => 0.0,
+            (_, Some(p)) => (1.0 - p).clamp(0.0, 1.0),
+            (Some(true), None) => 1.0,
+            (None, None) => 0.5,
+        }
+    }
 }
 
 /// Every recording one game can reach: its own sounds folder (files by
@@ -893,8 +1014,14 @@ impl Shelf {
                 }
                 let mut score = 0.0f32;
                 let mut matched = 0;
+                let mut hits = Vec::new();
                 for t in &terms {
                     let mut best = 0.0f32;
+                    if let Some((x, _)) = t.first()
+                        && (w.name.contains(x) || w.tags.contains(x) || w.dirs.contains(x))
+                    {
+                        hits.push(x.clone());
+                    }
                     for (x, k) in t {
                         let s = if w.name.contains(x) {
                             3.0
@@ -951,40 +1078,66 @@ impl Shelf {
                 if e.licence.to_ascii_uppercase().starts_with("CC0") {
                     score += 0.1;
                 }
-                out.push(Found {
-                    id: e.id.clone(),
-                    licence: e.licence.clone(),
-                    author: e.author.clone(),
-                    source: e.source.clone(),
-                    seconds: e.seconds,
-                    tags: e.tags.clone(),
-                    description: e.describe(),
-                    measures: e.measures,
-                    library: lname.clone(),
-                    file: e.path.clone(),
-                    score: (score * 100.0).round() / 100.0,
-                });
+                out.push(Found::of(e, &lname, score, hits));
             }
         }
-        out.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
-        // The same recording in two packs (same length, loudness and
-        // brightness) is listed once.
-        let mut kept: Vec<Found> = Vec::new();
-        for f in out {
-            if kept.len() >= limit {
-                break;
-            }
-            let same = kept.iter().any(|k| {
-                (k.seconds - f.seconds).abs() < 0.02
-                    && (k.measures.loud_db - f.measures.loud_db).abs() < 0.6
-                    && (k.measures.bright_hz - f.measures.bright_hz).abs() <= 0.08 * k.measures.bright_hz.max(1.0)
-            });
-            if !same {
-                kept.push(f);
-            }
-        }
-        kept
+        dedupe(out, limit)
     }
+
+    /// The recordings a listening model heard as one of these AudioSet
+    /// classes ("Knock", "Dog", "Rain"...), best first: by the class's
+    /// score, recordings before designed sounds. Empty when the indexes
+    /// have no classes (`yamnet_top3`).
+    pub fn find_heard(&self, classes: &[&str], limit: usize, max_seconds: Option<f32>) -> Vec<Found> {
+        let mut out = Vec::new();
+        for lib in self.all() {
+            let lname = if lib.root == Path::new("builtin") {
+                "builtin".to_string()
+            } else {
+                lib.root.display().to_string()
+            };
+            for e in &lib.entries {
+                if max_seconds.is_some_and(|m| e.seconds > m) || e.classes.is_empty() {
+                    continue;
+                }
+                let mut best = 0.0f32;
+                for (rank, (c, v)) in e.classes.iter().enumerate() {
+                    if classes.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+                        best = best.max(*v * if rank == 0 { 1.0 } else { 0.8 });
+                    }
+                }
+                if best < 0.1 {
+                    continue;
+                }
+                let mut f = Found::of(e, &lname, 0.0, Vec::new());
+                let score = 4.0 * best + f.recorded_score();
+                f.score = (score * 100.0).round() / 100.0;
+                out.push(f);
+            }
+        }
+        dedupe(out, limit)
+    }
+}
+
+/// Best first; the same recording in two packs (same length, loudness and
+/// brightness) is listed once.
+fn dedupe(mut out: Vec<Found>, limit: usize) -> Vec<Found> {
+    out.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
+    let mut kept: Vec<Found> = Vec::new();
+    for f in out {
+        if kept.len() >= limit {
+            break;
+        }
+        let same = kept.iter().any(|k| {
+            (k.seconds - f.seconds).abs() < 0.02
+                && (k.measures.loud_db - f.measures.loud_db).abs() < 0.6
+                && (k.measures.bright_hz - f.measures.bright_hz).abs() <= 0.08 * k.measures.bright_hz.max(1.0)
+        });
+        if !same {
+            kept.push(f);
+        }
+    }
+    kept
 }
 
 type AudioCache = Mutex<(usize, HashMap<PathBuf, (u64, Arc<[f32]>)>)>;
@@ -1132,6 +1285,9 @@ mod tests {
                 ..Default::default()
             },
             bytes: 10,
+            classes: Vec::new(),
+            synth_p: None,
+            recorded: None,
         }
     }
 
