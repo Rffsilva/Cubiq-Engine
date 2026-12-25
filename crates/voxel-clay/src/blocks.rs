@@ -644,6 +644,8 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
         .filter(|k| m.items[*k].op == Op::Add)
         .map(|k| (m.items[k].part, sizes[k]))
         .collect();
+    // The sides paint may lie on.
+    let hosts: Vec<(usize, (Vec3, Vec3))> = m.items.iter().filter(|i| i.op == Op::Add).map(|i| (i.part, i.bounds())).collect();
     let mut marks = vec![Mark::Plain; m.items.len()];
     let mut small = vec![false; m.items.len()];
     let mut dots = Vec::new();
@@ -761,6 +763,18 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
                 let mut want = [None; 3];
                 for (own, a) in axes.into_iter().enumerate() {
                     let long = z.long[own];
+                    // Paint laid on a flat side stays on it: moved out by
+                    // half a voxel it would colour nothing.
+                    if i.op == Op::Paint && long < 1.0 {
+                        let (lo, hi) = i.bounds();
+                        let side = |s: f32| lo[a] < s && s < hi[a];
+                        if hosts
+                            .iter()
+                            .any(|(part, (from, to))| *part == i.part && (side(from[a]) || side(to[a])))
+                        {
+                            continue;
+                        }
+                    }
                     // The longest one runs into the model.
                     if long < 4.6 && long < e[2] * 0.99 {
                         let mut n = long.round().max(1.0);

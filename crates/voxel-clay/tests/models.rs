@@ -911,3 +911,29 @@ fn a_bust_has_no_legs_and_stands_on_the_floor() {
     let (lo, hi) = all.bounds();
     assert!(lo.y.abs() < 0.01 && (0.4..0.75).contains(&hi.y), "{lo} {hi}");
 }
+
+#[test]
+fn a_picture_of_squares_is_made_of_boxes() {
+    let m = read("model bee\ncolor y #f2c12e\ncolor k #22201e\npixels \".yy. kyyk\" y=y k=k size=0.1 at=0,0.5,0");
+    assert_eq!(m.items.len(), 3, "a block of one colour is one box");
+    let (lo, hi) = m
+        .items
+        .iter()
+        .map(|i| i.bounds())
+        .fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b.0.z), a.1.max(b.1.z)));
+    assert!((lo + 0.2).abs() < 1e-4 && (hi - 0.2).abs() < 1e-4, "{lo} {hi}");
+    let wrong = parse("model bee\ncolor y #f2c12e\npixels \"yx\" y=y").unwrap_err().to_string();
+    assert!(wrong.contains("no colour is given for 'x'"), "{wrong}");
+}
+
+#[test]
+fn print_on_a_thin_wall_shows_in_voxels() {
+    let m = read(
+        "model box\ncolor card #c1935f\ncolor ink #1d3f78\nbox size=0.36,0.34,0.5 base color=card\n\
+         cut box size=0.346,0.34,0.486 at=0,0.177,0 color=card\n\
+         paint box size=0.006,0.1,0.4 at=0.18,0.2,0 color=ink",
+    );
+    let v = voxel_clay::voxels::voxels(&m, 0.0075, false);
+    let blue = v.cells.iter().filter(|c| c.1.rgb.z > c.1.rgb.x).count();
+    assert!(blue > 500, "{blue} voxels of the print are left");
+}

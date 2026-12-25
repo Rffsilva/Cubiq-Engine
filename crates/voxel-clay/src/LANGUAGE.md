@@ -15,7 +15,8 @@ the middle, 1.5 up. A model faces forward and stands on height 0. Sizes
 are full sizes in the same order: `size=0.3,0.5,0.4` is 0.3 deep, 0.5
 tall, 0.4 wide. Any number may be a sum: `at=0,h*0.5,w/2` (no spaces;
 `+ - * / % ^ ( )`, `sin cos tan` and back `asin acos atan atan(rise,run)` in
-degrees, `sqrt abs min max mix floor round odd rnd`, and `pick(i,0.1,0.3,0.2)`
+degrees, `sqrt abs min max mix floor round odd`, `rnd(i)` (by chance from 0 to 1, always the
+same for the same number), and `pick(i,0.1,0.3,0.2)`
 takes one of a list by number, from 0). `let h = 1.8` names a number.
 
 ## A small example
@@ -222,6 +223,17 @@ comes out as mirror writing, on `pair` neither. `paint text "7" ...
 thick=0.1` paints it on what is there, `cut text` carves it. In voxels a
 letter needs 4 of them to be read (about `height=0.065`), 7 to look its best
 (`height=0.12`).
+
+`pixels` draws a picture of squares, each row from the top, a letter for each
+colour and `.` for nothing: pixel art, signs, faces, patterns.
+
+    pixels ".rr.rr. rrrrrrr .rrrrr. ..rrr.. ...r..." r=red size=0.03 at=0,0.5,0
+
+`size=` is one square, `thick=` how deep they are (else one square), `plane=`
+front (right,up), side (forward,up) or top; `at=` its middle. Rows are set apart
+by spaces and may go on in further quotes. `paint pixels ... thick=0.02` paints
+it on what is there, `cut pixels` cuts it out. Slices one behind the other make
+a whole figure. For a thing in cubes take the voxel's size for `size=`.
 
 Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
@@ -476,7 +488,7 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   front), `wear belt ... pouches=4`, `wear backpack #colour size=1 roll=#colour`
   (a rolled mat on top), `wear helmet ... face=combat` (a cloth cover, a rim
   and a chin strap; no hair comes through). Boots, shoes and trainers have
-  soles, seams, tongue and laces; `buttons=` colours the laces.
+  soles, seams, tongue and laces.
 - `wear cape #colour length=1.1 folds=8 flare=0.1`: from the neck over the
   shoulders, `length` metres down; `buttons=` colours its clasp.
 

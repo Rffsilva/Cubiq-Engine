@@ -205,7 +205,18 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
                         if tidy {
                             let n = slope(&f, g, p, cell);
                             let q = onto(p, n, top.d, cell);
-                            let (c, i) = f.block(g, q, cell);
+                            let (mut c, mut i) = f.block(g, q, cell);
+                            // A wall of one voxel shows what is on its outer
+                            // side, not what hollowed it.
+                            if let Some((q, s)) = outside(&f, g, p, q, cell) {
+                                // Paint as thin as this may end just there.
+                                for by in [0.0, 0.05, -0.05] {
+                                    (c, i) = f.block(g, q + s * (cell * by), cell);
+                                    if model.items[i].op == Op::Paint {
+                                        break;
+                                    }
+                                }
+                            }
                             by = i;
                             // What is only a few voxels big has clear colours.
                             let small = fitted.as_ref().is_some_and(|f| f.small[i]);
@@ -573,6 +584,25 @@ fn onto(p: Vec3, n: Vec3, d: f32, cell: f32) -> Vec3 {
     let mut q = p;
     q[k] -= (d / n[k]).clamp(-cell, cell);
     q
+}
+
+/// For a cell in a wall thinner than itself: the place on the wall's outer
+/// side and the way out there, when `q`, the nearest on its surface, is in the hollow or in no
+/// place at all because both sides are as near.
+fn outside(f: &Field, g: &Group, p: Vec3, q: Vec3, cell: f32) -> Option<(Vec3, Vec3)> {
+    let cuts: Vec<usize> = g.items.iter().copied().filter(|i| f.model.items[*i].op == Op::Cut).collect();
+    let hollow = |q: Vec3| cuts.iter().any(|i| f.lies(*i).distance(q).abs() < cell * 0.1);
+    if cuts.is_empty() || !hollow(q) && f.at(g, q).d.abs() < cell * 0.1 {
+        return None;
+    }
+    [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z, Vec3::Y, Vec3::NEG_Y]
+        .into_iter()
+        .find_map(|s| {
+            let far = p + s * cell;
+            let d = f.at(g, far).d;
+            let q = far - s * d;
+            (d > 0.0 && !hollow(q) && f.at(g, q).d.abs() < cell * 0.1).then_some((q, s))
+        })
 }
 
 /// Puts the shape first that one sees from outside where several share a
