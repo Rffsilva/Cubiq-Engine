@@ -9,11 +9,11 @@ candle_flame real !candle !lighter !match !oil_lamp !wick !tealight flame small 
 gas_flame real !gas_flame !gas_burner !gas_stove !gas_ring !burner !bunsen !blowtorch gas flame blue cooker
 fire_wall real house window forest !wall_fire !fire_wall !wall_flame !wildfire !forest_fire !house_fire !burning_house !burning_building !grass_fire !curtain_fire !burning_forest burn flame fire house building row line front
 fire_breath real !fire_breath !breath_fire !breathe_fire !fire_breather !flamethrower !flame_thrower !dragon_fire !tongue_fire !jet_fire !jet_flame !stream_fire dragon spit blow flame fire
-embers real !ember !floating_spark !glowing_ash !spark_fire !cinder drift glow hot ash spark
+embers real !ember !floating_spark !glowing_ash !spark_fire !cinder glow hot ash spark
 rocket_launch real !rocket !rocket_launch !missile !liftoff !lift_off !thruster !afterburner !exhaust_flame !jet_engine !booster launch space engine shuttle fire smoke
-smoke_plume real !smoky !smoke !plume !column_smoke !smokestack !chimney !factory_smoke !smoke_signal !exhaust !smog thick rise burn black
+smoke_plume real !smoky !smoke !plume !column_smoke !smokestack !chimney !factory_smoke !smoke_signal !exhaust !smog thick rise burn black drift
 smoke_wisp real !smoke !wisp !incense !cigarette !smoke_ring !cigar !pipe !vape !joss curl thin smoulder
-steam real !steamy !steam !vapor !vapour !kettle !hot_cup !coffee !tea !soup !boil !vent !manhole !breath hot white cook rise
+steam real !steamy !steam !vapor !vapour !kettle !hot_cup coffee tea soup !boil !vent !manhole !breath hot white cook rise
 geyser real !geyser !hot_spring erupt steam water column
 fog_bank real !foggy !misty !fog !mist !haze !low_cloud !dry_ice !cloud morning valley ground thick
 lightning real !electrical_storm !lightning !thunder !thunderstorm !thunderbolt !lightning_bolt !bolt storm sky strike cloud electric flash
@@ -30,10 +30,10 @@ confetti real !confetti !party_popper !paper_snip !streamer !tickertape party wi
 grinder_sparks real !molten_metal !foundry !grinder !spark !angle_grinder !grind !metal_spark !cutting_steel !cutting_metal !sawing !jet_spark !shower_spark metal steel hot spray forge scrape blacksmith anvil
 welding_arc real !weld !welder !arc_weld !plasma_cutter !solder blue white metal glare spark
 spark_wheel real !circle_spark !ring_spark !steel_wool !spark_wheel !catherine_wheel !pinwheel !wheel_spark !spinning_spark !spiral_spark spin circle swing burn
-splash real !water_balloon !puddle !shallow_water !pool jump run throw !splash !splashing !crown_water !water_crown !cannonball !dive !drop_water !plunge water drop puddle stone fall pool
+splash real !water_balloon !puddle !shallow_water !pool jump run throw fall !splash !water_splash !splash_water !water_drop !drop !splashing !crown_water !water_crown !cannonball !dive !drop_water !plunge water drop puddle stone pool
 water_jet real !water_jet !jet_water !hose !fire_hose !water_cannon !squirt !burst_pipe !stream_water !sprinkler !water_spray spray water pipe pressure
 wave_crash real !wave !surf !breaker !crash_wave !sea_spray !tsunami rock sea ocean coast shore crash foam break
-waterfall real !waterfall !water_fall !cascade !cataract cliff fall water river
+waterfall real !waterfall !falls !cascade !cataract cliff creek water river
 fountain real !fountain water park jet spray up garden
 white_water real !rapid !white_water !river !stream !torrent !flood foam rush water rock
 ripples real !raindrop !make_ring ring !ripple !ring_water !water_ring !pond !rain_puddle !still_water water drop spread lake
@@ -45,7 +45,7 @@ lava_flow real molten bubble !lava !magma !lava_flow !lava_lake !molten_rock cre
 eruption real !lava_bomb crater !eruption !volcano !erupt !volcanic !lava_fountain !fountain_lava ash lava magma
 dust_cloud real !dusty !helicopter !dust !dust_cloud !puff_dust !dirt !kick_up_dust !rubble ground dry road horse car desert brown
 powder_burst real !powder !holi !flour !chalk !coloured_powder !pigment !talc throw burst colour cloud
-tyre_smoke real !drift_car drift !tyre_smoke !tire_smoke !burnout !tyre !tire !smoke_bank !wheelspin car race spin white smoke
+tyre_smoke real !drift_show !car_drift drift_car !drift !tyre_smoke !tire_smoke !burnout !tyre !tire !smoke_bank !wheelspin car race spin white smoke
 sandstorm real !sandy !sandstorm !sand_storm !haboob !dust_storm !sand desert wall storm roll wind
 snowfall real !snowy !snowfall !snow !snowflake !flake !falling_snow winter soft fall quiet christmas
 blizzard real !blow_snow !snow_blow !wind_snow !blizzard !snowstorm !snow_storm !whiteout wind winter drive snow storm heavy
@@ -61,7 +61,7 @@ soap_bubbles real !soap_bubble !soap !bubble float blow child
 bubbles_rising real !bubble !scuba !fizzy !air_bubble !underwater_bubble !bubble_rise !bubble_underwater !fizz !champagne !aquarium !soda !diver_bubble water under rise sea
 ink_cloud real !milk_water !paint milk pour dissolve spread mix !ink !dye !ink_water !squid drop water swirl curl
 laser_show real !laser_beam !laser !laser_show !laser_light !spotlight !stage_light !searchlight !disco concert club beam light crowd
-light_trails real !traffic !streak_light !spiral_light !circle_light torch !light_trail !light_painting !long_exposure !light_streak !headlight !glow_stick trail light swing
+light_trails real !traffic !streak_light !spiral_light !circle_light torch !paint_light !draw_light car city !light_trail !light_painting !long_exposure !light_streak !headlight !glow_stick trail light swing
 autumn_leaves real !leaf !leaves !autumn !petal !blossom fall wind tree
 aura_flame drawn !aura !flame_aura !power_aura !super !ki !chakra body flame power fighter energy glow surround
 aura_calm drawn !calm_aura !focus !soft_aura aura calm steady thin glow body
