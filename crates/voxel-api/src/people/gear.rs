@@ -407,7 +407,7 @@ pub fn cape(f: &Figure, m: &Map, w: &Wear, level: usize) -> Shell {
     };
     let (stand, _) = f.posed(&lay.to);
     // What it hangs over: the trunk, the upper arms and the legs.
-    let under = |n: &str| ["chest", "spine", "hips", "collar", "arm", "leg", "neck", "breast"].iter().any(|k| n.starts_with(k));
+    let under = |n: &str| ["chest", "spine", "hips", "collar", "arm", "leg", "knee", "neck", "breast"].iter().any(|k| n.starts_with(k));
     let used: std::collections::BTreeSet<u32> = f
         .part("tights")
         .map(|p| p.levels[1].iter().flatten().copied().collect())
@@ -425,7 +425,7 @@ pub fn cape(f: &Figure, m: &Map, w: &Wear, level: usize) -> Shell {
     let long = (top.y - hem).max(0.15);
     let (cols, rows) = (2 * cape_rows(level), cape_rows(level));
     let folds = w.folds.unwrap_or(8) as f32;
-    let room = m.bulk.get() + 0.012;
+    let room = m.bulk.get() + 0.020;
     let mut s = Shell::default();
     for c in 0..=cols {
         let turn = 24.0 + 312.0 * c as f32 / cols as f32;
@@ -451,7 +451,7 @@ pub fn cape(f: &Figure, m: &Map, w: &Wear, level: usize) -> Shell {
             // Rounded ridges, narrow hollows.
             let ridge = wave.powf(0.65);
             let deep = 0.060 * k * soft((down - 0.04) * 1.35);
-            let p = far + deep * (ridge - 0.25);
+            let p = far + deep * ridge;
             let at = Vec3::new(top.x + way.x * p, y, top.z + way.y * p);
             let up = |a: f32, b: f32| soft((y - a) / (b - a).max(0.02));
             let (ys, yc) = (lay.joint(f, spine).y, lay.joint(f, chest).y);
@@ -660,6 +660,28 @@ pub fn walked(m: &Map, w: &Wear, s: &mut Shell) {
         let shade = 1.0 - (0.26 * (-h).max(0.0) - 0.07 * h.max(0.0)) * worn - dirt + shine;
         c.tint *= shade.clamp(0.5, 1.15) * (1.0 + (rough(p * 60.0, 21) - 0.5) * 0.12);
     }
+}
+
+/// How much each corner is on the side of a finger, 0 to 1: a glove is thin
+/// there, or two fingers would be one.
+pub fn finger_sides(f: &Figure, corners: &[Corner]) -> Vec<f32> {
+    let across = ["_l", "_r"].map(|s| {
+        let at = |n: &str| f.find(&format!("{n}{s}")).map_or(Vec3::ZERO, |j| f.joints[j].bound);
+        (at("little") - at("index")).normalize_or_zero()
+    });
+    let part = |n: &str| {
+        let hand = n.ends_with("_r") as usize;
+        let on = ["index", "middle", "ring", "little"].iter().any(|k| n.starts_with(k));
+        on.then_some(across[hand])
+    };
+    corners
+        .iter()
+        .map(|c| {
+            (0..4)
+                .filter_map(|i| part(&f.joints[c.joint[i] as usize].name).map(|a| (c.normal.dot(a).abs() * 1.4).min(1.0) * c.weight[i]))
+                .sum()
+        })
+        .collect()
 }
 
 /// Fingers that can be told apart: darker between them, seams from the

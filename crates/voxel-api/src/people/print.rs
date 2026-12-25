@@ -125,7 +125,10 @@ fn camo(m: &Map, w: &Wear, p: &Print, s: Shell) -> Vec<Shell> {
             s.score(|c| at(c).x, far / p.pixels * 0.5);
             s.score(|c| at(c).y, f32::MAX);
         }
-        let limb = |c: &Corner| if m.arm_share(c) > 0.5 { 7.0 } else { 0.0 } + if c.at.z > 0.0 { 3.0 } else { 0.0 };
+        let limb = |c: &Corner| {
+            let own = m.arm_share(c) > 0.5 || w.kind.legs() && c.at.y < m.crotch;
+            if own { 7.0 + if c.at.z > 0.0 { 3.0 } else { 0.0 } } else { 0.0 }
+        };
         let cells: Vec<Vec3> = s
             .faces
             .iter()

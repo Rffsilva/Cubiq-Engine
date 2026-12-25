@@ -368,7 +368,13 @@ fn sheets(
                 let w = Vec3::new((n - a - b) as f32, a as f32, b as f32) / n as f32;
                 let p = at[0] * w.x + at[1] * w.y + at[2] * w.z;
                 let near = w.max_position();
-                let c = (p / cell).floor().as_ivec3();
+                let mut c = (p / cell).floor().as_ivec3();
+                // A cell that the cloth only grazes is outside of it: the one
+                // behind shows the cloth, or everything would be swollen.
+                let depth = (p - (c.as_vec3() + 0.5) * cell).dot(out);
+                if depth < -0.12 * cell {
+                    c = ((p - out * (cell * 0.75)) / cell).floor().as_ivec3();
+                }
                 let from = c;
                 if wanted(c) {
                     // The outermost, and of one sheet what goes through the

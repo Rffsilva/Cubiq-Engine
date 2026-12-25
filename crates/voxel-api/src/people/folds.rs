@@ -542,11 +542,11 @@ pub fn lay(f: &Figure, m: &Map, w: &Wear, over: &[Wear], s: &mut Shell, gap: f32
     let fine = m.fine;
     if fine {
         let k = m.tall / 1.75;
-        s.finer_to(|_| 0.0085 * k, 60_000);
+        s.finer_to(|_| 0.0095 * k, 60_000);
         s.finer_to(
             |c| {
                 let (a, b) = sewn(m, w, c);
-                if a.min(b) < 0.006 { 0.0030 * k } else { 0.0085 * k }
+                if a.min(b) < 0.005 { 0.0034 * k } else { 0.0095 * k }
             },
             110_000,
         );

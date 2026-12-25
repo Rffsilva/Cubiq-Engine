@@ -481,21 +481,6 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
             wear::hem(&mut s, w, l);
             s
         });
-        if w.kind.shoe() {
-            let sole = match w.kind {
-                _ if w.trim.is_some() => trim,
-                Kind::Trainers => Vec3::splat(0.75),
-                _ => Vec3::splat(0.02),
-            };
-            pieces.push(Piece {
-                shell: [0, 1, 2, 3].map(|l| wear::sole(all, f.part("tights").map_or(&[][..], |p| &p.levels[0]), map, w, gap, l)),
-                look: look(sole, Stuff::Leather),
-                same: false,
-                plate: None,
-                trim: false,
-                fine: false,
-            });
-        }
         // Cloth in its print, or in one colour; `dark`: a pocket, a collar.
         let printed = |shell: [Shell; 4], dark: f32, plate: Option<usize>, out: &mut Vec<Piece>| -> Result<(), String> {
             let piece = |shell: [Shell; 4], c: Vec3, same: bool| Piece {
@@ -595,6 +580,22 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 plate: None,
                 trim: matches!(w.kind, Kind::Plate | Kind::Helmet),
                 fine: matches!(dye, Dye::Seam | Dye::Laces) || dye == Dye::Lock && w.kind.shoe(),
+            });
+        }
+        // Last: where voxels are too large for both, the sole shows.
+        if w.kind.shoe() {
+            let sole = match w.kind {
+                _ if w.trim.is_some() => trim,
+                Kind::Trainers => Vec3::splat(0.75),
+                _ => Vec3::splat(0.02),
+            };
+            pieces.push(Piece {
+                shell: [0, 1, 2, 3].map(|l| wear::sole(all, f.part("tights").map_or(&[][..], |p| &p.levels[0]), map, w, gap, l)),
+                look: look(sole, Stuff::Leather),
+                same: false,
+                plate: None,
+                trim: false,
+                fine: false,
             });
         }
     }

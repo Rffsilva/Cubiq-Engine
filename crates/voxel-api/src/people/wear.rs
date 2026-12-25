@@ -1089,10 +1089,18 @@ impl Map {
     }
 
     /// Leather goes over the toes, not between them.
-    fn shoe(&self, c: &Corner) -> Vec3 {
+    fn shoe(&self, c: &Corner, boots: bool) -> Vec3 {
         let p = c.at;
         if p.y > self.foot {
-            return Vec3::ZERO;
+            if !boots {
+                return Vec3::ZERO;
+            }
+            // A boot stands round the ankle, it does not cling to it.
+            let (k, up) = (self.tall / 1.75, p.y - self.foot);
+            let (mid, _) = self.middle(p, true);
+            let v = Vec3::new(p.x - mid.x, 0.0, p.z - mid.z);
+            let want = 0.049 * k + 0.010 * k * soft(up / (0.16 * k));
+            return v.normalize_or_zero() * ((want - v.length()).max(0.0) * soft(up / (0.025 * k)));
         }
         let out = self.feet[(p.z > 0.0) as usize].push(p);
         let ahead = soft(c.normal.dot(out.normalize_or_zero()) * 2.5) * soft((self.foot - p.y) / 0.03);
@@ -1238,7 +1246,7 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
         .iter()
         .map(|b| {
             if w.kind.shoe() {
-                let out = m.shoe(b);
+                let out = m.shoe(b, w.kind == Kind::Boots);
                 let k = soft(out.length() / 0.006);
                 return (out, b.normal.lerp(out.normalize_or(b.normal), k).normalize_or(b.normal));
             }
@@ -1286,6 +1294,8 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
             gap + (loose - gap) * hang * leg * (1.0 + cap).max(0.4)
         })
         .collect();
+    let sides = if w.kind == Kind::Gloves { gear::finger_sides(f, &body) } else { Vec::new() };
+    let thin = |i: usize| sides.get(i).map_or(1.0, |s| 1.0 - 0.92 * s);
     let apart = |c: &mut Corner, b: &Corner| {
         // The legs do not go through each other.
         if w.kind.legs() && b.at.y < m.crotch && b.at.z.abs() > 0.004 {
@@ -1295,7 +1305,7 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
     };
     for (i, (c, b)) in s.corners.iter_mut().zip(&body).enumerate() {
         c.at += push[i];
-        c.at += way[i] * (free[i] + (flat - free[i]) * press[i]);
+        c.at += way[i] * (free[i] + (flat - free[i]) * press[i]) * thin(i);
         apart(c, b);
     }
     let (times, rounds) = match w.kind {
@@ -1317,7 +1327,7 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
             let least = if cloth {
                 gap + (free[i] - gap) * 0.45 * (1.0 - press[i])
             } else {
-                gap
+                gap * thin(i)
             };
             // The figure is cut with half raised arms: cloth drawn taut over
             // the hollows round a shoulder would puff up when they hang.
@@ -1381,7 +1391,9 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
         for (c, k) in s.corners.iter_mut().zip(&press) {
             c.open = *k;
         }
-        s.finer();
+        if !m.fine {
+            s.finer();
+        }
         folds::lay(f, m, w, over, &mut s, gap);
     }
     if level < 2 && m.fine && matches!(w.kind, Kind::Boots | Kind::Shoes | Kind::Trainers) {
