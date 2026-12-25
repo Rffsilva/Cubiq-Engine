@@ -273,6 +273,7 @@ const KIT: &[&str] = &[
     include_str!("kit/bodies.clay"),
     include_str!("kit/bits.clay"),
     include_str!("kit/things.clay"),
+    include_str!("kit/cars.clay"),
 ];
 
 /// The ready-made pieces, written in Clay.
