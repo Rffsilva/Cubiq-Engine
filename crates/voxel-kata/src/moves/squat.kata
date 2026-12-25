@@ -13,3 +13,4 @@ at 1.74 half: hips fwd=-0.05 up=-0.20
 at 2.25 up stop: hips fwd=0
 plant foot_l 0-2.25
 plant foot_r 0-2.25
+life 0.5

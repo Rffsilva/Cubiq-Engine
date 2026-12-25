@@ -21,3 +21,4 @@ at 3.0 finish stop
 plant foot_l 0-3.0
 plant foot_r 0-1.66
 event 1.78 hit
+life 0.5

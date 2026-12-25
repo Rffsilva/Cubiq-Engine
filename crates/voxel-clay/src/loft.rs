@@ -81,9 +81,8 @@ fn fill(line: &[Vec2]) -> Vec<[usize; 3]> {
     out
 }
 
-/// `smooth` rounds the outlines; `straight` goes from one to the next
-/// without a curve.
-pub fn loft(stops: &[Stop], plane: Plane, smooth: bool, straight: bool) -> Option<Form> {
+/// The outlines with as many points each, all the same way round.
+fn alike(stops: &[Stop], smooth: bool) -> Option<Vec<Vec<Vec2>>> {
     let mut lines: Vec<Vec<Vec2>> = stops.iter().map(|s| s.line.clone()).collect();
     if smooth {
         for l in &mut lines {
@@ -103,9 +102,75 @@ pub fn loft(stops: &[Stop], plane: Plane, smooth: bool, straight: bool) -> Optio
             l[1..].reverse();
         }
     }
+    Some(lines)
+}
+
+/// `smooth` rounds the outlines; `straight` goes from one to the next
+/// without a curve.
+pub fn loft(stops: &[Stop], plane: Plane, smooth: bool, straight: bool) -> Option<Form> {
+    let lines = alike(stops, smooth)?;
+    let rows = lines
+        .iter()
+        .zip(stops)
+        .map(|(l, s)| l.iter().map(|p| s.at + plane.back(*p, 0.0)).collect::<Vec<Vec3>>())
+        .collect();
+    skin(lines, rows, straight)
+}
+
+/// Like [`loft`], with the outlines turned so that they stay square to the
+/// way from place to place. `form` sizes and twists an outline by how far
+/// along it is.
+pub fn follow(stops: &[Stop], plane: Plane, smooth: bool, straight: bool, form: impl Fn(&mut [Vec2], f32)) -> Option<Form> {
+    let lines = alike(stops, smooth)?;
+    let at: Vec<Vec3> = stops.iter().map(|s| s.at).collect();
+    let last = at.len() - 1;
+    let way: Vec<(Vec3, f32)> = if straight || last < 2 {
+        at.iter().enumerate().map(|(i, p)| (*p, i as f32)).collect()
+    } else {
+        smooth_line(&at, (96 / last).clamp(2, 10), false)
+    };
+    let mut across = Vec3::ZERO;
+    across[plane.across()] = 1.0;
+    let first = (at[1] - at[0]).normalize_or(across);
+    if first.dot(across) < 0.0 {
+        across = -across;
+    }
+    let mut turn = glam::Quat::from_rotation_arc(across, first);
+    let mut was = first;
+    let (mut done, mut rows) = (Vec::new(), Vec::new());
+    for (k, (p, t)) in way.iter().enumerate() {
+        let (a, b) = (way[k.saturating_sub(1)].0, way[(k + 1).min(way.len() - 1)].0);
+        // At a corner the outline stands half way between the two sides.
+        let (u, v) = ((*p - a).normalize_or_zero(), (b - *p).normalize_or_zero());
+        let ahead = (u + v).normalize_or(was);
+        turn = glam::Quat::from_rotation_arc(was, ahead) * turn;
+        was = ahead;
+        let i = (*t as usize).min(last - 1);
+        let mut line: Vec<Vec2> = lines[i].iter().zip(&lines[i + 1]).map(|(a, b)| a.lerp(*b, t - i as f32)).collect();
+        form(&mut line, t / last as f32);
+        // Across a mitred corner it is wider the way it bends.
+        let wide = if u == Vec3::ZERO || v == Vec3::ZERO {
+            1.0
+        } else {
+            ahead.dot(u).max(0.4)
+        };
+        let bend = (v - u).normalize_or_zero();
+        rows.push(
+            line.iter()
+                .map(|q| {
+                    let d = turn * plane.back(*q, 0.0);
+                    *p + d + bend * d.dot(bend) * (1.0 / wide - 1.0)
+                })
+                .collect::<Vec<Vec3>>(),
+        );
+        done.push(line);
+    }
+    skin(done, rows, true)
+}
+
+/// Closed faces over rows of points; `lines` are the same rows, flat.
+fn skin(lines: Vec<Vec<Vec2>>, rows: Vec<Vec<Vec3>>, straight: bool) -> Option<Form> {
     let n = lines[0].len();
-    let ring = |l: &[Vec2], at: Vec3| l.iter().map(|p| at + plane.back(*p, 0.0)).collect::<Vec<Vec3>>();
-    let rows: Vec<Vec<Vec3>> = lines.iter().zip(stops).map(|(l, s)| ring(l, s.at)).collect();
     let columns: Vec<Vec<Vec3>> = (0..n)
         .map(|k| {
             let c: Vec<Vec3> = rows.iter().map(|r| r[k]).collect();

@@ -209,6 +209,7 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
         floating(&mut r, m, model, big);
         loose(&mut r, m, model, big);
         hidden(&mut r, model);
+        buried(&mut r, model, big);
         thin(&mut r, model, big);
         clashes(&mut r, m, model, big);
         contrast(&mut r, model);
@@ -469,6 +470,152 @@ fn hidden(r: &mut Report, m: &Model) {
                 line: p.line,
             });
         }
+    }
+}
+
+/// Places on a shape's own surface.
+fn skin_of(t: &Item) -> Vec<Vec3> {
+    let (a, b) = t.shape.bounds();
+    let (mid, half) = ((a + b) * 0.5, (b - a) * 0.5);
+    let tube = |s: &crate::shape::Stop| t.frame.transform_point3(s.at);
+    let from: Vec<Vec3> = match &t.shape {
+        Shape::Tube { stops, .. } => {
+            let step = stops.len().div_ceil(12);
+            stops.iter().step_by(step).chain(stops.last()).map(tube).collect()
+        }
+        _ => vec![t.frame.transform_point3(mid)],
+    };
+    let e = (half.min_element() * t.stretch * 0.01).max(1e-6);
+    let far = half.max_element() * t.frame.matrix3.x_axis.length() * 2.0;
+    let mut out = Vec::new();
+    for p in from {
+        for k in 0..26 {
+            // Evenly all around.
+            let y = 1.0 - (k as f32 + 0.5) / 13.0;
+            let (s, c) = (k as f32 * 2.399_963).sin_cos();
+            let r = (1.0 - y * y).sqrt();
+            let mut q = p + t
+                .frame
+                .transform_vector3(Vec3::new(r * c, y, r * s) * half.max(Vec3::splat(e)) * 1.2);
+            for _ in 0..12 {
+                let d = t.distance(q);
+                if d.abs() < e {
+                    break;
+                }
+                let way = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| t.distance(q + v * e) - t.distance(q - v * e));
+                q -= Vec3::from(way).normalize_or_zero() * d.clamp(-far, far) * 0.9;
+            }
+            if t.distance(q).abs() < e * 4.0 {
+                out.push(q);
+            }
+        }
+    }
+    out
+}
+
+/// Shapes that sank wholly into others, and strokes, paint and cuts that
+/// come to no surface: they do nothing, and it is easy not to notice.
+fn buried(r: &mut Report, m: &Model, big: f32) {
+    if m.items.len() > 1500 {
+        return;
+    }
+    let f = Field::new(m);
+    let deep = big * 5e-4;
+    let mut group = vec![usize::MAX; m.items.len()];
+    for (g, x) in f.groups.iter().enumerate() {
+        x.items.iter().for_each(|i| group[*i] = g);
+    }
+    let body = |t: &Item| t.word == crate::body::WORD;
+    let list: Vec<usize> = (0..m.items.len()).filter(|i| !body(&m.items[*i])).collect();
+    // On a real person the strokes work the body, not these shapes.
+    let person = |t: &Item| m.items.iter().any(|x| x.part == t.part && body(x));
+    // For each shape: does it do nothing, and what covers it?
+    let lost: Vec<bool> = spread(list.clone(), |i| {
+        let t = &m.items[i];
+        match t.op {
+            Op::Add => {
+                // What is blended in swells what covers it; a part nobody
+                // sees has been told already.
+                if t.blend > 0.0 || r.parts[t.part].share <= 0.0 || m.parts[t.part].melt > 0.0 {
+                    return false;
+                }
+                let at = skin_of(t);
+                // Within others by their own measure, and no cut opens them.
+                let within = |p: &Vec3| {
+                    let mut all = m.items.iter().enumerate();
+                    all.any(|(k, o)| k != i && o.op == Op::Add && o.distance_within(*p, big) < -deep) && f.solid(*p, big) < -deep
+                };
+                if at.is_empty() || !at.iter().all(within) {
+                    return false;
+                }
+                // Filling of the same colour as what covers it is no loss.
+                let over = m.items.iter().enumerate().filter(|(k, o)| *k != i && o.op == Op::Add);
+                let over = over.min_by(|a, b| a.1.distance(at[0]).total_cmp(&b.1.distance(at[0])));
+                over.is_some_and(|o| (m.colours[o.1.colour].rgb - m.colours[t.colour].rgb).abs().max_element() > 0.06)
+            }
+            Op::Keep => false,
+            _ if person(t) => false,
+            _ => group[i] == usize::MAX || !f.reaches(&f.groups[group[i]], i),
+        }
+    });
+    let mut lines: BTreeMap<(usize, bool), (usize, usize)> = BTreeMap::new();
+    for (i, gone) in list.iter().zip(&lost) {
+        let t = &m.items[*i];
+        // What a ready-made piece hides in itself is its own matter.
+        let whole = |w: u32| {
+            list.iter()
+                .zip(&lost)
+                .all(|(k, l)| m.items[*k].within.first() != Some(&w) || m.items[*k].op != Op::Add || *l)
+        };
+        if !gone || t.within.first().is_some_and(|w| t.op != Op::Add || !whole(*w)) {
+            continue;
+        }
+        let e = lines.entry((t.line, t.op == Op::Add)).or_insert((0, *i));
+        e.0 += 1;
+    }
+    let mut told = 0;
+    for ((line, adds), (n, i)) in lines {
+        let t = &m.items[i];
+        let part = &m.parts[t.part].name;
+        let all = m.items.iter().filter(|o| o.line == line && (o.op == Op::Add) == adds).count();
+        // One leaf of many may well be hidden by the rest.
+        if line == 0 || n * 4 < all || told >= 12 {
+            continue;
+        }
+        told += 1;
+        let (a, b) = f.lies(i).bounds();
+        let mid = (a + b) * 0.5;
+        let some = if all > n {
+            format!("{n} of the {all} shapes of this line: ")
+        } else {
+            String::new()
+        };
+        let text = if adds {
+            format!(
+                "{some}the {} in '{part}' is wholly inside something else and cannot be seen, near {}. Move it out until it stands proud, or lay it on the skin with `inlay`.",
+                t.word,
+                place(mid)
+            )
+        } else {
+            let what = match t.op {
+                _ if t.lay == crate::model::Lay::Line => format!("the {}", t.word),
+                _ if t.lay == crate::model::Lay::Inlay => "the inlay".to_string(),
+                Op::Cut => "the cut".to_string(),
+                Op::Paint => "the paint".to_string(),
+                Op::Press(by) if by < 0.0 => "the dent".to_string(),
+                _ => "the raise".to_string(),
+            };
+            format!(
+                "{some}{what} in '{part}' touches no surface of that part, near {}, so it does nothing. It only works on what stands above it in the same part.",
+                place(mid)
+            )
+        };
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: if adds { "buried" } else { "misses" },
+            text,
+            line,
+        });
     }
 }
 

@@ -23,3 +23,4 @@ at 2.6 end stop
 plant foot_r 0-1.10
 plant foot_l 1.05-2.6
 event 1.56 release
+life 1

@@ -134,6 +134,8 @@ pub struct Kata {
     pub mirror: bool,
     pub speed: f64,
     pub lag: f64,
+    /// How much of what real people add is added (0 to 1, [`crate::life`]).
+    pub life: f64,
     pub meant: Option<Meant>,
     pub beats: Vec<Beat>,
     /// Exact turns per bone.
@@ -178,6 +180,7 @@ impl Kata {
             mirror: false,
             speed: 1.0,
             lag: 0.0,
+            life: 0.0,
             meant: None,
             beats: Vec::new(),
             tracks: BTreeMap::new(),
@@ -326,7 +329,7 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-const STATEMENTS: &str = "body, bone, length, loop, once, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event, freeze, tempo, step, style";
+const STATEMENTS: &str = "body, bone, length, loop, once, in_place, mirror, speed, lag, life, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event, freeze, tempo, step, style";
 
 /// Directions for `point=`, in the parent's frame.
 fn direction(s: &str, name: &str) -> Option<DVec3> {
@@ -431,6 +434,13 @@ impl Reader<'_> {
             "lag" => match num(rest) {
                 Some(s) if (0.0..=0.2).contains(&s) => self.k.lag = s,
                 _ => self.bad("lag is seconds per joint, 0 to 0.2 (0.03 is natural)"),
+            },
+            "life" => match if rest.is_empty() { Some(1.0) } else { num(rest) } {
+                Some(_) if !crate::life::knows(&self.k.body) => {
+                    self.bad("life was learned from people: it needs body human with its usual bones")
+                }
+                Some(s) if (0.0..=1.0).contains(&s) => self.k.life = s,
+                _ => self.bad("life is how much of what real people add is added, 0 to 1"),
             },
             "meant" => {
                 if rest.is_empty() {

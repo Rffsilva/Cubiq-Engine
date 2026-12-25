@@ -29,3 +29,4 @@ plant foot_l 0.26-0.42
 plant foot_r 0.53-0.70
 plant foot_l 0.84-1.10
 event 0.96 hit
+life 0.5

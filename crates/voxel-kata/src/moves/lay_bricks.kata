@@ -16,3 +16,4 @@ at 4.45 set: hand_r at=0.50,0.95,0.12
 at 4.6 set: hand_r at=0.50,0.86,0.10
 at 5.6 mix
 lag 0.03
+life 1

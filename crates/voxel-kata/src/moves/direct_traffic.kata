@@ -17,3 +17,4 @@ at 5 halt snap
 at 5.6 halt
 at 6 halt: arm_r swing=5; elbow_r bend=16; hand_r bend=0
 lag 0.03
+life 1
