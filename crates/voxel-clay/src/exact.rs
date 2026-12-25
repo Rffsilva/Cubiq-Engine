@@ -283,6 +283,18 @@ fn clip(m: &crate::model::Model, it: &Item, by: &Item, at: &mut Vec<Vec3>, tri: 
             .map(|t| if sign > 0.0 { [t[0], t[2], t[1]] } else { *t }.map(|i| i + from)),
     );
     at.extend(w);
+    // Only corners that a face still has.
+    let mut new = vec![u32::MAX; at.len()];
+    let mut kept = Vec::new();
+    for i in tri.iter_mut().flatten() {
+        let n = &mut new[*i as usize];
+        if *n == u32::MAX {
+            *n = kept.len() as u32;
+            kept.push(at[*i as usize]);
+        }
+        *i = *n;
+    }
+    *at = kept;
 }
 
 /// The faces of a group that is one known shape, painted and pressed, or

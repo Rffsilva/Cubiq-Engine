@@ -9,7 +9,21 @@ use serde::Deserialize;
 
 use crate::{Picture, Real};
 
-const PACK: &[u8] = include_bytes!("../data/things.bin");
+/// All of them, 45 MB. Programs built to be used carry them inside; while the
+/// engine is being worked on they are read from their file, or each of its
+/// hundred test programs would hold a copy.
+fn pack() -> &'static [u8] {
+    #[cfg(not(debug_assertions))]
+    {
+        include_bytes!("../data/things.bin")
+    }
+    #[cfg(debug_assertions)]
+    {
+        const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/things.bin");
+        static PACK: OnceLock<Vec<u8>> = OnceLock::new();
+        PACK.get_or_init(|| std::fs::read(FILE).unwrap_or_else(|e| panic!("{FILE}: {e}")))
+    }
+}
 
 /// One thing in the list.
 #[derive(Debug)]
@@ -100,7 +114,7 @@ fn unpack(b: &[u8]) -> Vec<u8> {
 }
 
 fn start() -> (usize, &'static [u8]) {
-    let mut b = Bytes(PACK);
+    let mut b = Bytes(pack());
     let n = b.number();
     (4 + n, b.take(n))
 }
@@ -193,7 +207,7 @@ pub fn find(words: &str) -> Vec<&'static Thing> {
 
 fn head(at: usize, long: usize) -> (Head, Bytes<'static>) {
     let from = start().0 + at;
-    let mut b = Bytes(&PACK[from..from + long]);
+    let mut b = Bytes(&pack()[from..from + long]);
     let n = b.number();
     let head = serde_json::from_slice(b.take(n)).expect("a packed thing has a head");
     (head, b)

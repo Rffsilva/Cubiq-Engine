@@ -109,5 +109,10 @@ fn a_thin_blade_is_whole_in_voxels() {
     let v = voxel_clay::voxels::voxels(&m, 1.0 / 64.0, false);
     let rows: std::collections::HashSet<i32> = v.cells.iter().map(|c| c.0.y).collect();
     let (lo, hi) = (rows.iter().min().unwrap(), rows.iter().max().unwrap());
-    assert!(rows.len() as i32 == hi - lo + 1 && hi - lo > 58, "{} of {}", rows.len(), hi - lo + 1);
+    assert!(
+        rows.len() as i32 == hi - lo + 1 && hi - lo > 58,
+        "{} of {}",
+        rows.len(),
+        hi - lo + 1
+    );
 }

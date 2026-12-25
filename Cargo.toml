@@ -119,7 +119,6 @@ opt-level = 2
 [profile.dev.package.voxel-real]
 opt-level = 2
 
-
 [profile.dev.package.voxel-glass]
 opt-level = 2
 
