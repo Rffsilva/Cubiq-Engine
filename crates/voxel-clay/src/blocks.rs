@@ -434,7 +434,7 @@ fn necks(i: &Item, cell: f32) -> Vec<Vec<Vec3>> {
                 let mut cross: Vec<f32> = (0..line.len())
                     .filter_map(|a| {
                         let (a, b) = (line[a], line[(a + 1) % line.len()]);
-                        ((a.y > y) != (b.y > y)).then(|| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
+                        ((a.y > y) != (b.y > y)).then_some(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
                     })
                     .collect();
                 cross.sort_by(f32::total_cmp);
