@@ -36,6 +36,8 @@ pub enum Hair {
     Afro,
     /// Two plaits, one behind each ear.
     Braids,
+    /// Many matted ropes that hang.
+    Dreads,
 }
 
 /// Hair on the face.
@@ -64,6 +66,7 @@ impl Hair {
             Hair::Curly => 0.19,
             Hair::Afro => 0.075,
             Hair::Braids => 0.36,
+            Hair::Dreads => 0.30,
         }
     }
     fn tied(self) -> bool {
@@ -485,7 +488,89 @@ pub fn solid(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> She
             }
             m.out
         }
+        Hair::Dreads => {
+            let mut m = maker(f, s);
+            let mut dice = Dice(11);
+            // Roots a finger's breadth apart.
+            let mut list: Vec<Vec3> = Vec::new();
+            for r in roots(f, s, 1400, &mut dice) {
+                if s.grows(r) > 2.0 && list.iter().all(|o| o.distance(r) > 0.0165 * k) {
+                    list.push(r);
+                }
+            }
+            // From the nape up: what grows higher lies over the rest.
+            list.sort_by(|a, b| a.y.total_cmp(&b.y));
+            let many = list.len().max(1) as f32;
+            for (i, r) in list.iter().enumerate() {
+                let v = (*r - s.mid).normalize_or(Vec3::Y);
+                let over = i as f32 / many;
+                // Out of the face, to the sides and back.
+                let ahead = v.x.max(0.0);
+                let side = if v.z.abs() > 0.02 { v.z.signum() } else { dice.both().signum() };
+                let comb = Vec3::new(-0.35 - 1.1 * ahead, -0.25, side * (0.35 + 0.8 * ahead)) + Vec3::splat(dice.both() * 0.08);
+                let far = long * (0.85 + 0.25 * dice.roll()) + 0.09 * k * v.y.max(0.0);
+                let path = m.fall(*r, comb, far, (0.005 + 0.016 * over) * k, 0.25, 40.0);
+                rope(&mut m, &path, (0.0062 + 0.0018 * dice.roll()) * k, dice.roll() * 50.0, fine);
+            }
+            m.out
+        }
         _ => Shell::default(),
+    }
+}
+
+/// One matted rope along a path, knobbly and closed at its end.
+fn rope(m: &mut Maker, path: &[Vec3], thick: f32, seed: f32, fine: usize) {
+    const N: usize = 7;
+    let long: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let steps = ((long / 0.009) as usize / fine).max(5);
+    let first = m.out.corners.len() as u32;
+    let get = |t: f32| {
+        let u = (t * (path.len() - 1) as f32).clamp(0.0, (path.len() - 1) as f32 - 1e-3);
+        let at = |i: i32| path[i.clamp(0, path.len() as i32 - 1) as usize];
+        let (i, g) = (u as i32, u.fract());
+        // A soft curve through the middles.
+        let (a, b, c) = (at(i - 1).lerp(at(i), 0.5), at(i), at(i).lerp(at(i + 1), 0.5));
+        let (d, e) = (at(i + 1), at(i + 1).lerp(at(i + 2), 0.5));
+        if g < 0.5 {
+            let t = g + 0.5;
+            a.lerp(b, t).lerp(b.lerp(c, t), t)
+        } else {
+            let t = g - 0.5;
+            c.lerp(d, t).lerp(d.lerp(e, t), t)
+        }
+    };
+    let mut side = Vec3::Z;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let mid = get(t);
+        let along = (get((t + 0.03).min(1.0)) - get((t - 0.03).max(0.0))).normalize_or(Vec3::NEG_Y);
+        side = (side - along * side.dot(along)).normalize_or(along.any_orthonormal_vector());
+        let up = side.cross(along);
+        let knob = noise(Vec3::new(seed, t * long / 0.016, 0.0), 41);
+        let round = (1.0 - ((t - 0.96) / 0.04).max(0.0).powi(2)).max(0.0).sqrt().max(0.15);
+        let r = thick * (0.80 + 0.40 * knob) * (1.0 - 0.18 * t) * round;
+        let (joint, weight) = m.weights(mid.y);
+        for j in 0..N {
+            let a = j as f32 / N as f32 * std::f32::consts::TAU;
+            let n = side * a.cos() + up * a.sin();
+            m.out.corners.push(Corner {
+                at: mid + n * r,
+                normal: n,
+                tangent: along.extend(1.0),
+                uv: Vec2::new(j as f32 / N as f32, t * 4.0),
+                joint,
+                weight,
+                tint: Vec3::splat(0.55 + 0.65 * knob),
+                open: 1.0,
+            });
+        }
+    }
+    for i in 0..steps as u32 {
+        for j in 0..N as u32 {
+            let id = |i: u32, j: u32| first + i * N as u32 + j % N as u32;
+            let q = [id(i, j), id(i, j + 1), id(i + 1, j + 1), id(i + 1, j)];
+            m.out.faces.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]]);
+        }
     }
 }
 
@@ -628,7 +713,7 @@ pub fn beard(f: &Figure, s: &Skull, all: &[Corner], style: Beard, long: f32, lev
 
 /// `level` 0 is the fullest; farther away fewer and wider ribbons.
 pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shell {
-    if style == Hair::None {
+    if matches!(style, Hair::None | Hair::Dreads) {
         return Shell::default();
     }
     let (share, wider) = [(1.0, 1.0), (0.42, 1.7), (0.16, 2.8), (0.07, 4.2)][level.min(3)];

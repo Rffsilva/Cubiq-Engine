@@ -79,7 +79,18 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
     for g in &mut f.groups {
         g.least = cell;
     }
-    let worn = model.body.as_ref().and_then(|b| b.worn(model, finish)).unwrap_or_default();
+    let mut worn = model.body.as_ref().and_then(|b| b.worn(model, finish)).unwrap_or_default();
+    let mut layers = model.body.as_ref().map_or(Vec::new(), |b| b.layers(model));
+    if layers.contains(&crate::body::FINE) {
+        let keep: Vec<bool> = layers.iter().map(|l| *l != crate::body::FINE).collect();
+        let mut on = keep.iter();
+        worn.faces.retain(|_| *on.next().unwrap_or(&true));
+        let mut on = keep.iter();
+        worn.part.retain(|_| *on.next().unwrap_or(&true));
+        let mut on = keep.iter();
+        worn.crease.retain(|_| *on.next().unwrap_or(&true));
+        layers.retain(|l| *l != crate::body::FINE);
+    }
     let (lo, hi) = worn.bounds();
     let lo = (f.lo.min(lo) / cell).floor().as_ivec3() - IVec3::ONE;
     let hi = (f.hi.max(hi) / cell).ceil().as_ivec3() + IVec3::ONE;
@@ -156,7 +167,6 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
         cells.extend(a);
         covered.extend(b);
     }
-    let layers = model.body.as_ref().map_or(Vec::new(), |b| b.layers(model));
     // Parts of the body with nothing else on them, beside each other.
     let bare = |k: u32| {
         let own = |i: &crate::model::Item| i.part == k as usize && i.word != crate::body::WORD && matches!(i.op, crate::model::Op::Add);
@@ -210,7 +220,11 @@ fn sheets(
                 let c = (p / cell).floor().as_ivec3();
                 let from = c;
                 if wanted(c) {
-                    let far = (layers.get(t).copied().unwrap_or(0), (p - (c.as_vec3() + 0.5) * cell).dot(out));
+                    // The outermost, and of one sheet what goes through the
+                    // cell's middle, so that a pattern stays even.
+                    let v = p - (c.as_vec3() + 0.5) * cell;
+                    let up = v.dot(out);
+                    let far = (layers.get(t).copied().unwrap_or(0), up - (v - out * up).length());
                     let seen = own.entry(c).or_insert((far, near, t));
                     if far > seen.0 {
                         *seen = (far, near, t);

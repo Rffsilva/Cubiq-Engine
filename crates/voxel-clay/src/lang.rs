@@ -100,6 +100,8 @@ struct Reader {
     pieces: u32,
     /// The thin ends of the newest `branches`, in the model's frame.
     twigs: Vec<(Vec3, Vec3)>,
+    /// What the person's hands do, and whether they sit.
+    limbs: crate::limbs::Said,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -826,6 +828,20 @@ impl Reader {
             let w = l.words.remove(i + 1);
             l.words[i] = format!("on={w}");
         }
+        // `in hand_r`: on the hand, where it closes.
+        let mut grasp = None;
+        if let Some(i) = l.words.iter().position(|w| w == "in") {
+            let word = l.words.get(i + 1).cloned().unwrap_or_default();
+            grasp = match self.which(line, &word)?[..] {
+                [k] => Some(k),
+                _ => return fault(line, "one thing goes into one hand", "for example: part staff in hand_r"),
+            };
+            l.words.remove(i + 1);
+            l.words[i] = format!("on={word}");
+            if l.words.iter().any(|w| w == "pair" || w.starts_with("copies=")) {
+                return fault(line, "one thing goes into one hand", "write a part for each hand");
+            }
+        }
         let kind = l.words.iter().find_map(|w| w.strip_prefix("is=")).map(str::to_string);
         // Settings for the kit piece go to it.
         let mut call = Line {
@@ -907,6 +923,10 @@ impl Reader {
                 (Some(p), _) => self.model.parts[*p].frame,
                 (None, _) => scope.frame,
             };
+            let base = match grasp {
+                Some(_) => base * crate::limbs::grip(&self.model, 0.03),
+                None => base,
+            };
             let cling = a.flag("cling");
             let known = ["is", "on", "melt", "detail", "care", "cling"];
             let (mut places, count) = placing_each(&l, 2, &env, &known, &self.twigs_in(base))?;
@@ -957,6 +977,9 @@ impl Reader {
                     },
                 });
             }
+        }
+        if let (Some(hand), Some(h)) = (grasp, out.first()) {
+            self.held(line, h.part, hand)?;
         }
         if let Some(k) = kind {
             for h in &out {
@@ -1167,6 +1190,27 @@ impl Reader {
                     let v = number(v, env).or_else(|e| fault(l, e, ""))?;
                     self.globals.insert(k.into(), Val::Num(v));
                 }
+            }
+            "hand_l" | "hand_r" | "hands" => self.hand(l, env)?,
+            "hold" => self.hold(l, env, scope)?,
+            "pose" if l.words.get(1).is_some_and(|w| w == "sit") => {
+                if self.model.body.is_none() {
+                    return fault(l, "`pose sit` is for a person", "write it below a line like: person woman age=30");
+                }
+                let a = Args::new(l, 2, env);
+                let seat = a.nums("seat")?;
+                a.done(false)?;
+                self.limbs.sits = match seat.as_deref() {
+                    None => Some(None),
+                    Some([s]) if (0.05..=1.2).contains(s) => Some(Some(*s)),
+                    _ => {
+                        return fault(
+                            l,
+                            "seat is how high the seat is, 0.05 to 1.2 metres",
+                            "for example: pose sit seat=0.45",
+                        );
+                    }
+                };
             }
             "pose" => {
                 if l.words.len() < 3 {
@@ -1412,7 +1456,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style output color let part to use body person skin eyes hair wear pose meant for if def cut paint raise dent branches figure, or a shape: {}",
+                        "lines start with: model style output color let part to use body person skin eyes hair wear hand_r hold pose meant for if def cut paint raise dent branches figure, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -1478,6 +1522,38 @@ impl Reader {
             };
             said.values.push((k.into(), value));
         }
+        // A colour with a pattern, or of metal, gives it to the cloth.
+        if what == "wear" {
+            let named = |w: &String| {
+                let w = match env.get(w) {
+                    Some(Val::Word(w)) => w,
+                    _ => w,
+                };
+                self.model.colours.iter().find(|c| c.name == *w)
+            };
+            if let Some(c) = l.words[1..].iter().filter(|w| !w.contains('=')).skip(1).find_map(named) {
+                let has = |k: &str| said.values.iter().any(|v| v.0 == k);
+                let mut more = Vec::new();
+                match &c.marks {
+                    Some((Marks::Stripes, rgb, every, amount)) if !["stripes", "chevron", "check"].iter().any(|k| has(k)) => {
+                        more.push(("stripes", Value::Words(vec![crate::model::to_hex(*rgb)])));
+                        more.push(("every", Value::Numbers(vec![every.clamp(0.015, 1.0)])));
+                        more.push(("amount", Value::Numbers(vec![amount.clamp(0.05, 0.95)])));
+                    }
+                    Some((Marks::Spots | Marks::Patches, ..)) => self.model.notes.push(format!(
+                        "line {}: cloth shows no spots or patches: `wear` takes stripes=, chevron= or check= and a colour",
+                        l.n
+                    )),
+                    _ => {}
+                }
+                if c.metal > 0.0 {
+                    more.push(("metal", Value::Numbers(vec![c.metal])));
+                    more.push(("rough", Value::Numbers(vec![c.rough])));
+                }
+                more.retain(|(k, _)| !has(k));
+                said.values.extend(more.into_iter().map(|(k, v)| (k.to_string(), v)));
+            }
+        }
         let dress = self.model.dress.get_or_insert_default();
         let slot = match what {
             "skin" => &mut dress.skin,
@@ -1500,6 +1576,101 @@ impl Reader {
         }
         *slot = Some(said);
         Ok(())
+    }
+
+    /// Which hands of the person a word means: 0 the left, 1 the right.
+    fn which(&self, l: &Line, word: &str) -> Res<Vec<usize>> {
+        let v = match word {
+            "hand_l" => vec![0],
+            "hand_r" => vec![1],
+            "hands" => vec![0, 1],
+            _ => return fault(l, format!("'{word}' is no hand"), "hand_l or hand_r"),
+        };
+        let Some(b) = &self.model.body else {
+            return fault(l, "only a person has hands that close", "write it below a line like: person man");
+        };
+        let there = |k: &usize| b.figure.find(["hand_l", "hand_r"][*k]).is_some_and(|j| b.part[j].is_some());
+        if !v.iter().all(there) {
+            return fault(l, format!("this person has no {word}"), "");
+        }
+        Ok(v)
+    }
+
+    /// `hand_r point thumb=0`.
+    fn hand(&mut self, l: &Line, env: &Env) -> Res<()> {
+        let mut words = Vec::new();
+        for w in &l.words[1..] {
+            words.push(match w.split_once('=') {
+                Some((k, v)) => format!("{k}={}", number(v, env).or_else(|e| fault(l, format!("{k}: {e}"), ""))?),
+                None => w.clone(),
+            });
+        }
+        let hand = voxel_human::hand::Hand::parse(&words.join(" ")).or_else(|e| fault(l, e, "for example: hand_r fist"))?;
+        for k in self.which(l, &l.words[0])? {
+            if self.limbs.hands[k].is_some() {
+                return fault(l, "this hand does something already", "one line for each hand");
+            }
+            self.limbs.hands[k] = Some(hand.clone());
+        }
+        Ok(())
+    }
+
+    /// `hold staff in hand_r`: a part made before goes into the hand.
+    fn hold(&mut self, l: &Line, env: &Env, scope: &Scope) -> Res<()> {
+        let example = "for example: hold staff in hand_r";
+        let (Some(name), Some("in"), Some(hand)) = (l.words.get(1), l.words.get(2).map(String::as_str), l.words.get(3)) else {
+            return fault(l, "hold what, in which hand?", example);
+        };
+        let hand = match self.which(l, hand)?[..] {
+            [k] => k,
+            _ => return fault(l, "one thing goes into one hand", example),
+        };
+        let part = match self.find(name, scope)[..] {
+            [p] => p,
+            [] => {
+                return fault(
+                    l,
+                    format!("there is no part '{name}' to hold"),
+                    "write its `part` lines above this one",
+                );
+            }
+            _ => return fault(l, format!("there are several parts '{name}'"), "name one of them, such as staff1"),
+        };
+        let a = Args::new(l, 4, env);
+        let (places, _) = placing(&a, &self.twigs, None)?;
+        a.done(false)?;
+        let [place] = &places[..] else {
+            return fault(l, "one thing goes into one hand", example);
+        };
+        let Some(b) = &self.model.body else { return Ok(()) };
+        let h = b.figure.find(["hand_l", "hand_r"][hand]).and_then(|j| b.part[j]).unwrap_or(0);
+        if part < h || b.part.contains(&Some(part)) {
+            return fault(
+                l,
+                format!("'{name}' cannot go into the hand"),
+                "make it as a part of its own, below the `person` line",
+            );
+        }
+        // Things keep their right and left in either hand.
+        let side = if hand == 0 { mirror() } else { Affine3A::IDENTITY };
+        let to = self.model.parts[h].frame * crate::limbs::grip(&self.model, 0.03) * side * place.frame;
+        let by = to * self.model.parts[part].frame.inverse();
+        crate::limbs::shift(&mut self.model, part, by);
+        self.model.parts[part].parent = Some(h);
+        self.held(l, part, hand)
+    }
+
+    fn held(&mut self, l: &Line, part: usize, hand: usize) -> Res<()> {
+        if self.limbs.held.iter().any(|h| h.1 == hand) {
+            return fault(l, "this hand holds something already", "one thing for each hand");
+        }
+        self.limbs.held.push((part, hand, l.n));
+        Ok(())
+    }
+
+    /// Closes hands and sits down, now that all shapes are there.
+    fn limbs(&mut self) -> Res<()> {
+        crate::limbs::finish(&mut self.model, &self.limbs).map_err(|(line, message, hint)| Fault { line, message, hint })
     }
 
     /// `person woman athletic age=30`: a real body, with its joints as parts.
@@ -1530,7 +1701,15 @@ impl Reader {
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         let person = voxel_human::parse(&words).or_else(|e| fault(l, e, "model_language {\"example\": \"person\"} lists every word"))?;
         let figure = voxel_human::Figure::new(&person);
-        let check = voxel_human::check(&figure);
+        // A bust is measured as the whole person it is of.
+        let whole = person.bust.map(|_| {
+            voxel_human::Figure::new(&voxel_human::Person {
+                bust: None,
+                ..person.clone()
+            })
+        });
+        let whole = whole.as_ref().unwrap_or(&figure);
+        let check = voxel_human::check(whole);
         if !check.problems.is_empty() && !unreal {
             return fault(
                 l,
@@ -1548,7 +1727,21 @@ impl Reader {
         });
         let m = figure.pose(|_| Quat::IDENTITY, Vec3::ZERO);
         let mut part = Vec::new();
+        let pieces = crate::body::pieces(&figure, colours.map(|c| self.model.colours[c].rgb), &[]);
+        // Of a bust there is no more than what its pieces hang on.
+        let mut there = vec![person.bust.is_none(); figure.joints.len()];
+        for (j, ..) in &pieces {
+            let mut up = Some(*j);
+            while let Some(k) = up {
+                there[k] = true;
+                up = figure.joints[k].parent;
+            }
+        }
         for (j, k) in figure.joints.iter().enumerate() {
+            if !there[j] {
+                part.push(None);
+                continue;
+            }
             let at = m[j].transform_point3(k.bound);
             let (stem, side) = match (k.name.strip_suffix("_l"), k.name.strip_suffix("_r")) {
                 (Some(s), _) => (s, "l"),
@@ -1563,7 +1756,6 @@ impl Reader {
             let id = self.add_part(l, stem, String::new(), side, up, frame)?;
             part.push(Some(id));
         }
-        let pieces = crate::body::pieces(&figure, colours.map(|c| self.model.colours[c].rgb));
         let solid: Vec<usize> = pieces.iter().map(|p| p.0).collect();
         for (j, colour, shape) in pieces {
             let mut item = Item {
@@ -1583,7 +1775,7 @@ impl Reader {
             item.place(Affine3A::from_translation(m[j].transform_point3(figure.joints[j].bound)));
             self.model.items.push(item);
         }
-        for (k, v) in crate::body::numbers(&figure) {
+        for (k, v) in crate::body::numbers(whole) {
             self.globals.insert(k.into(), Val::Num(v));
             env.insert(k.into(), Val::Num(v));
         }
@@ -1596,6 +1788,8 @@ impl Reader {
             colours,
             with,
             outfit: None,
+            hands: [None, None],
+            open: person.open > 0.0,
         });
         here.clear();
         Ok(())
@@ -1634,6 +1828,7 @@ impl Reader {
                 within: vec![],
                 pieces: 0,
                 twigs: vec![],
+                limbs: Default::default(),
             };
             let mut e = with_here(env, &h);
             e.entry("i".into()).or_insert(Val::Num(0.0));
@@ -1655,6 +1850,7 @@ impl Reader {
                 );
             }
             self.steps = r.steps;
+            r.limbs()?;
             crate::body::paint_small(&mut r.model);
             if !r.model.items.iter().any(|i| i.op == Op::Add) {
                 return fault(
@@ -2562,6 +2758,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         within: vec![],
         pieces: 0,
         twigs: vec![],
+        limbs: Default::default(),
     };
     r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
     let plain = Line {
@@ -2598,6 +2795,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         env.extend(r.globals.clone());
     }
     r.run(&rest, &mut env, &scope, &mut vec![])?;
+    r.limbs()?;
     crate::body::paint_small(&mut r.model);
     if r.model.body.is_some() {
         let on_body = |i: &&Item| {
