@@ -259,13 +259,13 @@ fn used(b: &Base, part: &str) -> Vec<usize> {
 /// `at`), and lies close over the shoulders: there it stands off the most,
 /// and would puff up.
 fn fit(b: &Base, from: &[Vec3], at: &mut [Vec3]) {
-    // Which corner of the skin is under each corner of the tights: the same
-    // for everybody.
+    // Which corner of the skin is under each corner of the tights, on
+    // the plain body: the same for everybody, whoever is made first.
     static UNDER: std::sync::OnceLock<Vec<(usize, usize)>> = std::sync::OnceLock::new();
     let under = UNDER.get_or_init(|| {
         let skin = used(b, "skin");
         let near = |i: usize| {
-            let far = |s: &usize| (from[*s] - from[i]).length_squared();
+            let far = |s: &usize| (b.corners[*s] - b.corners[i]).length_squared();
             skin.iter().copied().min_by(|p, q| far(p).total_cmp(&far(q)))
         };
         used(b, "tights").into_iter().filter_map(|i| Some((i, near(i)?))).collect()

@@ -621,7 +621,8 @@ note says which lines are only too fine for voxels.
 sunk too deep): move it out or make it an `inlay`. `misses`: a `cut`, `dent`,
 `raise`, `paint`, `line` or `inlay` touches nothing.
 `under cloth`: clothes cut through a plate, a pad or a badge on somebody's
-body, or hide it; it says how deep.
+body, or hide it; it says how deep. Write a skirt or coat after the plates
+it should hang over.
 `clash`: it runs through a part it does not hang on. `flat colours`: all
 colours are as light as each other. `balance`: it would fall over. The
 letter pictures show which part is where.

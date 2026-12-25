@@ -857,7 +857,7 @@ fn under_cloth(r: &mut Report, model: &Model) {
                 weight: Weight::Check,
                 kind: "under cloth",
                 text: format!(
-                    "cloth cuts through the plate on the {name}: {:.0}% of it is under the cloth, up to {deep:.3} m deep. Give the plate more loose=, or make the cloth closer or shorter (cut=tight, loose=, length=).",
+                    "cloth cuts through the plate on the {name}: {:.0}% of it is under the cloth, up to {deep:.3} m deep. Write the cloth after the plate to hang it over, or make it closer or shorter (cut=tight, flare=, length=).",
                     share * 100.0
                 ),
                 line: *line,
@@ -904,9 +904,14 @@ fn under_cloth(r: &mut Report, model: &Model) {
         for p in skin_of(i) {
             // Only the side that looks away from the body, under the piece
             // that hides it most.
-            let over = cloths.iter().filter_map(|c| c.over(k, p, 0.05));
-            let over = over.filter(|(_, way)| i.distance(p + *way * 0.004) > 0.0);
-            let Some(up) = over.map(|o| o.0).reduce(f32::min) else { continue };
+            let Some(away) = crate::body::away(&skins[k], &places, p) else {
+                continue;
+            };
+            if i.distance(p + away * 0.004) <= 0.0 {
+                continue;
+            }
+            let over = cloths.iter().filter_map(|c| c.1.lies(k, p, away, 0.05));
+            let Some(up) = over.reduce(f32::min) else { continue };
             // What is sunk in the body itself is meant to be.
             if skin(k, p) < -0.004 {
                 continue;
