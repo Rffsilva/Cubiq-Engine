@@ -50,6 +50,22 @@ pub struct Projectile {
     pub sound: String,
     /// Its velocity now.
     pub vel: [f64; 3],
+    /// The time scale its launch (`origin`, `v0`, `born`) was made for:
+    /// in slow motion it is launched again, slower, where it is
+    /// (`game.time_scale`), so that clients draw it on the slower curve.
+    #[serde(default = "one")]
+    pub slowed: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+impl Projectile {
+    /// The pull its launch is drawn with: `gravity` as slowed.
+    pub fn drawn_gravity(&self) -> f64 {
+        self.gravity * self.slowed * self.slowed
+    }
 }
 
 /// What to launch (see [`Sim::shoot`]).
@@ -130,6 +146,7 @@ impl Sim {
             effect: s.effect,
             sound: s.sound,
             vel: vel.to_array(),
+            slowed: 1.0,
         }));
         self.spawn(e)
     }
@@ -149,11 +166,29 @@ impl Sim {
         let tick = self.tick;
         for id in ids {
             let e = self.entities.get_mut(&id).expect("listed");
+            let slow = e.slow.unwrap_or(1.0);
             let p = e.projectile.as_mut().expect("listed");
+            if slow != p.slowed {
+                // Launched again from here, at the new pace, with the
+                // time it has left stretched or shrunk to match.
+                if slow > 0.0 && p.slowed > 0.0 {
+                    let left = p.until.saturating_sub(tick) as f64 * p.slowed / slow;
+                    p.until = tick + left.ceil().max(1.0) as u64;
+                }
+                p.origin = e.pos;
+                p.v0 = (DVec3::from_array(p.vel) * slow).to_array();
+                p.born = tick - 1;
+                p.slowed = slow;
+            }
+            if slow == 0.0 {
+                // Stands still in the air, its time with it.
+                p.until += 1;
+                continue;
+            }
             let from = DVec3::from_array(e.pos);
             let mut vel = DVec3::from_array(p.vel);
-            vel.y -= p.gravity * DT;
-            let step = vel * DT;
+            vel.y -= p.gravity * DT * slow;
+            let step = vel * DT * slow;
             let len = step.length();
             let mut hit: Option<(f64, Option<EntityId>, DVec3)> = None;
             if len > 1e-9 {
