@@ -344,13 +344,14 @@ go back to if they do not like the result.
   `"inverted"`: white on black) and `ink_keep` (the one colour ink keeps,
   such as a cat's orange).
 - What drawn figures cost: no more than in the real light. 60 pictures a
-  second allow 16.7 ms for each. 20 smooth people walking in view, drawn
-  (`cubiq speed`, terrain, 2560 x 1600 on screen), take 3.0 ms on an RTX
-  4060 Ti under Windows. An M1 Mac takes 27 ms at full sharpness (1280 x
-  800 traced; 19 ms with nobody in view) and 14 ms at 0.6 of it, so there
-  the game holds 60 by tracing fewer pixels, as it does by itself. `cubiq
-  speed --scenes terrain --scales 1,0.6 --people 20` measures another
-  computer, step by step, without the game's own rules.
+  second allow 16.7 ms for each. 20 smooth people walking in view, all
+  drawn (`cubiq speed`, terrain, 2560 x 1600 on screen), take 3 ms on an
+  RTX 4060 Ti under Windows. An M1 Mac takes 27 ms at full sharpness
+  (1280 x 800 traced; 19 ms with nobody in view) and 14.4 ms at 0.6 of it,
+  the lowest the game goes to by itself. So 20 is about the most for an M1
+  in an open landscape; in a forest, which is slower to draw, plan fewer.
+  `cubiq speed --scenes terrain --scales 1,0.6 --people 20` measures
+  another computer, step by step, without the game's own rules.
 - Named looks switch the whole picture in one tick. `look_save {"name":
   "ember", "look": {"figure_light": "toon", "toon_tones": 3, "line_swell":
   1.5, "rim_colour": "#ffb040", "sky_colour": "#401010", "fog_m": 120}}`
