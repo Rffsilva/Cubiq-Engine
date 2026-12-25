@@ -262,8 +262,14 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
         }
         Some("glb") if args.len() >= 3 => {
             let mut m = load(&args[1], args, read)?;
-            if setting(args, "pose", false) {
-                m = m.posed();
+            let still = m.clone();
+            m = m.posed();
+            let moved = m.items.iter().zip(&still.items).any(|(a, b)| a.frame != b.frame);
+            if !setting(args, "pose", false) {
+                if moved {
+                    eprintln!("note: it stands at rest here; pose=true keeps the pose its text gives");
+                }
+                m = still;
             }
             // `cells=64`: voxels, so many along its longest side.
             let cells = setting(args, "cells", 0.0f32);
