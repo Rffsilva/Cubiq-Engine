@@ -1,0 +1,13 @@
+// Playing a board game or cards at a table: sits thinking, reaches out, moves a piece, sits back, written for the engine.
+loop
+pose s: hips up=-0.46 fwd=-0.2 bend=10; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=10; hand_l at=0.24,0.78,-0.16; hand_r at=0.24,0.80,0.10; neck bend=10; head bend=12
+at 0 s
+at 1.2 s: hand_r at=0.06,1.02,0.08; elbow_r roll=30; head bend=16
+at 2.4 s: hand_r at=0.06,1.02,0.08; elbow_r roll=30; head twist=8
+at 3.0 s: hand_r at=0.50,0.80,-0.06; spine bend=20
+at 3.4 s: hand_r at=0.54,0.80,0.06; spine bend=21
+at 4.0 s
+at 5.0 s: head bend=-2; head twist=-6
+at 6.0 s
+lag 0.03
+life 1

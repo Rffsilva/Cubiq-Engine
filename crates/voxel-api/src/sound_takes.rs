@@ -49,6 +49,10 @@ pub struct LibraryConfig {
     /// Also use the engine's built-in recordings (builtin/...).
     #[serde(default = "yes")]
     pub builtin: bool,
+    /// Also use the Cubiq sound library installed on this machine
+    /// (sound_library {"install": true} or `cubiq sound-install`).
+    #[serde(default = "yes")]
+    pub installed: bool,
 }
 
 impl Default for LibraryConfig {
@@ -57,6 +61,7 @@ impl Default for LibraryConfig {
             folders: Vec::new(),
             shared: true,
             builtin: true,
+            installed: true,
         }
     }
 }
@@ -93,6 +98,12 @@ fn folders_for(root: Option<&Path>) -> (Vec<(PathBuf, &'static str)>, bool) {
             }
         }
     }
+    if cfg.installed
+        && let Some(p) = super::sound_pack::installed()
+        && !v.iter().any(|(q, _)| *q == p)
+    {
+        v.push((p, "installed"));
+    }
     (v, cfg.builtin)
 }
 
@@ -117,7 +128,8 @@ pub struct SoundFound {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct LibraryInfo {
     pub folder: String,
-    /// "game" (sound_library.toml), "shared" (CUBIQ_SOUND_LIBRARY) or "builtin".
+    /// "game" (sound_library.toml), "shared" (CUBIQ_SOUND_LIBRARY),
+    /// "installed" (the Cubiq sound library on this machine) or "builtin".
     pub from: String,
     pub recordings: usize,
     pub licences: std::collections::BTreeMap<String, usize>,
@@ -135,6 +147,9 @@ pub struct LibraryStatus {
     /// What an `index` did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indexed: Option<IndexReport>,
+    /// What an `install` did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed: Option<super::sound_pack::InstallReport>,
     pub notes: Vec<String>,
 }
 
@@ -170,6 +185,18 @@ pub struct LibraryChange {
     /// Use the engine's built-in recordings.
     #[serde(default)]
     pub builtin: Option<bool>,
+    /// Download and install the Cubiq sound library on this machine
+    /// (about 11,000 real CC0 / CC-BY recordings, ~640 MB; every game
+    /// then reaches it). Again later to update it.
+    #[serde(default)]
+    pub install: Option<bool>,
+    /// The library's version to install (a commit or branch of
+    /// Rffsilva/Cubiq-Sounds; default: the engine's pinned one).
+    #[serde(default)]
+    pub install_ref: Option<String>,
+    /// Use the installed Cubiq sound library in this game.
+    #[serde(default)]
+    pub installed: Option<bool>,
 }
 
 fn io(e: impl std::fmt::Display) -> ApiError {
@@ -213,7 +240,7 @@ impl Session {
         let mut notes = shelf.problems.clone();
         if !shelf.has_library() {
             notes.push(format!(
-                "only the engine's few built-in recordings were searched: add a library with sound_library {{\"add\": \"/path/to/recordings\"}} (or set {LIBRARY_ENV})"
+                "only the engine's few built-in recordings were searched: install the Cubiq sound library with sound_library {{\"install\": true}}, or add one with sound_library {{\"add\": \"/path/to/recordings\"}} (or set {LIBRARY_ENV})"
             ));
         }
         let recordings = shelf.find(words, limit, max_seconds);
@@ -268,7 +295,15 @@ impl Session {
             }
             indexed = Some(r);
         }
-        let changes = c.add.is_some() || c.remove.is_some() || c.shared.is_some() || c.builtin.is_some();
+        let mut installed = None;
+        if c.install == Some(true) {
+            installed = Some(super::sound_pack::install(c.install_ref.as_deref()).map_err(|e| {
+                ApiError::new(ErrorCode::Io, e).with_hint(
+                    "needs curl and tar, and about 1.5 GB free while it unpacks; try again, or set CUBIQ_SOUND_PACK_URL to a local copy",
+                )
+            })?);
+        }
+        let changes = c.add.is_some() || c.remove.is_some() || c.shared.is_some() || c.builtin.is_some() || c.installed.is_some();
         if changes {
             let Some(root) = &root else {
                 return Err(ApiError::precondition(
@@ -314,6 +349,9 @@ impl Session {
             if let Some(b) = c.builtin {
                 cfg.builtin = b;
             }
+            if let Some(i) = c.installed {
+                cfg.installed = i;
+            }
             let text = toml::to_string(&cfg).map_err(io)?;
             voxel_project::fsutil::atomic_write(&root.join(LIBRARY_FILE), text.as_bytes()).map_err(io)?;
         }
@@ -331,7 +369,7 @@ impl Session {
         }
         if libraries.iter().all(|l| l.from == "builtin") {
             notes.push(format!(
-                "no sound library yet: index a folder of recordings and add it, sound_library {{\"add\": \"/path/to/recordings\"}}, or set {LIBRARY_ENV} for every game on this machine"
+                "no sound library yet: install the Cubiq sound library (about 11,000 real recordings) with sound_library {{\"install\": true}}, or index a folder of recordings and add it, sound_library {{\"add\": \"/path/to/recordings\"}}, or set {LIBRARY_ENV} for every game on this machine"
             ));
         }
         Ok(LibraryStatus {
@@ -339,6 +377,7 @@ impl Session {
             problems,
             config: root.as_deref().map(read_config),
             indexed,
+            installed,
             notes,
         })
     }

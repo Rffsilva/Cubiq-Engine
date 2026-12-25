@@ -1,0 +1,14 @@
+// Giving or receiving an award: steps up, shakes hands, takes the prize with the other hand, turns to the photo, written for the engine.
+pose st: arms swing=4 spread=7; elbows bend=16
+pose sh: foot_r on=1.12,0,0.12; foot_l on=0.86,0,-0.12; hand_r at=0.44,1.04,0.06; hips bend=5
+at 0 st
+at 0.45 st: leg_r swing=26; knee_r bend=20; leg_l swing=-14; hips fwd=0.35
+at 0.95 st: leg_l swing=20; knee_l bend=10; leg_r swing=-16; hips fwd=0.75; arm_r swing=30; elbow_r bend=50
+at 1.4 sh: hips fwd=1.0
+at 1.6 sh: hips fwd=1.0; hand_r at=0.44,1.10,0.06
+at 1.8 sh: hips fwd=1.0; hand_r at=0.44,1.0,0.06
+at 2.1 sh: hips fwd=1.0; hand_l at=0.44,1.12,-0.12
+at 2.9 sh: hips fwd=1.0 turn=-50; hand_l at=0.3,1.2,-0.1; hand_r at=0.28,1.12,0.08
+at 4.6 sh: hips fwd=1.0 turn=-50; hand_l at=0.3,1.24,-0.1; hand_r at=0.28,1.14,0.08
+lag 0.03
+life 1

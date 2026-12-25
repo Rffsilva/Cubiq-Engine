@@ -1,0 +1,10 @@
+// Sanding the floor: bent over a machine, pushes it forward and draws it back, step by step, written for the engine.
+loop
+pose a: hips bend=38 up=-0.08; foot_l at=0.28,0,-0.14; foot_r at=-0.22,0,0.14 point=16; hand_l at=0.50,0.72,-0.18; hand_r at=0.50,0.72,0.18; neck bend=6; head bend=10
+at 0 a
+at 0.8 a: hips fwd=0.18 bend=44; hand_l at=0.56,0.7,-0.18; hand_r at=0.56,0.7,0.18
+at 1.4 a: hips fwd=0.08 turn=8
+at 2.0 a: hips fwd=0.2 bend=44 turn=6; hand_l at=0.56,0.7,-0.18; hand_r at=0.56,0.7,0.18
+at 2.8 a: hips fwd=0 turn=0
+lag 0.03
+life 1

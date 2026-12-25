@@ -1,0 +1,19 @@
+// Peeling potatoes, apples or a banana: holds it in one hand, draws the peeler toward the body again and again, written for the engine.
+base cmu/141_20 to=5
+pose k: hand_l at=0.32,1.08,-0.06; hand_r at=0.40,1.12,0.05; elbow_r roll=30; neck bend=16; head bend=20
+at 0 k
+at 0.3 k: hand_r at=0.28,1.12,0.06
+at 0.6 k
+at 0.9 k: hand_r at=0.28,1.12,0.06
+at 1.2 k: hand_l at=0.32,1.1,-0.08
+at 1.5 k: hand_r at=0.28,1.12,0.04
+at 1.8 k
+at 2.1 k: hand_r at=0.28,1.12,0.06
+at 2.7 k: hand_r at=0.36,0.98,0.2
+at 3.2 k
+at 3.5 k: hand_r at=0.28,1.12,0.06
+at 3.8 k
+at 4.1 k: hand_r at=0.28,1.12,0.06
+at 5 k
+lag 0.03
+life 1

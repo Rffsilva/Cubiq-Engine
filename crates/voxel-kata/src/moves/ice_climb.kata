@@ -1,0 +1,18 @@
+// Ice climbing: swings two ice axes into the wall in turn and kicks the toes in, written for the engine.
+meant climb
+pose a: hips up=0.1 bend=4; hand_r on=0.40,1.95,0.22; hand_l on=0.38,1.55,-0.22; foot_l on=0.32,0.42,-0.20 point=5; foot_r on=0.32,0.10,0.18 point=5; head bend=-22; neck bend=-8; chest lean=-4
+pose b: hips up=0.32 bend=4; hand_r on=0.40,1.95,0.22; hand_l on=0.40,2.35,-0.22; foot_l on=0.32,0.42,-0.20 point=5; foot_r on=0.32,0.80,0.18 point=5; head bend=-22; neck bend=-8; chest lean=4
+pose c: hips up=0.9 bend=4; hand_r on=0.40,2.75,0.22; hand_l on=0.40,2.35,-0.22; foot_l on=0.32,1.22,-0.20 point=5; foot_r on=0.32,0.90,0.18 point=5; head bend=-22; neck bend=-8; chest lean=-4
+at 0 a
+at 0.5 a: hand_l on=0.10,1.95,-0.30; chest twist=-10
+at 0.75 a: hand_l on=0.40,2.35,-0.22
+at 1.2 a: hand_l on=0.40,2.35,-0.22; foot_r on=0.16,0.62,0.18 point=5
+at 1.4 b
+at 2.1 b: hand_r on=0.10,2.4,0.30; chest twist=10
+at 2.35 b: hand_r on=0.40,2.75,0.22; hips up=0.42
+at 2.8 b: hand_r on=0.40,2.75,0.22; hips up=0.55; foot_l on=0.16,1.0,-0.20 point=5
+at 3.1 c
+at 3.6 c
+event 0.75 hit hand_l
+event 2.35 hit hand_r
+lag 0.03

@@ -1,0 +1,14 @@
+// Shopping: walks along the shelves, stops, takes something down, looks at it, puts it in the basket on the arm, written for the engine.
+pose w1: foot_r at=0.22,0,0.10; foot_l at=-0.2,0,-0.10 point=16; arm_l swing=20 spread=10; elbow_l bend=90; arm_r swing=-10; elbow_r bend=14; head twist=30
+pose w2: foot_l at=0.22,0,-0.10; foot_r at=-0.2,0,0.10 point=16; arm_l swing=20 spread=10; elbow_l bend=90; arm_r swing=16; elbow_r bend=20; head twist=36
+pose st: foot_r at=0.04,0,0.12; foot_l at=-0.04,0,-0.12; arm_l swing=20 spread=10; elbow_l bend=90; hips turn=50
+at 0 w1: hips fwd=0
+at 0.6 w2: hips fwd=0.42
+at 1.2 w1: hips fwd=0.84
+at 1.8 st: hips fwd=1.1; hand_r at=0.42,1.5,0.1; head bend=-10
+at 2.5 st: hips fwd=1.1; hand_r at=0.30,1.24,0.0; head bend=16
+at 3.4 st: hips fwd=1.1; hand_r at=0.24,1.0,-0.18; head bend=20
+at 4.0 w2: hips fwd=1.3
+at 4.6 w1: hips fwd=1.7
+lag 0.03
+life 1

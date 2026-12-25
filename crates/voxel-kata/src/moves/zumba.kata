@@ -1,0 +1,14 @@
+// Zumba: wide steps from side to side with rolling hips, arms sweeping across and up, written for the engine.
+loop
+pose r: hips right=0.22 lean=8 up=-0.12; foot_r on=0,0,0.36; foot_l on=0,0,-0.2 point=20; arms swing=30; arm_r spread=100; arm_l spread=20; elbows bend=40; chest twist=16
+pose m: hips right=0 up=-0.04; foot_r on=0,0,0.2; foot_l on=0,0,-0.2; arms swing=140 spread=30; elbows bend=50
+pose l = mirror r
+pose n = mirror m
+at 0 r
+at 0.4 m
+at 0.8 l
+at 1.2 n
+at 1.6 r
+wave hips lean=6 twist=6 every=0.4
+lag 0.03
+life 1

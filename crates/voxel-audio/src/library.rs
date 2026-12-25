@@ -1226,7 +1226,7 @@ impl TakeLoader for Shelf {
             let mut msg = format!("no recording '{name}' in the sound libraries");
             if self.libraries.is_empty() {
                 msg.push_str(
-                    ": this game has no sound library; add one with sound_library {\"add\": \"/path/to/recordings\"} (or set CUBIQ_SOUND_LIBRARY), use a file in assets/sounds, or a builtin/ id",
+                    ": this game has no sound library; install the Cubiq sound library with sound_library {\"install\": true}, add one with sound_library {\"add\": \"/path/to/recordings\"} (or set CUBIQ_SOUND_LIBRARY), use a file in assets/sounds, or a builtin/ id",
                 );
             } else {
                 let near = self.find(name, 3, None);

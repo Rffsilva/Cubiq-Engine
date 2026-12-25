@@ -1,0 +1,14 @@
+// Playing billiards or pool: bends low over the table, slides the cue back and forth, strikes, written for the engine.
+pose aim: hips bend=66 up=-0.08 turn=-20; foot_l at=0.24,0,-0.16; foot_r at=-0.2,0,0.12; hand_l at=0.72,0.88,-0.16; hand_r at=-0.08,0.98,0.22; neck bend=-30; head bend=-16
+at 0 aim
+at 0.5 aim: hand_r at=-0.2,1.0,0.23
+at 0.9 aim: hand_r at=0.02,0.96,0.21
+at 1.3 aim: hand_r at=-0.2,1.0,0.23
+at 1.7 aim: hand_r at=0.02,0.96,0.21
+at 2.4 aim: hand_r at=-0.26,1.02,0.23
+at 2.6 aim: hand_r at=0.16,0.94,0.2
+at 3.4 aim: hand_r at=0.14,0.94,0.2
+at 4.4 aim: hips bend=14 up=0; hand_l at=0.3,1.0,-0.2; hand_r at=0.1,0.9,0.26; neck bend=0; head bend=6
+event 2.55 hit
+lag 0.03
+life 1

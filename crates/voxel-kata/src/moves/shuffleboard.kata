@@ -1,0 +1,9 @@
+// Playing shuffleboard: steps forward and pushes the disc along the floor with a long cue, written for the engine.
+pose st: foot_l on=0,0,-0.1; foot_r on=0,0,0.1; hand_r at=0.2,0.85,0.22
+at 0 st: hips bend=10
+at 0.7 st: hips bend=14; hand_r at=-0.05,0.85,0.26
+at 1.2 st: hips fwd=0.35 up=-0.14 bend=34; foot_l on=0.6,0,-0.1; foot_r on=0,0,0.1 point=30; hand_r at=0.55,0.75,0.2; arm_l swing=-20 spread=20
+at 1.6 st: hips fwd=0.4 up=-0.16 bend=38; foot_l on=0.6,0,-0.1; foot_r on=0,0,0.1 point=34; hand_r at=0.6,0.78,0.2; arm_l swing=-24 spread=20
+at 2.6 st: hips fwd=0.3 bend=6; foot_l on=0.6,0,-0.1; hand_r at=0.2,0.9,0.24
+lag 0.03
+life 1

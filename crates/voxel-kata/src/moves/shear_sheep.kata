@@ -1,0 +1,12 @@
+// Shearing sheep: bent double over the animal between the legs, long strokes with the clippers, written for the engine.
+loop
+pose b: hips bend=72 up=-0.2; foot_l at=0.14,0,-0.28; foot_r at=0.10,0,0.28; hand_l at=0.44,0.42,-0.16; hand_r at=0.30,0.40,0.12; neck bend=-6
+at 0 b
+at 0.6 b: hand_r at=0.52,0.36,0.02
+at 1.0 b: hand_r at=0.28,0.46,0.16
+at 1.6 b: hand_r at=0.54,0.40,-0.04; hips turn=-6
+at 2.0 b: hand_r at=0.28,0.36,0.2; hand_l at=0.5,0.36,-0.2; hips turn=-6
+at 2.6 b: hand_r at=0.52,0.3,0.1
+at 3.2 b: hips turn=0
+lag 0.03
+life 1

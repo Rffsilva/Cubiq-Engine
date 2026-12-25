@@ -1,0 +1,16 @@
+// Fencing, the sport: en garde, small steps forward and back, a long lunge with the foil arm straight, written for the engine.
+pose guard: hips turn=-60 up=-0.16; foot_r on=0.24,0,0; foot_l on=-0.28,0,-0.04; hand_r on=0.55,1.18,0; arm_l swing=-10 spread=80; elbow_l bend=100; head twist=55
+pose lunge = guard: hips up=-0.42 lean=14; foot_r on=1.12,0,0; foot_l on=-0.06,0,-0.04; hand_r on=1.5,1.16,0; arm_l swing=-10 spread=60; elbow_l bend=10
+at 0 guard
+at 0.25 guard: hips fwd=0.12; foot_r on=0.46,0,0
+at 0.45 guard: hips fwd=0.22; foot_r on=0.46,0,0; foot_l on=-0.06,0,-0.04; hand_r on=0.78,1.18,0
+at 0.75 guard: hips fwd=0.10; foot_r on=0.46,0,0; hand_r on=0.68,1.2,0
+at 0.95 guard: hips fwd=0
+at 1.2 guard: hips fwd=0.12; foot_r on=0.46,0,0
+at 1.35 guard: hips fwd=0.22; foot_r on=0.46,0,0; foot_l on=-0.06,0,-0.04; hand_r on=0.9,1.24,0
+at 1.65 lunge: hips fwd=0.66
+at 1.9 lunge: hips fwd=0.68
+at 2.4 guard: hips fwd=0.22; foot_r on=0.46,0,0; foot_l on=-0.06,0,-0.04; hand_r on=0.78,1.18,0
+at 2.8 guard: hips fwd=0
+life 0.5
+lag 0.03

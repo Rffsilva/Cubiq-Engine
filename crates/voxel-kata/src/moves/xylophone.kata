@@ -1,0 +1,14 @@
+// Playing the xylophone: bends over the bars and strikes left and right with two mallets, written for the engine.
+loop
+pose p: hips bend=14; foot_l at=0.08,0,-0.13; foot_r at=0.08,0,0.13; hand_l at=0.44,1.0,-0.2; hand_r at=0.44,1.0,0.2; elbows roll=60; neck bend=14; head bend=12
+at 0 p
+at 0.2 p: hand_l at=0.44,1.12,-0.24
+at 0.4 p: hand_l at=0.46,0.99,-0.3; hand_r at=0.44,1.12,0.18
+at 0.6 p: hand_l at=0.44,1.1,-0.1; hand_r at=0.46,0.99,0.06
+at 0.8 p: hand_l at=0.46,0.99,0.0; hand_r at=0.44,1.12,0.24; chest twist=8
+at 1.0 p: hand_l at=0.44,1.12,-0.1; hand_r at=0.46,0.99,0.38; chest twist=10
+at 1.2 p: hand_l at=0.46,0.99,-0.08; hand_r at=0.44,1.1,0.2
+at 1.4 p: hand_r at=0.46,0.99,0.16; hand_l at=0.44,1.1,-0.3
+at 1.6 p
+lag 0.03
+life 1

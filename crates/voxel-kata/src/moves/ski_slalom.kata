@@ -1,0 +1,12 @@
+// Skiing slalom: fast short turns round the gates, the knees swinging from side to side, written for the engine.
+loop
+pose r: hips turn=-14 up=-0.3 bend=30 lean=16 right=0.2; foot_l at=0.18,0,-0.34; foot_r at=0.14,0,-0.10; hand_l at=0.45,1.0,-0.34; hand_r at=0.45,0.95,0.34; spine lean=-14; neck bend=-14
+pose m: hips up=-0.12 bend=22 turn=0 right=0; foot_l at=0.08,0,-0.12; foot_r at=0.08,0,0.12; hand_l at=0.45,1.08,-0.34; hand_r at=0.45,1.08,0.34; neck bend=-12
+pose l = mirror r
+at 0 r
+at 0.4 m
+at 0.8 l
+at 1.2 m
+at 1.6 r
+lag 0.03
+life 1

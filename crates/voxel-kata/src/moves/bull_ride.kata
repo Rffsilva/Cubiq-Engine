@@ -1,0 +1,12 @@
+// Riding a mechanical bull or a bucking horse: one hand down on the rope, the other high, thrown forward and back, written for the engine.
+loop
+pose st: hips up=-0.2 turn=0; legs swing=48 spread=38; knees bend=66; hand_l by=0.26,0.02,0; arm_r swing=60 spread=100; elbow_r bend=60
+at 0 st: hips bend=26 up=-0.1; arm_r spread=70
+at 0.38 st: hips bend=-24 up=-0.28; arm_r spread=130; neck bend=14
+at 0.8 st: hips bend=22 up=-0.08 turn=16; arm_r spread=70
+at 1.2 st: hips bend=-26 up=-0.28 turn=22 lean=8; arm_r spread=130; neck bend=14
+at 1.6 st: hips bend=24 up=-0.1 turn=2 lean=-8; arm_r spread=74
+at 2.0 st: hips bend=-22 up=-0.28 turn=-8; arm_r spread=125; neck bend=12
+at 2.4 st: hips bend=26 up=-0.1; arm_r spread=70
+lag 0.03
+life 1

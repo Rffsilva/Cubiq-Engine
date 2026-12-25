@@ -1,0 +1,14 @@
+// Presenting the weather forecast: half turned to the map, one arm sweeps over it, then back to the viewers, written for the engine.
+base cmu/141_20 to=6
+pose f: hand_l at=0.26,1.04,-0.06; hand_r at=0.26,1.04,0.06
+at 0 f
+at 0.7 f: arm_r swing=20 spread=84; elbow_r bend=24; chest twist=18; head twist=30
+at 1.4 f: arm_r swing=20 spread=108; elbow_r bend=20; chest twist=18; head twist=34
+at 2.1 f: arm_r swing=30 spread=66; elbow_r bend=30; chest twist=14; head twist=0
+at 2.8 f
+at 3.5 f: arm_r swing=20 spread=96; elbow_r bend=20; chest twist=20; head twist=30
+at 4.2 f: arm_r swing=20 spread=70; elbow_r bend=26; chest twist=16; head twist=6
+at 5.0 f: hand_l at=0.34,1.14,-0.2; hand_r at=0.34,1.14,0.2
+at 6 f
+lag 0.03
+life 1

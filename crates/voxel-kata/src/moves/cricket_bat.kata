@@ -1,0 +1,12 @@
+// Playing cricket: waits with the bat down, steps out and drives the ball along the ground, written for the engine.
+pose wait: hips turn=80 bend=30 up=-0.1; foot_l on=0.18,0,0; foot_r on=-0.18,0,0; hand_l at=-0.04,0.82,-0.3; hand_r at=-0.08,0.72,-0.3; head twist=-60
+at 0 wait
+at 0.4 wait: hand_l at=-0.1,0.9,-0.28; hand_r at=-0.14,0.8,-0.28
+at 0.8 wait
+at 1.2 wait: hand_l at=-0.3,1.3,-0.1; hand_r at=-0.36,1.2,-0.08; hips fwd=0.08
+at 1.5 wait: hips turn=60 fwd=0.4 up=-0.2; foot_l on=0.75,0,0; hand_l at=0.25,0.9,-0.4; hand_r at=0.2,0.78,-0.38
+at 1.75 wait: hips turn=40 fwd=0.45 up=-0.16; foot_l on=0.75,0,0; foot_r on=-0.12,0,0 point=30; hand_l at=0.5,1.3,-0.2; hand_r at=0.48,1.18,-0.14
+at 2.3 wait: hips turn=36 fwd=0.45 up=-0.12; foot_l on=0.75,0,0; foot_r on=-0.12,0,0 point=30; hand_l at=0.36,1.5,-0.1; hand_r at=0.34,1.4,0
+event 1.5 hit
+lag 0.03
+life 1

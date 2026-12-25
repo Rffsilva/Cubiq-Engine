@@ -1,0 +1,13 @@
+// Ski jumping: crouched run down the ramp, springs up and flies leaning far forward, lands with one ski ahead, written for the engine.
+pose tuck: hips bend=52 up=-0.30; foot_l at=0.12,0,-0.1; foot_r at=0.12,0,0.1; arms swing=-10; neck bend=-34; head bend=-14
+pose fly: hips bend=46 up=0.5; legs swing=-2 spread=12; feet point=-20; arms swing=-24 spread=12; neck bend=-20
+pose land: hips up=-0.28 bend=12; foot_l at=0.4,0,-0.06; foot_r at=-0.3,0,0.06 point=40; arms spread=88
+at 0 tuck
+at 1.2 tuck: hips up=-0.34
+at 1.5 fly: hips up=0.2
+at 1.9 fly
+at 3.2 fly: hips up=0.4
+at 3.7 land
+at 4.4 land
+life 0.3
+lag 0.03

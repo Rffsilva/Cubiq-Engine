@@ -1,0 +1,11 @@
+// Deadlift: grips a heavy barbell on the floor, stands up with it, sets it down, written for the engine.
+loop
+pose down: hips bend=62 up=-0.24; knees bend=62; hand_l at=0.24,0.24,-0.26; hand_r at=0.24,0.24,0.26; neck bend=-22; head bend=-12; foot_l at=0.1,0,-0.13; foot_r at=0.1,0,0.13
+pose up: hips bend=-3; arms swing=8 spread=9; elbows bend=2; chest bend=-6; foot_l at=0,0,-0.13; foot_r at=0,0,0.13
+at 0 down
+at 0.5 down
+at 1.5 up
+at 2.1 up
+at 3.0 down
+life 0.6
+lag 0.03

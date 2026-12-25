@@ -1,0 +1,15 @@
+// Swimming front crawl: flat on the water, one arm over and then the other, legs kicking, written for the engine.
+loop
+pose r: hips bend=88 up=0.1 lean=0; arm_r swing=172 spread=6; elbow_r bend=6; arm_l swing=-14 spread=14; elbow_l bend=16; neck bend=-10; feet point=40
+pose rm: hips bend=88 up=0.1; arm_r swing=100 spread=10; elbow_r bend=50; arm_l swing=-20 spread=84; elbow_l bend=80; spine twist=-22; head twist=-50; feet point=40
+pose l = mirror r
+pose lm = mirror rm
+at 0 r
+at 0.4 rm
+at 0.75 l
+at 1.15 lm
+at 1.5 r
+wave leg_l swing=13 every=0.3
+wave leg_r swing=13 every=0.3 phase=0.5
+life 0.3
+lag 0.03

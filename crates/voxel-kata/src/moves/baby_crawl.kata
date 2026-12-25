@@ -1,0 +1,13 @@
+// A baby crawls: on hands and knees, head up, short quick reaches, then sits back, written for the engine.
+pose l: hips up=-0.56 bend=78; leg_l swing=66 spread=14; knee_l bend=78; leg_r swing=96 spread=14; knee_r bend=92; feet point=50; hand_l at=0.56,0.02,-0.18; hand_r at=0.34,0.02,0.18; neck bend=-26; head bend=-24
+pose r = mirror l
+at 0 l: hips fwd=0
+at 0.3 r: hips fwd=0.13
+at 0.6 l: hips fwd=0.26
+at 0.9 r: hips fwd=0.39
+at 1.2 l: hips fwd=0.52
+at 1.5 r: hips fwd=0.65
+at 2.2 r: hips fwd=0.5 bend=20 up=-0.66; legs swing=70 spread=30; knees bend=140; hand_l at=0.36,0.3,-0.2; hand_r at=0.4,0.5,0.2; neck bend=0; head bend=-4
+at 3.0 r: hips fwd=0.5 bend=16 up=-0.66; legs swing=70 spread=30; knees bend=140; hand_l at=0.36,0.3,-0.2; hand_r at=0.44,0.72,0.2; neck bend=0; head bend=-6
+lag 0.03
+life 1

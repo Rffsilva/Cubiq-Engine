@@ -1,0 +1,15 @@
+// Doing someone's hair: stands behind, both hands up at the other's head, combs, pulls and winds, written for the engine.
+base cmu/79_90 to=6
+pose h: hand_l at=0.40,1.32,-0.10; hand_r at=0.40,1.36,0.10; arms spread=16; neck bend=8; head bend=10
+at 0 h
+at 0.6 h: hand_r at=0.36,1.16,0.14
+at 1.1 h: hand_r at=0.42,1.40,0.06
+at 1.7 h: hand_r at=0.36,1.14,0.12
+at 2.2 h: hand_r at=0.40,1.38,0.16; hand_l at=0.40,1.36,0.02
+at 2.9 h: hand_r at=0.34,1.24,0.34; head twist=12
+at 3.5 h: hand_l at=0.36,1.18,-0.14
+at 4.1 h: hand_l at=0.42,1.40,-0.08
+at 4.8 h: hand_r at=0.36,1.14,0.10
+at 6 h
+lag 0.03
+life 1

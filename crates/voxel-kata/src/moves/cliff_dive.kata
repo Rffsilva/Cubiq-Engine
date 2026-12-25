@@ -1,0 +1,17 @@
+// Dives off a cliff or a springboard into the water: arms up, leaps, folds and goes in head first, written for the engine.
+pose ready: arms swing=172 spread=8; chest bend=-6
+pose load: foot_l on=0,0,-0.09; foot_r on=0,0,0.09; hips up=-0.18; hips bend=30; arms swing=30; neck bend=-10
+pose off: hips bend=16 fwd=0.16 up=0.04; foot_l on=0,0,-0.09 point=50; foot_r on=0,0,0.09 point=50; arms swing=165
+pose fly: hips bend=90 fwd=1.0 up=0.62; arms swing=165; legs swing=20; feet point=60
+pose pike: hips bend=140 fwd=1.6 up=0.1; arms swing=172; legs swing=30; feet point=60
+pose in: hips bend=176 fwd=2.0 up=-0.9; arms swing=178; feet point=60
+at 0 ready
+at 0.6 ready
+at 0.7 ready: arms swing=120
+at 1.1 load
+at 1.4 off
+at 1.8 fly
+at 2.2 pike
+at 2.6 in
+lag 0.01
+life 1
