@@ -174,6 +174,28 @@ fn sound_index(a: &SoundIndexArgs) -> i32 {
     }
 }
 
+#[derive(Args, Debug)]
+struct SoundInstallArgs {
+    /// The library's version: a commit or branch of Rffsilva/Cubiq-Sounds
+    /// (default: the one this engine was tested with).
+    #[arg(long = "ref")]
+    git_ref: Option<String>,
+}
+
+fn sound_install(a: &SoundInstallArgs) -> i32 {
+    eprintln!("downloading the Cubiq sound library (about 640 MB)...");
+    match voxel_api::session::sound_pack::install(a.git_ref.as_deref()) {
+        Ok(r) => {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Interactive viewer (default).
@@ -359,6 +381,10 @@ enum Command {
     /// takes can play its recordings: ids, licences, lengths, tags and
     /// measures of every WAV, OGG and FLAC file under the folder.
     SoundIndex(SoundIndexArgs),
+    /// Download the Cubiq sound library (about 11,000 real CC0 and CC-BY
+    /// recordings) into ~/.voxel/sounds; every game then makes sounds from
+    /// words with it (MCP: sound_library {"install": true}).
+    SoundInstall(SoundInstallArgs),
     /// Judge sounds and animations an agent put up: opens the review page
     /// in the browser and keeps the answers for the agent.
     Review(review_cli::ReviewArgs),
@@ -477,6 +503,7 @@ fn main() {
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
         Command::SoundIndex(a) => sound_index(&a),
+        Command::SoundInstall(a) => sound_install(&a),
         Command::Review(a) => review_cli::run(&a),
         Command::AiPlay(a) => ai_play_cli::run(&a),
         Command::New(a) => new_game::run(&a),

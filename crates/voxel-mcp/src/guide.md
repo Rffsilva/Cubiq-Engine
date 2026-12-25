@@ -622,6 +622,18 @@ swell, and every voice module works on it (`filter hp cut=300`, `amp`,
 each other and with synthesized voices; see "Real recordings: takes" in
 `sound_language`.
 
+- First, if `sound_library {}` lists no library but "builtin", install
+  the Cubiq sound library: `sound_library {"install": true}` (or
+  `cubiq sound-install`) downloads about 11,000 real CC0 and CC-BY
+  recordings (~640 MB, from the Rffsilva/Cubiq-Sounds repository) into
+  `~/.voxel/sounds/cubiq-sounds`, labelled with what a listening model
+  heard in each. Every game on the machine then reaches it as the
+  "installed" library, and `sound_design` builds sounds from words with
+  it (179 of 321 test descriptions match unseen real recordings with
+  it; with only the built-in recordings, few do). `{"installed": false}`
+  leaves it out of one game; install again to update.
+  `CUBIQ_SOUND_PACK_DIR` moves it, `CUBIQ_SOUND_PACK_URL` installs from
+  another address or a local .tar.gz.
 - `sound_library {}` shows the libraries the game reaches: folders of
   recordings with an index (id, licence, author, length, tags and
   measures of every WAV/OGG/FLAC). `{"add": "/path/to/recordings"}`

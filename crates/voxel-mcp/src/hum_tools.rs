@@ -453,7 +453,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "The sound libraries this game's Hum takes can use (folders of real recordings, each with an index: ids, licences, authors, lengths, tags and measures), and changes to them: index (make or refresh a folder's index; only new or changed files are measured; an index.tsv in the folder gives licences, authors and tags; index_file keeps the index outside a shared folder), add / remove (the game's sound_library.toml; a folder with no index is indexed first), shared (use this machine's CUBIQ_SOUND_LIBRARY folders), builtin (the engine's built-in recordings). With no arguments: the libraries, recordings per licence and problems.",
+        description = "The sound libraries this game's Hum takes can use (folders of real recordings, each with an index: ids, licences, authors, lengths, tags and measures), and changes to them: index (make or refresh a folder's index; only new or changed files are measured; an index.tsv in the folder gives licences, authors and tags; index_file keeps the index outside a shared folder), add / remove (the game's sound_library.toml; a folder with no index is indexed first), shared (use this machine's CUBIQ_SOUND_LIBRARY folders), builtin (the engine's built-in recordings), install (download the Cubiq sound library, about 11,000 real CC0 / CC-BY recordings, ~640 MB, into this machine's ~/.voxel/sounds; every game then reaches it as the installed library, and sound_design makes sounds from words with it; again to update), installed (use it in this game or not). With no arguments: the libraries, recordings per licence and problems; start with install when a game has no library.",
         annotations(destructive_hint = false, idempotent_hint = true)
     )]
     async fn sound_library(
@@ -461,7 +461,7 @@ impl VoxelServer {
         ct: CancellationToken,
         Parameters(a): Parameters<LibraryChange>,
     ) -> Result<Json<LibraryStatus>, ToolError> {
-        self.run(ct, std::time::Duration::from_secs(600), move |s, _, _| s.sound_library(&a))
+        self.run(ct, std::time::Duration::from_secs(3600), move |s, _, _| s.sound_library(&a))
             .await
     }
 
