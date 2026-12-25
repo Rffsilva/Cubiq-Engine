@@ -110,6 +110,48 @@ fn round_about() -> impl Iterator<Item = IVec3> {
         .map(|k| IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))
 }
 
+/// Real things are rough all over: their bumps of a voxel or two on a side go
+/// and their notches fill, so that sides and edges read. `real`: which cells
+/// are such a thing's.
+pub fn even(cells: &mut Vec<Cell>, told: &mut Vec<Told>, size: IVec3, real: impl Fn(&Told) -> bool, dug: impl Fn(IVec3) -> bool) {
+    for _ in 0..2 {
+        let grid = Grid::new(size, cells);
+        let full = |p: IVec3| grid.get(p).is_some();
+        let mut gone = vec![false; cells.len()];
+        let mut near: Vec<IVec3> = Vec::new();
+        for (i, c) in cells.iter().enumerate().filter(|(i, _)| real(&told[*i])) {
+            let mut open = SIDES.iter().filter(|s| !full(c.0 + **s)).copied();
+            let Some(first) = open.next() else { continue };
+            for up in std::iter::once(first).chain(open) {
+                near.push(c.0 + up);
+                // Next to nothing beside it, on ground that is whole.
+                let level = |h: i32| round_about().filter(|q| q.dot(up) == h && full(c.0 + *q)).count();
+                gone[i] |= full(c.0 - up) && level(1) == 0 && level(0) <= 2 && level(-1) == 9;
+            }
+        }
+        near.sort_unstable_by_key(|p| p.to_array());
+        near.dedup();
+        let mut new = Vec::new();
+        for p in near {
+            let round = round_about().filter(|q| full(p + *q)).count();
+            if round < 17 || dug(p) {
+                continue;
+            }
+            if let Some(i) = SIDES.iter().filter_map(|s| grid.get(p + *s)).find(|i| real(&told[*i]) && !gone[*i]) {
+                new.push(((p, cells[i].1, cells[i].2), told[i]));
+            }
+        }
+        let mut k = gone.iter();
+        cells.retain(|_| !k.next().unwrap_or(&false));
+        let mut k = gone.iter();
+        told.retain(|_| !k.next().unwrap_or(&false));
+        for (c, t) in new {
+            cells.push(c);
+            told.push(t);
+        }
+    }
+}
+
 /// Takes voxels away that nothing asked for: loose crumbs and single bumps
 /// on a side; fills single pits unless `dug` says that they are meant.
 pub fn shape(cells: &mut Vec<Cell>, told: &mut Vec<Told>, size: IVec3, look: &Look, dug: impl Fn(IVec3) -> bool) {

@@ -56,3 +56,58 @@ fn the_list_is_there_and_words_choose_from_it() {
     let some = real_words(Some("red armchair"));
     assert!(some.lines().count() <= 12 && some.contains("chair"), "{some}");
 }
+
+/// How long the edges with a face on one side only are, all together.
+fn open_edges(m: &Mesh) -> f32 {
+    let key = |i: u32| (m.at[i as usize] * 1e4).round().as_ivec3().to_array();
+    let mut seen = std::collections::HashMap::new();
+    for t in &m.faces {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            let e = (key(a).min(key(b)), key(a).max(key(b)));
+            let long = m.at[a as usize].distance(m.at[b as usize]);
+            seen.entry(e).or_insert((0, long)).0 += 1;
+        }
+    }
+    seen.values().filter(|s| s.0 == 1).map(|s| s.1).sum()
+}
+
+#[test]
+fn a_cut_leaves_the_rest_whole() {
+    let plain = made("model m\nreal barrel height=1\n");
+    let cut = made("model m\nreal barrel height=1\ncut box at=0,1,0 size=2,1,2\n");
+    let ((lo, _), (cut_lo, cut_hi)) = (range(&plain), range(&cut));
+    assert!((lo - cut_lo).abs().max_element() < 0.01, "{lo} {cut_lo}");
+    assert!((cut_hi.y - 0.5).abs() < 0.01, "{cut_hi}");
+    // Closed by the wall of the cut, or open along one ring at the most.
+    assert!(
+        open_edges(&cut) < open_edges(&plain) + 6.0,
+        "{} {}",
+        open_edges(&cut),
+        open_edges(&plain)
+    );
+    // Nothing is left in the cut.
+    assert!(cut.at.iter().all(|p| p.y < 0.51));
+}
+
+#[test]
+fn a_new_colour_goes_to_one_of_its_main_colours() {
+    let green = |t: &str| {
+        let m = made(t);
+        let of = |p: &voxel_clay::Paint| p.rgb.y > 1.5 * p.rgb.x.max(p.rgb.z);
+        m.paint.iter().filter(|p| of(p)).count() as f32 / m.paint.len() as f32
+    };
+    let own = green("model m\nreal bolt_action_rifle_7_62\n");
+    let new = green("model m\nreal bolt_action_rifle_7_62 color1=#1fa01f\n");
+    assert!(own < 0.05 && new > 0.25 && new < 0.95, "{own} {new}");
+    assert!(refused("model m\nreal katana_stand color3=#ff0000\n").contains("main colour"));
+}
+
+#[test]
+fn a_thin_blade_is_whole_in_voxels() {
+    let m = parse("model m\nreal antique_katana height=1\n").unwrap();
+    let v = voxel_clay::voxels::voxels(&m, 1.0 / 64.0, false);
+    let rows: std::collections::HashSet<i32> = v.cells.iter().map(|c| c.0.y).collect();
+    let (lo, hi) = (rows.iter().min().unwrap(), rows.iter().max().unwrap());
+    assert!(rows.len() as i32 == hi - lo + 1 && hi - lo > 58, "{} of {}", rows.len(), hi - lo + 1);
+}

@@ -19,6 +19,9 @@ the proportions, two or three of them stretch it.
 - `color=NAME` or a colour: the thing in that colour, with its own light and
   dark. `keep=0.4` lets that much of its own colours through (1 without a
   `color`).
+- `color1=green color2=black`: new colours for its main ones only. The search
+  by words tells them in this order (`colours #6b4a2c 70%, #2b2b2e 25%`: wood
+  and metal), so a brown rifle gets a green stock and stays black elsewhere.
 - `piece=2`: only one loose piece of it, the largest is 1. Some names hold two
   or more things side by side (`fire_hydrant`, `brass_goblets`): take the one
   you need. A wrong number says how many there are.
@@ -29,6 +32,8 @@ the proportions, two or three of them stretch it.
   another colour with a cushion, a sword with a new guard, a ship with your own
   sails, a boat's hull under your own cabin. Write from shapes only what has no
   near one.
+- Thin blades, hoses and legs stay whole in voxels by themselves: no hidden cores
+  are needed. Cuts are clean, also in thin things.
 - What it cannot do: bend at joints of its own. Living people and animals are
   `person` and `animal`; the animals here are for scenes that stand still.
 

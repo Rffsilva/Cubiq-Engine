@@ -218,6 +218,7 @@ impl Thing {
             pictures: Vec::new(),
             piece: Vec::new(),
             pieces: 0,
+            tones: Vec::new(),
         };
         let turn = Mat3::from_rotation_y(self.turn.to_radians());
         let mid = Vec3::new(head.size[0] * 0.5, 0.0, head.size[2] * 0.5);
@@ -259,6 +260,7 @@ impl Thing {
         }
         weld(&mut r);
         (r.piece, r.pieces) = pieces(&r.points, &r.faces);
+        r.tones = crate::tones(&r);
         r
     }
 }

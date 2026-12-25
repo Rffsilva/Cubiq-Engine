@@ -40,6 +40,8 @@ pub struct Pictured {
     pub keep: f32,
     /// How light it is all over.
     pub light: f32,
+    /// New colours for its main ones (`Real::tones`), where they get any.
+    pub new: [Option<Vec3>; 3],
     /// For voxels: where it is not solid it is a shell, at least this thick.
     pub shell: f32,
 }
@@ -514,9 +516,23 @@ impl Skin {
         let (_, f, w) = self.nearest(p)?;
         let mut look = o.real.look(o.faces[f] as usize, w, dot);
         if o.keep < 1.0 {
-            // Its lights and darks stay: carving, seams and dirt.
-            let shade = (voxel_real::light(look.rgb) / o.light.max(0.02)).clamp(0.2, 2.2).powf(0.8);
-            look.rgb = (given * shade).min(Vec3::ONE).lerp(look.rgb, o.keep);
+            // Each of its main colours may get one of its own.
+            let around = o.real.around(o.faces[f] as usize, w);
+            let given = match &o.new {
+                [None, None, None] => Some((given, o.light)),
+                new => {
+                    let k = o.real.tone(look.rgb.lerp(around, 0.3));
+                    let was = o.real.tones.get(k).map_or(o.light, |t| voxel_real::light(t.0));
+                    new.get(k).copied().flatten().map(|c| (c, was))
+                }
+            };
+            if let Some((given, was)) = given {
+                // Its small lights and darks stay: carving, seams and dirt.
+                // Large ones, such as another stuff beside it, only a little.
+                let (here, around) = (voxel_real::light(look.rgb) + 0.02, voxel_real::light(around) + 0.02);
+                let shade = (here / around).powf(0.8) * (around / (was + 0.02)).powf(0.35);
+                look.rgb = (given * shade.clamp(0.25, 2.0)).min(Vec3::ONE).lerp(look.rgb, o.keep);
+            }
         }
         Some(look)
     }

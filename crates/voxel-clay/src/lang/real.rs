@@ -18,7 +18,24 @@ pub fn words(find: Option<&str>) -> String {
         format!("- `{}` ({:.2} long, {:.2} high, {:.2} wide): {}", t.name, s.x, s.y, s.z, t.about)
     };
     if let Some(words) = find {
-        let all: Vec<String> = voxel_real::find(words).into_iter().take(12).map(one).collect();
+        let tones = |t: &'static Thing| {
+            let r = t.real();
+            let all: Vec<String> = r
+                .tones
+                .iter()
+                .map(|(c, share)| {
+                    let [r, g, b] = (*c * 255.0).to_array().map(|v| v.round() as u8);
+                    format!("#{r:02x}{g:02x}{b:02x} {:.0}%", share * 100.0)
+                })
+                .collect();
+            let pieces = if r.pieces > 1 {
+                format!("; {} loose pieces", r.pieces)
+            } else {
+                String::new()
+            };
+            format!("{}; colours {}{pieces}", one(t), all.join(", "))
+        };
+        let all: Vec<String> = voxel_real::find(words).into_iter().take(12).map(tones).collect();
         return if all.is_empty() {
             format!("Nothing real fits '{words}'.")
         } else {
@@ -51,7 +68,7 @@ pub(super) fn shape(a: &Args) -> Res<(Shape, Affine3A)> {
     };
     a.used.borrow_mut().push(flag.into());
     let piece = a.num("piece", 0.0)?;
-    let coloured = ["color", "colour"].iter().any(|k| a.raw(k).is_some());
+    let coloured = ["color", "colour", "color1", "color2", "color3"].iter().any(|k| a.raw(k).is_some());
     let keep = a.num("keep", if coloured { 0.0 } else { 1.0 })?;
     if !(0.0..=1.0).contains(&keep) {
         return a.bad("keep", "how much of its own colour stays, 0 to 1".into());
@@ -82,6 +99,39 @@ pub(super) fn shape(a: &Args) -> Res<(Shape, Affine3A)> {
     };
     let scale = Vec3::from_array(by.map(|b| b.unwrap_or(all)));
     Ok((Shape::Skin(skin), Affine3A::from_scale(scale)))
+}
+
+/// `color1=green color3=black`: new colours for its main ones.
+pub(super) fn recolour(a: &Args, shape: &mut Shape, new: [Option<Vec3>; 3]) -> Res<()> {
+    let Shape::Skin(s) = shape else { return Ok(()) };
+    let Some(k) = (0..3).rev().find(|k| new[*k].is_some()) else {
+        return Ok(());
+    };
+    let tones = s.picture.as_ref().map_or(0, |o| o.real.tones.len());
+    if k >= tones {
+        return a.bad(
+            ["color1", "color2", "color3"][k],
+            format!("it has {tones} main colour{}", if tones == 1 { "" } else { "s" }),
+        );
+    }
+    // Copies share it. The old skin is kept too: its address is the key.
+    type Kept = HashMap<(usize, [u32; 9]), (Arc<Skin>, Arc<Skin>)>;
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let bits = std::array::from_fn(|i| new[i / 3].map_or(u32::MAX, |c| c[i % 3].to_bits()));
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_default();
+    if kept.len() > 200 {
+        kept.clear();
+    }
+    let made = kept.entry((Arc::as_ptr(s) as usize, bits)).or_insert_with(|| {
+        let mut one = (**s).clone();
+        if let Some(o) = &mut one.picture {
+            o.new = new;
+        }
+        (s.clone(), Arc::new(one))
+    });
+    *s = made.1.clone();
+    Ok(())
 }
 
 /// The thing, or one loose piece of it, as a skin that stands on 0. Kept:
@@ -123,6 +173,7 @@ fn skin(t: &'static Thing, r: &Arc<Real>, piece: usize, keep: f32) -> Arc<Skin> 
         faces,
         keep,
         light: r.light(),
+        new: [None; 3],
         shell: 0.0,
     });
     let s = Arc::new(s);

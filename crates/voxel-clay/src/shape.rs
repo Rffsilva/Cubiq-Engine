@@ -239,6 +239,11 @@ fn meet(a: f32, b: f32, round: f32) -> f32 {
 }
 
 impl Shape {
+    /// A real thing with a picture of its own.
+    pub fn is_pictured(&self) -> bool {
+        matches!(self, Shape::Skin(s) if s.picture.is_some())
+    }
+
     pub fn distance(&self, p: Vec3) -> f32 {
         match self {
             Shape::Ball { r } => ellipsoid(p, *r),

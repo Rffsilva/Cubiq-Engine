@@ -674,7 +674,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
 }
 
 fn pictured(it: &crate::model::Item) -> bool {
-    matches!(&it.shape, Shape::Skin(s) if s.picture.is_some())
+    it.shape.is_pictured()
 }
 
 /// [`Field::paint`], much faster where a real thing is all there is.

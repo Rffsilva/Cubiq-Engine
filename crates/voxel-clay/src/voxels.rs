@@ -95,7 +95,7 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
 }
 
 fn pictured(it: &crate::model::Item) -> bool {
-    matches!(&it.shape, Shape::Skin(s) if s.picture.is_some())
+    it.shape.is_pictured()
 }
 
 fn walls(model: &Model, cell: f32) -> Model {
@@ -330,6 +330,10 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
                     .iter()
                     .any(|(i, (a, b))| a.cmple(p + cell).all() && b.cmpge(p - cell).all() && f.lies(*i).distance(p) < cell * 0.3)
         };
+        if clean >= 0.5 && walled.is_some() {
+            let real = |t: &Told| t.by != Told::WORN && pictured(&model.items[t.by as usize]);
+            tidy::even(&mut cells, &mut told, size, real, dug);
+        }
         if clean >= 0.5 {
             tidy::shape(&mut cells, &mut told, size, &look, dug);
         }
@@ -972,7 +976,9 @@ fn march<'m>(
     row: &mut Vec<Filled>,
 ) {
     // Thin things may slip between the middles of cells.
-    let slips = g.thin < cell * 1.2 || tidy && g.items.iter().any(|i| f.model.items[*i].op == Op::Cut);
+    // A real thing has thin and thick places.
+    let varied = |i: &usize| f.model.items[*i].op == Op::Cut || pictured(&f.model.items[*i]);
+    let slips = g.thin < cell * 1.2 || tidy && g.items.iter().any(varied);
     let more = if slips && !tidy {
         // Very thin ones are made about a cell thick, or they have holes.
         (cell * 0.52 - g.thin * 0.2).max(cell * 0.35)

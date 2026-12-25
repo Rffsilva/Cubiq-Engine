@@ -2978,6 +2978,16 @@ impl Reader {
             let blend = a.num("blend", 0.0)?.max(0.0);
             let hollow = a.num("hollow", 0.0)?.max(0.0);
             let (mut shape, own) = build(&a, word)?;
+            if word == "real" {
+                let mut new = [None; 3];
+                for (k, c) in new.iter_mut().enumerate() {
+                    if let Some(name) = a.raw(["color1", "color2", "color3"][k]) {
+                        let i = self.colour(l, name, &ei)?;
+                        *c = Some(self.model.colours[i].rgb);
+                    }
+                }
+                real::recolour(&a, &mut shape, new)?;
+            }
             if lay == Lay::Inlay
                 && let Shape::Plate { line, half, bevel, .. } = &mut shape
                 && !a.keys.iter().any(|k| k.0 == "thick")
