@@ -1,0 +1,18 @@
+// Runs in low and tackles someone round the waist to the ground, written for the engine.
+pose run1: hips bend=22 up=-0.10 fwd=0; foot_l on=0.35,0,-0.09; leg_r swing=-26; knee_r bend=62; arm_r swing=42; elbows bend=88; arm_l swing=-38
+pose run2: hips bend=26 up=-0.12 fwd=0.85; foot_r on=1.2,0,0.09; leg_l swing=-26; knee_l bend=64; arm_l swing=42; elbows bend=88; arm_r swing=-38
+pose low: hips bend=48 up=-0.30 fwd=1.65; foot_l on=1.95,0,-0.12; leg_r swing=-8; knee_r bend=50; hand_l by=0.72,0.32,-0.42; hand_r by=0.72,0.28,0.42; neck bend=-26
+pose wrap: hips bend=62 up=-0.36 fwd=2.2; foot_l on=1.95,0.02,-0.12 point=40; leg_r swing=22; knee_r bend=52; hand_l by=0.72,0.14,-0.08; hand_r by=0.74,0.10,0.10; neck bend=-30
+pose down: hips bend=84 up=-0.74 fwd=2.95; legs swing=2; knees bend=14; feet point=50; hand_l by=0.70,0.02,-0.12; hand_r by=0.72,0.02,0.12; neck bend=-26
+at 0 run1
+at 0.28 run2
+at 0.55 low
+at 0.75 wrap
+at 1.28 down snap
+at 1.8 down: knee_l bend=26
+lag 0.05
+event 0.75 hit
+event 1.28 land
+plant foot_l 0-0.14
+plant foot_r 0.26-0.4
+plant foot_l 0.52-0.8

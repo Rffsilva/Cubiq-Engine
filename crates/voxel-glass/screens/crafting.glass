@@ -1,0 +1,30 @@
+glass crafting "Making things: recipes, what they need and have, and how many."
+look blocks
+menu
+preview picked="Iron lantern" about="Lights 12 blocks. Hangs or stands." many=1
+preview recipes=[{"icon":"lamp","on":true},{"icon":"hammer"},{"icon":"sword"},{"icon":"axe"},{"icon":"shield"},{"icon":"key"},{"icon":"door"},{"icon":"bed"},{"icon":"campfire"},{"icon":"boat","dim":true},{"icon":"anchor","dim":true},{"icon":"bell","dim":true}]
+preview needs=[{"icon":"cube","name":"Iron bar","have":7,"need":4,"ok":true},{"icon":"diamond","name":"Glass","have":2,"need":2,"ok":true},{"icon":"drop","name":"Oil","have":0,"need":1,"ok":false}]
+
+veil
+row at=center gap=18 across=fill
+  panel w=480
+    heading "Workbench"
+    grid cols=4
+      slot recipe each=recipes value=it click w=96 h=96
+  panel w=600
+    row gap=20
+      icon lamp icon_size=96
+      col gap=4 grow=1
+        heading "{picked}"
+        small "{about}"
+    rule
+    col gap=8
+      card each=needs pad=16,10
+        row gap=14
+          icon "{it.icon}" icon_size=32
+          text "{it.name}" grow=1
+          text "{it.have} / {it.need}" .good if=it.ok
+          text "{it.have} / {it.need}" .bad if=!it.ok
+    slider many "How many" value=many min=1 max=20 step=1
+    button make "Make" .primary first icon=hammer
+    button close "Back" .quiet key="Esc"

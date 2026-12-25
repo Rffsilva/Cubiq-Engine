@@ -5,6 +5,8 @@
 //! grow as needed, and one texture per egui texture id. Input goes through
 //! egui-winit, which does not depend on wgpu.
 
+pub mod glass;
+
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};

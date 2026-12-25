@@ -27,7 +27,9 @@ struct Screen {
     // Effects keep their colours in it; bodies keep theirs while the rest dims.
     keep: f32,
     spare: f32,
-    _b: vec2<f32>,
+    // Share of the picture's breadth effects are drawn at.
+    coarse: f32,
+    _b: f32,
 }
 
 @group(0) @binding(0) var<uniform> screen: Screen;
@@ -38,6 +40,13 @@ struct Screen {
 @group(0) @binding(5) var scene_depth: texture_2d<f32>;
 @group(0) @binding(6) var<uniform> look: Look;
 @group(0) @binding(7) var<storage, read> sticks: array<Stick>;
+
+// Effects, or how they bend the picture, at a place of it. They may be
+// drawn coarser, into a corner of their picture.
+fn layer(from_tex: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let edge = 0.5 / screen.size;
+    return textureSampleLevel(from_tex, smooth_edge, clamp(uv * screen.coarse, edge, vec2<f32>(screen.coarse) - edge), 0.0);
+}
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -137,12 +146,11 @@ fn wedges(at: vec2<f32>, count: f32, seed: f32, fat: f32, px: f32) -> f32 {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let pos = in.pos;
-    let at = vec2<i32>(pos.xy);
     var uv = pos.xy / screen.size;
     if (screen.bends > 0.0) {
-        uv = clamp(uv + textureLoad(warp, at, 0).xy, vec2<f32>(0.0), vec2<f32>(1.0));
+        uv = clamp(uv + layer(warp, uv).xy, vec2<f32>(0.0), vec2<f32>(1.0));
     }
-    let drawn = textureLoad(fx, at, 0);
+    let drawn = layer(fx, pos.xy / screen.size);
     var body = 0.0;
     if (screen.count > 0.0) {
         body = body_at(uv);
@@ -153,8 +161,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Red to one side and blue to the other, effects too.
         let o = vec2<f32>(screen.split * screen.size.y / screen.size.x, screen.split * 0.25);
         let here = pos.xy / screen.size;
-        let a = textureSampleLevel(fx, smooth_edge, here + o, 0.0);
-        let b = textureSampleLevel(fx, smooth_edge, here - o, 0.0);
+        let a = layer(fx, here + o);
+        let b = layer(fx, here - o);
         c.r = behind(uv + o, reach).r * (1.0 - a.a) + a.r;
         c.b = behind(uv - o, reach).b * (1.0 - b.a) + b.b;
     }
@@ -190,10 +198,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // An ink line round solid effects, or white on white would vanish.
         let w = max(screen.size.y * 0.0022, 0.75);
         let e = vec4<f32>(
-            textureSampleLevel(fx, smooth_edge, (pos.xy + vec2<f32>(w, w)) / screen.size, 0.0).a,
-            textureSampleLevel(fx, smooth_edge, (pos.xy + vec2<f32>(-w, w)) / screen.size, 0.0).a,
-            textureSampleLevel(fx, smooth_edge, (pos.xy + vec2<f32>(w, -w)) / screen.size, 0.0).a,
-            textureSampleLevel(fx, smooth_edge, (pos.xy - vec2<f32>(w, w)) / screen.size, 0.0).a,
+            layer(fx, (pos.xy + vec2<f32>(w, w)) / screen.size).a,
+            layer(fx, (pos.xy + vec2<f32>(-w, w)) / screen.size).a,
+            layer(fx, (pos.xy + vec2<f32>(w, -w)) / screen.size).a,
+            layer(fx, (pos.xy - vec2<f32>(w, w)) / screen.size).a,
         );
         let step_in = max(max(e.x, e.y), max(e.z, e.w)) - min(min(e.x, e.y), min(e.z, e.w));
         let inked = mix(tone, screen.ink.rgb, smoothstep(0.4, 0.75, step_in));

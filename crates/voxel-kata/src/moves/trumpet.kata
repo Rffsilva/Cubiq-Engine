@@ -1,0 +1,12 @@
+// Plays the trumpet, both hands before the mouth, swaying, written for the engine.
+base cmu/141_20 to=6
+pose play: hand_l at=0.34,1.47,-0.06; hand_r at=0.30,1.48,0.06; arm_l spread=28; arm_r spread=30; chest bend=-5; head bend=-4
+at 0 play
+at 1.0 play: chest bend=-9; head bend=-8; hand_l at=0.33,1.53,-0.06; hand_r at=0.29,1.54,0.06
+at 1.8 play: chest bend=0; hand_l at=0.36,1.42,-0.06; hand_r at=0.32,1.43,0.06
+at 3 play: chest bend=-10; chest twist=9; head bend=-9; hand_l at=0.34,1.54,-0.05; hand_r at=0.29,1.55,0.07
+at 4 play: chest twist=-7
+at 5 play: chest bend=-10; head bend=-9; hand_l at=0.33,1.54,-0.06; hand_r at=0.29,1.55,0.06
+at 6 play
+wave hand_r bend=5 every=0.31
+lag 0.03

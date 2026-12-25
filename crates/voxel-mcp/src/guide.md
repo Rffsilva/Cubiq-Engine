@@ -653,8 +653,8 @@ each other and with synthesized voices; see "Real recordings: takes" in
   real recordings when the game has a library (`made_from:
   "recordings"`), the way foley is made: a sword clash is a short steel
   impact, a slower steel under it and a little body (cut short: real
-  clashes fall away in 0.07-0.22 s); a punch is a body, a crack and a
-  low thump; also metal hits, explosions, guns, whooshes, landings,
+  clashes fall away in 0.07-0.22 s); a punch is a body and a low thump;
+  also slaps, stabs, stones dropped, falls in mud or on gravel, metal hits, explosions, guns, whooshes, landings,
   footsteps (the surface from your words), runs, bone and other breaks,
   zaps and fire. Generic recipes cover doors (knock, slam, creak),
   glass, bells, water (splash, pour, drip, waves), weather (rain,
@@ -662,7 +662,7 @@ each other and with synthesized voices; see "Real recordings: takes" in
   cloth and paper, scrapes, small things (coins, keys, chains), pops,
   food and drink (eating, slurping, sizzling, fizzing), hisses and
   whistles (steam, air, a kettle), the body (a heartbeat), ball games
-  (bouncing, bowling), writing and scratching (a pencil, a record) and
+  (bouncing, bowling, tennis, golf, baseball), writing and scratching (a pencil, a record) and
   strings (a bow string released):
   they take the 1-3 recordings whose names, tags or folders match your
   words, or that a listening model heard as what the words name, and
@@ -683,7 +683,9 @@ each other and with synthesized voices; see "Real recordings: takes" in
   genres never count). Each word counts: a recording heard as both
   "glass" and "breaking" beats a glass clink. For the layer that carries
   your words, being heard as what they name weighs more than the file's
-  name. A sound that goes on (rain, fire, a crowd, an engine, typing, or
+  name. Some layers only play recordings named, tagged or filed as the
+  thing (a punch, a slap, mud, gravel, bone, a tennis ball), when the
+  library has one, so name your own recordings for what they are. A sound that goes on (rain, fire, a crowd, an engine, typing, or
   steps in the plural: "footsteps", "walking") takes about 4 s of a
   longer recording; a single hit stays short. Up to 12 versions are
   rendered and judged: each of the best recordings (by what it was heard
@@ -780,6 +782,22 @@ a dog's gaits, a bird, a snake, an insect...).
   `event 0.3-0.48 trail sword`. Scripts hear of them on the tick they
   happen: `game.on("clip_event", function(id, name, part, clip) ... end)`.
   Deal the damage there, so that it always lands with the picture.
+- Start from a real one: `motion_design {"words": "sneaks along quietly",
+  "loop_seconds": [0.8, 2], "save_as": "sneak"}` finds the movement among
+  1,777 recordings of people and the 230 ready moves (sports, work,
+  music, dances, fights), and saves it as Kata for the standard
+  person: `base cmu/139_32`, to which you add your own beats (keep the
+  real legs and breathing, change what the hands do). `from` says whose
+  recording it is: all may be used in any product; those with ids
+  `100style/...` must be named in the credits. Say what the body does. `found` lists the
+  others with how well each fits; take one with `"take": "cmu/139_32"`,
+  a part of it with `from` and `to`. If nothing fits it says so and names
+  the nearest: write that one with `motion_write`.
+- Does it move like a person? `seen.real` in every report compares the
+  movement with real people in videos: `score` 50 is the middle of real
+  recordings, under 10 something looks off, and `stretches` says when
+  (limbs that do not bend, arms out of step, even glides between poses,
+  jumps). Drawn fights are exaggerated on purpose and score low.
 - Anime fights: write `style anime` and read "Drawn fights" in
   `motion_language`. Poses held long and snapped between, `freeze` for the
   stop on a hit, `tempo` for slow motion; the eyes then check that every
@@ -1004,6 +1022,13 @@ exactly that, and the engine counts whether it is so.
   `model_language {"example": "person"}` lists its words (about 190 changes
   such as `nose_width`, `lips`, `hand_size`), `ranger` is a whole text. A
   body real adults do not have is refused, with the measure that is off.
+- More people in one model, such as a statue group or two who hold hands,
+  stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
+  clothes, parts and a pose. They stand still; people who move are models
+  of their own.
+- Also in the language: `text "FIRST AID"` for letters, `loft` for blades and
+  hulls, `surface=wood`, `planks`, `marble` and `knit`, and a colour with
+  `clear=0.7` for glass, water and wings (see-through voxels in the game).
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,
@@ -1501,15 +1526,26 @@ its own copy.
 
 ## Drawn effects: Flare, the effects language
 
-Flare draws the effects of anime and fighting games as crisp shapes: an
-impact star with its shockwave, a burning aura, the trail of a blade, a
-beam between two fighters, speed lines, a flash or a shake of the whole
-picture. An effect is a short text; every player's window works it out by
+Flare draws effects in two looks. Drawn: the crisp shapes of anime and
+fighting games, an impact star with its shockwave, a burning aura, the trail
+of a blade, a beam between two fighters, speed lines, a flash or a shake of
+the whole picture. Lifelike (`look real` in the text): fire, smoke, steam,
+lightning, explosions, fireworks, sparks, splashes, waterfalls, snow, rain,
+lava, aurora, bubbles, as a camera sees them. An effect is a short text; every player's window works it out by
 itself, so it is sharp at any size and costs the server one message.
 
 - **When**: a hit must be felt, power must be seen, a blade must leave a
   trail. For dust, sparks and rubble that fall like things use
   `effect_save` above; for a lamp `game.light`.
+- **From words**: `flare_design {"words": "a small blue campfire with thick
+  black smoke", "save": "ghost_fire", "picture": true}` makes one. It reads
+  what the thing is, colours, size (`huge`, `3 metres tall`), amount
+  (`thick`, `a few`), pace, length (`for 2 seconds`), what comes `with` it and
+  what is left out (`without sparks`). The answer has the short Flare text,
+  what was `understood`, what was `ignored`, and `others` the words may mean:
+  look at the picture, change the text, send it back with `flare_write`.
+  Nature is lifelike and fights are drawn unless the words (`anime`,
+  `realistic`) or `look` say otherwise. Give one look to a whole game.
 - `flare_language` has the whole language and the ready effects and sets.
   Read it before writing one; `flare_source` shows how a ready one is
   written, and is the best start for your own.
@@ -1688,6 +1724,31 @@ actor's Kata text. Their lamps light the scene and their shake moves the
 camera; in pictures with motion blur they stay sharp (`film_look` with
 `blur: true` shows such a picture, slower).
 
+### Finding clipping in a scene
+
+`play_clipping` checks the running game for parts that go into other
+models, the scene-wide form of Kata's `through_body`: a hand in a bowl, a
+paw in the table, a sword through a wall prop. The game runs on for
+`seconds` (0: only now) and every `step` (default 0.1 s) each entity is
+posed as players see it (its clip, game.reach, game.look_at, game.feet,
+its drawn bodies), every part of a rig on its own and things as their
+prefab. Closed models count as full inside; open ones (a bowl) only where
+they have walls.
+
+- The answer lists each part in a model of another entity by more than
+  `least` (default 1 cm): `part`, `into`, `from_s`..`to_s`, `depth` at its
+  deepest, `deepest_at_s` and `at` (where). An empty list: nothing clips.
+- `pairs` [["man.hand_r", "bowl"]] gives their distance at each look and
+  the nearest (negative: in each other); an entity's name stands for all
+  its parts, `#12` for an entity without a name.
+- `only` checks these entities against each other; `ignore` leaves out
+  what is worn or held on purpose ("man.sword", "cape").
+- Bodies are their rig's voxel parts (8 mm), which a smooth skin sits on.
+
+```json
+{"seconds": 3, "pairs": [["man.hand_r", "bowl"]], "ignore": ["man.spoon"]}
+```
+
 ### Filming a game being played
 
 `play_film` films the running MCP play session (`play_start`) to a video
@@ -1715,7 +1776,64 @@ the film is smooth at any `fps`.
  "name": "trailer"}
 ```
 
-## Game screens (HUD and menus)
+## Game screens written in Glass
+
+Glass is the language for screens that should look and feel finished: HUDs,
+title and pause menus, inventories, shops, dialogue, settings, maps of
+skills. You say what is on the screen and what matters most; Glass lays it
+out for every window, and brings the letters (30 fonts), icons (1,205),
+looks, pages, focus, keys and motion.
+
+1. `glass_language {}` once: the reference, how to make a good screen, the
+   ready looks and the ready screens.
+2. Start from what is nearest: `glass_save {"name": "hud", "from":
+   "adventure_hud", "look": "parchment"}`, or `glass_get` its text, change it
+   and save that. A look of the game's own is a text too (`look rust from
+   ember` and a few lines), so all its screens change together.
+3. `glass_save` answers with notes: put every `bad` one right. Then
+   `glass_preview {"name": "hud"}` shows it over the world as players see it
+   (`"pages": ["*"]` for all its pages, `"look"` to try another).
+4. Scripts use it like any screen: `game.ui(p, "hud")`, `game.ui_set(p,
+   "health", 50)`. The screen turns its own pages, tabs and switches; scripts
+   hear "ui_click" (p, id, screen, button, shift) for buttons and "ui_input"
+   (p, id, text, screen) for sliders, switches, choices and typing.
+5. Play it: `play_view {"bot": "ana", "screens": true}` shows it with the
+   game's real values. Bots click with `"click": "resume"`, and set sliders,
+   switches and fields with `"type_in": {"music": "40"}`. Only what shows
+   now can be clicked: turn the page first, as players must.
+
+```
+glass pause "Go on, change settings, leave."
+look ember
+menu
+preview place="Old mill"
+
+page main
+  panel at=center w=560
+    heading "Paused"
+    small "{place}"
+    button resume "Resume" icon=play .primary first key="Esc"
+    button "Leave" icon=sign-out .danger go=leave
+page leave
+  panel at=center w=600
+    heading "Leave the game?"
+    row gap=12
+      button "Stay" go=back first grow=1
+      button leave "Leave" .danger grow=1
+```
+
+In the window, menus take the mouse, the arrow keys with Enter, and Esc (the
+thing with `key="Esc"`, a button called `close`, or back a page). HUDs leave
+the mouse to the game.
+
+A screen for players answers three questions at a glance: what is happening
+to me, what can I do, and what is the best thing to do now. One thing stands
+out per screen; the rest is quiet.
+
+## Game screens as lists of elements
+
+The older way, for simple HUDs or when every box must sit at an exact
+place. Both ways can be mixed in one game.
 
 - A screen is a list of elements (text, panel, bar, button, slot) pinned to an
   anchor (top_left ... bottom_right, center), saved with `screen_save`.

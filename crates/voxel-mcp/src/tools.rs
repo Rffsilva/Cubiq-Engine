@@ -440,6 +440,7 @@ impl VoxelServer {
                 + Self::clay_router()
                 + Self::texture_router()
                 + Self::flare_router()
+                + Self::glass_router()
                 + Self::people_router()
                 + Self::motion_router()
                 + Self::review_router(),

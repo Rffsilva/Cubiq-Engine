@@ -1,0 +1,11 @@
+// Pull-ups on a high bar: from hanging to the chin over the bar; a loop, written for the engine.
+loop
+pose hang: hips up=0.42 bend=3; hand_l on=0.05,2.38,-0.26; hand_r on=0.05,2.38,0.26; knees bend=28; legs swing=6; feet point=30; neck bend=-6
+pose chin: hips up=0.84 bend=-10 fwd=-0.08; hand_l on=0.05,2.38,-0.26; hand_r on=0.05,2.38,0.26; knees bend=48; legs swing=18; feet point=30; neck bend=-10; head bend=-8; chest bend=-8
+at 0 hang
+at 0.2 hang
+at 0.9 chin
+at 1.05 chin
+at 1.75 hang: legs swing=2
+at 1.95 hang
+lag 0.03

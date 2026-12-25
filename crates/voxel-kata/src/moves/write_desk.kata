@@ -1,0 +1,13 @@
+// Sits at a desk writing by hand, line after line; a loop, written for the engine.
+loop
+pose on: hips up=-0.46 fwd=-0.2 bend=6; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=9; chest bend=10; neck bend=14; head bend=14 twist=4; hand_l at=0.28,0.74,-0.16; hand_r at=0.26,0.76,0.06; elbows roll=45
+at 0 on
+at 1.4 on: hand_r at=0.27,0.76,0.22; head twist=-6; spine bend=10
+at 1.7 on: hand_r at=0.24,0.79,0.06
+at 3.1 on: hand_r at=0.25,0.76,0.22; head twist=-6; chest bend=12
+at 3.4 on: hand_r at=0.22,0.79,0.06
+at 4.8 on: hand_r at=0.23,0.76,0.22; head twist=-6
+at 5.4 on: hand_r at=0.24,0.82,0.12; head bend=8
+at 6 on
+wave hand_r bend=8 every=0.27
+lag 0.03

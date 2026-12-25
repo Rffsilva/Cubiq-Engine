@@ -1,0 +1,18 @@
+// Lays bricks: spreads mortar with a trowel, sets a brick and taps it down, written for the engine.
+base cmu/79_90 to=5.6
+pose mix: hand_r at=0.32,0.78,0.36; hand_l at=0.34,0.86,-0.24; spine bend=22; chest bend=10 twist=10; head bend=10
+pose spread: hand_r at=0.52,0.76,-0.10; hand_l at=0.30,0.90,-0.28; elbow_r roll=40; spine bend=24; chest bend=10; head bend=8
+pose set: hand_l at=0.50,0.80,0.02; elbow_l roll=60; hand_r at=0.34,0.90,0.30; spine bend=24; chest bend=10; head bend=8
+at 0 mix
+at 0.8 spread
+at 1.4 spread: hand_r at=0.52,0.76,0.22
+at 1.8 spread
+at 2.6 mix: hand_l at=0.30,0.74,-0.40
+at 3.4 set: hand_l at=0.50,0.92,0.02
+at 3.8 set
+at 4.1 set: hand_r at=0.50,0.96,0.12
+at 4.25 set: hand_r at=0.50,0.86,0.10
+at 4.45 set: hand_r at=0.50,0.95,0.12
+at 4.6 set: hand_r at=0.50,0.86,0.10
+at 5.6 mix
+lag 0.03

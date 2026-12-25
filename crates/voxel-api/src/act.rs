@@ -43,7 +43,7 @@ impl Actor {
         self.acting.is_some() || self.drawn.is_some()
     }
 
-    fn turn(&self) -> DQuat {
+    pub(crate) fn turn(&self) -> DQuat {
         match self.rot {
             Some(q) => DQuat::from_array(q).normalize(),
             // Positive angles turn +x towards +z.
@@ -52,7 +52,7 @@ impl Actor {
     }
 
     /// From its own space, metres at its usual size, to the world.
-    fn world(&self, p: DVec3) -> DVec3 {
+    pub(crate) fn world(&self, p: DVec3) -> DVec3 {
         self.pos + self.turn() * p * self.scale
     }
 

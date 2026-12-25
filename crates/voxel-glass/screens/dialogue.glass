@@ -1,0 +1,19 @@
+glass dialogue "Someone speaks and the player answers."
+look plain
+menu
+preview who="Mother Tansy" mood="Lamp keeper" line="The bell rang twice last night, and there is no bell. You heard it too, or you would not be standing here dripping on my floor."
+preview answers=["I heard it. Where does it come from?","I only want a dry bed.","Tell me about the drowned village."]
+
+panel at=bottom w=1240 y=-60 enter=rise,0.25
+  row gap=26 across=start
+    stack w=132 h=132
+      shape w=full h=full fill=accent/25>accent/5 corner=round,12
+      icon "user" icon_size=84
+    col grow=1 gap=6 across=start
+      row gap=14 across=end
+        heading "{who}"
+        small "{mood}"
+      quote "{line}" enter=type,1.6
+  rule
+  col gap=4 stagger=0.08
+    button answer each=answers "{it}" text=left key="{i}" enter=left,0.2 min_h=54 first

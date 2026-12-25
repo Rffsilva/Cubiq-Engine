@@ -235,7 +235,7 @@ pub fn report(flare: &Flare) -> Report {
                 num(l.life.hi)
             ));
         }
-        if l.kind == Kind::Star && l.life.hi > 0.35 {
+        if l.kind == Kind::Star && l.life.hi > 0.35 && !l.real {
             r.problems.push(format!(
                 "{at}: a star that stays {} s looks like a sticker: 0.08 to 0.2",
                 num(l.life.hi)
@@ -247,7 +247,9 @@ pub fn report(flare: &Flare) -> Report {
                 num(l.life.hi)
             ));
         }
-        if !l.kind.is_screen() && l.kind != Kind::Light && l.size.most() < 0.02 {
+        // Streaks are long: thinner ones still show.
+        let least = if l.kind == Kind::Spark { 0.008 } else { 0.02 };
+        if !l.kind.is_screen() && l.kind != Kind::Light && l.size.most() * l.scale < least {
             r.problems.push(format!("{at}: {} m is too small to see", num(l.size.most())));
         }
     }

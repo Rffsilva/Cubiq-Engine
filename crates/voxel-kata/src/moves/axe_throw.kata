@@ -1,0 +1,14 @@
+// Throws an axe or knife overhand: steps in and snaps the arm forward, written for the engine.
+pose ready: hips turn=28; foot_l at=0.18,0,-0.14; foot_r at=-0.2,0,0.16; hand_r at=0.24,1.22,0.24; arm_l swing=26 spread=16; elbow_l bend=40
+pose back: hips turn=40 bend=-6; foot_l at=0.2,0,-0.14; foot_r at=-0.22,0,0.16; arm_r swing=140 spread=36; elbow_r bend=112; arm_l swing=72 spread=16; elbow_l bend=22; chest bend=-7; head twist=-28
+pose throw: hips turn=-6 bend=6 fwd=0.32; foot_l on=0.62,0,-0.14; foot_r on=-0.2,0.04,0.16 point=46; arm_r swing=98 spread=6; elbow_r bend=6; arm_l swing=-6 spread=22; elbow_l bend=60; spine bend=10
+pose after: hips turn=-18 bend=10 fwd=0.4; foot_l on=0.62,0,-0.14; foot_r on=-0.05,0.04,0.16 point=54; hand_r at=0.26,0.74,-0.16; arm_l swing=-8 spread=24; elbow_l bend=50; spine bend=18
+at 0 ready
+at 0.4 ready
+at 0.85 back
+at 1.02 back: hips fwd=0.12
+at 1.18 throw snap
+at 1.42 after out
+at 2 ready: hips fwd=0.36
+event 1.18 throw hand_r
+lag 0.03

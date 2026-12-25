@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use voxel_egui::egui;
 
 use glam::{DVec3, IVec3};
 use voxel_anim::Passed;
@@ -81,6 +82,8 @@ pub struct PlayUi {
         std::sync::Arc<voxel_ui::Layout>,
         std::collections::BTreeMap<String, serde_json::Value>,
     )>,
+    /// The two while they are written in the Glass language.
+    pub glass: std::rc::Rc<std::cell::RefCell<[super::glass::Layer; 2]>>,
     /// A button of the game screen was clicked (its id).
     pub ui_click: Option<UiClick>,
     /// What is typed into the game screen's inputs.
@@ -103,6 +106,49 @@ pub struct PlayUi {
     pub messages: Vec<String>,
     pub stats: String,
     pub ready: bool,
+}
+
+impl PlayUi {
+    /// What was done on a Glass screen goes to the game.
+    pub fn did(&mut self, done: super::glass::Done, shift: bool) {
+        if let Some(id) = done.clicks.into_iter().next() {
+            self.ui_click = Some(UiClick { id, right: false, shift });
+        }
+        self.ui_inputs.extend(done.changes);
+    }
+
+    /// Lay out the Glass screens for this frame, and take the keys, typing
+    /// and slider drags on them.
+    pub fn glass_frame(&mut self, ui: &mut egui::Ui, rect: egui::Rect, ppp: f32, pointer: Option<egui::Pos2>, paused: bool, now: f64) {
+        let layers = self.glass.clone();
+        let mut done = super::glass::Done::default();
+        let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+        for (i, l) in layers.borrow_mut().iter_mut().enumerate() {
+            let shown = if i == 0 { &self.screen } else { &self.inventory };
+            let Some((s, v)) = shown.as_ref().and_then(|(l, v)| Some((l.glass.as_ref()?, v))) else {
+                l.clear();
+                continue;
+            };
+            // The one on top has the mouse and the keys.
+            let mine = !paused && self.dialogue.is_none() && (i == 1 || self.inventory.is_none());
+            let at = pointer.filter(|_| mine);
+            l.draw(s, v, rect, ppp, at, down, now, self.icons.time);
+            if !mine {
+                continue;
+            }
+            let p = at.map(|p| l.pixel(p, ppp));
+            l.drag(s, v, p, pressed, down, now, &mut done);
+            if !ui.ctx().egui_wants_keyboard_input() {
+                ui.input(|k| l.keys(s, v, k, &super::ui::key_pressed, &mut done));
+            }
+            let inputs = l.inputs(ppp);
+            if let Some(stage) = &mut l.stage {
+                self.ui_inputs
+                    .extend(super::screens::type_in(ui, rect, inputs, &mut self.typing, Some(stage)));
+            }
+        }
+        self.did(done, ui.input(|i| i.modifiers.shift));
+    }
 }
 
 pub struct Play {

@@ -1,0 +1,23 @@
+// Hip hop dance: bounces low, shoulders and arms hitting the beat, a slide and a turn of the chest; a loop, written for the engine.
+loop
+pose a: hips up=-0.22 bend=14 lean=6; foot_l at=0.08,0,-0.26; foot_r at=0.02,0,0.22; arm_l swing=56 spread=40; elbow_l bend=86; arm_r swing=-22 spread=36; elbow_r bend=62; spine bend=12 lean=-8; chest twist=16; head bend=8
+pose up1: hips up=-0.07 bend=4; foot_l at=0.08,0,-0.26; foot_r at=0.02,0,0.22 point=20; arm_l swing=30 spread=50; arm_r swing=20 spread=48; elbows bend=70; head bend=-4
+pose b = mirror a
+pose x: hips up=-0.18 bend=10 right=0.10; foot_l at=0.0,0,-0.36; foot_r at=0.04,0,0.14; hand_l at=0.36,1.22,0.16; hand_r at=0.40,1.12,-0.16; spine bend=10 lean=8; chest twist=-10; head twist=-20
+pose open: hips up=-0.12; foot_l at=0.0,0,-0.30; foot_r at=0.04,0,0.24; arm_l swing=10 spread=104; arm_r swing=24 spread=84; elbow_l bend=20; elbow_r bend=74; chest bend=-8 twist=12; head bend=-6
+at 0 a
+at 0.32 up1
+at 0.55 b
+at 0.87 up1
+at 1.10 a
+at 1.42 up1
+at 1.65 x snap
+at 2.0 x
+at 2.2 open snap
+at 2.55 open
+at 2.75 b
+at 3.07 up1
+at 3.3 a
+wave chest bend=6 every=0.55
+wave head bend=5 every=0.55 phase=0.3
+lag 0.03

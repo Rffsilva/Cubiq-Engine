@@ -1,0 +1,26 @@
+// The gangnam style horse dance: gallops on the spot, wrists crossed, then the lasso; a loop, written for the engine.
+loop
+pose a: hips up=-0.14; foot_l at=0.10,0,-0.17; leg_r swing=42 spread=14; knee_r bend=62; hand_l at=0.34,1.04,-0.02; hand_r at=0.36,1.10,0.02; spine bend=6
+pose b = mirror a: hand_l at=0.34,0.98,-0.02; hand_r at=0.36,1.04,0.02
+pose c = a: hand_r at=0.26,1.80,0.24; hand_l at=0.24,1.18,0.06
+pose d = b: hand_r at=0.18,1.84,0.34; hand_l at=0.24,1.14,0.06
+at 0 a
+at 0.23 b
+at 0.46 a
+at 0.69 b
+at 0.92 a
+at 1.15 b
+at 1.38 a
+at 1.61 b
+at 1.84 c
+at 2.07 d
+at 2.30 c
+at 2.53 d
+at 2.76 c
+at 2.99 d
+at 3.22 c
+at 3.45 d
+at 3.68 a
+wave hips lean=4 every=0.46
+wave hand_r twist=30 every=0.46 on=1.8
+lag 0.02

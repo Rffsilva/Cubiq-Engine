@@ -1,0 +1,14 @@
+// Skydiving, face down, belly to earth, arms and legs spread; a loop, written for the engine.
+loop
+pose a: hips bend=88 up=1.2; legs swing=-22 spread=22; knees bend=42; arms swing=22 spread=92; elbows bend=62; neck bend=-26; head bend=-20; spine bend=-12; chest bend=-8
+at 0 a
+at 0.7 a: hips lean=4; legs swing=-26 spread=25; arm_l swing=26 spread=88
+at 1.5 a: hips bend=84 lean=-3; arms swing=17 spread=96
+at 2.4 a
+wave hand_l bend=7 every=0.17
+wave hand_r bend=7 every=0.15
+wave feet point=5 every=0.2
+lag 0.03
+wave head bend=6 twist=5 every=1.2
+wave spine bend=4 lean=3 every=1.2
+wave elbows bend=8 every=0.6

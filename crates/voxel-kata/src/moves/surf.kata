@@ -1,0 +1,13 @@
+// Surfing: rides a surfboard sideways, low, arms out for balance; a loop, written for the engine.
+loop
+pose a: hips turn=74 up=-0.28 bend=16; foot_l at=0.40,0,-0.06; foot_r at=-0.40,0,0.04; arm_l swing=20 spread=78; arm_r swing=10 spread=62; elbows bend=28; head twist=-58; neck twist=-10; spine bend=12
+pose b = a: hips turn=74 up=-0.36 bend=24; arm_l swing=34 spread=66; arm_r swing=-10 spread=86; spine bend=16 lean=7
+pose c = a: hips turn=70 up=-0.22 bend=10; arm_l swing=10 spread=98; arm_r swing=26 spread=52; spine bend=6 lean=-6
+at 0 a
+at 0.8 b
+at 1.7 c
+at 2.4 a: spine lean=5
+at 3.1 b: hips up=-0.32
+at 4.0 a
+wave hips lean=4 every=1
+lag 0.05

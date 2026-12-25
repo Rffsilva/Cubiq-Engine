@@ -1,0 +1,17 @@
+// Opens the arms, steps in and hugs someone, pats the back, written for the engine.
+base cmu/77_02 to=4
+pose rest: arms swing=4 spread=8; elbows bend=16
+pose wide: arm_l swing=62 spread=45; arm_r swing=70 spread=42; elbows bend=28
+pose hold: hand_l at=0.36,1.22,0.12; hand_r at=0.38,1.40,-0.12; spine bend=10; chest bend=8; neck lean=-10; head lean=-12
+at 0 rest
+at 0.7 wide
+at 1.0 wide: arm_l swing=66 spread=40
+at 1.5 hold
+at 1.9 hold: hand_r at=0.42,1.41,-0.11
+at 2.05 hold: hand_r at=0.37,1.40,-0.12
+at 2.25 hold: hand_r at=0.42,1.41,-0.11
+at 2.4 hold: hand_r at=0.37,1.40,-0.12
+at 2.7 hold
+at 3.2 wide: arm_l swing=45 spread=28; arm_r swing=48 spread=26; elbows bend=45
+at 4 rest
+lag 0.03

@@ -11,12 +11,14 @@ pub mod draw;
 mod lang;
 mod play;
 mod report;
+mod words;
 
 pub use builtin::{BUILTIN, SETS};
 pub use draw::*;
 pub use lang::{Fault, Flare, KINDS, Kind, LANGUAGE, Line, Paint, Set, hex, parse, parse_set, parse_with};
 pub use play::{Play, play};
 pub use report::{Dummy, Report, report};
+pub use words::{Design, Look, design};
 
 #[cfg(test)]
 mod tests {
@@ -63,6 +65,63 @@ mod tests {
         assert!(whole.screen.backdrop.unwrap().full && whole.stay.is_empty() && !whole.is_plain());
         assert!(frame(t, 1.1).is_plain());
         assert!(parse("at 0 backdrop of=stripes").is_err());
+    }
+
+    #[test]
+    fn an_effect_of_ones_own_is_known_by_its_name() {
+        let own = words::design("a small blue campfire with thick black smoke", None, &[]).unwrap();
+        let more = [("ghost_fire".to_string(), own.source)];
+        let d = words::design("a huge ghost fire", None, &more).unwrap();
+        assert!(d.source.contains("use ghost_fire"), "{}", d.source);
+    }
+
+    #[test]
+    fn words_become_effects() {
+        let source = |w: &str| design(w, None, &[]).unwrap_or_else(|e| panic!("{w}: {e}")).source;
+        // (words, what the text must say)
+        for (words, says) in [
+            ("a small campfire", vec!["use campfire", "scale=0.6"]),
+            ("a dragon breathing fire", vec!["use fire_breath"]),
+            (
+                "thick black smoke from a burning tyre",
+                vec!["use smoke_plume", "color main #1c1c1e"],
+            ),
+            ("lightning over the sea", vec!["use lightning"]),
+            ("an anime explosion", vec!["use explosion"]),
+            ("a heavy punch", vec!["use impact_heavy"]),
+            ("a blue sword slash", vec!["use slash_arc", "color main #2c78ff"]),
+            ("a cold breath with a few bubbles", vec!["use"]),
+            ("a green flame for 2 seconds", vec!["seconds 2", "color main #2cd050"]),
+            ("a waterfall with a rainbow", vec!["use waterfall"]),
+            ("a dusty day", vec!["use dust_cloud"]),
+        ] {
+            let s = source(words);
+            assert!(says.iter().all(|x| s.contains(x)), "{words}:\n{s}");
+        }
+        let tall = design("a 3 metre tall bonfire", None, &[]).unwrap();
+        assert!(tall.source.contains("scale="), "{}", tall.source);
+        assert!(source("a bonfire without sparks").contains("without=spark"));
+        assert!(source("realistic punch").contains("look=real") && source("cartoon campfire").contains("look=drawn"));
+        assert!(design("qwerty", None, &[]).is_err());
+        let d = design("a zorgly campfire", None, &[]).unwrap();
+        assert_eq!(d.ignored, ["zorgly"]);
+    }
+
+    #[test]
+    fn a_used_effect_can_differ() {
+        let find = |n: &str| {
+            (n == "in").then(|| "loop 1\ncolor main #ff0000\nat 0-1 smoke rate=10 life=1\nat 0-1 flame count=4\nat 0 star".into())
+        };
+        let f = parse_with("loop 2\nat 0 use in count=2 pace=2 look=real without=star main=#0000ff", &find).unwrap();
+        assert_eq!(f.lines.len(), 2);
+        let (smoke, flame) = (&f.lines[0], &f.lines[1]);
+        assert!(smoke.real && flame.real);
+        // The loop goes round with this one; one flame lasts all of it.
+        assert_eq!((smoke.t1, smoke.rate, smoke.life.hi), (2.0, 40.0, 0.5));
+        assert_eq!((flame.count.hi, flame.life.hi), (8.0, 2.0));
+        assert!(f.colors.iter().any(|c| c.1[2] > 0.9));
+        assert!(parse_with("at 0 use in without=nothing", &find).is_err());
+        assert!(parse_with("at 0 use in rim=#0000ff", &find).is_err());
     }
 
     #[test]

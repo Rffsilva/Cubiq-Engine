@@ -1614,10 +1614,10 @@ impl PlaySession {
                     b.client.dialogue_choose(n.saturating_sub(1));
                 }
                 if let Some(id) = &p.click {
-                    b.client.ui_click(id, p.right, p.shift);
+                    b.client.ui_press(id, p.right, p.shift);
                 }
                 for (id, text) in &p.type_in {
-                    b.client.ui_input(id, text);
+                    b.client.ui_type(id, text);
                 }
             }
         }
@@ -1954,7 +1954,7 @@ impl PlaySession {
             return Vec::new();
         };
         layout
-            .place(1920.0, 1080.0, &client.ui.values)
+            .place(1920.0, 1080.0, &client.ui_values())
             .into_iter()
             .filter(|p| p.click)
             .map(|p| ButtonView {
@@ -1970,7 +1970,7 @@ impl PlaySession {
         let client = &self.bots[b].client;
         let Some(screen) = &client.ui.screen else { return Ok(None) };
         let layout = self.core.session.ui_get(screen)?;
-        Ok(Some((screen.clone(), layout, client.ui.values.clone())))
+        Ok(Some((screen.clone(), layout, client.ui_values())))
     }
 
     /// The inputs a client's game screen shows now, with their starting
@@ -1981,9 +1981,9 @@ impl PlaySession {
             return Vec::new();
         };
         layout
-            .place(1920.0, 1080.0, &client.ui.values)
+            .place(1920.0, 1080.0, &client.ui_values())
             .into_iter()
-            .filter(|p| p.kind == voxel_ui::Kind::Input)
+            .filter(|p| p.letters > 0)
             .map(|p| ButtonView { id: p.id, text: p.text })
             .collect()
     }

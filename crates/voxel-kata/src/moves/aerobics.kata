@@ -1,0 +1,11 @@
+// Aerobics: steps to the side with a knee lift and punches up; a loop, written for the engine.
+loop
+pose l: hips right=-0.14; leg_r swing=78 spread=8; knee_r bend=92; foot_l on=0,0,-0.24; arm_l swing=165 spread=12; elbow_l bend=12; arm_r swing=30 spread=16; elbow_r bend=125; spine lean=4; chest twist=-10
+pose r = mirror l
+pose mid: hips right=0; knees bend=16; foot_l on=0,0,-0.24; foot_r on=0,0,0.24; arms swing=35 spread=20; elbows bend=125
+at 0 l
+at 0.27 mid
+at 0.54 r
+at 0.81 mid
+at 1.08 l
+lag 0.03

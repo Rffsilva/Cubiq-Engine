@@ -26,6 +26,8 @@ pub struct Baked {
     pub normal: Vec<u8>,
     /// Openness to light, roughness, metal; glow is told by full red here.
     pub shine: Vec<u8>,
+    /// How much light goes through, one byte a dot.
+    pub clear: Vec<u8>,
     /// Metres that one dot covers.
     pub dot: f32,
 }
@@ -219,7 +221,7 @@ fn pack(c: &mut [Chart], order: &[usize], size: usize, k: f32) -> bool {
 /// Leaves out faces that are buried in another part.
 fn open(f: &Field, at: &[Vec3], tri: Vec<[u32; 3]>) -> Vec<usize> {
     let deep = f.size * 0.01;
-    let hidden = |p: Vec3| f.whole(p, 1.0) < -deep;
+    let hidden = |p: Vec3| f.solid(p, 1.0) < -deep;
     let buried: Vec<bool> = spread(at.chunks(2000).collect(), |c| c.iter().map(|p| hidden(*p)).collect::<Vec<_>>()).concat();
     (0..tri.len())
         .filter(|t| {
@@ -230,6 +232,7 @@ fn open(f: &Field, at: &[Vec3], tri: Vec<[u32; 3]>) -> Vec<usize> {
 }
 
 pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
+    let model = &model.flat();
     let f = Field::new(model);
     let full = mesh(model, Fine { finish: false, ..fine });
     let (at, tri) = weld(&full);
@@ -308,7 +311,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
         q + Vec2::new(c.at.0 as f32, c.at.1 as f32)
     };
     // Every face, dot by dot, a little past its edges.
-    type Dot = (u32, [f32; 3], [u8; 9]);
+    type Dot = (u32, [f32; 3], [u8; 10]);
     let jobs: Vec<(usize, usize)> = all
         .iter()
         .enumerate()
@@ -400,6 +403,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
                         if paint.glow > 0.25 { 0 } else { b(hid).max(28) },
                         b(paint.rough),
                         b(paint.metal),
+                        b(paint.clear),
                     ],
                 ));
             }
@@ -408,7 +412,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
     };
     let dots = spread(jobs.chunks(24).collect(), |c| c.iter().flat_map(&work).collect::<Vec<Dot>>());
     let mut has = vec![false; size * size];
-    let mut maps = vec![[0u8; 9]; size * size];
+    let mut maps = vec![[0u8; 10]; size * size];
     for (i, _, c) in dots.iter().flatten() {
         maps[*i as usize] = *c;
         has[*i as usize] = true;
@@ -463,6 +467,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
                 rough: m[7] as f32 / 255.0,
                 metal: m[8] as f32 / 255.0,
                 glow: (m[6] == 0) as u8 as f32,
+                clear: m[9] as f32 / 255.0,
                 ..Paint::default()
             });
         }
@@ -478,6 +483,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
         colour: take(0),
         normal: take(3),
         shine: take(6),
+        clear: maps.iter().map(|m| m[9]).collect(),
         dot,
     }
 }
@@ -490,7 +496,7 @@ impl Baked {
         let q = (uv[0] * w[0] + uv[1] * w[1] + uv[2] * w[2]) * self.size as f32 - Vec2::splat(0.5);
         let f = q.floor();
         let t = q - f;
-        let mut s = [0.0f32; 9];
+        let mut s = [0.0f32; 10];
         for (dx, dy, k) in [
             (0, 0, (1.0 - t.x) * (1.0 - t.y)),
             (1, 0, t.x * (1.0 - t.y)),
@@ -499,6 +505,7 @@ impl Baked {
         ] {
             let x = (f.x as i32 + dx).clamp(0, self.size as i32 - 1) as usize;
             let y = (f.y as i32 + dy).clamp(0, self.size as i32 - 1) as usize;
+            s[9] += self.clear[y * self.size + x] as f32 * k / 255.0;
             let i = (y * self.size + x) * 3;
             for c in 0..3 {
                 s[c] += self.colour[i + c] as f32 * k / 255.0;
@@ -512,6 +519,7 @@ impl Baked {
                 rough: s[7],
                 metal: s[8],
                 glow: (s[6] < 0.05) as u8 as f32,
+                clear: s[9],
                 ..Paint::default()
             },
             (Vec3::new(s[3], s[4], s[5]) * 2.0 - Vec3::ONE).normalize_or(Vec3::Y),

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use voxel_core::smooth::Rod;
 use voxel_human::Figure;
 
+use super::paint::noise;
 use super::shape::{Corner, Rays, Shell};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -29,6 +30,24 @@ pub enum Hair {
     Bun,
     /// A samurai's: combed up into a small knot on top.
     Topknot,
+    /// Loose curls all round.
+    Curly,
+    /// Tight curls standing out as a ball.
+    Afro,
+    /// Two plaits, one behind each ear.
+    Braids,
+}
+
+/// Hair on the face.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Beard {
+    #[default]
+    None,
+    Moustache,
+    /// Round the mouth and the chin.
+    Goatee,
+    Full,
 }
 
 impl Hair {
@@ -42,10 +61,13 @@ impl Hair {
             Hair::Ponytail => 0.42,
             Hair::Bun => 0.05,
             Hair::Topknot => 0.10,
+            Hair::Curly => 0.19,
+            Hair::Afro => 0.075,
+            Hair::Braids => 0.36,
         }
     }
     fn tied(self) -> bool {
-        matches!(self, Hair::Ponytail | Hair::Bun | Hair::Topknot)
+        matches!(self, Hair::Ponytail | Hair::Bun | Hair::Topknot | Hair::Braids)
     }
 }
 
@@ -83,6 +105,13 @@ fn turn_up(d: Vec3) -> (f32, f32) {
 pub fn dir(turn: f32, up: f32) -> Vec3 {
     let (t, u) = (turn.to_radians(), up.to_radians());
     Vec3::new(u.cos() * t.cos(), u.sin(), u.cos() * t.sin())
+}
+
+/// Where hair starts, degrees up, by the degrees from the front.
+fn hairline(t: f32) -> f32 {
+    let k = LINE.windows(2).find(|w| t <= w[1].0).unwrap_or(&LINE[9..11]);
+    let s = (t - k[0].0) / (k[1].0 - k[0].0);
+    k[0].1 + (k[1].1 - k[0].1) * s
 }
 
 impl Skull {
@@ -132,10 +161,7 @@ impl Skull {
     pub fn grows(&self, p: Vec3) -> f32 {
         let d = (p - self.mid).normalize_or(Vec3::Y);
         let (t, u) = turn_up(d);
-        let (t, u) = (t.to_degrees().abs(), u.to_degrees());
-        let k = LINE.windows(2).find(|w| t <= w[1].0).unwrap_or(&LINE[9..11]);
-        let s = (t - k[0].0) / (k[1].0 - k[0].0);
-        u - (k[0].1 + (k[1].1 - k[0].1) * s)
+        u.to_degrees() - hairline(t.to_degrees().abs())
     }
 }
 
@@ -347,16 +373,11 @@ pub fn knot(s: &Skull, style: Hair) -> Option<Vec3> {
     Some(s.mid + to * (s.far(to) + 0.010 * s.size))
 }
 
-/// `level` 0 is the fullest; farther away fewer and wider ribbons.
-pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shell {
-    if style == Hair::None {
-        return Shell::default();
-    }
-    let (share, wider) = [(1.0, 1.0), (0.42, 1.7), (0.16, 2.8), (0.07, 4.2)][level.min(3)];
+fn maker<'a>(f: &Figure, s: &'a Skull) -> Maker<'a> {
     let id = |n: &str| f.find(n).unwrap_or(0) as u8;
     let y = |n: &str| f.find(n).map_or(0.0, |i| f.joints[i].bound.y);
     let still = f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO);
-    let mut m = Maker {
+    Maker {
         skull: s,
         // Without the head's own rod.
         rods: {
@@ -371,7 +392,247 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         neck_y: y("neck"),
         chest_y: y("chest"),
         out: Shell::default(),
+    }
+}
+
+/// Where a plait starts.
+fn plait(s: &Skull, side: f32) -> Vec3 {
+    let to = dir(side * 128.0, -14.0);
+    s.mid + to * (s.far(to) + 0.008 * s.size)
+}
+
+/// A skin of hair over the whole scalp, `thick` metres over it by the
+/// direction and the degrees inside the hairline.
+fn cap(f: &Figure, s: &Skull, cols: usize, rows: usize, thick: impl Fn(Vec3, f32) -> f32, tint: impl Fn(Vec3, f32) -> f32) -> Shell {
+    let head = f.find("head").unwrap_or(0) as u8;
+    let mut out = Shell::default();
+    for r in 0..=rows {
+        for c in 0..cols {
+            let turn = c as f32 * 360.0 / cols as f32;
+            let half = if turn > 180.0 { 360.0 - turn } else { turn };
+            let line = hairline(half);
+            // Closer together near the line, where it curves in.
+            let t = r as f32 / rows as f32;
+            let in_ = (89.9 - line) * t.powf(1.4);
+            let d = dir(turn, line + in_);
+            let up = thick(d, in_);
+            // What stands out also hangs over the line a little.
+            let p = s.mid + d * (s.far(d) + up) - Vec3::Y * (up * 0.35 * (1.0 - (in_ / 60.0).min(1.0)));
+            out.corners.push(Corner {
+                at: p,
+                normal: d,
+                tangent: d.any_orthonormal_vector().extend(1.0),
+                uv: Vec2::new(turn / 60.0, t),
+                joint: [head, 0, 0, 0],
+                weight: [1.0, 0.0, 0.0, 0.0],
+                tint: Vec3::splat(tint(p, up)),
+                open: 1.0,
+            });
+        }
+    }
+    for r in 0..rows {
+        for c in 0..cols {
+            let id = |c: usize, r: usize| (r * cols + c % cols) as u32;
+            let q = [id(c, r), id(c, r + 1), id(c + 1, r + 1), id(c + 1, r)];
+            out.faces.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]]);
+        }
+    }
+    out.normals();
+    out
+}
+
+/// Thin hair right on the scalp, so that no skin shows between ribbons.
+pub fn scalp(f: &Figure, s: &Skull) -> Shell {
+    cap(f, s, 96, 24, |_, in_| -0.001 + 0.0035 * (in_ / 5.0).min(1.0), |_, _| 0.62)
+}
+
+/// Hair as a solid shape: the ball of an afro, what is under curls, plaits.
+pub fn solid(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shell {
+    let k = s.size;
+    let fine = [1, 2, 3, 5][level.min(3)];
+    let curls = |p: Vec3, size: f32| {
+        let q = p / (size * k);
+        (0.62 * noise(q, 31) + 0.38 * noise(q * 2.1, 32)).clamp(0.0, 1.0)
     };
+    let edge = |in_: f32, wide: f32| (1.0 - (1.0 - (in_ / wide).min(1.0)).powi(2)).sqrt();
+    match style {
+        Hair::Afro => cap(
+            f,
+            s,
+            220 / fine,
+            100 / fine,
+            |d, in_| {
+                let p = s.mid + d * (0.09 + long);
+                long * k * edge(in_, 34.0) * (0.90 + 0.10 * d.y) + 0.013 * k * (curls(p, 0.011) - 0.4) * edge(in_, 6.0)
+            },
+            |p, _| 0.55 + 0.75 * curls(s.mid + (p - s.mid).normalize_or(Vec3::Y) * (0.09 + long), 0.011),
+        ),
+        Hair::Curly => cap(
+            f,
+            s,
+            160 / fine,
+            70 / fine,
+            |d, in_| (0.010 * edge(in_, 12.0) + 0.010 * curls(s.mid + d * 0.1, 0.014) * edge(in_, 8.0)) * k,
+            |p, _| 0.4 + 0.5 * curls(s.mid + (p - s.mid).normalize_or(Vec3::Y) * 0.1, 0.014),
+        ),
+        Hair::Braids => {
+            let mut m = maker(f, s);
+            for side in [-1.0f32, 1.0] {
+                let from = plait(s, side);
+                let comb = Vec3::new(-0.10, -1.0, 0.45 * side);
+                let path = m.fall(from, comb, long, 0.016, 0.0, 40.0);
+                three(&mut m, &path, k, [1, 1, 2, 4][level.min(3)]);
+            }
+            m.out
+        }
+        _ => Shell::default(),
+    }
+}
+
+/// Three strands laid over each other along a path.
+fn three(m: &mut Maker, path: &[Vec3], k: f32, fine: usize) {
+    let long: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let steps = ((long / 0.005) as usize / fine).max(6);
+    let at = |s: f32| {
+        // Evened over two pieces, so that it bends without corners.
+        let u = {
+            let mut left = s * long;
+            let mut u = 0.0;
+            for w in path.windows(2) {
+                let d = w[0].distance(w[1]).max(1e-6);
+                u += (left / d).min(1.0);
+                left -= d;
+                if left <= 0.0 {
+                    break;
+                }
+            }
+            u
+        };
+        let get = |u: f32| {
+            let u = u.clamp(0.0, (path.len() - 1) as f32 - 1e-3);
+            path[u as usize].lerp(path[u as usize + 1], u.fract())
+        };
+        (get(u - 0.6) + get(u) * 2.0 + get(u + 0.6)) * 0.25
+    };
+    const N: usize = 8;
+    for strand in 0..3 {
+        let first = m.out.corners.len() as u32;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let mid = at(t);
+            let along = (at((t + 0.02).min(1.0)) - at((t - 0.02).max(0.0))).normalize_or(Vec3::NEG_Y);
+            let v = mid - m.skull.mid;
+            let out = Vec3::new(v.x, 0.0, v.z).normalize_or(Vec3::NEG_X);
+            let side = along.cross(out).normalize_or(Vec3::Z);
+            let out = side.cross(along).normalize_or(out);
+            // Tied near its end; the rest is a tuft.
+            let tie = ((t - 0.88).abs() / 0.03).min(1.0);
+            let size = k * (1.0 - 0.35 * t) * (0.45 + 0.55 * tie) * if t > 0.97 { 0.35 } else { 1.0 };
+            let a = t * long / 0.052 * std::f32::consts::TAU + strand as f32 * std::f32::consts::TAU / 3.0;
+            let c = mid + side * (a.sin() * 0.0105 * size) + out * ((a * 2.0).sin() * 0.0055 * size);
+            let (joint, weight) = m.weights(mid.y);
+            for j in 0..N {
+                let b = j as f32 / N as f32 * std::f32::consts::TAU;
+                let n = side * b.cos() + out * b.sin();
+                m.out.corners.push(Corner {
+                    at: c + n * (0.0088 * size),
+                    normal: n,
+                    tangent: along.extend(1.0),
+                    uv: Vec2::new(j as f32 / N as f32, t * 4.0),
+                    joint,
+                    weight,
+                    tint: Vec3::splat((0.80 + 0.30 * (a * 2.0).sin()) * (0.25 + 0.75 * tie)),
+                    open: 1.0,
+                });
+            }
+        }
+        for i in 0..steps as u32 {
+            for j in 0..N as u32 {
+                let id = |i: u32, j: u32| first + i * N as u32 + j % N as u32;
+                let q = [id(i, j), id(i, j + 1), id(i + 1, j + 1), id(i + 1, j)];
+                m.out.faces.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]]);
+            }
+        }
+    }
+}
+
+/// Hair on the face, as thick as it is `long` (metres), longest at the chin.
+pub fn beard(f: &Figure, s: &Skull, all: &[Corner], style: Beard, long: f32, level: usize) -> Shell {
+    if style == Beard::None {
+        return Shell::default();
+    }
+    let find = |n: &str| f.find(n).map(|i| f.joints[i].bound).unwrap_or(Vec3::ZERO);
+    let (eye, jaw, head) = ((find("eye_l") + find("eye_r")) * 0.5, find("jaw"), find("head"));
+    let Some(part) = f.part("skin") else { return Shell::default() };
+    let nose = part.levels[0]
+        .iter()
+        .flatten()
+        .map(|i| f.at[*i as usize])
+        .filter(|p| p.y < eye.y && p.y > jaw.y && p.z.abs() < 0.015)
+        .fold(eye, |a, b| if b.x > a.x { b } else { a });
+    let k = s.size;
+    let mouth = nose.y - 0.036 * k;
+    let chin = mouth - 0.045 * k;
+    // Metres inside the place where it grows.
+    let inside = |p: Vec3| {
+        let z = p.z.abs();
+        let lips = ((z / 0.029).powi(2) + ((p.y - mouth) / (0.0105 * k)).powi(2)).sqrt() - 1.0;
+        let lips = lips * 0.010;
+        let lip = (0.034 * k - z)
+            .min(nose.y - 0.013 * k - 0.35 * z - p.y)
+            .min(p.y - mouth + 0.45 * z)
+            // Not on the tip of the nose.
+            .min(nose.x - 0.009 * k - p.x + (mouth + 0.012 * k - p.y).max(0.0) * 3.0)
+            .min(lips);
+        let front = p.x - (nose.x - 0.075 * k);
+        let kept = match style {
+            Beard::Moustache => lip,
+            Beard::Goatee => lip.max((0.033 * k - z).min(mouth + 0.012 * k - p.y).min(p.y - chin + 0.014 * k).min(lips)),
+            _ => {
+                let back = (nose.x - 0.045 * k - p.x).max(0.0);
+                let line = mouth - 0.004 + back * 0.95 - (0.040 * k - z).max(0.0) * 0.25;
+                let under = p.y - (chin - 0.022 * k + (nose.x - 0.05 * k - p.x).max(0.0) * 0.45);
+                lip.max((line - p.y).min(under).min(p.x - head.x - 0.006).min(lips))
+            }
+        };
+        kept.min(front)
+    };
+    let mut out = Shell {
+        corners: all.to_vec(),
+        faces: part.levels[level.min(1)].clone(),
+    };
+    out.weld();
+    out.cut(|c| inside(c.at) + 0.004);
+    for _ in 0..[2, 1, 0, 0][level.min(3)] {
+        out.finer();
+    }
+    for c in &mut out.corners {
+        let p = c.at;
+        let deep = (inside(p) / 0.010).clamp(-0.4, 1.0);
+        let strand = noise(Vec3::new(p.x * 260.0, p.y * 60.0, p.z * 260.0), 77);
+        let low = ((mouth - 0.012 * k - p.y) / (0.030 * k)).clamp(0.0, 1.0);
+        let up = if deep < 0.0 {
+            0.004 * deep
+        } else {
+            (0.0025 + 0.30 * long) * deep.sqrt() * (0.70 + 0.6 * strand)
+        };
+        c.at += c.normal * up;
+        let hang = low * deep.max(0.0) * (1.0 - (p.z / (0.05 * k)).powi(2)).max(0.15);
+        c.at += Vec3::new(0.12, -1.0, 0.0) * (long * hang * (0.75 + 0.5 * strand));
+        c.tint = Vec3::splat(0.60 + 0.65 * strand);
+        c.open = 1.0;
+    }
+    out.normals();
+    out
+}
+
+/// `level` 0 is the fullest; farther away fewer and wider ribbons.
+pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shell {
+    if style == Hair::None {
+        return Shell::default();
+    }
+    let (share, wider) = [(1.0, 1.0), (0.42, 1.7), (0.16, 2.8), (0.07, 4.2)][level.min(3)];
+    let mut m = maker(f, s);
     let k = s.size;
     let mut dice = Dice(7);
     let count = |n: f32| (n * share) as usize;
@@ -383,11 +644,18 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             Hair::Bun => (180.0, 26.0),
             _ => (180.0, 22.0),
         };
+        let braids = style == Hair::Braids;
         let to = dir(turn, up);
         let knot = mid + to * (s.far(to) + 0.010 * k);
         let list = roots(f, s, count(if level == 0 { 1050.0 } else { 620.0 }), &mut dice);
         for (i, r) in list.iter().enumerate() {
             let a = round(*r);
+            // To the plait of its side.
+            let (to, up) = if braids {
+                (dir(a.z.signum() * 128.0, -14.0), 60.0)
+            } else {
+                (to, up)
+            };
             let layer = i as f32 / list.len() as f32;
             let edge = (s.grows(*r) / 14.0).clamp(0.0, 1.0);
             // The first ones lie on the skin and close every gap.
@@ -436,6 +704,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         let list = roots(f, s, count(if level == 0 { 3600.0 } else { 1500.0 }), &mut dice);
         for r in list.iter().filter(|r| s.grows(**r) < 3.5) {
             let a = round(*r);
+            let to = if braids { dir(a.z.signum() * 128.0, -14.0) } else { to };
             let comb = (to - a * a.dot(to)).normalize_or(Vec3::Y) + Vec3::new(0.0, dice.both() * 0.5, dice.both() * 0.5);
             let long = (0.02 + 0.025 * dice.roll()) * k;
             let path = m.fall(*r, comb, long, 0.0015, 0.25, 0.5);
@@ -477,7 +746,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                     dice.roll() < 0.5,
                 );
             }
-        } else {
+        } else if !braids {
             // The knot: ribbons wound round a flat ball.
             let big = if style == Hair::Bun { 0.036 } else { 0.024 } * k;
             let c = knot + to * big * 0.62;
@@ -513,7 +782,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         }
         m.mane = None;
         // Locks loose in front of the ears.
-        if style != Hair::Topknot {
+        if !matches!(style, Hair::Topknot | Hair::Braids) {
             for side in [-1.0f32, 1.0] {
                 // One tress a side, not quite the same: it leaves the
                 // combed hair, bows out over the temple and ends in a point.
@@ -549,11 +818,16 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
     let many = match style {
         Hair::Crop => 2600.0,
         Hair::Swept => 1000.0,
+        // Its ball is solid; these break its outline.
+        Hair::Afro => 900.0,
+        Hair::Curly if level == 0 => 620.0,
+        Hair::Curly => 420.0,
         _ if level == 0 => 1500.0,
         _ => 900.0,
     };
     let list = roots(f, s, count(many), &mut dice);
     let part = 0.006 * k;
+    let self_long = long;
     for (i, r) in list.iter().enumerate() {
         let a = round(*r);
         let layer = i as f32 / list.len() as f32;
@@ -573,6 +847,20 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                     0.15 + 0.30 * top,
                     5.0,
                     0.0075,
+                )
+            }
+            Hair::Afro => (wild, 0.02, 0.0, 1.0, 0.0, 0.006),
+            Hair::Curly => {
+                // Off the face, to both sides.
+                let ahead = ((a.x - 0.25) / 0.4).clamp(0.0, 1.0);
+                let c = Vec3::new(0.55 * a.x - 0.15 - 0.7 * ahead, -0.35, 0.8 * a.z + 0.9 * side * ahead);
+                (
+                    c + wild * 0.45,
+                    long * (0.45 + 0.75 * dice.roll()) * (1.0 - 0.60 * ahead * (1.0 - a.z.abs())),
+                    0.006 + 0.022 * layer,
+                    0.45,
+                    17.0,
+                    0.0085,
                 )
             }
             Hair::Swept => {
@@ -603,10 +891,25 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             }
         };
         let comb = (comb - a * a.dot(comb)).normalize_or(Vec3::NEG_X);
-        let path = m.fall(*r, comb, long * k, off * k, lift, weight);
+        let path = match style {
+            // Short bows out of the ball.
+            Hair::Afro => {
+                let out = s.far(a) + self_long * k * (0.80 + 0.22 * layer) * (edge * 1.6).min(1.0).sqrt();
+                let x = comb * (0.010 * k);
+                (0..=4)
+                    .map(|i| {
+                        let t = i as f32 / 4.0;
+                        mid + a * (out + 0.014 * k * (std::f32::consts::PI * t).sin()) + x * (t - 0.5)
+                    })
+                    .collect()
+            }
+            Hair::Curly => spiral(&m.fall(*r, comb, long * k, off * k, lift, weight), 0.0085 * k, dice.roll(), &round),
+            _ => m.fall(*r, comb, long * k, off * k, lift, weight),
+        };
         let wide = wide * (0.8 + 0.5 * dice.roll()) * wider * k;
         let kind = match style {
             Hair::Crop => 2 + (dice.roll() * 1.5) as u32,
+            Hair::Curly | Hair::Afro => 1,
             _ if layer < 0.35 => 0,
             _ => 1 + (dice.roll() * 2.0) as u32,
         };
@@ -631,6 +934,26 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
     }
     m.out
 }
+
+/// A ringlet round a path: narrow at the root, `r` wide lower down.
+fn spiral(path: &[Vec3], r: f32, from: f32, out: &impl Fn(Vec3) -> Vec3) -> Vec<Vec3> {
+    let long: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let turns = long / (r * 2.9);
+    let n = ((turns * 7.0) as usize).max(6);
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let u = (t * (path.len() - 1) as f32).min(path.len() as f32 - 1.001);
+            let (a, b) = (path[u as usize], path[u as usize + 1]);
+            let along = (b - a).normalize_or(Vec3::NEG_Y);
+            let x = along.cross(out(a)).normalize_or(Vec3::Z);
+            let y = x.cross(along);
+            let w = (from + t * turns) * std::f32::consts::TAU;
+            a.lerp(b, u.fract()) + (x * w.cos() + y * (w.sin() + 0.6)) * (r * (t * 6.0).min(1.0))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

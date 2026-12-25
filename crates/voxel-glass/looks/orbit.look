@@ -1,0 +1,39 @@
+look orbit "Clean science fiction: pale blue light, hairlines, corner marks, wide letters, lots of air."
+color ink=#eaf7ff faint=#8fb0c4 deep=#04090f pane=#0a1722 edge=#9fdcff
+color accent=#6fe0ff accent2=#2fa8e0 gold=#ffd27a good=#7dffc0 bad=#ff6b5e
+color health=#7dffc0 health2=#2fc48a mana=#6fe0ff mana2=#2f8fe0 stamina=#ffd27a stamina2=#e09a2f shield=#b9ecff shield2=#5fb8ff xp=#c7a6ff xp2=#8a5cff
+style veil fill=#081a2a/60>deep/90:round pattern=grid,64,edge/4
+style panel fill=pane/70>deep/78 frost=0.6 corner=square line=1,edge/26 brackets=26,3,edge shadow=none pad=32 inner=60,edge/5
+style card fill=edge/6>edge/2 corner=square line=1,edge/18 brackets=none inner=none frost=0
+style plate fill=deep/62 corner=point,14 line=1,edge/45 pad=30,8
+style text font=rajdhani size=27 lead=1.3
+style title font=orbitron size=74 track=0.14 upper=yes color=white>edge halo=22,accent/30
+style heading font=orbitron size=32 track=0.08 upper=yes
+style label font=tech-mono size=18 track=0.14 color=accent
+style number font=orbitron size=36
+style small font=rajdhani size=24
+style quote font=rajdhani size=31
+style bar h=14 corner=square lean=-30 fill=edge/14 line=none pad=0 pieces=20 piece_gap=4 ghost=white/70 font=tech-mono
+style ring thick=4 fill=edge/18 full=accent font=orbitron size=28
+style button font=rajdhani-bold size=30 track=0.08 upper=yes corner=square fill=edge/5 line=1,edge/22 pad=28,12
+style button:focus fill=accent/28>accent/8:right color=white icon_color=white line=1,accent brackets=14,3,accent glow=18,accent/25
+style tab font=rajdhani-bold size=26 corner=square brackets=none
+style tab:on color=accent fill=clear stripe=bottom,2,accent
+style tab:focus color=white fill=accent/18 line=none glow=none brackets=none icon_color=white stripe=bottom,2,white
+style toggle font=rajdhani size=28
+style toggle:focus full=accent
+style slider font=rajdhani size=28
+style slider:focus full=accent
+style choice font=rajdhani size=28
+style input font=tech-mono size=26 corner=square line=1,edge/40 fill=deep/70
+style slot corner=cut,12 fill=pane/85 line=1.5,edge/30
+style slot:on line=2,accent fill=accent/25>accent/5
+style slot:focus line=2,white glow=16,accent/40
+style icon icon_color=accent
+style key font=tech-mono size=20 corner=square fill=edge/10 line=1,edge/60
+style rule h=1 fill=edge/60>edge/0:right
+style .primary fill=accent>accent2 color=#03121c icon_color=#03121c line=none
+style .primary:focus fill=white>accent color=#03121c icon_color=#03121c line=none brackets=14,3,white
+style .danger:focus fill=bad/35>bad/10:right color=white line=1,bad brackets=14,3,bad glow=18,bad/30
+style .tip frost=0 brackets=none fill=deep/94
+style title.open drop=0,2,14,black/70

@@ -37,10 +37,12 @@ round odd rnd`). `let h = 1.8` names a number.
 | `box` | `size=` `round=` edges; `top=0.5` a smaller top, `top=1,0` a ridge |
 | `cyl` | `r=0.2 height=1`, `r=0.2,0` a cone, or two places: `cyl 0,0,0 0,1,0 r=0.1`; `round=` |
 | `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin (`wide=up` says which way the width runs, else right); `straight` `closed` `flat` (square ends) |
-| `lathe` | an outline `radius,height` turned round the up axis: cups, vases, bells; `smooth`; trace the inside too for a hollow one |
+| `lathe` | an outline `radius,height` turned round the up axis: cups, vases, bells; `smooth`; trace the inside too for a hollow one; `oval=0.6` makes it narrower to the sides |
 | `plate` | a flat outline with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
-| `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` |
+| `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180`; two sizes make an oval: `r=0.3,0.2` is forward,right |
 | `hull` | the tightest solid around 4 or more places: blades, roofs, rocks, anything with flat sides; `round=` |
+| `loft` | a form through a row of outlines, see below: propeller blades, boat hulls, gun stocks, caps |
+| `text` | letters: `text "FIRST AID" height=0.1`, see below |
 
 A shape is centred on `at=`. `box` and `cyl` with the word `base` stand on
 it instead. `aim=1,1,0` or `aim=front+up` turns a shape's up side that way;
@@ -64,12 +66,46 @@ How shapes meet in a part:
   a mask: press in the fold beside the nose, the lines of a frown.
 - `hollow=0.02` leaves a wall that thick.
 - `sides=6` on a ball, cyl or tube gives it that many flat sides, with a
-  corner at every place of the tube: clean low-poly forms.
+  corner at every place of the tube: clean low-poly forms. A flat side, not
+  a corner, looks forward: the corners lie at `30+i*60` degrees for
+  `sides=6`, in general at `(i+0.5)*360/sides`. So a bolt on each corner is
+  `at=r*cos(30+i*60),0,r*sin(30+i*60) copies=6`, and `turn=0,0,30` brings a
+  corner to the front.
+
+`loft` runs through outlines you give one by one. First comes a place of
+three numbers, then the points of the outline there, two numbers each,
+around that place; then the next place with its points, and so on:
+
+    loft 0,0,0 -0.05,0 0,0.02 0.05,0 0,-0.02 0,0.3,0 0,0.7,0 \
+      size=0.6,1.3,0 twist=70,25,10 smooth color=wood
+
+- A place without points has the outline before it. So one outline with
+  `size=` and `twist=` (degrees), one number for each place, makes a blade.
+  `size` 0 at an end makes a point there.
+- `plane=` says how the outlines lie, as for `plate`: `top` forward,right,
+  `front` right,up, `side` forward,up. Left out, it is square to the way
+  from the first place to the last. The example goes up, so its points are
+  forward,right.
+- `smooth` rounds the outlines. From place to place it bends softly;
+  `straight` goes without a bend. Point 1 runs to point 1, so give the
+  outlines the same number of points, from the same corner on.
+- An open boat is a loft with a smaller `cut loft` in it.
+
+`text "GATE {i+1}"` writes A to Z, 0 to 9, spaces and
+`. , : ; ! ? ' - _ + = / \ ( ) < > * # % & $`; small letters come out as
+capitals, and what is between braces is worked out. `height=0.1` of a letter, `thick=` how
+deep (sink half of it into the wall), `bold=0.18` (width of a stroke, as a
+share of the height), `space=0.15` between letters, `width=0.5` makes all
+of it that wide, `bevel=`. `at=` is the middle of it. `face=` is the side it
+is read from: front (if you say nothing) back right left up down. It never
+comes out as mirror writing, on `pair` neither. `paint text "7" ...
+thick=0.1` paints it on what is there, `cut text` carves it. In voxels a
+letter needs 7 of them: about `height=0.12` or more.
 
 Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
-`pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy:
-`r=0.05-0.01*i`.
+`pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy
+(0 when there is one): `r=0.05-0.01*i`.
 
 Strewn about, for leaves, petals, grass, stones, rivets, crowds (up to 5000
 copies of a shape, a kit piece or a part):
@@ -80,9 +116,12 @@ copies of a shape, a kit piece or a part):
 `over=` is the room they fill around `at` (forward,up,right); `round` keeps
 them in a ball or disc of that size, `shell` puts them on its outside,
 growing outward. `land` lets each fall straight down onto what is there
-already. `vary=0.3` makes them up to 30% larger or smaller, `wild=20` tilts
+already: write grass before the trees, or it lies on their leaves too.
+`land=ground` falls only on the part `ground` (and goes through all else),
+`land=floor` to height 0. `vary=0.3` makes them up to 30% larger or smaller, `wild=20` tilts
 them up to 20 degrees (`bend,lean,twist` for each; they always face any
-way round), `seed=` strews them anew. Thousands of one shape cost little,
+way round), `seed=` strews them anew (on `use` and `part` of a piece that
+has a `seed` of its own, it goes to the piece). Thousands of one shape cost little,
 as it is worked out once.
 
 `branches height=5 crown=6,3,6 r=0.27 color=bark` grows a tree: trunk, roots,
@@ -113,7 +152,8 @@ works it out twice as fine (small faces, jewels). `care=2` gives a part
 and all on it more of the fine detail when pictures are baked (heads, hands). A name with an index
 before the side reads `arm2_r`; the parts of an extra arm `arm3` are
 `elbow3` and `hand3`. On a left part (`_l`) "right" points outward too, so
-one `pair` line serves both sides. Positive `turn` bends forward, leans to
+one `pair` line serves both sides; `pair` once more on such a part makes
+four of them (the report notes it). Positive `turn` bends forward, leans to
 the right and twists to the right.
 
 Parts may touch or sink into each other: each stays whole under the other,
@@ -136,7 +176,7 @@ twist swing spread`), without changing the model at rest.
     person woman athletic age=30 height=1.68
 
 `person` starts a model with a real human body, face and hands, in words
-(at most one in a model, on its own line; `{"example": "person"}` lists the
+(on its own line; `{"example": "person"}` lists the
 words, `ranger` is a whole text). Its joints are parts to put clothes,
 armour and horns on. Use it for every realistic human; build other bodies,
 creatures and stylised figures from shapes and the kit.
@@ -171,15 +211,31 @@ step down needs a quarter of the memory: a picture of 2048 costs about
 They are cut and grown on the real body, bend with it, and need a `person`
 line. Colours are `#rrggbb` or the name of a `color` above.
 
-- `hair`: none crop swept bob long ponytail bun topknot; `length` in metres
-  of what hangs.
+- `hair`: none crop swept bob long ponytail bun topknot curly afro braids;
+  `length` in metres of what hangs, or of an afro how far it stands out.
+  `beard=` moustache goatee full, with `beard_length` (metres at the chin)
+  and `beard_color`: `hair afro #1c1410 beard=goatee`.
 - `wear` one line for each piece, in the order they are put on, each over
-  the last: top trousers belt socks shoes skirt sleeves. All take `stuff`
+  the last: top jacket coat trousers jumpsuit overalls belt socks shoes
+  boots trainers skirt sleeves. All take `stuff`
   (cloth silk leather), `trim` (a second colour), `loose` (metres off the
-  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints, or how
-  high a belt is.
+  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints
+  (0.1 the hips, 0.45 the knees), or how high a belt is. A top listed before
+  the trousers is tucked in.
   `arms` and `legs` say how far down it reaches, 1 = wrist or ankle; `neck`
-  of a top is round vee crossed high.
+  of a top is round vee crossed high collar lapels hood.
+- `cut` of legs and sleeves: tight (follows the body), straight, wide, or a
+  number: how wide it ends beside its start. Trousers, jackets, coats and
+  jumpsuits are straight when nothing is said, a top is tight.
+- What has sleeves also takes `front` (plain buttons zip open), `gap`
+  (metres an open front stands open), `pockets` (1 or 2 on the chest, 4 with
+  the hips), `cuffs` (their height; a shirt has them) and `buttons` (colour
+  of buttons or zip). A jacket (to the hips) and a coat (to the knees) have
+  lapels and are open unless you say otherwise.
+
+      wear top #f0ece0 neck=collar front=buttons pockets=2
+      wear coat #6a4a30 front=open gap=0.15
+      wear jumpsuit #e8701a front=zip
 - `skirt` and `sleeves` hang: `up` (metres of the waist over the hips),
   `length`, `top` and `hem` (half its depth, half its width), `arc=from,to`
   (degrees it goes round, 0 = front), `pleats`, `pleat_depth`, `joints`
@@ -194,6 +250,26 @@ With `output smooth` the game draws skin, cloth and strands of hair; the
 voxel version wears the same in cubes. Paint and `dent` lines on the body
 show only on a person without these lines.
 
+### More than one person
+
+`person` is the model itself: one, who can move. Others stand in blocks:
+
+    figure girl at=0,0,-0.4 turn=0,0,30
+      person woman age=25
+      hair long #5a2f1a length=0.3
+      wear skirt #b8433f length=0.5
+      pose arm_r swing=50
+      part apple on hand_r
+        ball size=0.08 at=0,-0.09,0 color=red
+    end
+
+In a `figure` you write what you would write for one person alone: person,
+skin, hair, wear, parts on the joints, poses. It takes `at`, `turn`, `on
+PART`, `copies`, `step` and the like of a part, and the colours of the
+text. The whole of it is one part of the model: it stands still as posed. For
+people who walk about by themselves make a model of each. At most 24;
+`output` and `meant` stay outside (`meant girl=1` counts the figure).
+
 ## Colours
 
     color skin #a8352a to=#6b1d20 along=down rough=0.55
@@ -203,8 +279,26 @@ show only on a person without these lines.
     color cat #d9893b stripes=#5a3216 every=0.12 amount=0.35
 
 `to` and `along` (up down front back out tip) fade over the part.
-`surface`: rough rock scales fur bark planks bricks hammered cloth, with
-`size` of one bump and `depth`.
+`surface`: rough rock scales fur bark planks bricks hammered cloth wood
+marble knit, with `size` of one bump and `depth`.
+
+- `wood`: grain that runs along the piece, with rings on its ends. For
+  furniture, handles, stocks.
+- `planks`: boards side by side along the piece, whole ones that fit its
+  width; staves around a cyl. Their ends meet only on something much longer
+  than a board is wide. For one board use `wood`.
+- `marble`: soft clouds and thin veins. `knit`: rows of stitches.
+- For these four `size` is the width of one board, one ring, the way
+  between veins, or one stitch. Leave it out and it suits the piece.
+  `lines=#5a5a66` is the colour of grain, veins or gaps, `run=up` (or front,
+  right) the way they run when the longest side is not it.
+
+`clear=0.7` lets that much light through: 0 is solid, glass is 0.7, a wing
+0.5, water 0.5. It shows in pictures, in the files `clay glb` and
+`clay smooth` write, and as see-through voxels. A hollow glass has what is
+in it as a part of its own. In a smooth model shown in the game it is solid
+for now: use `output voxels` for glass there.
+
 In a game, bark, fur, hammered and cloth, and all of these six, also give the
 voxels a matching surface texture.
 Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
@@ -264,7 +358,9 @@ cleaner faces than many small `ball`s.
 ## Reading the report
 
 `WRONG count`: `meant` and the model differ. `floating`: a part touches
-nothing. `hidden`: nobody can see it. `thin`: it will break up in voxels.
+nothing, or some shapes in it do not (it names their line). `hidden`:
+nobody can see it. `thin`: finer than the smallest faces, it breaks up; a
+note says which lines are only too fine for voxels.
 `clash`: it runs through a part it does not hang on. `flat colours`: all
 colours are as light as each other. `balance`: it would fall over. The
 letter pictures show which part is where.

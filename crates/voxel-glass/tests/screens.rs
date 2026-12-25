@@ -1,0 +1,219 @@
+//! Every look and ready screen reads, draws and is easy to use; clicks,
+//! keys, pages and values do what the language says.
+
+use std::sync::{Arc, OnceLock};
+
+use serde_json::{Value, json};
+use voxel_glass::*;
+
+fn fonts() -> Arc<Fonts> {
+    static F: OnceLock<Arc<Fonts>> = OnceLock::new();
+    F.get_or_init(|| Arc::new(Fonts::new(vec![], vec![]))).clone()
+}
+
+fn read(text: &str) -> Glass {
+    parse(text, &builtin_look).unwrap_or_else(|e| panic!("{e}\n{text}"))
+}
+
+fn stage(g: &Glass) -> Stage {
+    let mut s = Stage::new(fonts());
+    s.draw(g, &g.preview, &View::still(1920.0, 1080.0));
+    s
+}
+
+#[test]
+fn looks_read() {
+    for (n, t) in LOOKS {
+        let l = parse_look(t, &builtin_look).unwrap_or_else(|e| panic!("{n}: {e}"));
+        assert_eq!(l.name, *n);
+        assert!(!about(t).is_empty(), "{n} says nothing about itself");
+    }
+}
+
+#[test]
+fn ready_screens_are_good() {
+    let mut bad = vec![];
+    for (n, t) in SCREENS {
+        let g = read(t);
+        assert_eq!(g.name, *n);
+        for x in check(&g, &fonts(), &g.preview) {
+            bad.push(format!("{n} {}: line {} {}: {}", x.level, x.line, x.page, x.what));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn every_screen_works_in_every_look() {
+    let all: Vec<(&str, &str, &str)> = SCREENS
+        .iter()
+        .flat_map(|(n, t)| LOOKS.iter().map(move |(l, _)| (*n, *t, *l)))
+        .collect();
+    let one = |(n, t, l): &(&str, &str, &str)| {
+        let lines = t.lines().map(|x| {
+            if x.starts_with("look ") {
+                format!("look {l}")
+            } else {
+                x.to_string()
+            }
+        });
+        let g = read(&lines.collect::<Vec<_>>().join("\n"));
+        let notes = check(&g, &fonts(), &g.preview);
+        let bad = notes.iter().filter(|x| x.level == "bad");
+        bad.map(|x| format!("{n} in {l}: line {} {}: {}", x.line, x.page, x.what))
+            .collect::<Vec<_>>()
+    };
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let parts: Vec<_> = all
+            .chunks(all.len().div_ceil(4))
+            .map(|c| s.spawn(move || c.iter().flat_map(one).collect::<Vec<_>>()))
+            .collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+const MENU: &str = r#"glass m "t"
+menu
+preview list=[{"n":"a"},{"n":"b"}] tab="one" loud=50 on=false size="Low" gold=5
+page main
+  col at=center w=600
+    button go_on "Go on" first
+    button "More" go=more
+    button item each=list "{it.n}"
+    tab "Two" set=tab:two
+    text "second" if=tab=two
+    slider loud "Loud" value=loud step=10
+    toggle on "On" value=on
+    choice size "Size" value=size options=Low|High
+    button dear "Dear" off=gold<10
+page more
+  button back "Back" at=center go=back key="Esc" first
+"#;
+
+#[test]
+fn clicks_and_keys() {
+    let g = read(MENU);
+    let mut s = stage(&g);
+    let v = &g.preview;
+    let show = View::still(1920.0, 1080.0);
+    assert_eq!(s.focus.as_deref(), Some("go_on"));
+    assert_eq!(s.click(&g, v, "item.2", None), [Deed::Click("item.2".into())]);
+    assert!(s.click(&g, v, "dear", None).is_empty(), "it is switched off");
+    assert_eq!(s.click(&g, v, "loud", None), [Deed::Change("loud".into(), json!(60.0))]);
+    assert_eq!(s.click(&g, v, "on", None), [Deed::Change("on".into(), json!(true))]);
+    assert_eq!(s.click(&g, v, "size", None), [Deed::Change("size".into(), json!("High"))]);
+    let tab = s.hits.iter().find(|h| h.text == "Two").unwrap().id.clone();
+    s.click(&g, v, &tab, None);
+    s.draw(&g, v, &show);
+    assert!(s.hits.iter().any(|h| h.text == "second"));
+    // Down through all of them and round again.
+    s.focus = Some("go_on".into());
+    for want in ["item.1", "item.2"] {
+        s.go(&g, v, Way::Down);
+        if want == "item.1" {
+            s.go(&g, v, Way::Down);
+        }
+        assert_eq!(s.focus.as_deref(), Some(want));
+    }
+    s.focus = Some("loud".into());
+    assert_eq!(s.go(&g, v, Way::Left), [Deed::Change("loud".into(), json!(50.0))]);
+    // Pages, and back by a key.
+    let more = s.hits.iter().find(|h| h.text == "More").unwrap().id.clone();
+    s.click(&g, v, &more, None);
+    s.draw(&g, v, &show);
+    assert!(s.deep() && s.hits.iter().all(|h| h.id != "go_on"));
+    let back = s.key("esc").unwrap().id.clone();
+    s.click(&g, v, &back, None);
+    s.draw(&g, v, &show);
+    assert!(!s.deep() && s.hits.iter().any(|h| h.id == "go_on"));
+    // The same without a window.
+    let mut own = Values::new();
+    click(&g, &fonts(), v, &mut own, &more);
+    assert_eq!(own.get("page"), Some(&Value::from("more")));
+    click(&g, &fonts(), v, &mut own, "back");
+    assert_eq!(own.get("page"), Some(&Value::from("main")));
+}
+
+#[test]
+fn moves_and_settles() {
+    let g = read("glass m\nhud\npreview hp=100\ncol at=center enter=rise,0.3\n  bar hp value=hp react=hp,shake\n  text \"hello\"\n");
+    let mut s = Stage::new(fonts());
+    let mut v = View::still(1920.0, 1080.0);
+    v.still = false;
+    let mut values = g.preview.clone();
+    v.time = 1.0;
+    let a = s.draw(&g, &values, &v);
+    assert!(a.iter().all(|p| p.more[0] < 0.01), "it is not there yet");
+    let mut last = vec![];
+    for i in 1..60 {
+        v.time = 1.0 + i as f64 / 60.0;
+        last = s.draw(&g, &values, &v);
+    }
+    assert!(last.iter().all(|p| p.more[0] > 0.99));
+    let full = s.hits.iter().find(|h| h.id == "hp").unwrap().fill;
+    assert_eq!(full, 1.0);
+    values.insert("hp".into(), json!(40));
+    s.draw(&g, &values, &v);
+    v.time += 0.02;
+    let hit = s.draw(&g, &values, &v);
+    assert_ne!(hit[0].at, last[0].at, "it shakes");
+    for _ in 0..240 {
+        v.time += 1.0 / 60.0;
+        last = s.draw(&g, &values, &v);
+    }
+    assert!((s.hits.iter().find(|h| h.id == "hp").unwrap().fill - 0.4).abs() < 0.001);
+    assert_eq!(s.draw(&g, &values, &v), last, "it rests");
+}
+
+#[test]
+fn faults_say_where_and_what() {
+    for (t, line, part) in [
+        ("glass a\nbuton x \"y\"", 2, "did you mean 'button'"),
+        ("glass a\ntext \"x\" colour=red", 2, "colour"),
+        ("glass a\ntext \"x\" color=redd", 2, "redd"),
+        ("glass a\nlook embr", 2, "did you mean 'ember'"),
+        ("glass a\nicon hart", 2, "did you mean 'heart'"),
+        ("glass a\nbutton \"x\" go=nowhere", 2, "nowhere"),
+        ("glass a\ntext \"never closed", 2, "closed"),
+        ("", 1, "empty"),
+    ] {
+        let e = parse(t, &builtin_look).expect_err(t);
+        assert_eq!(e.line, line, "{t}: {e}");
+        assert!(e.to_string().contains(part), "{t}: {e}");
+    }
+}
+
+#[test]
+fn check_finds_what_is_wrong() {
+    let bad = |t: &str| {
+        let g = read(t);
+        check(&g, &fonts(), &g.preview)
+            .iter()
+            .map(|n| n.what.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(bad("glass a\nhud\ntext \"tiny\" at=top size=12").contains("too small"));
+    assert!(bad("glass a\nhud\ntext \"pale\" at=top color=#808080 drop=none").contains("hard to read"));
+    assert!(bad("glass a\nhud\ntext \"one here\" at=top\ntext \"two here\" at=top").contains("lies over"));
+    assert!(bad("glass a\nhud\npanel w=1200 h=700 at=center").contains("middle"));
+    assert!(bad("glass a\nhud\ntext \"away\" at=top_right x=300").contains("runs off"));
+}
+
+#[test]
+fn tabs_start_on_the_first_and_turn() {
+    let g = read(
+        "glass t \"t\"\nmenu\nrow at=center\n  tab \"One\" set=tab:one\n  tab \"Two\" set=tab:two\n  button a \"A\" if=tab=one\n  button b \"B\" if=tab=two\n",
+    );
+    let mut s = Stage::new(fonts());
+    let view = View::still(1920.0, 1080.0);
+    // The game never said which tab is open.
+    let none = Default::default();
+    let has = |s: &Stage, id: &str| s.hits.iter().any(|h| h.id == id);
+    s.draw(&g, &none, &view);
+    assert!(has(&s, "a") && !has(&s, "b"));
+    s.click(&g, &none, "two", None);
+    s.draw(&g, &none, &view);
+    assert!(has(&s, "b") && !has(&s, "a"));
+}

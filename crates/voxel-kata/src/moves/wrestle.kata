@@ -1,0 +1,14 @@
+// Wrestles standing, locked arm in arm with the opponent, pushing and circling; a loop, written for the engine.
+loop
+pose a: hips up=-0.20 bend=32 turn=-8; foot_l at=0.26,0,-0.22; foot_r at=-0.34,0,0.22; hand_l at=0.56,1.20,-0.10; hand_r at=0.58,1.06,0.20; spine bend=14 lean=5; neck bend=-16
+pose b: hips up=-0.27 bend=38 turn=6 fwd=0.05; foot_l at=0.26,0,-0.22; foot_r at=-0.34,0,0.22; hand_l at=0.60,1.04,-0.16; hand_r at=0.54,1.22,0.12; spine bend=16 lean=-6; neck bend=-18
+pose c: hips up=-0.18 bend=28 turn=12; foot_l at=-0.30,0,-0.22; foot_r at=0.24,0,0.24; hand_l at=0.60,1.10,-0.20; hand_r at=0.54,1.24,0.10; spine bend=12 lean=-7; neck bend=-14
+at 0 a
+at 0.6 b
+at 1.0 b: hips up=-0.24 bend=36 turn=10
+at 1.4 c
+at 2.0 c: hips up=-0.27 bend=36
+at 2.5 b
+at 3.0 a
+wave chest twist=6 every=1
+lag 0.04

@@ -1,0 +1,10 @@
+flare sunrays "shafts of sunlight falling through mist"
+look real
+loop 6
+color main #d9be95
+color core #fffaf2
+color edge #ab9a7d
+at 0-6 smoke count=20 area=3 pos=0,1.6,0 size=1.4..2.2 soft=0.92 fade=0.4 color=#676855 core=#878a72 edge=#282a24 eaten=0.36 flow=0.68 behind=1.5
+at 0-6 beam count=9 pos=-1.6..0.6,4.4,0 dir=0.35,-1,0 spread=12 long=5.3 size=0.3..0.71 open=2.6 width=0.51 rough=0.87 soft=0.55 fade=0.094..0.24 flow=0.17 eaten=0.16
+at 0-6 glow pos=-0.6,4.3,0 size=13 fade=1
+at 0-6 light size=6.1 amount=0.65

@@ -517,6 +517,18 @@ impl VoxelServer {
     }
 
     #[tool(
+        description = "Find clipping in the running game: parts going into other models, and how near named pairs come. The game runs on for `seconds` (0: only now; bots doing `inputs`, as in play_step) and every `step` seconds (default 0.1) each entity is posed as everyone sees it (its clip, game.reach, game.look_at, game.feet), every part of a rig on its own and things as their prefab. Reports each part that goes into a model of another entity more than `least` metres (default 0.01): which part, into what, from when to when, how deep at its deepest and where. `pairs` [[\"man.hand_r\", \"bowl\"]] also gives their distance at each moment (an entity's name stands for all its parts; negative: in each other by that much). `only` limits the check to these entities (names or #id); `ignore` leaves out models worn or held on purpose (\"man.sword\", \"cape\"). Bodies are their rig's voxel parts, which the smooth skin sits on. Stage the scene with a script first. Example: {\"seconds\": 3, \"pairs\": [[\"man.hand_r\", \"bowl\"]]}.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<ClippingReport>()
+    )]
+    async fn play_clipping(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<ClippingArgs>,
+    ) -> Result<Json<ClippingReport>, ToolError> {
+        self.play_clipping_inner(ct, a).await.map(Json).map_err(ToolError)
+    }
+
+    #[tool(
         description = "What a bot perceives, in words: the stream an AI player reads instead of pictures. Gives where the bot is and faces, its health, screen text, conversation, items and quests; what changed since this bot last looked (items got or lost, health, new screen text, quest steps, things that appeared or are gone, zones entered, shots, messages, sounds heard with their direction); the nearest things, each with a letter that stays the same between looks, distance, clock direction from where the bot faces (12 ahead, 3 right), compass (north is -z, east +x), height, whether a wall hides it, whether it is in reach, hp, how it moves and the first step of a path to it; and a small map of the ground in characters (. level floor, + step, ^ ledge to jump, # wall, - lower, v drop, ~ water, x deadly, letters = things). format \"text\" (default, fewest tokens), \"json\" or \"both\". Use it to play a game without graphics; play_turn acts and observes in one call. Example: {\"bot\": \"ana\"}.",
         annotations(read_only_hint = true),
         output_schema = rmcp::handler::server::tool::schema_for_output::<ObserveOut>()
@@ -801,6 +813,11 @@ impl VoxelServer {
             draw_markers(&mut img, &camera, &markers, &mut notes);
         }
         match screen {
+            Some((name, layout, values)) if layout.glass.is_some() => {
+                self.glass_over(&mut img, &layout, &values, tick as f64 / voxel_sim::TICK_HZ as f64)
+                    .await?;
+                notes.push(format!("screen '{name}' drawn over the picture"));
+            }
             Some((name, layout, values)) => {
                 let placed = layout.place(w as f64, h as f64, &values);
                 let want: std::collections::BTreeSet<(String, u32)> = placed
@@ -842,5 +859,191 @@ impl VoxelServer {
                 notes,
             },
         ))
+    }
+}
+
+/// Longest stretch `play_clipping` looks at in one call.
+const CHECK_MAX_S: f64 = 60.0;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ClippingArgs {
+    /// Seconds of game to look at from now (0: only now; up to 60).
+    #[serde(default)]
+    pub seconds: f64,
+    /// Seconds between looks (default 0.1; at least one tick).
+    #[serde(default)]
+    pub step: Option<f64>,
+    /// Metres a part must be in to count (default 0.01).
+    #[serde(default)]
+    pub least: Option<f64>,
+    /// Pairs whose distance to give at each moment: [["man.hand_r", "bowl"]].
+    #[serde(default)]
+    pub pairs: Vec<[String; 2]>,
+    /// Only these entities (names or #id), against each other.
+    #[serde(default)]
+    pub only: Vec<String>,
+    /// Models to leave out: "man.sword", "cape", "#12".
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// What bots do the whole time, as in play_step.
+    #[serde(default)]
+    pub inputs: Vec<crate::play::BotInput>,
+}
+
+/// One part in one model for a while.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Clipping {
+    pub part: String,
+    pub into: String,
+    /// Seconds from the start of the check.
+    pub from_s: f64,
+    pub to_s: f64,
+    /// Metres at its deepest, and when and where that was.
+    pub depth: f64,
+    pub deepest_at_s: f64,
+    pub at: [f64; 3],
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PairDistance {
+    pub a: String,
+    pub b: String,
+    /// The nearest they came (negative: in each other), and when.
+    pub nearest: Option<f64>,
+    pub nearest_at_s: Option<f64>,
+    /// [seconds, metres] at each look.
+    pub distances: Vec<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ClippingReport {
+    /// Empty when nothing goes into anything.
+    pub clipping: Vec<Clipping>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<PairDistance>,
+    pub looks: usize,
+    pub from_tick: u64,
+    pub to_tick: u64,
+    /// Models looked at, at the first look.
+    pub models: usize,
+}
+
+impl VoxelServer {
+    async fn play_clipping_inner(&self, ct: CancellationToken, a: ClippingArgs) -> ApiResult<ClippingReport> {
+        use voxel_api::session::clipping::{Shapes, gap, intos, labelled, solids};
+        if !(0.0..=CHECK_MAX_S).contains(&a.seconds) {
+            return Err(ApiError::invalid("seconds", format!("0 to {CHECK_MAX_S}")));
+        }
+        let hz = voxel_sim::TICK_HZ as f64;
+        let step = a.step.unwrap_or(0.1);
+        if !(step >= 1.0 / hz && step <= 10.0) {
+            return Err(ApiError::invalid("step", "one tick (0.034) to 10 seconds"));
+        }
+        let least = a.least.unwrap_or(0.01).max(0.0);
+        let start = self.with_play(ct.clone(), |p, _| Ok(p.tick())).await?;
+        let looks = (a.seconds / step).floor() as usize + 1;
+        let shapes = Arc::new(Mutex::new(Shapes::default()));
+        let mut open: Vec<Clipping> = Vec::new();
+        let mut done: Vec<Clipping> = Vec::new();
+        let mut pairs: Vec<PairDistance> = a
+            .pairs
+            .iter()
+            .map(|[x, y]| PairDistance {
+                a: x.clone(),
+                b: y.clone(),
+                nearest: None,
+                nearest_at_s: None,
+                distances: Vec::new(),
+                missing: None,
+            })
+            .collect();
+        let mut models = 0;
+        let mut last_tick = start;
+        for k in 0..looks {
+            if ct.is_cancelled() {
+                return Err(ApiError::new(ErrorCode::Cancelled, "the check was stopped"));
+            }
+            let goal = start + (k as f64 * step * hz).round() as u64;
+            let (inputs, shapes) = (a.inputs.clone(), shapes.clone());
+            let (only, ignore, asked) = (a.only.clone(), a.ignore.clone(), a.pairs.clone());
+            let (found, gaps, n, tick) = self
+                .with_play(ct.clone(), move |p, c| {
+                    let ticks = goal.saturating_sub(p.tick());
+                    if ticks > 0 {
+                        p.step(
+                            &StepSpec {
+                                ticks,
+                                inputs,
+                                until: None,
+                            },
+                            c,
+                        )?;
+                    }
+                    let sim = p.sim();
+                    let t = sim.tick as f64 / voxel_sim::TICK_HZ as f64;
+                    let mut shapes = shapes.lock().expect("shapes");
+                    let all = solids(p.session(), sim, t, &mut shapes);
+                    let keep = |s: &voxel_api::session::clipping::Solid| {
+                        !ignore.iter().any(|l| labelled(s, l)) && (only.is_empty() || only.iter().any(|l| labelled(s, l)))
+                    };
+                    let found = intos(&all, least, keep);
+                    let gaps: Vec<Option<f64>> = asked.iter().map(|[x, y]| gap(&all, x, y)).collect();
+                    Ok((found, gaps, all.len(), p.tick()))
+                })
+                .await?;
+            last_tick = tick;
+            if k == 0 {
+                models = n;
+            }
+            let now = ((tick - start) as f64 / hz * 1000.0).round() / 1000.0;
+            // Stretches go on while the same part stays in the same model.
+            let mut still = Vec::new();
+            for f in found {
+                match open.iter().position(|c| c.part == f.part && c.into == f.into) {
+                    Some(i) => {
+                        let mut c = open.remove(i);
+                        c.to_s = now;
+                        if f.depth > c.depth {
+                            (c.depth, c.deepest_at_s, c.at) = (f.depth, now, f.at);
+                        }
+                        still.push(c);
+                    }
+                    None => still.push(Clipping {
+                        part: f.part,
+                        into: f.into,
+                        from_s: now,
+                        to_s: now,
+                        depth: f.depth,
+                        deepest_at_s: now,
+                        at: f.at,
+                    }),
+                }
+            }
+            done.append(&mut open);
+            open = still;
+            for (p, g) in pairs.iter_mut().zip(gaps) {
+                match g {
+                    Some(d) => {
+                        p.distances.push([now, d]);
+                        if p.nearest.is_none_or(|n| d < n) {
+                            (p.nearest, p.nearest_at_s) = (Some(d), Some(now));
+                        }
+                    }
+                    None => p.missing = Some(format!("at {now} s there was no model named {} or {}", p.a, p.b)),
+                }
+            }
+        }
+        done.append(&mut open);
+        done.sort_by(|x, y| y.depth.total_cmp(&x.depth).then(x.from_s.total_cmp(&y.from_s)));
+        Ok(ClippingReport {
+            clipping: done,
+            pairs,
+            looks,
+            from_tick: start,
+            to_tick: last_tick,
+            models,
+        })
     }
 }

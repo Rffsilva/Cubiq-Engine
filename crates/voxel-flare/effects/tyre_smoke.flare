@@ -1,0 +1,7 @@
+flare tyre_smoke "white smoke from spinning tyres"
+look real
+loop 3
+color main #f9fdff
+color core #929292
+color edge #797d85
+at 0-3 smoke rate=66 dir=1,0.35,0 spread=23 speed=0.75..1.6 drag=0.38 size=0.19>0.94:out life=2.8..4 eaten=0.042>0.063>0.33>0.83 rough=1 soft=0.51 color=main core=core edge=edge flow=0.5

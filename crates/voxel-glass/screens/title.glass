@@ -1,0 +1,27 @@
+glass title "A title screen: the name, what to do next, and who is playing."
+look plain
+menu
+preview game="Emberwick" line="Keep the last light burning" save="Chapter 4, The Drowned Bell" played="11 h 20 min" version="1.2.0" has_save=true
+
+page main
+  veil fill=deep/85>deep/20>clear:right
+  col at=left w=620 gap=10 across=start stagger=0.06
+    title "{game}" enter=rise,0.6
+    quote "{line}" .faint
+    space h=44
+    button continue "Continue" icon=play .primary first w=440 text=left if=has_save tip="{save}\n{played} played" enter=left,0.3
+    button new_game "New game" icon=sparkle w=440 text=left enter=left,0.3
+    button load "Load" icon=folder w=440 text=left go=load enter=left,0.3
+    button settings "Settings" icon=gear-six w=440 text=left enter=left,0.3
+    button quit "Quit" icon=sign-out w=440 text=left .quiet enter=left,0.3
+  small "{version}" at=bottom_right
+
+page load
+  veil
+  panel at=center w=760
+    heading "Load game"
+    col gap=10
+      button save_1 "Chapter 4, The Drowned Bell" icon=floppy-disk first text=left
+      button save_2 "Chapter 2, Salt and Smoke" icon=floppy-disk text=left
+      button save_3 "Empty" icon=floppy-disk text=left off=true
+    button "Back" go=back .quiet

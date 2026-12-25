@@ -1,0 +1,11 @@
+flare muzzle_flash "the flash of a gun"
+look real
+color main #fc9e27
+color core #f5f0dc
+color edge #902c00
+at 0 star size=0.5 life=0.09 width=0.342 points=7.28
+at 0 disc count=2 dir=1,0,0 spread=13.8 speed=6.48..15.1 drag=4.15 size=0.0908>0.273 life=0.09 eaten=0>0.199 rough=1
+at 0 glow size=0.777 fade=0.808 life=0.1
+at 0 spark count=29 dir=1,0,0 spread=14.3 speed=9.1..22.7 life=0.06..0.14 size=0.00925 stretch=16
+at 0.02 smoke count=8 dir=1,0,0 spread=18.5 speed=1.17..4.66 drag=5.58 size=0.15>0.6 life=0.5 color=#938881 core=#e8d6b9 edge=#3a322c soft=0.379 fade=0.547
+at 0 light size=5.22 amount=3.93>0 life=0.1

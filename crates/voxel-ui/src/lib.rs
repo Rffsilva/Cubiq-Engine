@@ -7,8 +7,11 @@
 //! is wider or narrower. Text can show values that scripts set per player
 //! (`"Score: {score}"`), and bars fill from a value (`value = "health"`).
 //! Saved as TOML in `assets/ui/<name>.toml`.
+//!
+//! Screens written in the Glass language ([`glass`]) are [`Layout`]s too.
 
 pub mod fonts;
+pub mod glass;
 
 use std::collections::BTreeMap;
 
@@ -299,6 +302,10 @@ pub struct Layout {
     /// Example values, for previews in the editor and for agents.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub preview: BTreeMap<String, serde_json::Value>,
+    /// The screen is written in the Glass language; `elements` is empty.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub glass: Option<glass::Screen>,
 }
 
 /// An element placed on a screen of a given size, in pixels.
@@ -472,6 +479,9 @@ impl Layout {
     /// The elements to draw on a `width` x `height` screen with these
     /// values, in drawing order.
     pub fn place(&self, width: f64, height: f64, values: &BTreeMap<String, serde_json::Value>) -> Vec<Placed> {
+        if let Some(g) = &self.glass {
+            return g.place(width, height, values);
+        }
         let s = height / DESIGN_HEIGHT;
         let mut out = Vec::new();
         for (index, e) in self.elements.iter().enumerate() {
@@ -607,6 +617,9 @@ impl Layout {
 
     /// Value names its text (`{name}`), bars and `show_if` use, sorted.
     pub fn value_names(&self) -> Vec<String> {
+        if let Some(g) = &self.glass {
+            return g.glass.values();
+        }
         let mut v = std::collections::BTreeSet::new();
         for e in &self.elements {
             let mut rest = e.text.as_str();
@@ -745,6 +758,7 @@ pub fn example() -> Layout {
     msg.color = "#FFE27A".into();
     msg.show_if = "message".into();
     Layout {
+        glass: None,
         description: "health, score and a message line".into(),
         elements: vec![health, score, msg],
         preview: BTreeMap::from([

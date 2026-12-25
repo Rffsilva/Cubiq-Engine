@@ -214,6 +214,19 @@ takes their place. `base walk` + `at 0: arm_r to=up` walks with an arm raised. W
 height=0.24` then `base dog_walk` walks with a cat's short steps, and
 metres in your own lines are the cat's.
 
+`base cmu/70_09 from=1 to=4` starts from one of 1,777 real recordings that
+come with the language (ids `cmu/`, `100style/` for 100 ways to walk, run
+and stand, `parkour/`, `openloong/`); `motion_design` finds them by words. This is how
+most things are best made: keep the real legs, hips and breathing and
+write only what the hands or the head do. A man playing the guitar is
+someone standing about, with two hands put on a guitar:
+
+    base cmu/111_28 to=6
+    pose neck: hand_l at=0.32,1.22,-0.42; hand_r at=0.24,1.02,0.10
+    at 0 neck
+    at 0.25 neck: hand_r at=0.24,0.96,0.12
+    at 0.5 neck
+
 ## Exact movement: recordings written as Kata
 
     path 0:0,0.02 0.25:0.31,-0.05,0.02         // hips: TIME:fwd,up,right
@@ -271,6 +284,18 @@ filmed by made-up cameras with the errors pose programs make: joints are
 about the same when the camera's tilt is not given. The farther joints of
 crossed arms are the hardest. Fingers and the turn of the wrist are not
 found.
+
+## Like a real person
+
+The report on a human movement has `real`: a small net that has watched
+real people in videos and motion capture, and the same movements spoiled,
+looks at yours from eight sides. `score` says how many of 100 real
+recordings look less real; `stretches` gives it for every half second. What brings it
+down: elbows and knees that stay as they are while the limb swings, poses
+joined by even glides, arms that do not answer the legs, a chest and hips
+that turn as one, everything starting and stopping on the same picture.
+Start from a recording (`motion_design`) when there is one, and change it
+with `base`. A movement drawn on purpose (`style anime`) need not score.
 
 ## Comparing two movements
 

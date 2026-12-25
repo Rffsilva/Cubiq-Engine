@@ -1,0 +1,19 @@
+// Speaks sign language, the hands shaping words before the chest and face, written for the engine.
+base cmu/79_41 to=6
+pose rest: hand_l at=0.26,1.04,-0.10; hand_r at=0.26,1.06,0.10
+at 0 rest
+at 0.4 rest: hand_r at=0.22,1.46,0.14; elbow_r roll=-40
+at 0.75 rest: hand_r at=0.42,1.30,0.18; elbow_r roll=-60
+at 1.1 rest: hand_l at=0.34,1.24,-0.04; hand_r at=0.34,1.32,0.03; elbow_l roll=-50
+at 1.35 rest: hand_l at=0.34,1.24,-0.04; hand_r at=0.34,1.26,0.02; elbow_l roll=-50
+at 1.8 rest: hand_l at=0.38,1.30,-0.28; hand_r at=0.38,1.30,0.28; elbows roll=-70; head bend=-4
+at 2.3 rest: hand_l at=0.32,1.22,-0.10; hand_r at=0.32,1.22,0.10
+at 2.7 rest: hand_r at=0.16,1.58,0.12; elbow_r roll=-20
+at 3.0 rest: hand_r at=0.34,1.52,0.26; elbow_r roll=-60; head twist=8
+at 3.5 rest: hand_l at=0.40,1.16,0.02; hand_r at=0.30,1.20,0.0; elbow_l roll=40
+at 3.8 rest: hand_l at=0.30,1.20,0.0; hand_r at=0.40,1.16,0.02; elbow_r roll=40
+at 4.1 rest: hand_l at=0.40,1.16,0.02; hand_r at=0.30,1.20,0.0; elbow_l roll=40
+at 4.6 rest: hand_r at=0.46,1.32,-0.06; elbow_r roll=-20
+at 5.1 rest: hand_r at=0.20,1.24,0.02; hand_l at=0.24,1.10,-0.08; head bend=8
+at 6 rest
+lag 0.03

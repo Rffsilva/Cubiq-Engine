@@ -82,10 +82,29 @@ pub enum Shape {
     /// (usual 0.14). With an `aspect` of 1.5 and up the short one spans the
     /// quad's breadth.
     Gleam = 15,
+    /// Water torn apart, root at v 0: webs of foam breaking into drops.
+    /// `cells` how fine. Lifelike in either look.
+    Spray = 16,
+    /// A soap bubble. Lifelike in either look.
+    Bubble = 17,
+    /// A sheet of falling water (`soft` 0) up to hanging light (`soft` 1),
+    /// foot at v 0. `cells` strands, `rough` how torn. Lifelike in either look.
+    Curtain = 18,
+    /// Dark plates over a glow: lava, coals. `cells` plates across, `width`
+    /// how wide the seams, `rough` how much is still molten. Lifelike in either look.
+    Crust = 19,
+    /// Still water with rings on it: `cells` rings, `rough` how choppy;
+    /// `twist` arms turn the rings into a whirlpool. Lifelike in either look.
+    Pool = 20,
 }
 
 /// `Quad::flags`: drawn over everything, whatever stands in front.
 pub const ON_TOP: u32 = 1;
+
+/// `Quad::flags`: as a camera sees it instead of drawn: soft edges, no flat
+/// bands, no outline (`shaders/flare_real.wgsl`). `Slash`, `Trail`, `Crack`
+/// and `Lines` stay drawings.
+pub const REAL: u32 = 2;
 
 /// One shape. Corners are bottom left, bottom right, top right, top left;
 /// ribbons are chains of quads that share corners.

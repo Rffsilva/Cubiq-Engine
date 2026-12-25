@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec2, Vec3, Vec3Swizzles};
 
+use crate::letters::Letters;
+use crate::loft::Form;
 use crate::skin::Skin;
 
 /// One stop on a tube: where, and its half width and half thickness.
@@ -51,6 +53,10 @@ pub enum Shape {
     Many(Vec<Shape>),
     /// Exact faces.
     Skin(Arc<Skin>),
+    /// Through a row of outlines.
+    Loft { form: Arc<Form>, plane: Plane },
+    /// Block letters.
+    Text(Arc<Letters>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +70,15 @@ pub enum Plane {
 }
 
 impl Plane {
+    /// The axis across it: 0 forward, 1 up, 2 right.
+    pub fn across(self) -> usize {
+        match self {
+            Plane::Side => 2,
+            Plane::Front => 0,
+            Plane::Top => 1,
+        }
+    }
+
     /// The two numbers in the plane, and the one across it.
     pub fn flat(self, p: Vec3) -> (Vec2, f32) {
         match self {
@@ -189,6 +204,8 @@ impl Shape {
             }
             Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
             Shape::Skin(s) => s.distance(p),
+            Shape::Loft { form, .. } => form.skin.distance(p),
+            Shape::Text(t) => t.distance(p, f32::MAX),
         }
     }
 
@@ -197,6 +214,7 @@ impl Shape {
     pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
         match self {
             Shape::Tube { stops, flat } => tube(p, stops, *flat, most),
+            Shape::Text(t) => t.distance(p, most),
             Shape::Hull { planes, round, .. } => {
                 let d = planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round;
                 if d >= most { d } else { self.distance(p) }
@@ -247,6 +265,8 @@ impl Shape {
                 .map(Shape::bounds)
                 .fold((Vec3::MAX, Vec3::MIN), |(a, b), (c, d)| (a.min(c), b.max(d))),
             Shape::Skin(s) => s.bounds,
+            Shape::Loft { form, .. } => form.skin.bounds,
+            Shape::Text(t) => t.bounds(),
         }
     }
 
@@ -263,6 +283,8 @@ impl Shape {
             }
             Shape::Many(s) => s.iter().map(Shape::thinnest).fold(0.0, f32::max),
             Shape::Plate { half, .. } => 2.0 * half,
+            Shape::Loft { form, .. } => form.thin.min(all),
+            Shape::Text(t) => 2.0 * t.half.min(t.deep),
             Shape::Ring { wide, tall, .. } => 2.0 * wide.min(*tall),
             Shape::Lathe { line } => {
                 // Walls: the smallest gap between far apart bits of the line.
@@ -517,6 +539,28 @@ impl Shape {
             }
         }
         best.1
+    }
+
+    /// Along a tube from its start, and beside its middle: right, up.
+    pub fn beside(&self, p: Vec3) -> (f32, f32, f32) {
+        let Shape::Tube { stops, .. } = self else {
+            return (p.y, p.x, p.z);
+        };
+        let (mut best, mut run, mut out) = (f32::MAX, 0.0, (0.0, 0.0, 0.0));
+        for w in stops.windows(2) {
+            let v = w[1].at - w[0].at;
+            let len = v.length().max(1e-9);
+            let t = ((p - w[0].at).dot(v) / (len * len)).clamp(0.0, 1.0);
+            let q = p - w[0].at - v * t;
+            if q.length_squared() < best {
+                best = q.length_squared();
+                let up = w[0].side.cross(v).try_normalize().unwrap_or(v.any_orthonormal_vector() / len);
+                let side = v.cross(up) / len;
+                out = (run + len * t, q.dot(side), q.dot(up));
+            }
+            run += len;
+        }
+        out
     }
 
     /// How far along a tube or cylinder a place is, and how far around.

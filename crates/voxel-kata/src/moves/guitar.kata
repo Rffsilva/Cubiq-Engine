@@ -1,0 +1,33 @@
+// Plays the guitar standing: left hand on the neck, right hand strums, written for the engine.
+base cmu/141_20 to=6
+pose play: hand_l at=0.30,1.20,-0.44; hand_r at=0.24,1.03,0.08; elbow_l roll=-40; elbow_r roll=35; neck bend=8; head bend=12; head twist=-14
+pose low = play: hand_r at=0.24,0.95,0.11
+at 0 play
+at 0.22 low
+at 0.44 play
+at 0.66 low
+at 0.88 play: hand_l at=0.31,1.17,-0.38
+at 1.1 low: hand_l at=0.31,1.17,-0.38
+at 1.32 play: hand_l at=0.31,1.17,-0.38
+at 1.54 low: hand_l at=0.31,1.17,-0.38
+at 1.76 play
+at 1.98 low
+at 2.2 play
+at 2.42 low
+at 2.64 play: hand_l at=0.29,1.23,-0.50
+at 2.86 low: hand_l at=0.29,1.23,-0.50
+at 3.08 play: hand_l at=0.29,1.23,-0.50
+at 3.3 low: hand_l at=0.29,1.23,-0.50
+at 3.52 play
+at 3.74 low
+at 3.96 play
+at 4.18 low
+at 4.4 play: hand_l at=0.31,1.17,-0.38
+at 4.62 low: hand_l at=0.31,1.17,-0.38
+at 4.84 play: hand_l at=0.31,1.17,-0.38
+at 5.06 low
+at 5.28 play
+at 5.5 low
+at 6 play
+wave head bend=5 every=0.88
+lag 0.03

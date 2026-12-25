@@ -1,0 +1,34 @@
+look tactical "Modern shooter: narrow type, no boxes where none are needed, sand and signal orange."
+color ink=#f2f1ea faint=#bfc2b8 deep=#0d0f0e pane=#161917 edge=#e8e6d9
+color accent=#ff7a1a accent2=#ff7a1a gold=#e6c15a good=#9fd05c bad=#ff4a30
+color health=#f2f1ea health2=#f2f1ea mana=#7fc6ff mana2=#7fc6ff stamina=#d9d7c8 stamina2=#d9d7c8 shield=#58b7ff shield2=#58b7ff xp=#ff7a1a xp2=#ff7a1a
+style panel fill=pane/92 corner=square line=none stripe=top,3,accent pad=30 shadow=none
+style card corner=square fill=edge/6 line=none stripe=none
+style plate corner=square fill=deep/80 pad=16,8
+style text font=barlow size=25
+style title font=condensed-bold size=96 upper=yes track=0.0 lead=0.95
+style heading font=condensed-bold size=42 upper=yes
+style label font=condensed-bold size=20 track=0.1
+style number font=condensed-bold size=56
+style bar corner=square fill=black/50 line=none pad=0 ghost=bad font=condensed-bold
+style ring thick=6 fill=black/45 full=ink
+style button font=condensed-bold size=32 upper=yes text=left corner=square fill=edge/7 line=none pad=22,12 min_h=58
+style button:focus fill=ink color=#101210 icon_color=#101210 line=none stripe=left,8,accent
+style tab font=condensed-bold size=28 corner=square
+style tab:on color=ink fill=clear stripe=bottom,4,accent
+style tab:focus fill=edge/16 color=ink line=none icon_color=ink stripe=bottom,4,accent
+style toggle font=condensed size=28 full=accent
+style toggle:focus full=accent
+style slider font=condensed size=28 full=accent
+style slider:focus full=accent
+style choice font=condensed size=28
+style input corner=square line=none stripe=bottom,2,edge/60
+style slot corner=square fill=black/45 line=1,edge/18
+style slot:on line=none fill=edge/24 stripe=bottom,4,accent
+style slot:focus line=2,ink fill=edge/20
+style key corner=square fill=ink color=#101210 line=none font=condensed-bold
+style rule h=1 fill=edge/35
+style .primary fill=accent color=#120a04 icon_color=#120a04
+style .primary:focus fill=ink color=#101210
+style .danger:focus fill=bad color=white stripe=none
+style .tip corner=square stripe=left,4,accent

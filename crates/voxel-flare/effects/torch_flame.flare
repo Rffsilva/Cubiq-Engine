@@ -1,0 +1,10 @@
+flare torch_flame "the flame of a torch, leaning in the wind"
+look real
+loop 1.2
+color main #ef7313
+color core #f7dfa9
+color edge #7a1602
+at 0-1.2 flame rate=15 dir=0.3,1,0 speed=0.266 size=0.22..0.32>0.14 stretch=1.89..2.72 life=0.35..0.6 eaten=0.274>0>0.274>0.965 rough=0.727 add=0.6 follow=no
+at 0-1.2 flame count=2 size=0.402 stretch=1.42 rough=1 add=0.413 eaten=0.0905
+at 0-1.2 glow size=0.642 fade=0.147 pos=0,0.25,0 edge=#401000
+at 0-1.2 light size=4.9 amount=0.925 color=main

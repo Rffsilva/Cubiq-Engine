@@ -1,0 +1,25 @@
+glass pause "A pause menu: go on, settings, leave, with leaving asked twice."
+look plain
+menu
+preview place="Flooded crypt" objective="Find the diver's lantern" played="11 h 20 min"
+
+veil enter=fade,0.15
+page main
+  panel at=center w=560 enter=grow,0.18
+    col gap=4 across=middle
+      heading "Paused"
+      small "{place}, {played}"
+    rule
+    col gap=10
+      button resume "Resume" icon=play .primary first key="Esc"
+      button settings "Settings" icon=gear-six
+      button "Leave game" icon=sign-out .danger go=leave
+    small "{objective}" text=center
+
+page leave
+  panel at=center w=640 enter=grow,0.18
+    heading "Leave the game?"
+    text "Everything since the last lantern is lost."
+    row gap=12
+      button "Stay" go=back first grow=1
+      button leave "Leave" .danger grow=1

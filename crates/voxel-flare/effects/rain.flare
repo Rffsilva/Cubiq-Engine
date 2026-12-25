@@ -1,0 +1,11 @@
+flare rain "heavy rain falling, breaking on the ground"
+look real
+// inside: a camera stands in it
+loop 1
+color main #c4d0dc
+color core #f4faff
+color edge #6c7e90
+at 0-1 smoke count=16 pos=-3..3,0..3.6,2 size=4..5 soft=1 rough=0.2 cells=1 color=#76828e core=#8c98a4 edge=#5c6874 eaten=0 behind=2
+at 0-1 spark rate=390 pos=-3..3,4.4,-1.6..1.6 dir=0.08,-1,0 spread=1 speed=9..11 life=0.38..0.48 size=0.02..0.035 stretch=16..26 fade=0.8 add=0 color=core
+at 0-1 spark rate=390 pos=-3..3,4.4,-1.6..1.6 dir=0.08,-1,0 spread=1 speed=9..11 life=0.38..0.48 size=0.015..0.025 stretch=16..26 fade=0.6 add=0 seed=3
+at 0-1 spray rate=70 pos=-3..3,0.03,-1.5..1.5 dir=up spread=60 size=0.1>0.3 life=0.16 cells=6 eaten=0.1>1 color=main core=core edge=edge

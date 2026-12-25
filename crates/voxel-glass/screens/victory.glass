@@ -1,0 +1,31 @@
+glass victory "The end of a match won: the word, the numbers, what was gained, and on."
+look brawl
+menu
+preview time="4:18" best=true kills=23 combo=41 rank="S" xp=720 xp_next=1000 level=17 gold=1850
+
+veil
+col at=center gap=20 across=middle stagger=0.12
+  title "Victory" size=210 enter=drop,0.35
+  row gap=70 across=middle
+    col gap=0 across=middle enter=rise,0.3
+      label "Time"
+      number "{time}"
+    col gap=0 across=middle enter=rise,0.3
+      label "Beaten"
+      number "{kills}"
+    col gap=0 across=middle enter=rise,0.3
+      label "Best combo"
+      number "{combo}"
+    col gap=0 across=middle enter=pop,0.5
+      label "Rank"
+      number "{rank}" size=130 .gold
+  panel w=860 enter=rise,0.3
+    row along=apart
+      text "Level {level}"
+      row gap=8
+        icon coins .gold
+        text "+{gold:,}"
+    bar value=xp max=xp_next .xp h=26
+  row gap=18 enter=rise,0.3
+    button again "Again" .primary first icon=arrow-clockwise w=360
+    button next "Go on" icon=arrow-right w=360

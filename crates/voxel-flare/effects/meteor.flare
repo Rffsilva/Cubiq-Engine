@@ -1,0 +1,8 @@
+flare meteor "a shooting star with a long tail"
+look real
+color main #a8d0ff
+color core #ffffff
+color edge #405a90
+at 0 spark count=1 pos=0,3,0 dir=1,-0.5,0 speed=14 drag=0 life=0.9 size=0.12 stretch=70 fade=0.6>1>0
+at 0 glow count=1 pos=0,3,0 dir=1,-0.5,0 speed=14 life=0.9 size=0.5 fade=0.6>1>0
+at 0 light size=10 amount=1

@@ -1,0 +1,60 @@
+look comic "Comic book: fat ink lines, flat yellow, red and blue, dots, words that shout."
+color ink=#14101a faint=#5c5466 deep=#14101a pane=#fffbea edge=#14101a
+color accent=#ffd400 accent2=#ffd400 gold=#ffb300 good=#1faa4a bad=#e8232e
+color health=#e8232e health2=#e8232e mana=#1f7ae8 mana2=#1f7ae8 stamina=#1faa4a stamina2=#1faa4a shield=#35c4e8 shield2=#35c4e8 xp=#ffb300 xp2=#ffb300
+style veil fill=#1f7ae8/82 pattern=halftone,22,#0f3f96/60
+style panel fill=pane corner=square line=6,ink shadow=12,12,0,ink pad=34 pattern=halftone,14,#ffd400/45
+style card fill=white corner=square line=4,ink pattern=none shadow=5,5,0,ink/90 pad=18
+style plate fill=accent corner=square line=5,ink pad=20,6 shadow=6,6,0,ink
+style text font=condensed-bold size=28 lead=1.2 drop=none
+style title font=bangers size=150 upper=yes lead=0.95 color=#fff36a>accent@0.5>#ff8a00 outline=12,ink drop=12,12,0,#e8232e turn=-4 track=0.03
+style heading font=bangers size=56 track=0.03 color=bad lead=1.0
+style label font=bangers size=28 track=0.05 color=#1257b5 upper=yes
+style number font=bangers size=54 track=0.03
+style small font=condensed-bold size=24
+style quote font=condensed-slant size=32
+style bar h=34 corner=square fill=white line=5,ink pad=5 ghost=#ffb300 font=bangers size=22
+style ring thick=16 fill=white full=bad line=4,ink font=bangers size=48
+style button font=bangers size=40 track=0.04 upper=yes corner=square fill=white line=5,ink shadow=6,6,0,ink pad=32,10 min_h=70
+style button:on fill=#ffe985 line=6,ink
+style button:focus fill=accent color=ink icon_color=ink line=6,ink shadow=10,10,0,bad shift=-4,-4
+style button:press shift=4,4 shadow=2,2,0,ink
+style tab font=bangers size=32 fill=white shadow=none line=4,ink
+style tab:on fill=mana color=white
+style tab:focus fill=accent color=ink shift=0,0 shadow=none
+style toggle font=condensed-bold size=30 shadow=none line=4,ink full=good
+style toggle:focus full=good shadow=none shift=0,0
+style slider font=condensed-bold size=30 shadow=none line=4,ink full=bad
+style slider:focus full=bad shadow=none shift=0,0
+style choice font=condensed-bold size=30 shadow=none line=4,ink
+style choice:focus shadow=none shift=0,0
+style input font=condensed-bold size=30 corner=square fill=white line=5,ink
+style slot w=88 h=88 corner=square fill=white line=5,ink pattern=halftone,12,#35c4e8/35
+style slot:on fill=accent line=6,ink
+style slot:focus fill=#ffe985 line=6,bad
+style icon icon_color=bad icon_size=38
+style key font=bangers size=26 corner=square fill=ink color=white line=none
+style rule h=5 fill=ink
+style .primary fill=bad color=white icon_color=white
+style .primary:focus fill=accent color=ink
+style .danger color=bad
+style .danger:focus fill=bad color=white icon_color=white shadow=10,10,0,ink
+style .tip shadow=6,6,0,ink pattern=none
+style .tip fill=pane
+style slot icon_color=ink
+style label.accent color=bad
+style text.accent color=bad
+style icon.accent icon_color=bad
+style text.open color=white outline=6,ink
+style title.open color=#fff36a>accent@0.5>#ff8a00 outline=12,ink
+style heading.open color=white outline=8,ink
+style label.open color=accent outline=6,ink
+style number.open color=white outline=9,ink
+style icon.open icon_color=accent
+style .quiet color=ink
+style .quiet fill=white/60 line=4,ink/70
+style text.open.faint color=white
+style text.open.accent color=accent
+style title.open drop=12,12,0,#e8232e
+style text.open drop=none
+style button.open drop=none

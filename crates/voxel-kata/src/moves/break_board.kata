@@ -1,0 +1,13 @@
+// Breaks a board with a karate chop straight down, written for the engine.
+pose ready: foot_l at=0.26,0,-0.16; foot_r at=-0.24,0,0.17; hips up=-0.10; hand_l at=0.38,0.95,-0.10; hand_r at=0.44,0.86,0.04; elbow_r roll=0; spine bend=12; neck bend=10; head bend=12
+pose high = ready: hips up=-0.05; arm_r swing=150 spread=26; elbow_r bend=62; hand_l at=0.40,1.12,-0.12; spine bend=-4; chest bend=-4 twist=10; head bend=18; foot_r at=-0.24,0,0.17
+pose chop = ready: hips up=-0.27; hand_r at=0.46,0.58,0.02; hand_l at=0.06,0.88,-0.24; spine bend=30; chest bend=12 twist=-10; head bend=4
+at 0 ready
+at 0.4 ready
+at 1.0 high
+at 1.25 high
+at 1.42 chop snap
+at 1.7 chop
+at 2.4 ready
+lag 0.03
+event 1.42 hit

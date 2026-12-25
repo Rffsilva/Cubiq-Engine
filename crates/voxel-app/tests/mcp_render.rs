@@ -739,3 +739,46 @@ fn play_film_films_the_game_with_its_sound() {
         .unwrap_or(false);
     assert!(!kept, "play_film keeps no pictures in renders");
 }
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn toon_light_has_no_pale_ring_round_a_figure_on_another() {
+    // Issue #208: a smooth table must not be lit as the cat standing on it.
+    // (Here in open sun the two light alike, so this guards the ring
+    // rather than showing it; indoors in Housecat it showed.)
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat", "make_default": true}));
+    let root = d.path().join("g");
+    let table = "model table\noutput smooth\ncolor a #c08040\nbox size=4,0.1,4 at=0,0.05,0 color=a\n";
+    let cat = "model cat\noutput smooth\ncolor b #2040ff\nball size=1,2,1 at=0,1,0 color=b\n";
+    c.ok("model_write", json!({"name": "table", "source": table}));
+    c.ok("model_write", json!({"name": "cat", "source": cat}));
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [0, 0, -9]}));
+    c.ok("entity_place", json!({"kind": "prop", "pos": [0, 0, 0], "model": "table"}));
+    let (placed, _) = c.ok("entity_place", json!({"kind": "prop", "pos": [0, 0.1, 0], "model": "cat"}));
+    c.ok("lighting_set", json!({"figure_light": "toon", "contact_shadow": 0, "time": 16}));
+    let view = json!({"camera": {"position": [0, 5.0, 4.5], "look_at": [0, 0, 0]}, "width": 160, "height": 120, "mark_entities": false});
+    let shot = |c: &mut Client| {
+        c.ok("play_start", json!({}));
+        c.ok("play_step", json!({"ticks": 3}));
+        let p = picture(&root, &c.ok("play_view", view.clone()).0);
+        c.ok("play_stop", json!({}));
+        p
+    };
+    let with = shot(&mut c);
+    c.ok("entity_delete", json!({"id": placed["id"]}));
+    let without = shot(&mut c);
+    // Table pixels (orange in both) that the cat made lighter.
+    let orange = |q: &[u8]| q[0] as i32 > q[2] as i32 + 30 && q[0] > 60;
+    let lighter = with
+        .rgba
+        .chunks(4)
+        .zip(without.rgba.chunks(4))
+        .filter(|(a, b)| orange(a) && orange(b) && (a[0] as i32 + a[1] as i32) > (b[0] as i32 + b[1] as i32) + 16)
+        .count();
+    let cat_seen = with.rgba.chunks(4).filter(|q| q[2] as i32 > q[0] as i32 + 60).count();
+    assert!(cat_seen > 200, "the cat shows: {cat_seen}");
+    assert!(lighter < 20, "table pixels made lighter round the cat: {lighter}");
+}

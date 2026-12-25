@@ -11,7 +11,8 @@ pub const MAX_LINES: usize = 96;
 /// Height of a body that does not say its own.
 pub(crate) const HEIGHT: f32 = 1.75;
 /// Most things one line may start.
-pub const MAX_COUNT: f32 = 400.0;
+const MAX_RATE: f32 = 400.0;
+const MAX_COUNT: f32 = 400.0;
 
 /// What is wrong, where, and what to write instead.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +185,15 @@ pub enum Kind {
     Crack,
     Lines,
     Gleam,
+    /// Water torn to foam and drops.
+    Spray,
+    Bubble,
+    /// Falling water or hanging light.
+    Curtain,
+    /// Plates over a glow: lava, coals.
+    Crust,
+    /// A water surface.
+    Pool,
     /// A whole body drawn from energy: afterimages, giant spirits.
     Figure,
     Light,
@@ -215,6 +225,11 @@ pub const KINDS: &[(&str, Kind)] = &[
     ("crack", Kind::Crack),
     ("lines", Kind::Lines),
     ("gleam", Kind::Gleam),
+    ("spray", Kind::Spray),
+    ("bubble", Kind::Bubble),
+    ("curtain", Kind::Curtain),
+    ("crust", Kind::Crust),
+    ("pool", Kind::Pool),
     ("figure", Kind::Figure),
     ("light", Kind::Light),
     ("flash", Kind::Flash),
@@ -341,6 +356,8 @@ pub struct Line {
     /// Starts `count` again every so many seconds over the stretch.
     pub every: f32,
     pub life: Num,
+    /// One thing (or `count` of them) that stays for its whole stretch.
+    pub lasting: bool,
     /// The place it starts from, by name; empty: `here`.
     pub on: String,
     /// Follows that place while it lives (None: one still thing does, many or flying things do not).
@@ -390,6 +407,8 @@ pub struct Line {
     /// How fast the inside moves.
     pub flow: f32,
     pub on_top: bool,
+    /// Lifelike instead of drawn.
+    pub real: bool,
     /// Beams and bolts: where they go; empty: along `dir`.
     pub to: String,
     /// Length of a beam or bolt without `to` (metres), or of a trail (seconds).
@@ -500,7 +519,7 @@ const KEYS: &[&str] = &[
     "count", "rate", "every", "life", "on", "follow", "pos", "area", "within", "behind", "dir", "spread", "speed", "drag", "rise", "orbit",
     "lands", "size", "stretch", "face", "turn", "spin", "core", "color", "edge", "fade", "eaten", "rough", "width", "cells", "points",
     "twist", "outline", "soft", "add", "warp", "boil", "flow", "top", "to", "long", "from", "reach", "arc", "tilt", "jag", "ago", "of",
-    "amount", "near", "ink", "paper", "cut", "hole", "seed", "open", "bodies", "keep",
+    "amount", "near", "ink", "paper", "cut", "hole", "seed", "open", "bodies", "keep", "look",
 ];
 
 /// The word of `list` most like `w`.
@@ -661,6 +680,7 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         count: Num::new(1.0),
         rate: 0.0,
         every: 0.0,
+        lasting: false,
         life: Num::new(0.4),
         on: String::new(),
         follow: None,
@@ -701,6 +721,7 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         boil: 0.0,
         flow: 1.0,
         on_top: false,
+        real: false,
         to: String::new(),
         long: Num::new(8.0),
         open: 1.0,
@@ -784,6 +805,36 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
                 body: false,
             });
             l.drag = 4.0;
+            l.eaten = v(0.0);
+        }
+        Kind::Spray => {
+            l.face = Face::Stand;
+            l.dir = Way::Up;
+            l.life = Num::new(0.7);
+            l.eaten = Curve::line(&[0.0, 0.2, 1.0]);
+            l.color.stops[0].1 = Ink::Fixed([0.42, 0.52, 0.58, 0.9]);
+        }
+        Kind::Curtain => {
+            l.face = Face::Stand;
+            l.dir = Way::Up;
+            l.life = Num::new(2.0);
+            l.size = v(2.0);
+            l.stretch = v(2.0);
+            l.rough = v(0.4);
+            l.fade = Curve::line(&[0.0, 1.0, 1.0, 0.0]);
+            l.eaten = v(0.0);
+        }
+        Kind::Crust | Kind::Pool => {
+            l.face = Face::Ground;
+            l.life = Num::new(3.0);
+            l.size = v(3.0);
+            l.rough = v(0.4);
+            l.eaten = v(0.0);
+            l.fade = Curve::line(&[1.0, 1.0, 0.0]);
+        }
+        Kind::Bubble => {
+            l.life = Num::new(3.0);
+            l.size = v(0.12);
             l.eaten = v(0.0);
         }
         Kind::Slash | Kind::Trail => {
@@ -978,6 +1029,7 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
         ..Default::default()
     };
     let mut seconds = None;
+    let mut real = false;
     // Colours first, so that a line may use one named below it.
     for (i, raw) in text.lines().enumerate() {
         let w = words(raw);
@@ -995,6 +1047,11 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
         }
     }
     let own = f.colors.len();
+    // The length too: a looping effect used in this one fills it.
+    let round = text.lines().map(words).find_map(|w| match (w.first()?.as_str(), w.get(1)) {
+        ("loop" | "seconds", Some(s)) => s.parse::<f32>().ok().filter(|s| *s > 0.0),
+        _ => None,
+    });
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         let w = words(raw);
@@ -1020,6 +1077,7 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
                 f.loops = first == "loop";
                 seconds = Some(s as f64);
             }
+            "look" => real = look(n, w.get(1).map_or("", String::as_str))?,
             "drawn" => {
                 f.drawn = match w.get(1).map(String::as_str) {
                     Some("smooth") => 0.0,
@@ -1031,11 +1089,12 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
                 let line = read_line(&ctx, &w)?;
                 match line {
                     Read::Line(l) => f.lines.push(*l),
-                    Read::Use { name, t0, scale, on, pos } => {
+                    Read::Use(u) => {
                         if depth >= 4 {
                             return fault(n, "effects use each other too deeply", "at most 4 inside each other");
                         }
-                        let Some(text) = find(&name) else {
+                        let name = &u.name;
+                        let Some(text) = find(name) else {
                             return fault(n, format!("there is no effect '{name}' to use"), "flare_list shows them");
                         };
                         let inner = parse_deep(&text, find, depth + 1).map_err(|e| Fault {
@@ -1043,36 +1102,43 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
                             message: format!("in '{name}', {e}"),
                             hint: e.hint,
                         })?;
-                        // Its colours: ours of the same name, else its own.
+                        // Its colours: those named on the line, else ours of
+                        // the same name, else its own.
+                        if let Some((c, _)) = u.colors.iter().find(|c| !inner.colors.iter().any(|i| i.0 == c.0)) {
+                            let have: Vec<&str> = inner.colors.iter().map(|c| c.0.as_str()).collect();
+                            return fault(
+                                n,
+                                format!("'{name}' has no colour '{c}'"),
+                                if have.is_empty() {
+                                    "it names none".into()
+                                } else {
+                                    format!("its colours: {}", have.join(", "))
+                                },
+                            );
+                        }
                         let map: Vec<usize> = inner
                             .colors
                             .iter()
                             .map(|c| {
-                                f.colors[..own].iter().position(|o| o.0 == c.0).unwrap_or_else(|| {
-                                    f.colors.push((format!("{name}.{}", c.0), c.1));
-                                    f.colors.len() - 1
-                                })
+                                let given = u.colors.iter().find(|g| g.0 == c.0).map(|g| g.1);
+                                let ours = f.colors[..own].iter().position(|o| o.0 == c.0);
+                                match (given, ours) {
+                                    (None, Some(i)) if !u.own_colors => i,
+                                    _ => {
+                                        f.colors.push((format!("{name}.{}", c.0), given.unwrap_or(c.1)));
+                                        f.colors.len() - 1
+                                    }
+                                }
                             })
                             .collect();
-                        for mut l in inner.lines {
-                            l.t0 += t0;
-                            l.t1 += t0;
-                            // Its places are measured in its own size.
-                            let moved = |p: &mut [Num; 3]| {
-                                for (p, by) in p.iter_mut().zip(pos) {
-                                    let by = by / (scale * l.scale);
-                                    let by = if p.body { by / HEIGHT } else { by };
-                                    (p.lo, p.hi) = (p.lo + by, p.hi + by);
-                                }
-                            };
-                            if pos != [0.0; 3] {
-                                moved(&mut l.pos);
-                                l.pos_to.as_mut().map(moved);
-                            }
-                            if l.on.is_empty() || l.on == "here" {
-                                l.on.clone_from(&on);
-                            }
-                            l.scale *= scale;
+                        // A loop goes on for the stretch, or as long as this effect.
+                        let long = match u.stretch {
+                            Some(s) => Some(s),
+                            None => round.filter(|_| inner.loops),
+                        };
+                        let widen = long.map_or(1.0 / u.pace, |s| s / inner.seconds as f32);
+                        for mut l in inner.lines.into_iter().filter(|l| !u.without.contains(&l.kind)) {
+                            u.fit(&mut l, widen);
                             l.at_line = n;
                             recolor(&mut l, &map);
                             f.lines.push(l);
@@ -1081,10 +1147,10 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
                 }
             }
             other => {
-                let hint = nearest(other, ["flare", "color", "seconds", "loop", "drawn", "at"].into_iter())
-                    .map_or("a line starts with flare, color, seconds, loop, drawn or at".to_string(), |k| {
-                        format!("did you mean '{k}'?")
-                    });
+                let hint = nearest(other, ["flare", "color", "seconds", "loop", "drawn", "look", "at"].into_iter()).map_or(
+                    "a line starts with flare, color, seconds, loop, drawn, look or at".to_string(),
+                    |k| format!("did you mean '{k}'?"),
+                );
                 let hint = if KINDS.iter().any(|k| k.0 == other) {
                     format!("say when: `at 0 {other} ...`")
                 } else {
@@ -1108,6 +1174,9 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
             "add a line such as `at 0 star size=1>2 color=#ffcc33`",
         );
     }
+    if real {
+        f.lines.iter_mut().for_each(|l| l.real = true);
+    }
     let end = f.lines.iter().map(|l| (l.t1 + l.life.hi) as f64).fold(0.0, f64::max);
     if f.loops {
         for l in &f.lines {
@@ -1118,6 +1187,15 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
     }
     f.seconds = seconds.unwrap_or(end);
     Ok(f)
+}
+
+/// Whether a look is the lifelike one.
+fn look(n: usize, word: &str) -> Res<bool> {
+    match word {
+        "real" => Ok(true),
+        "drawn" => Ok(false),
+        _ => fault(n, format!("there is no look '{word}'"), "look real or look drawn"),
+    }
 }
 
 fn recolor(l: &mut Line, map: &[usize]) {
@@ -1138,13 +1216,85 @@ fn recolor(l: &mut Line, map: &[usize]) {
 
 enum Read {
     Line(Box<Line>),
-    Use {
-        name: String,
-        t0: f32,
-        scale: f32,
-        on: String,
-        pos: [f32; 3],
-    },
+    Use(Box<Use>),
+}
+
+/// Another effect inside this one, and how it differs there.
+struct Use {
+    name: String,
+    t0: f32,
+    /// Seconds a loop is kept going.
+    stretch: Option<f32>,
+    scale: f32,
+    /// Times as many things.
+    count: f32,
+    /// Times as fast.
+    pace: f32,
+    fade: f32,
+    real: Option<bool>,
+    on: String,
+    pos: [f32; 3],
+    colors: Vec<(String, [f32; 4])>,
+    /// Kinds of its lines left out.
+    without: Vec<Kind>,
+    /// Its colours stay its own.
+    own_colors: bool,
+}
+
+impl Use {
+    /// Changes one of its lines; `widen` stretches its times.
+    fn fit(&self, l: &mut Line, widen: f32) {
+        let times = |n: &mut Num, by: f32| (n.lo, n.hi) = (n.lo * by, n.hi * by);
+        l.t0 = l.t0 * widen + self.t0;
+        l.t1 = l.t1 * widen + self.t0;
+        // Its places are measured in its own size.
+        let moved = |p: &mut [Num; 3]| {
+            for (p, by) in p.iter_mut().zip(self.pos) {
+                let by = by / (self.scale * l.scale);
+                let by = if p.body { by / HEIGHT } else { by };
+                (p.lo, p.hi) = (p.lo + by, p.hi + by);
+            }
+        };
+        if self.pos != [0.0; 3] {
+            moved(&mut l.pos);
+            if let Some(p) = &mut l.pos_to {
+                moved(p);
+            }
+        }
+        if l.on.is_empty() || l.on == "here" {
+            l.on.clone_from(&self.on);
+        }
+        l.scale *= self.scale;
+        if let Some(real) = self.real {
+            l.real = real;
+        }
+        if self.count != 1.0 && !l.kind.is_screen() && l.kind != Kind::Light {
+            l.rate = (l.rate * self.count).min(MAX_RATE);
+            // A single thing is the effect's middle: it stays one.
+            if l.rate == 0.0 && l.count.hi > 1.0 {
+                times(&mut l.count, self.count);
+                l.count.lo = l.count.lo.clamp(1.0, MAX_COUNT);
+                l.count.hi = l.count.hi.clamp(1.0, MAX_COUNT);
+            }
+        }
+        times(&mut l.life, if l.lasting { widen } else { 1.0 / self.pace });
+        if self.pace != 1.0 {
+            let p = self.pace;
+            if let Some(s) = &mut l.speed {
+                times(s, p);
+            }
+            times(&mut l.rise, p * p);
+            times(&mut l.orbit, p);
+            times(&mut l.spin, p);
+            l.drag *= p;
+            l.flow *= p;
+            l.every /= p;
+            l.rate = (l.rate * p).min(MAX_RATE);
+        }
+        for s in &mut l.fade.stops {
+            times(&mut s.1, self.fade);
+        }
+    }
 }
 
 fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
@@ -1169,38 +1319,61 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
         let Some(name) = w.get(3) else {
             return fault(n, "use needs the name of an effect", "at 0.2 use dust_ring scale=1.5");
         };
-        let (mut scale, mut on, mut pos) = (1.0, String::new(), [0.0; 3]);
+        let mut u = Use {
+            name: name.clone(),
+            t0,
+            stretch: (t1 > t0).then_some(t1 - t0),
+            scale: 1.0,
+            count: 1.0,
+            pace: 1.0,
+            fade: 1.0,
+            real: None,
+            on: String::new(),
+            pos: [0.0; 3],
+            colors: Vec::new(),
+            without: Vec::new(),
+            own_colors: false,
+        };
         for o in &w[4..] {
             match o.split_once('=') {
-                Some(("scale", v)) => scale = c.real("scale", v, 0.02, 100.0)?,
-                Some(("on", v)) => on = v.into(),
+                Some(("scale", v)) => u.scale = c.real("scale", v, 0.02, 100.0)?,
+                Some(("count", v)) => u.count = c.real("count", v, 0.05, 20.0)?,
+                Some(("pace", v)) => u.pace = c.real("pace", v, 0.05, 20.0)?,
+                Some(("fade", v)) => u.fade = c.real("fade", v, 0.0, 1.0)?,
+                Some(("look", v)) => u.real = Some(look(n, v)?),
+                Some(("on", v)) => u.on = v.into(),
+                Some(("without", v)) => {
+                    for w in v.split(',') {
+                        match KINDS.iter().find(|k| k.0 == w) {
+                            Some(k) => u.without.push(k.1),
+                            None => return fault(n, format!("there is no '{w}' to leave out"), "without=smoke,spark"),
+                        }
+                    }
+                }
+                Some(("colors", "own")) => u.own_colors = true,
                 Some(("pos", v)) => {
                     let p: Vec<f32> = v
                         .split(',')
                         .filter_map(|s| s.parse().ok())
                         .filter(|v: &f32| v.is_finite())
                         .collect();
-                    pos = match p[..] {
+                    u.pos = match p[..] {
                         [a, b, c] => [a, b, c],
                         _ => return fault(n, "pos needs three numbers", "pos=forward,up,right in metres: pos=1.5,0,0"),
                     };
                 }
+                Some((k, v)) if plain(v).is_some() => u.colors.extend(plain(v).map(|v| (k.to_string(), v))),
                 _ => {
                     return fault(
                         n,
                         format!("use does not take '{o}'"),
-                        "only scale=, on= and pos=; colours of the same name are taken from this effect",
+                        "scale=, count= (times as many), pace= (times as fast), fade=, look=, on=, pos=, without=smoke (kinds left out), a colour of it \
+                         (main=#ff4020) or colors=own; else colours of the same name are taken from this effect",
                     );
                 }
             }
         }
-        return Ok(Read::Use {
-            name: name.clone(),
-            t0,
-            scale,
-            on,
-            pos,
-        });
+        return Ok(Read::Use(Box::new(u)));
     }
     let Some(kind) = KINDS.iter().find(|k| k.0 == kind).map(|k| k.1) else {
         let list = KINDS.iter().map(|k| k.0).collect::<Vec<_>>().join(", ");
@@ -1220,7 +1393,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
         stops: vec![(0.0, i)],
         ease: Ease::Even,
     };
-    if !matches!(kind, Kind::Smoke | Kind::Shard) {
+    if !matches!(kind, Kind::Smoke | Kind::Shard | Kind::Spray) {
         l.core = named("core").map(one);
         // Dust and stones shade their own colour.
         l.edge = named("edge").map(one);
@@ -1231,13 +1404,14 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
         let Some((k, v)) = o.split_once('=') else {
             match o.as_str() {
                 "top" => l.on_top = true,
+                "real" => l.real = true,
                 "lands" => l.lands = true,
                 "follow" => l.follow = Some(true),
                 _ => {
                     return fault(
                         n,
                         format!("'{o}' is not a setting"),
-                        "settings are written key=value; follow, lands and top stand alone",
+                        "settings are written key=value; follow, lands, real and top stand alone",
                     );
                 }
             }
@@ -1253,7 +1427,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
         match k {
             "count" => l.count = c.num(k, v, 0.0, MAX_COUNT)?,
             "rate" => {
-                l.rate = c.real(k, v, 0.0, 400.0)?;
+                l.rate = c.real(k, v, 0.0, MAX_RATE)?;
             }
             "every" => l.every = c.real(k, v, 0.01, 60.0)?,
             "life" => {
@@ -1356,6 +1530,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
             "boil" => l.boil = c.real(k, v, 0.0, 60.0)?,
             "flow" => l.flow = c.real(k, v, -20.0, 20.0)?,
             "top" => l.on_top = v != "no",
+            "look" => l.real = look(n, v)?,
             "to" => l.to = v.into(),
             "long" => l.long = c.num(k, v, 0.01, 1000.0)?,
             "open" => l.open = c.real(k, v, 0.0, 50.0)?,
@@ -1443,6 +1618,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
             );
         }
         l.life = Num::new(l.t1 - l.t0);
+        l.lasting = true;
         l.t1 = l.t0;
     }
     if l.t1 == l.t0 && (l.rate > 0.0 || l.every > 0.0) {

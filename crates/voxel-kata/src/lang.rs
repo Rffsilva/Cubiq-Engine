@@ -157,6 +157,8 @@ pub struct Kata {
     /// Judged as a drawn fight, not as a person.
     pub anime: bool,
     pub base: Option<Base>,
+    /// It is this real recording as it is ([`crate::takes`]).
+    pub take: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +166,49 @@ pub struct Base {
     pub kata: Box<Kata>,
     pub from: f64,
     pub to: Option<f64>,
+}
+
+impl Kata {
+    fn new() -> Self {
+        Self {
+            body: Body::human(1.75),
+            length: None,
+            looped: false,
+            in_place: false,
+            mirror: false,
+            speed: 1.0,
+            lag: 0.0,
+            meant: None,
+            beats: Vec::new(),
+            tracks: BTreeMap::new(),
+            aims: BTreeMap::new(),
+            path: Vec::new(),
+            waves: Vec::new(),
+            airs: Vec::new(),
+            plants: Vec::new(),
+            grips: Vec::new(),
+            events: Vec::new(),
+            freezes: Vec::new(),
+            tempo: Vec::new(),
+            step: None,
+            anime: false,
+            base: None,
+            take: None,
+        }
+    }
+
+    /// A real recording that comes with the language, by its id.
+    fn recorded(id: &str) -> Option<Self> {
+        let pack = crate::takes::builtin();
+        let t = pack.get(id)?;
+        Some(Self {
+            body: pack.body(t),
+            length: Some(t.seconds()),
+            looped: t.looped,
+            take: Some(id.into()),
+            ..Self::new()
+        })
+    }
 }
 
 /// Finds another movement by name, for `base NAME`.
@@ -200,30 +245,7 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
         }]);
     }
     let mut r = Reader {
-        k: Kata {
-            body: Body::human(1.75),
-            length: None,
-            looped: false,
-            in_place: false,
-            mirror: false,
-            speed: 1.0,
-            lag: 0.0,
-            meant: None,
-            beats: Vec::new(),
-            tracks: BTreeMap::new(),
-            aims: BTreeMap::new(),
-            path: Vec::new(),
-            waves: Vec::new(),
-            airs: Vec::new(),
-            plants: Vec::new(),
-            grips: Vec::new(),
-            events: Vec::new(),
-            freezes: Vec::new(),
-            tempo: Vec::new(),
-            step: None,
-            anime: false,
-            base: None,
-        },
+        k: Kata::new(),
         poses: BTreeMap::new(),
         problems: Vec::new(),
         line: 0,
@@ -675,8 +697,12 @@ impl Reader<'_> {
             self.bad("movements may be based on each other at most 3 deep");
             return;
         }
-        match (self.lookup)(&name) {
-            Some(src) => match parse_deep(&src, self.lookup, self.depth + 1) {
+        let found = match Kata::recorded(&name) {
+            Some(k) => Some(Ok(k)),
+            None => (self.lookup)(&name).map(|src| parse_deep(&src, self.lookup, self.depth + 1)),
+        };
+        match found {
+            Some(k) => match k {
                 Ok(k) => {
                     let mut body = k.body.clone();
                     let shared = self.k.body.bones.iter().filter(|b| body.index(&b.name).is_some()).count();

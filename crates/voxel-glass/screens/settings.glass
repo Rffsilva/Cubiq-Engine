@@ -1,0 +1,34 @@
+glass settings "Settings in tabs: picture, sound, play and what helps everyone."
+look plain
+menu
+preview tab="picture" quality="High" window="Full screen" fov=85 shake=true vsync=true music=60 effects=85 voices=90 subtitles=true sub_size="Large" aim_help=false colour="Off" sensitivity=45 invert=false
+
+veil
+panel at=center w=1180 h=820
+  row along=apart
+    heading "Settings"
+    button close "Back" icon=arrow-left .quiet key="Esc" min_h=50
+  row gap=8
+    tab "Picture" set=tab:picture icon=monitor
+    tab "Sound" set=tab:sound icon=speaker-high
+    tab "Play" set=tab:play icon=game-controller
+    tab "Easier" set=tab:help icon=eye
+  rule
+  col gap=10 if=tab=picture
+    choice quality "Quality" value=quality options=Low|Medium|High|Ultra first tip="Quality\nHow much detail the world has. Lower is faster."
+    choice window "Window" value=window options="Full screen|Window|Borderless"
+    slider fov "Field of view" value=fov min=60 max=120 step=1
+    toggle shake "Camera shake" value=shake
+    toggle vsync "Vertical sync" value=vsync
+  col gap=10 if=tab=sound
+    slider music "Music" value=music step=5
+    slider effects "Effects" value=effects step=5
+    slider voices "Voices" value=voices step=5
+  col gap=10 if=tab=play
+    slider sensitivity "Mouse speed" value=sensitivity step=1
+    toggle invert "Turn up and down round" value=invert
+    toggle aim_help "Help with aiming" value=aim_help
+  col gap=10 if=tab=help
+    toggle subtitles "Subtitles" value=subtitles
+    choice sub_size "Subtitle size" value=sub_size options=Small|Medium|Large
+    choice colour "Colour blind help" value=colour options=Off|Red|Green|Blue

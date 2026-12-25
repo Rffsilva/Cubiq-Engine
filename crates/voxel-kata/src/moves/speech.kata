@@ -1,0 +1,19 @@
+// Gives a speech, open hands beating out the points, turning to the crowd, written for the engine.
+base cmu/79_41 to=6
+pose open: hand_l at=0.36,1.14,-0.28; hand_r at=0.36,1.14,0.28; elbows roll=-50
+pose beat: hand_r at=0.42,1.22,0.16; hand_l at=0.26,1.04,-0.20; elbow_r roll=10
+at 0 beat: hand_r at=0.28,1.04,0.18
+at 0.6 open
+at 1.1 open: head twist=20; chest twist=8
+at 1.6 beat
+at 1.8 beat: hand_r at=0.44,1.10,0.16
+at 2.1 beat
+at 2.3 beat: hand_r at=0.44,1.10,0.16
+at 3.0 open: head twist=-22; chest twist=-10; hand_l at=0.40,1.22,-0.42
+at 3.7 open: head twist=-22; chest twist=-10
+at 4.3 beat: hand_r at=0.34,1.62,0.24; elbow_r roll=0
+at 4.5 beat: hand_r at=0.44,1.44,0.22
+at 4.8 beat: hand_r at=0.34,1.60,0.24
+at 5.0 beat: hand_r at=0.44,1.42,0.22
+at 6 beat: hand_r at=0.28,1.04,0.18
+lag 0.03

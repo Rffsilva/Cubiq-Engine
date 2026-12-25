@@ -140,7 +140,19 @@ fn fill(p: [Vec3; 3], w: usize, y0: usize, y1: usize, mut hit: impl FnMut(usize,
     }
 }
 
-fn raster(m: &Mesh, at: &(impl Fn(Vec3) -> Vec3 + Sync), w: usize, h: usize) -> Vec<Px> {
+/// Whether one sees through a face.
+fn is_clear(m: &Mesh, f: usize) -> bool {
+    m.faces[f].iter().map(|v| m.paint[*v as usize].clear).sum::<f32>() > 0.03
+}
+
+/// The nearest of the faces that `show(face, pixel, depth)` lets through.
+fn raster(
+    m: &Mesh,
+    at: &(impl Fn(Vec3) -> Vec3 + Sync),
+    w: usize,
+    h: usize,
+    show: &(impl Fn(usize, usize, f32) -> bool + Sync),
+) -> Vec<Px> {
     let pts: Vec<Vec3> = m.at.iter().map(|p| at(*p)).collect();
     let bands = 8usize;
     let step = h.div_ceil(bands);
@@ -157,7 +169,7 @@ fn raster(m: &Mesh, at: &(impl Fn(Vec3) -> Vec3 + Sync), w: usize, h: usize) -> 
         for (i, f) in m.faces.iter().enumerate() {
             fill(f.map(|v| pts[v as usize]), w, y0, y1, |x, y, d, bc| {
                 let q = &mut out[(y - y0) * w + x];
-                if d < q.depth {
+                if d < q.depth && show(i, y * w + x, d) {
                     *q = Px {
                         depth: d,
                         face: i as u32,
@@ -179,20 +191,33 @@ fn sky(n: Vec3) -> Vec3 {
 /// Which pixels show the model: true where it is.
 pub fn cover(m: &Mesh, v: &View) -> (Vec<bool>, Vec<f32>) {
     let c = camera(v, m, v.width, v.height);
-    let p = raster(m, &|q| c.see(q), v.width, v.height);
+    let p = raster(m, &|q| c.see(q), v.width, v.height, &|_, _, _| true);
     (p.iter().map(|p| p.face != u32::MAX).collect(), p.iter().map(|p| p.depth).collect())
 }
 
 /// The face each pixel shows, `u32::MAX` where there is none.
 pub fn seen(m: &Mesh, v: &View) -> Vec<u32> {
     let c = camera(v, m, v.width, v.height);
-    raster(m, &|q| c.see(q), v.width, v.height).iter().map(|p| p.face).collect()
+    raster(m, &|q| c.see(q), v.width, v.height, &|_, _, _| true)
+        .iter()
+        .map(|p| p.face)
+        .collect()
+}
+
+/// [`seen`] through all that is clear.
+pub fn seen_solid(m: &Mesh, v: &View) -> Vec<u32> {
+    let c = camera(v, m, v.width, v.height);
+    let clear: Vec<bool> = (0..m.faces.len()).map(|f| is_clear(m, f)).collect();
+    raster(m, &|q| c.see(q), v.width, v.height, &|f, _, _| !clear[f])
+        .iter()
+        .map(|p| p.face)
+        .collect()
 }
 
 /// Colour, normal and cover without any light: for measuring.
 pub fn plain(m: &Mesh, v: &View) -> Vec<Option<(Vec3, Vec3, f32)>> {
     let c = camera(v, m, v.width, v.height);
-    raster(m, &|q| c.see(q), v.width, v.height)
+    raster(m, &|q| c.see(q), v.width, v.height, &|_, _, _| true)
         .iter()
         .map(|p| {
             (p.face != u32::MAX).then(|| {
@@ -239,7 +264,8 @@ fn draw_with(m: &Mesh, v: &View, style: &Style, baked: Option<&crate::bake::Bake
         }
     }
     let cam = camera(v, m, w, h);
-    let px = raster(&all, &|p| cam.see(p), w, h);
+    let clear: Vec<bool> = (0..all.faces.len()).map(|f| f < m.faces.len() && is_clear(m, f)).collect();
+    let px = raster(&all, &|p| cam.see(p), w, h, &|f, _, _| !clear[f]);
     let normals = baked.map_or_else(|| m.normals(), |b| b.normals.clone());
     // Light from the upper left of the viewer, a little in front.
     let sun = (-cam.ahead * 0.62 - cam.right * 0.62 + Vec3::Y * 0.95).normalize();
@@ -260,7 +286,8 @@ fn draw_with(m: &Mesh, v: &View, style: &Style, baked: Option<&crate::bake::Bake
             mr * 3.0 - q.dot(sun),
         )
     };
-    let shade = raster(m, &see, sw, sw);
+    // Light goes through what is clear.
+    let shade = raster(m, &see, sw, sw, &|f, _, _| !clear[f]);
     let lit = |p: Vec3, n: Vec3| -> f32 {
         let q = see(p + n * mr * 0.006);
         let mut sum = 0.0;
@@ -303,76 +330,110 @@ fn draw_with(m: &Mesh, v: &View, style: &Style, baked: Option<&crate::bake::Bake
     };
     let bands = style.get("bands");
     let line = style.get("outline");
-    let rows = spread((0..h).collect(), |y| {
-        let mut row = Vec::with_capacity(w);
-        for x in 0..w {
-            let q = px[y * w + x];
-            let bg = lin(v.back.0.lerp(v.back.1, y as f32 / h as f32));
-            if q.face == u32::MAX {
-                row.push(bg);
-                continue;
-            }
-            let zk = q.depth / cam.zoom;
-            let p =
-                cam.eye + cam.ahead * q.depth + cam.right * (x as f32 + 0.5 - cam.mid.x) * zk - cam.up * (y as f32 + 0.5 - cam.mid.y) * zk;
-            if q.face >= shown {
-                let s = lit(p, Vec3::Y);
-                let o = open(x, y, p, Vec3::Y, q.depth);
-                row.push(bg * (0.7 + 0.3 * s) * (0.45 + 0.55 * o));
-                continue;
-            }
-            let f = m.faces[q.face as usize];
-            let a = 1.0 - q.w.x - q.w.y;
-            let ns = normals[q.face as usize];
-            let mut n = (ns[0] * a + ns[1] * q.w.x + ns[2] * q.w.y).normalize_or(Vec3::Y);
-            let deep = baked.map(|b| b.look(q.face as usize, [a, q.w.x, q.w.y]));
-            if let Some(d) = &deep {
-                n = d.1;
-            }
-            let eye = (cam.eye - p).normalize();
-            if n.dot(eye) < 0.0 && m.normal(q.face as usize).dot(eye) < 0.0 {
-                n = -n;
-            }
-            let c = match &deep {
-                Some(d) => [d.0; 3],
-                None => f.map(|i| m.paint[i as usize]),
-            };
-            let mix = |g: fn(&crate::field::Paint) -> f32| g(&c[0]) * a + g(&c[1]) * q.w.x + g(&c[2]) * q.w.y;
-            let rgb = lin(c[0].rgb * a + c[1].rgb * q.w.x + c[2].rgb * q.w.y);
-            let (rough, metal, glow) = (mix(|p| p.rough).clamp(0.05, 1.0), mix(|p| p.metal), mix(|p| p.glow));
-            let s = n.dot(sun).max(0.0) * lit(p, n);
-            let o = open(x, y, p, n, q.depth) * deep.map_or(1.0, |d| d.2);
-            if bands >= 1.0 {
-                // Cartoon light: a few even tones, cool in the shade.
-                let l = n.dot(sun) * 0.5 + 0.5;
-                let l = l.min(0.5 + 0.5 * s.max((lit(p, n) - 0.5) * 2.0));
-                let t = ((l * 1.12 - 0.12).max(0.0) * bands).round().min(bands) / bands;
-                let mut out = rgb * Vec3::new(0.34, 0.3, 0.46).lerp(Vec3::new(1.14, 1.1, 1.02), t);
-                let shine = n.dot((sun + eye).normalize()).max(0.0);
-                if shine > 0.975 + rough * 0.03 && t > 0.9 {
-                    out = (out * 1.35 + Vec3::splat(0.1)).min(Vec3::ONE);
-                }
-                row.push(out + rgb * glow * 1.2);
-                continue;
-            }
-            let base = rgb * (1.0 - metal);
-            let mut out = base * (Vec3::new(1.0, 0.96, 0.9) * 1.25 * s + sky(n) * 0.72 * o);
-            let half = (sun + eye).normalize();
-            let pow = 2.0 / (rough * rough * rough * rough).max(1e-4) - 1.0;
-            let tint = Vec3::splat(0.04).lerp(rgb, metal);
-            let fres = (1.0 - n.dot(eye).max(0.0)).powi(5) * (1.0 - rough) * 0.6;
-            let spec = n.dot(half).max(0.0).powf(pow.min(900.0)) * (pow.min(900.0) + 8.0) / 25.0 * s;
-            let mirror = eye - n * 2.0 * eye.dot(n);
-            let env = sky(-mirror).lerp(sky(n), rough) * (0.5 + 0.9 * (-mirror).y.max(0.0));
-            out += tint * spec.min(12.0) + (tint * (0.35 + metal * 1.15) + Vec3::splat(fres)) * env * o;
-            // A little light from behind lifts it off the background.
-            let rim = (1.0 - n.dot(eye).max(0.0)).powi(3) * (0.5 + 0.5 * n.y) * 0.22;
-            out += rgb * rim * 0.9 + rgb * glow * 2.2;
-            row.push(out);
+    // Light a pixel gives: from the surface, mirrored on it, and how much of
+    // what is behind goes through.
+    let look = |x: usize, y: usize, q: Px| -> (Vec3, Vec3, f32) {
+        let bg = lin(v.back.0.lerp(v.back.1, y as f32 / h as f32));
+        if q.face == u32::MAX {
+            return (bg, Vec3::ZERO, 0.0);
         }
-        row
+        let zk = q.depth / cam.zoom;
+        let p = cam.eye + cam.ahead * q.depth + cam.right * (x as f32 + 0.5 - cam.mid.x) * zk - cam.up * (y as f32 + 0.5 - cam.mid.y) * zk;
+        if q.face >= shown {
+            let s = lit(p, Vec3::Y);
+            let o = open(x, y, p, Vec3::Y, q.depth);
+            return (bg * (0.7 + 0.3 * s) * (0.45 + 0.55 * o), Vec3::ZERO, 0.0);
+        }
+        let f = m.faces[q.face as usize];
+        let a = 1.0 - q.w.x - q.w.y;
+        let ns = normals[q.face as usize];
+        let mut n = (ns[0] * a + ns[1] * q.w.x + ns[2] * q.w.y).normalize_or(Vec3::Y);
+        let deep = baked.map(|b| b.look(q.face as usize, [a, q.w.x, q.w.y]));
+        if let Some(d) = &deep {
+            n = d.1;
+        }
+        let eye = (cam.eye - p).normalize();
+        if n.dot(eye) < 0.0 && m.normal(q.face as usize).dot(eye) < 0.0 {
+            n = -n;
+        }
+        let c = match &deep {
+            Some(d) => [d.0; 3],
+            None => f.map(|i| m.paint[i as usize]),
+        };
+        let mix = |g: fn(&crate::field::Paint) -> f32| g(&c[0]) * a + g(&c[1]) * q.w.x + g(&c[2]) * q.w.y;
+        let rgb = lin(c[0].rgb * a + c[1].rgb * q.w.x + c[2].rgb * q.w.y);
+        let (rough, metal, glow) = (mix(|p| p.rough).clamp(0.05, 1.0), mix(|p| p.metal), mix(|p| p.glow));
+        let s = n.dot(sun).max(0.0) * lit(p, n);
+        let o = open(x, y, p, n, q.depth) * deep.map_or(1.0, |d| d.2);
+        if bands >= 1.0 {
+            // Cartoon light: a few even tones, cool in the shade.
+            let l = n.dot(sun) * 0.5 + 0.5;
+            let l = l.min(0.5 + 0.5 * s.max((lit(p, n) - 0.5) * 2.0));
+            let t = ((l * 1.12 - 0.12).max(0.0) * bands).round().min(bands) / bands;
+            let mut out = rgb * Vec3::new(0.34, 0.3, 0.46).lerp(Vec3::new(1.14, 1.1, 1.02), t);
+            let shine = n.dot((sun + eye).normalize()).max(0.0);
+            if shine > 0.975 + rough * 0.03 && t > 0.9 {
+                out = (out * 1.35 + Vec3::splat(0.1)).min(Vec3::ONE);
+            }
+            return (out + rgb * glow * 1.2, Vec3::ZERO, mix(|p| p.clear));
+        }
+        let base = rgb * (1.0 - metal);
+        let mut out = base * (Vec3::new(1.0, 0.96, 0.9) * 1.25 * s + sky(n) * 0.72 * o);
+        let half = (sun + eye).normalize();
+        let pow = 2.0 / (rough * rough * rough * rough).max(1e-4) - 1.0;
+        let tint = Vec3::splat(0.04).lerp(rgb, metal);
+        let fres = (1.0 - n.dot(eye).max(0.0)).powi(5) * (1.0 - rough) * 0.6;
+        let spec = n.dot(half).max(0.0).powf(pow.min(900.0)) * (pow.min(900.0) + 8.0) / 25.0 * s;
+        let mirror = eye - n * 2.0 * eye.dot(n);
+        let env = sky(-mirror).lerp(sky(n), rough) * (0.5 + 0.9 * (-mirror).y.max(0.0));
+        let shine = tint * spec.min(12.0) + (tint * (0.35 + metal * 1.15) + Vec3::splat(fres)) * env * o;
+        // A little light from behind lifts it off the background.
+        let rim = (1.0 - n.dot(eye).max(0.0)).powi(3) * (0.5 + 0.5 * n.y) * 0.22;
+        out += rgb * rim * 0.9 + rgb * glow * 2.2;
+        (out, shine, mix(|p| p.clear))
+    };
+    let rows = spread((0..h).collect(), |y| {
+        (0..w)
+            .map(|x| {
+                let (own, shine, _) = look(x, y, px[y * w + x]);
+                own + shine
+            })
+            .collect::<Vec<Vec3>>()
     });
     let mut img = rows.concat();
+    if clear.contains(&true) {
+        // Layer by layer from the front, then laid on from the back. Only
+        // the sides that look at us, as other programs draw them.
+        let faces_us: Vec<bool> = (0..all.faces.len())
+            .map(|f| clear[f] && all.normal(f).dot(cam.eye - all.corners(f)[0]) > 0.0)
+            .collect();
+        let mut layers: Vec<Vec<Px>> = Vec::new();
+        for _ in 0..6 {
+            let past = layers.last();
+            let l = raster(&all, &|p| cam.see(p), w, h, &|f, i, d| {
+                faces_us[f] && d < px[i].depth && past.is_none_or(|l| d > l[i].depth * (1.0 + 1e-5))
+            });
+            if l.iter().all(|p| p.face == u32::MAX) {
+                break;
+            }
+            layers.push(l);
+        }
+        for l in layers.iter().rev() {
+            let rows = spread((0..h).collect(), |y| {
+                (0..w)
+                    .map(|x| {
+                        let q = l[y * w + x];
+                        (q.face != u32::MAX).then(|| look(x, y, q))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for (c, over) in img.iter_mut().zip(rows.into_iter().flatten()) {
+                if let Some((own, shine, through)) = over {
+                    *c = *c * through + own * (1.0 - through) + shine;
+                }
+            }
+        }
+    }
     if line > 0.0 {
         let r = (line * 1.15 * k as f32 * (v.width.min(v.height) as f32 / 640.0)).max(0.5);
         let ri = r.ceil() as i32;

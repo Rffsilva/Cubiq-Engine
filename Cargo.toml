@@ -27,11 +27,12 @@ members = [
     "crates/voxel-grain",
     "crates/voxel-human",
     "crates/voxel-flare",
+    "crates/voxel-glass",
 ]
 
 [workspace.package]
 edition = "2024"
-version = "0.12.0"
+version = "0.13.0"
 rust-version = "1.94"
 
 [workspace.dependencies]
@@ -79,6 +80,7 @@ voxel-project = { path = "crates/voxel-project" }
 voxel-api = { path = "crates/voxel-api" }
 voxel-mcp = { path = "crates/voxel-mcp" }
 voxel-egui = { path = "crates/voxel-egui" }
+voxel-glass = { path = "crates/voxel-glass" }
 voxel-mesh = { path = "crates/voxel-mesh" }
 voxel-sim = { path = "crates/voxel-sim" }
 voxel-net = { path = "crates/voxel-net" }
@@ -107,7 +109,13 @@ opt-level = 2
 [profile.dev.package.voxel-human]
 opt-level = 2
 
+[profile.dev.package.voxel-glass]
+opt-level = 2
+
 [profile.dev.package.voxel-clay]
+opt-level = 2
+
+[profile.dev.package.voxel-kata]
 opt-level = 2
 
 [profile.dev.package.voxel-grain]

@@ -1,0 +1,20 @@
+flare gas_flame "the blue ring of flames of a gas stove"
+look real
+loop 0.8
+color main #2c6cff
+color core #b8dcff
+color edge #1420a0
+at 0-0.8 flame pos=0.300,0,0.000 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=0
+at 0-0.8 flame pos=0.260,0,0.150 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=1
+at 0-0.8 flame pos=0.150,0,0.260 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=2
+at 0-0.8 flame pos=0.000,0,0.300 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=3
+at 0-0.8 flame pos=-0.150,0,0.260 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=4
+at 0-0.8 flame pos=-0.260,0,0.150 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=5
+at 0-0.8 flame pos=-0.300,0,0.000 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=6
+at 0-0.8 flame pos=-0.260,0,-0.150 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=7
+at 0-0.8 flame pos=-0.150,0,-0.260 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=8
+at 0-0.8 flame pos=-0.000,0,-0.300 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=9
+at 0-0.8 flame pos=0.150,0,-0.260 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=10
+at 0-0.8 flame pos=0.260,0,-0.150 size=0.09 stretch=2.6 rough=0.25 flow=2 seed=11
+at 0-0.8 glow core=main pos=0,0.1,0 size=1 fade=0.3
+at 0-0.8 light size=3 amount=0.8 color=main

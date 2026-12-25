@@ -31,6 +31,27 @@ at 0 spark count=24 speed=6..16 size=0.06 life=0.2..0.4
 at 0 light size=8 amount=3>0 life=0.25
 "##;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn effects_come_from_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    let words = "a small blue campfire with thick black smoke";
+    let d = ok(&mut c, "flare_design", json!({"words": words, "save": "ghost_fire"})).await;
+    assert!(
+        d["source"].as_str().unwrap().contains("use campfire") && d["saved"] == "ghost_fire",
+        "{d}"
+    );
+    let s = ok(&mut c, "flare_source", json!({"name": "ghost_fire"})).await;
+    assert_eq!(s["source"], d["source"]);
+    // The project's own effects are known by their name.
+    let own = ok(&mut c, "flare_design", json!({"words": "a huge ghost fire"})).await;
+    assert!(own["source"].as_str().unwrap().contains("use ghost_fire"), "{own}");
+    for args in [json!({"words": "qwerty"}), json!({"words": "fire", "look": "nice"})] {
+        let a = c.call("flare_design", args).await.unwrap();
+        assert!(!a.ok, "{}", a.text);
+    }
+}
+
 /// Who hits with it.
 const FIGHTER: &str = r##"set fighter "yellow and heavy"
 color main #ffb020

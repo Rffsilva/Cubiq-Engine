@@ -1,0 +1,14 @@
+// Slaps someone across the face with the open right hand, written for the engine.
+base cmu/79_41 to=1.9
+pose ready: arms swing=5 spread=8; elbows bend=14
+pose back: arm_r swing=20 spread=78 twist=-20; elbow_r bend=48; chest twist=20; spine twist=12; elbow_l bend=26; head twist=-16
+pose hit: hand_r at=0.46,1.45,-0.05; elbow_r roll=80; chest twist=-16; spine twist=-10; head twist=10; arm_l swing=-14 spread=14; elbow_l bend=30
+pose past: hand_r at=0.24,1.36,-0.36; elbow_r roll=70; chest twist=-26; spine twist=-14; head twist=16; arm_l swing=-18 spread=16; elbow_l bend=34
+at 0 ready
+at 0.35 ready
+at 0.7 back
+at 0.86 hit snap
+at 1.02 past out
+at 1.9 ready
+event 0.86 hit
+lag 0.03

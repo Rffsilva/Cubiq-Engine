@@ -10,7 +10,7 @@ use voxel_flare::{Frame, Quad, Screen, Shape, View};
 use voxel_render::GpuContext;
 use voxel_render::flare::{Backdrop, FlarePass};
 
-const SHAPES: [(Shape, &str); 16] = [
+const SHAPES: [(Shape, &str); 21] = [
     (Shape::Glow, "glow"),
     (Shape::Disc, "disc"),
     (Shape::Ring, "ring"),
@@ -27,6 +27,11 @@ const SHAPES: [(Shape, &str); 16] = [
     (Shape::Crack, "crack"),
     (Shape::Lines, "lines"),
     (Shape::Gleam, "gleam"),
+    (Shape::Spray, "spray"),
+    (Shape::Bubble, "bubble"),
+    (Shape::Curtain, "curtain"),
+    (Shape::Crust, "crust"),
+    (Shape::Pool, "pool"),
 ];
 
 /// Cells across a sheet, and pixels along a cell.
@@ -56,6 +61,8 @@ fn sample(shape: Shape) -> Quad {
         Shape::Gleam => (0xffffff, 0xfff0a0, 0xffb030),
         Shape::Beam => (0xffffff, 0x8ff0ff, 0x2a7cf0),
         Shape::Trail => (0xffffff, 0xff9ad0, 0xd83a9a),
+        Shape::Spray | Shape::Bubble | Shape::Curtain | Shape::Pool => (0xffffff, 0x9ab4c0, 0x34505c),
+        Shape::Crust => (0xffd050, 0xff4a08, 0x38302e),
         _ => (0xffffff, 0xffd84a, 0xf0701a),
     };
     Quad {

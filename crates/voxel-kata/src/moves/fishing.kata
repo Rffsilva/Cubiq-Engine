@@ -1,0 +1,16 @@
+// Casts a fishing rod overhead and reels in, written for the engine.
+base cmu/79_90 to=4.9
+pose hold: hand_r at=0.36,1.08,0.10; hand_l at=0.30,1.02,-0.04; spine bend=4
+pose back: hand_r at=0.04,1.72,0.28; hand_l at=0.10,1.50,0.12; chest bend=-8 twist=12; head bend=-6
+pose cast: hand_r at=0.54,1.36,0.08; hand_l at=0.40,1.18,0.00; spine bend=10; chest bend=6 twist=-6
+at 0 hold
+at 0.5 hold
+at 1.05 back
+at 1.2 back
+at 1.38 cast snap
+at 1.7 cast
+at 2.4 hold
+at 4.9 hold
+wave hand_l bend=30 every=0.42 on=1.2
+wave elbow_l bend=11 every=0.42
+lag 0.03
