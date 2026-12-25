@@ -45,10 +45,18 @@ def pine "a pointed evergreen tree" height=5 trunk=bark leaves=needles layers=5
   cyl r=h*(0.2-0.032*i*5/layers),h*0.03*(1-i/layers) height=h*0.3 round=0.01 at=0,h*(0.16+0.68*i/layers),0 base copies=layers color=leaves
 end
 
-def rock "a boulder" size=1 flat=0.7 seed=1 color=stone
-  color stone #87837a surface=rough size=0.3 depth=0.03
-  let s = size*0.5
-  hull s*cos(20+seed*9),0,s*sin(20) s*0.9*cos(80),0,s*0.9*sin(80+seed*7) -s*0.8,0,s*0.55 -s,0,-s*0.2 -s*0.35,0,-s*0.85 s*0.6,0,-s*0.75 s*0.7,s*flat,s*0.1 s*0.1,s*flat*1.5,s*0.4 -s*0.55,s*flat*1.35,s*0.15 -s*0.4,s*flat*1.1,-s*0.5 s*0.35,s*flat*1.4,-s*0.35 round=s*0.05 color=color
+def rock "a broken boulder; each seed is another" size=1 flat=0.7 seed=1 steps=1 color=stone
+  color stone #87837a surface=rock
+  stone size=size,size*flat,size*0.85 base seed=seed steps=steps color=color
+end
+
+def rock_pile "a heap of broken rocks, no two alike" size=2 height=1.2 count=9 seed=1 color=stone
+  color stone #87837a surface=rock
+  let s = size
+  // two large ones lean on each other, the rest lie around them
+  stone size=s*0.62,height,s*0.6 base at=-s*0.12,0,s*0.1 turn=0,4,seed*40 seed=seed steps=2 color=color
+  stone size=s*0.5,height*0.62,s*0.52 base at=s*0.1,0,-s*0.24 turn=5,0,seed*70 seed=seed+0.5 steps=1 color=color
+  stone size=s*(0.14+0.2*rnd(seed*7+i)),height*(0.16+0.3*rnd(seed*5+i)),s*(0.14+0.2*rnd(seed*3+i)) base at=s*(0.34+0.08*rnd(seed+i))*cos(i*360/count),-height*0.02,s*(0.34+0.08*rnd(seed+i))*sin(i*360/count) turn=0,0,i*77 seed=seed+0.3 copies=count color=color
 end
 
 def barrel "a wooden barrel with iron bands" height=0.9 wood=wood iron=iron

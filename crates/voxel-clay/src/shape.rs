@@ -194,15 +194,8 @@ impl Shape {
                 }
                 (k0 - 1.0) * wide.min(*tall)
             }
-            Shape::Hull { planes, round, .. } => {
-                let flat = |p: Vec3| planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max);
-                let d = flat(p);
-                if *round <= 0.0 || d <= 0.0 {
-                    return d - round;
-                }
-                (p - nearest_inside(planes, p)).length().max(d) - round
-            }
-            Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
+            Shape::Hull { .. } => self.distance_within(p, f32::MAX),
+            Shape::Many(all) => all.iter().fold(f32::MAX, |best, s| best.min(s.distance_within(p, best))),
             Shape::Skin(s) => s.distance(p),
             Shape::Loft { form, .. } => form.skin.distance(p),
             Shape::Text(t) => t.distance(p, f32::MAX),
@@ -213,14 +206,29 @@ impl Shape {
     /// nearer than that.
     pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
         match self {
+            Shape::Hull { planes, round, .. } => {
+                let (mut d, mut out) = (f32::MIN, Vec3::Y);
+                for (n, e) in planes {
+                    let v = n.dot(p) - e;
+                    if v > d {
+                        (d, out) = (v, *n);
+                    }
+                }
+                if *round <= 0.0 || d <= 0.0 || d - round >= most {
+                    return d - round;
+                }
+                // Straight over a side there is nothing more to find.
+                let q = p - out * d;
+                if planes.iter().all(|(n, e)| n.dot(q) - e <= 1e-6) {
+                    return d - round;
+                }
+                (p - nearest_inside(planes, p)).length().max(d) - round
+            }
+            Shape::Many(all) => all.iter().fold(most, |best, s| best.min(s.distance_within(p, best))),
             Shape::Tube { stops, flat } => tube(p, stops, *flat, most),
             Shape::Text(t) => t.distance(p, most),
             Shape::Skin(s) => s.distance_within(p, most),
             Shape::Loft { form, .. } => form.skin.distance_within(p, most),
-            Shape::Hull { planes, round, .. } => {
-                let d = planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round;
-                if d >= most { d } else { self.distance(p) }
-            }
             _ => self.distance(p),
         }
     }

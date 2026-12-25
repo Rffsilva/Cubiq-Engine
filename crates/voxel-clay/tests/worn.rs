@@ -90,6 +90,48 @@ weather rust amount=1 only=steel not=c";
 }
 
 #[test]
+fn no_two_stones_are_alike_and_each_fills_its_size() {
+    let s = Vec3::new(1.0, 0.6, 0.8);
+    let m = parse("stone size=1,0.6,0.8 base at=0,0,i*2 copies=6 steps=i%3 color=#808080").unwrap();
+    let corner: Vec<Vec3> = m
+        .items
+        .iter()
+        .map(|i| {
+            let (lo, hi) = i.bounds();
+            assert!((hi - lo - s).abs().max_element() < 0.07 && lo.y.abs() < 0.04, "{lo} {hi}");
+            // How far it is broken off at one corner of its box.
+            let mid = (lo + hi) * 0.5;
+            Vec3::new(
+                i.distance(mid + s * 0.5),
+                i.distance(mid + s * Vec3::new(-0.5, 0.5, 0.5)),
+                i.distance(lo),
+            )
+        })
+        .collect();
+    assert_eq!(corner.len(), 6);
+    for a in 0..6 {
+        for b in 0..a {
+            assert!((corner[a] - corner[b]).length() > 0.02, "{a} and {b} are alike");
+        }
+    }
+    // The same text gives the same stone, another seed another.
+    let at = |seed: &str| parse(&format!("stone size=1 {seed}\n")).unwrap().items[0].distance(Vec3::splat(0.5));
+    assert_eq!(at("seed=1"), at(""));
+    assert!((at("seed=2") - at("seed=1")).abs() > 1e-3);
+    // The heap from the kit stands on the ground, in the size asked for.
+    let (lo, hi) = parse("use rock_pile size=2 height=1")
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| i.bounds())
+        .fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+    assert!(lo.y > -0.15 && hi.y > 0.9 && hi.y < 1.1 && (hi - lo).x < 2.4, "{lo} {hi}");
+    wrong("ball size=1\nstone seed=2", 2, "size");
+    wrong("ball size=1\nstone size=1 blocky=2", 2, "from 0");
+    wrong("ball size=1\nstone size=1 steps=30", 2, "0 to 8");
+}
+
+#[test]
 fn mistakes_in_wear_name_the_line() {
     let w = |s: &str, says: &str| wrong(&format!("ball size=1\nweather {s}"), 2, says);
     w("", "needs a kind");

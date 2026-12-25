@@ -827,7 +827,7 @@ const PLACE_KEYS: &[&str] = &[
 ];
 
 pub const SHAPES: &[&str] = &[
-    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "fin", "text", "skin", "line", "seam",
+    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "stone", "loft", "fin", "text", "skin", "line", "seam",
 ];
 
 /// `pick(2,red,white,blue)` is blue: a name by its number from a list, from
@@ -3262,6 +3262,39 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             match hull_shape(pts, round) {
                 Some(s) => Ok((s, none)),
                 None => a.bad("hull", "give four or more places that are not all in one plane".into()),
+            }
+        }
+        "stone" => {
+            let Some(size) = a.vec("size", true)? else {
+                return need("size", "for example: stone size=1,0.8,1.2 seed=3").map(|_| unreachable());
+            };
+            positive("size", size.min_element())?;
+            let blocky = a.num("blocky", 0.6)?;
+            if !(0.0..=1.0).contains(&blocky) {
+                return a.bad("blocky", "from 0 (broken any way) to 1 (nearly a box)".into());
+            }
+            let (chips, steps) = (a.num("chips", 7.0)?, a.num("steps", 0.0)?);
+            if !(0.0..=20.0).contains(&chips) {
+                return a.bad("chips", "0 to 20 corners to knock off".into());
+            }
+            if !(0.0..=8.0).contains(&steps) {
+                return a.bad("steps", "0 to 8 lower blocks around it".into());
+            }
+            // Each copy is another stone.
+            let nth = |k: &str| if let Some(Val::Num(v)) = a.env.get(k) { *v } else { 0.0 };
+            let copy = (nth("i") * 131.0 + (nth("side") < 0.0) as u8 as f32 * 67.0) as i32;
+            let r = crate::rock::Rock {
+                size,
+                seed: ((a.num("seed", 1.0)? * 1000.0) as i32).wrapping_add(copy) as u32,
+                blocky,
+                chips: chips as usize,
+                steps: steps as usize,
+                round: a.num("round", size.min_element() * 0.05)?.max(0.0),
+            };
+            let up = if a.flag("base") { size.y * 0.5 } else { 0.0 };
+            match crate::rock::rock(&r) {
+                Some(s) => Ok((s, shift(Vec3::Y * up))),
+                None => a.bad("seed", "this stone broke to nothing; take another seed".into()),
             }
         }
         _ => skin(a).map(|s| (s, none)),

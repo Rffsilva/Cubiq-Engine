@@ -1038,7 +1038,8 @@ exactly that, and the engine counts whether it is so.
   of their own.
 - Also in the language: `text "FIRST AID"` for letters, `loft` for blades and
   hulls, `surface=wood`, `planks`, `marble`, `knit`, `feathers`, `bark`,
-  `driftwood`, `rock`, `layers`, `husk` and `rings` (a root), a layer of
+  `driftwood`, `rock`, `layers`, `husk` and `rings` (a root), `stone` for
+  broken rocks that are never alike (`use rock_pile` for a heap), a layer of
   wear over everything (`weather old amount=0.4`, `weather rust only=steel`,
   also dirt, stains, edges, scratches, fade, drips, moss, dust), and a
   colour with `clear=0.7` for glass, water and wings (see-through voxels in

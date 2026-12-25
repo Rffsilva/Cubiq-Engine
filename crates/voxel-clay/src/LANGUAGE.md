@@ -41,6 +41,7 @@ round odd rnd`). `let h = 1.8` names a number.
 | `plate` | a flat outline (points, `ellipse=` or `rect=`, see `loft`) with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
 | `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` leaves a part of it, half to each side of the front (`turn=0,0,90` brings its middle to the right); two sizes make an oval: `r=0.3,0.2` is forward,right |
 | `hull` | the tightest solid around 4 or more places: blades, roofs, rocks, anything with flat sides; `round=` |
+| `stone` | a broken rock that fills its `size=`; every `seed=` and every copy is another one: `stone size=1,0.8,1.2 seed=3 base`; `blocky=0.6` (1 nearly a box, 0 broken any way), `chips=7` corners knocked off, `steps=2` lower blocks that hang on it, `round=` |
 | `loft` | a form through a row of outlines, see below: propeller blades, boat hulls, gun stocks, caps |
 | `fin` | a thin skin with rays between two edges, see below: fins, sails, bats' wings, fans, awnings |
 | `line` `seam` | a thin line on the skin through places, see below |

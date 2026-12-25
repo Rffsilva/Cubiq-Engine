@@ -35,6 +35,7 @@ pub mod noise;
 pub mod original;
 pub mod picture;
 pub mod report;
+pub mod rock;
 pub mod score;
 pub mod shape;
 pub mod skin;
