@@ -93,6 +93,7 @@ mod tests {
             ("a cold breath with a few bubbles", vec!["use"]),
             ("a green flame for 2 seconds", vec!["seconds 2", "color main #2cd050"]),
             ("a waterfall with a rainbow", vec!["use waterfall"]),
+            ("a dusty day", vec!["use dust_cloud"]),
         ] {
             let s = source(words);
             assert!(says.iter().all(|x| s.contains(x)), "{words}:\n{s}");

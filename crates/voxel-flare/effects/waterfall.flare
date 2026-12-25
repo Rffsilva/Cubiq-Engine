@@ -1,12 +1,10 @@
 flare waterfall "a waterfall: white water falling, mist at its foot"
 look real
 loop 2
-color main #b4c4cc
+color main #c4d0d6
 color core #ffffff
-color edge #40525e
-at 0-2 curtain pos=0,0,0.4 size=3.4 stretch=0.883 cells=9 rough=0.7 fade=0.77 flow=0.8 color=#7a8c94 core=#d3e0e4 edge=#26343c
-at 0-2 curtain pos=-0.7,0,-0.0 size=1.59 stretch=3.13 cells=8 rough=0.478 fade=0.789 flow=0.885 seed=0
-at 0-2 curtain pos=0.55,0,-0.1 size=2.07 stretch=1.98 cells=8.16 rough=1 fade=0.906 flow=1.82 seed=1
-at 0-2 curtain pos=0,0,-0.2 size=2.8 stretch=1.68 cells=11 rough=0.553 fade=0.951 flow=1.26 seed=2
-at 0-2 smoke rate=16 pos=-1.7..1.7,0.1,-0.2 dir=up spread=56.3 speed=0.4..1 size=0.507>1.27 life=1..1.6 soft=0.841 rough=0.54 fade=0>0.607>0 color=main core=core edge=edge
-at 0-2 spray rate=22 pos=-1.6..1.6,0.1,-0.3 dir=up spread=40 size=0.5>1 life=0.6 cells=9 eaten=0.2>0.1>1 color=main core=core edge=edge
+color edge #5c7480
+at 0-2 curtain pos=0,0,-0.3 size=3 stretch=1.66 cells=7 rough=0.8 fade=1 flow=0.8 color=#8a9ca4 core=#c8d4d8 edge=#30424a
+at 0-2 smoke rate=120 pos=-1.2..1.2,5,0..0.3 dir=down spread=1 speed=1.2..1.8 drag=0 rise=-5 life=1.05..1.15 size=0.2>0.42 stretch=5 turn=0 spin=0 rough=1 soft=0.4 cells=2 eaten=0.1>0.4 fade=1>0.85 color=core core=core edge=main
+at 0-2 spark rate=200 pos=-1.4..1.4,4.9,0.4 dir=down spread=4 speed=1.2..2 drag=0 rise=-5 life=1.1..1.15 size=0.02..0.04 stretch=2.5 color=core core=core edge=main fade=0.7
+at 0-2 smoke rate=20 pos=-1.4..1.4,0.2,0.4 dir=up spread=60 speed=0.3..0.8 size=0.8>2 life=1.6..2.4 soft=0.85 rough=1 flow=0.5 fade=0>0.8>0 color=main core=core edge=edge

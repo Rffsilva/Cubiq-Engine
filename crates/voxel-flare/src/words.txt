@@ -11,9 +11,9 @@ fire_wall real house window forest !wall_fire !fire_wall !wall_flame !wildfire !
 fire_breath real !fire_breath !breath_fire !breathe_fire !fire_breather !flamethrower !flame_thrower !dragon_fire !tongue_fire !jet_fire !jet_flame !stream_fire dragon spit blow flame fire
 embers real !ember !floating_spark !glowing_ash !spark_fire !cinder drift glow hot ash spark
 rocket_launch real !rocket !rocket_launch !missile !liftoff !lift_off !thruster !afterburner !exhaust_flame !jet_engine !booster launch space engine shuttle fire smoke
-smoke_plume real !smoke !plume !column_smoke !smokestack !chimney !factory_smoke !smoke_signal !exhaust !smog thick rise burn black
+smoke_plume real !smoky !smoke !plume !column_smoke !smokestack !chimney !factory_smoke !smoke_signal !exhaust !smog thick rise burn black
 smoke_wisp real !smoke !wisp !incense !cigarette !smoke_ring !cigar !pipe !vape !joss curl thin smoulder
-steam real !steam !vapor !vapour !kettle !hot_cup !coffee !tea !soup !boil !vent !manhole !breath hot white cook rise
+steam real !steamy !steam !vapor !vapour !kettle !hot_cup !coffee !tea !soup !boil !vent !manhole !breath hot white cook rise
 geyser real !geyser !hot_spring erupt steam water column
 fog_bank real !foggy !misty !fog !mist !haze !low_cloud !dry_ice !cloud morning valley ground thick
 lightning real !electrical_storm !lightning !thunder !thunderstorm !thunderbolt !lightning_bolt !bolt storm sky strike cloud electric flash
@@ -43,11 +43,11 @@ waterspout real !waterspout !water_spout funnel sea spin
 whirlpool real !whirlpool !maelstrom !drain spin water foam vortex swirl
 lava_flow real molten bubble !lava !magma !lava_flow !lava_lake !molten_rock creep flow crust rock volcano river
 eruption real !lava_bomb crater !eruption !volcano !erupt !volcanic !lava_fountain !fountain_lava ash lava magma
-dust_cloud real !helicopter !dust !dust_cloud !puff_dust !dirt !kick_up_dust !rubble ground dry road horse car desert brown
+dust_cloud real !dusty !helicopter !dust !dust_cloud !puff_dust !dirt !kick_up_dust !rubble ground dry road horse car desert brown
 powder_burst real !powder !holi !flour !chalk !coloured_powder !pigment !talc throw burst colour cloud
 tyre_smoke real !drift_car drift !tyre_smoke !tire_smoke !burnout !tyre !tire !smoke_bank !wheelspin car race spin white smoke
-sandstorm real !sandstorm !sand_storm !haboob !dust_storm !sand desert wall storm roll wind
-snowfall real !snowfall !snow !snowflake !flake !falling_snow winter soft fall quiet christmas
+sandstorm real !sandy !sandstorm !sand_storm !haboob !dust_storm !sand desert wall storm roll wind
+snowfall real !snowy !snowfall !snow !snowflake !flake !falling_snow winter soft fall quiet christmas
 blizzard real !blow_snow !snow_blow !wind_snow !blizzard !snowstorm !snow_storm !whiteout wind winter drive snow storm heavy
 powder_snow real !snowboarder !snowball !powder_snow !avalanche !ski !skier !snowboard !snow_spray !snow_plume snow spray slope snowball
 hail real !hail !hailstone !hailstorm !sleet ice storm fall

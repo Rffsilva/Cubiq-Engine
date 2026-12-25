@@ -4,5 +4,5 @@ loop 2.5
 color main #c9d3da
 color core #ffffff
 color edge #7e8c98
-at 0-2.5 spray rate=20 area=0.15 dir=up spread=4 speed=4..9 drag=0.6 rise=-3 size=0.8>1.8 stretch=1.9 life=0.8..1.2 cells=8 eaten=0>0.2>1 color=main core=core edge=edge
+at 0-2.5 smoke rate=50 dir=up spread=3 speed=7..8.5 drag=0 rise=-8 life=1.2..1.6 size=0.2>0.9 stretch=2.2 rough=1 soft=0.35 cells=2 eaten=0>0.5 color=core core=core edge=main
 at 0-2.5 smoke rate=15 area=0.2 dir=up spread=8 speed=2.7..5.3 drag=0.53 size=0.6>2.6 life=1.8..2.7 soft=0.4 rough=1 eaten=0.1>0>0.4>1 color=main core=core edge=edge flow=0.67
