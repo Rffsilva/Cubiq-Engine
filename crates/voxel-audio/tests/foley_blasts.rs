@@ -75,7 +75,7 @@ fn each_blast_has_its_own_recipe_and_recording() {
         ("gunshot", "recipe gun:", "pistol"),
         ("machine gun", "recipe machine gun", "volley"),
         ("cannon", "recipe cannon", "howitzer"),
-        ("torch burning", "recipe burning fire", "logs"),
+        ("torch burning", "recipe fire:", "logs"),
         ("electric shaver", "recipe electric shaver", "trimmer"),
         ("volcano eruption", "recipe volcano", "etna"),
     ] {

@@ -193,6 +193,9 @@ pub struct Emitter {
     pub seed: u32,
     /// When it started, seconds on the viewer's clock.
     pub start: f64,
+    /// Seconds of the effect per second of the clock: below 1 in slow
+    /// motion (`game.time_scale`).
+    pub pace: f64,
 }
 
 /// One particle at one moment.
@@ -390,6 +393,11 @@ pub struct Emitters {
 
 impl Emitters {
     pub fn add(&mut self, effect: &str, pos: DVec3, dir: DVec3, surface: Option<String>, now: f64) {
+        self.add_paced(effect, pos, dir, surface, now, 1.0);
+    }
+
+    /// [`Emitters::add`] playing `pace` times as fast (slow motion).
+    pub fn add_paced(&mut self, effect: &str, pos: DVec3, dir: DVec3, surface: Option<String>, now: f64, pace: f64) {
         self.next_seed = self.next_seed.wrapping_add(0x9e37_79b9);
         self.list.push(Emitter {
             effect: effect.to_string(),
@@ -398,6 +406,7 @@ impl Emitters {
             surface,
             seed: self.next_seed,
             start: now,
+            pace: pace.max(0.0),
         });
         // Keep the newest when too many run at once.
         if self.list.len() > 64 {
@@ -414,6 +423,8 @@ impl Emitters {
         list.sort_by(|a, b| a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)));
         for em in list {
             let Some(fx) = effects(&em.effect) else { continue };
+            // Its own clock: slower in slow motion.
+            let now = em.start + (now - em.start) * em.pace;
             if em.done(&fx, now) {
                 continue;
             }
@@ -451,6 +462,7 @@ mod tests {
             surface: None,
             seed: 7,
             start: 1.0,
+            pace: 1.0,
         };
         let (mut a, mut b) = (Vec::new(), Vec::new());
         em.particles(&fx, 1.1, &mut a);
@@ -489,6 +501,7 @@ mod tests {
             surface: Some("sand".into()),
             seed: 1,
             start: 0.0,
+            pace: 1.0,
         };
         let mut v = Vec::new();
         em.particles(&fx, 1.5, &mut v);

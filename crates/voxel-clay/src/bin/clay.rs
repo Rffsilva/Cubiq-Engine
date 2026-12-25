@@ -14,7 +14,7 @@ clay show MODEL.glb OUT.png                 a real model from four sides
 clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
 clay glb IN.clay OUT.glb                    for other programs
-clay smooth IN.clay OUT.glb [faces=24000] [size=2048]   one bending skin with joints and fine pictures
+clay smooth IN.clay OUT.glb [faces=N] [size=N]   one bending skin (default: by the model's size) with joints and fine pictures
 clay bake IN.clay OUT [size=2048] [faces=60000] [see=all@20,head@30]    fine detail as pictures; draws the views asked for
 clay web IN.clay|MODEL.glb OUT.json [faces=30000] [fine=88]";
 
@@ -252,7 +252,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("smooth") if args.len() >= 3 => {
             let t = std::time::Instant::now();
             let m = load(&args[1], args)?;
-            let care = smooth::Care::default();
+            let care = smooth::Care::fit(&m);
             let care = smooth::Care {
                 faces: setting(args, "faces", care.faces),
                 dots: setting(args, "size", care.dots),

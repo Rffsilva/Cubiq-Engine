@@ -167,7 +167,7 @@ pub(super) const RECIPES: &[Recipe] = &[
     )
     .rank(3070),
     fight(
-        "fire: a burst of flame",
+        "flame burst: fire flaring up",
         &[
             ("fire", 0.9),
             ("launch", 0.3),
@@ -185,7 +185,7 @@ pub(super) const RECIPES: &[Recipe] = &[
     )
     .rank(140),
     generic(
-        "burning fire: flames and crackling that go on",
+        "fire: flames and crackling that go on",
         &[
             ("fire", 1.0),
             ("flame", 0.9),
