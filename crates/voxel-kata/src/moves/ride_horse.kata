@@ -8,3 +8,4 @@ at 0.7 sit
 wave chest twist=3 every=0.7
 wave head bend=3 every=0.35
 lag 0.03
+life 1

@@ -469,7 +469,8 @@ fn poses() -> &'static [Pose] {
             if k.body.kind != "human" {
                 continue;
             }
-            let m = k.motion(10.0);
+            // The poses as written: what `life` adds is not needed here.
+            let m = crate::lang::Kata { life: 0.0, ..k }.motion(10.0);
             let map: Vec<Option<usize>> = body.bones.iter().map(|b| m.body.index(&b.name)).collect();
             for f in 0..m.frames() {
                 let q = m.turns_of(f);

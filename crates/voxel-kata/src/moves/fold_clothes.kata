@@ -14,3 +14,4 @@ at 4.6 flat: hand_l at=0.44,0.95,-0.05; hand_r at=0.44,0.95,0.06
 at 5 flat: hand_l at=0.44,0.95,-0.16; hand_r at=0.44,0.95,0.16
 at 5.5 flat
 lag 0.03
+life 1

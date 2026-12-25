@@ -6,3 +6,4 @@ lag 0.03
 pose a: hips bend=6 twist=6; spine bend=4 twist=-6; neck bend=8; arm_l swing=35 spread=70; arm_r swing=15 spread=85; elbow_l bend=40; elbow_r bend=22; leg_l swing=35; knee_l bend=50; leg_r swing=-5; knee_r bend=25; feet point=25
 at 0 a: hips up=0.3
 at 0.45 mirror a: hips up=0.3
+life 1

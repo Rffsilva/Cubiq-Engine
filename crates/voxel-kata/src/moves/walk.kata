@@ -19,3 +19,4 @@ at 1.1 contact: hips fwd=1.42 right=0 up=-0.045
 plant foot_r 0.11-0.44
 plant foot_l 0.66-0.99
 mirror
+life 1

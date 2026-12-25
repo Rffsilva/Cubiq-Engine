@@ -15,3 +15,4 @@ at 1.36 stand0: arms swing=130 spread=30; elbows bend=70
 at 1.95 stand0 stop
 air 0.53-0.95
 event 0.95 land
+life 1

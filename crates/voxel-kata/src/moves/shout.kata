@@ -11,3 +11,4 @@ at 2.05 cup snap: spine bend=9; chest bend=10; head bend=-14; hand_l at=0.26,1.4
 at 2.6 cup: spine bend=6; chest bend=6; head bend=-10
 at 3.4 rest
 lag 0.03
+life 1

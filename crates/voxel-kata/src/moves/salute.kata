@@ -10,3 +10,4 @@ at 2.12 down: arm_r swing=20 spread=18; elbow_r bend=60
 at 2.4 down stop
 at 3 down
 lag 0.03
+life 1

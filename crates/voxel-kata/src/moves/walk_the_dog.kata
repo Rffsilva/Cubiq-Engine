@@ -10,3 +10,4 @@ at 3.5 on
 at 4.3 on: hand_r at=0.46,1.04,0.32; head twist=16
 at 5 on
 lag 0.03
+life 0.5

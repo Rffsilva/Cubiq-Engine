@@ -14,3 +14,4 @@ at 4.9 hold
 wave hand_l bend=30 every=0.42 on=1.2
 wave elbow_l bend=11 every=0.42
 lag 0.03
+life 0.5
