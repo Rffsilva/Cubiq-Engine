@@ -1,0 +1,12 @@
+// Walks on crutches, one foot held off the floor: crutches forward, then a swing through; a loop, written for the engine.
+loop
+pose set: hips bend=10 up=-0.03; foot_l at=-0.12,0,-0.05; leg_r swing=22; knee_r bend=62; hand_l at=0.34,0.80,-0.30; hand_r at=0.34,0.80,0.30; chest bend=6; head bend=8
+pose lean: hips bend=8 up=0.0 fwd=0; foot_l at=-0.22,0,-0.05 point=34; leg_r swing=28; knee_r bend=66; hand_l at=0.06,0.80,-0.30; hand_r at=0.06,0.80,0.30; chest bend=4; head bend=8
+pose land: hips bend=2 up=-0.03; foot_l at=0.22,0,-0.05; leg_r swing=34; knee_r bend=58; hand_l at=-0.12,0.84,-0.30; hand_r at=-0.12,0.84,0.30; chest bend=4; head bend=8
+pose lift: hips bend=6 up=-0.02; foot_l at=0.04,0,-0.05; leg_r swing=26; knee_r bend=60; hand_l at=0.12,0.90,-0.32; hand_r at=0.12,0.90,0.32; chest bend=6; head bend=8
+at 0 set
+at 0.4 lean: hips fwd=0.26
+at 0.75 land: hips fwd=0.6
+at 1.05 lift: hips fwd=0.78
+at 1.35 set: hips fwd=0.94
+lag 0.03

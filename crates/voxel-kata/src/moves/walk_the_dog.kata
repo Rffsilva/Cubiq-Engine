@@ -1,0 +1,12 @@
+// Walks a dog on a leash, the arm drawn forward by it, written for the engine.
+base 100style/neutral_walk to=5
+pose on: hand_r at=0.42,1.02,0.22; elbow_r roll=20; chest bend=-2; head bend=10 twist=8
+at 0 on
+at 0.9 on: hand_r at=0.48,1.05,0.14
+at 1.5 on: hand_r at=0.36,0.98,0.26
+at 2.3 on: hand_r at=0.54,1.04,0.20; chest twist=-8
+at 2.6 on: hand_r at=0.52,1.02,0.22; chest twist=-6
+at 3.5 on
+at 4.3 on: hand_r at=0.46,1.04,0.32; head twist=16
+at 5 on
+lag 0.03

@@ -1,0 +1,12 @@
+// Asleep on the back, breathing slowly, stirs once; a loop, written for the engine.
+loop
+pose lie: hips bend=-90 up=-0.80; legs swing=3 spread=6; knees bend=6; feet point=26; arm_l swing=4 spread=16; elbow_l bend=14; arm_r swing=20 spread=22; elbow_r bend=96; head twist=16
+pose stir = lie: leg_l swing=24 spread=10; knee_l bend=46; arm_l swing=26 spread=26; elbow_l bend=62; arm_r swing=12 spread=30; elbow_r bend=60; head twist=-20; spine lean=6
+at 0 lie
+at 1.7 lie: chest bend=-4; head twist=17
+at 4.2 lie
+at 5.2 stir
+at 6.8 stir: chest bend=-4
+at 8.6 stir
+at 10 lie
+lag 0.06

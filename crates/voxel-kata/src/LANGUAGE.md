@@ -214,8 +214,9 @@ takes their place. `base walk` + `at 0: arm_r to=up` walks with an arm raised. W
 height=0.24` then `base dog_walk` walks with a cat's short steps, and
 metres in your own lines are the cat's.
 
-`base cmu/70_09 from=1 to=4` starts from one of 1,400 real recordings that
-come with the language; `motion_design` finds them by words. This is how
+`base cmu/70_09 from=1 to=4` starts from one of 1,777 real recordings that
+come with the language (ids `cmu/`, `100style/` for 100 ways to walk, run
+and stand, `parkour/`, `openloong/`); `motion_design` finds them by words. This is how
 most things are best made: keep the real legs, hips and breathing and
 write only what the hands or the head do. A man playing the guitar is
 someone standing about, with two hands put on a guitar:

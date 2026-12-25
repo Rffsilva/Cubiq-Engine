@@ -272,7 +272,11 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
             names.push("hips".into());
             continue;
         }
-        let name = if own { Some(j.name.clone()) } else { known(&j.name, &names, collars) };
+        let name = if own {
+            Some(j.name.clone())
+        } else {
+            known(&j.name, &names, collars)
+        };
         // Empty joints (CMU's hip joints) and fingers carry no shape.
         let lower = j.name.to_lowercase();
         let finger = ["index", "thumb", "middle", "ring", "pinky", "finger"]

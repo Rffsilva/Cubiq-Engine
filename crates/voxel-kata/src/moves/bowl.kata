@@ -1,0 +1,17 @@
+// Bowls a ball down a lane: steps, swings the arm back, slides and lets go low, written for the engine.
+pose hold: hand_r at=0.30,1.05,0.10; hand_l at=0.30,1.03,-0.08; knees bend=12; spine bend=8
+pose push: hips fwd=0.35; foot_r on=0.55,0,0.12; foot_l on=0,0.03,-0.10 point=30; hand_r at=0.50,0.94,0.18; arm_l swing=40 spread=30; elbow_l bend=30; spine bend=14
+pose back: hips fwd=1.0; foot_l on=1.15,0,-0.10; foot_r on=0.62,0.04,0.12 point=40; arm_r swing=-68 spread=6; elbow_r bend=4; arm_l swing=20 spread=66; elbow_l bend=12; spine bend=32; neck bend=-16
+pose step: hips fwd=1.5; foot_r on=1.72,0,0.10; foot_l on=1.15,0.04,-0.10 point=40; arm_r swing=-60 spread=6; elbow_r bend=4; arm_l swing=22 spread=74; elbow_l bend=10; spine bend=38; neck bend=-20
+pose roll: hips fwd=2.15; foot_l on=2.45,0,-0.02; foot_r on=1.66,0.05,-0.14 point=60; knee_l bend=78; arm_r swing=42 spread=0; elbow_r bend=6; arm_l swing=-10 spread=80; elbow_l bend=12; spine bend=40; neck bend=-24
+pose up: hips fwd=2.25; foot_l on=2.45,0,-0.02; foot_r on=1.72,0.05,-0.24 point=60; arm_r swing=150 spread=4; elbow_r bend=26; arm_l swing=-6 spread=78; elbow_l bend=14; spine bend=30; neck bend=-20
+at 0 hold
+at 0.4 hold
+at 0.8 push
+at 1.25 back
+at 1.6 step
+at 1.95 roll
+at 2.2 up out
+at 2.7 up stop: arm_r swing=135; elbow_r bend=40
+event 1.97 throw hand_r
+lag 0.03

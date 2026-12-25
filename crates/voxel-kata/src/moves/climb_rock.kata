@@ -1,0 +1,9 @@
+// Climbs a rock wall or a tree hand over hand, a leg pushing under each reach, written for the engine.
+meant climb
+pose a: hips up=0.1 fwd=0 bend=2; hand_r on=0.36,1.98,0.26; hand_l on=0.36,1.58,-0.24; foot_l on=0.30,0.42,-0.20 point=30; foot_r on=0.30,0.10,0.18 point=30; head bend=-22; neck bend=-8; chest lean=-4
+pose b: hips up=0.32 fwd=0 bend=2; hand_r on=0.36,1.98,0.26; hand_l on=0.36,2.38,-0.24; foot_l on=0.30,0.42,-0.20 point=30; foot_r on=0.30,0.82,0.18 point=30; head bend=-22; neck bend=-8; chest lean=4
+pose c: hips up=0.9 fwd=0 bend=2; hand_r on=0.36,2.78,0.26; hand_l on=0.36,2.38,-0.24; foot_l on=0.30,1.22,-0.20 point=30; foot_r on=0.30,0.90,0.18 point=30; head bend=-22; neck bend=-8; chest lean=-4
+at 0 a
+at 0.9 b
+at 1.8 c
+lag 0.04

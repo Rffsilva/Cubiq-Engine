@@ -1,0 +1,16 @@
+// Opens a door: takes the handle, pushes it open and walks through, written for the engine.
+pose stand: arms swing=3 spread=7; elbows bend=14
+pose grip = stand: hand_r at=0.52,1.02,0.16; spine bend=4; head bend=8
+pose turn = grip: hand_r at=0.52,0.99,0.16; elbow_r roll=40
+pose s1: hips fwd=0.42 up=-0.06; foot_l on=0.66,0,-0.09; foot_r on=0,0,0.09 point=36; hand_r on=0.98,1.04,0.10; elbow_r roll=40; chest twist=-10; arm_l swing=-14; elbow_l bend=24
+pose s2: hips fwd=1.06 up=-0.06; foot_r on=1.32,0,0.09; foot_l on=0.66,0,-0.09 point=36; hand_r on=1.32,1.08,0.40; arm_l swing=22; elbow_l bend=30; chest twist=8
+pose s3: hips fwd=1.70 up=-0.06; foot_l on=1.96,0,-0.09; foot_r on=1.32,0,0.09 point=36; arm_r swing=20 spread=12; arm_l swing=-14; elbows bend=24
+pose end: hips fwd=1.98 up=-0.01; foot_l on=1.96,0,-0.09; foot_r on=1.98,0,0.09; arms swing=4 spread=7; elbows bend=16
+at 0 stand
+at 0.65 grip
+at 0.95 turn
+at 1.55 s1
+at 2.1 s2
+at 2.65 s3
+at 3.2 end
+lag 0.03

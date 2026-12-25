@@ -1,0 +1,12 @@
+// Walks on stilts: stiff straight legs, short steps, arms out for balance; a loop, written for the engine.
+loop
+pose a: hips lean=5 up=0; foot_l at=0.18,0,-0.17; foot_r at=-0.18,0,0.17 point=16; knees bend=2; arm_l swing=14 spread=62; arm_r swing=30 spread=50; elbows bend=36; spine lean=-6; head bend=10
+pose b: hips lean=8 up=0; foot_l at=0.0,0,-0.16; foot_r at=0.0,0.12,0.21; arm_l swing=22 spread=70; arm_r swing=20 spread=44; elbows bend=32; spine lean=-9; head bend=10
+pose c = mirror a
+pose d = mirror b
+at 0 a
+at 0.35 b: hips fwd=0.19
+at 0.65 c: hips fwd=0.36
+at 1.0 d: hips fwd=0.55
+at 1.3 a: hips fwd=0.72
+lag 0.03

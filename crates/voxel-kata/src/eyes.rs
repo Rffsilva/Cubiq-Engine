@@ -1524,6 +1524,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
     }
     if let Some(a) = g.fall
         && human
+        && !climbs
         && !(norms::FALL.0..=norms::FALL.1).contains(&a)
     {
         let long = s.flights(0.2).iter().max_by_key(|(a, b)| b - a).map_or((0, 0), |x| *x);

@@ -1,0 +1,17 @@
+// Plays rock paper scissors: the fist beats three times on the palm, then shows, written for the engine.
+base cmu/79_41 to=3
+pose up: hand_l at=0.30,1.0,-0.02; elbow_l roll=-70; hand_r at=0.32,1.24,0.06; neck bend=6; head bend=8
+pose hit: hand_l at=0.30,0.99,-0.02; elbow_l roll=-70; hand_r at=0.33,1.05,0.03; neck bend=8; head bend=9
+pose show = hit: hand_r at=0.44,1.08,0.04; spine bend=6
+at 0 hit
+at 0.25 up
+at 0.45 hit snap
+at 0.7 up
+at 0.9 hit snap
+at 1.15 up
+at 1.35 hit snap
+at 1.6 up
+at 1.8 show snap
+at 2.5 show
+at 3 hit
+lag 0.03

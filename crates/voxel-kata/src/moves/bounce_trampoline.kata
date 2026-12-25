@@ -1,0 +1,12 @@
+// Bounces on a trampoline, arms circling up; a loop, written for the engine.
+loop
+pose low: hips up=-0.10; foot_l at=0,0,-0.12; foot_r at=0,0,0.12; arms swing=-28 spread=22; elbows bend=24; spine bend=4
+pose push: hips up=0; arms swing=60 spread=30; elbows bend=20; feet point=20
+pose top: hips up=0.95; arms swing=120 spread=48; elbows bend=22; legs swing=5 spread=5; knees bend=12; feet point=34
+pose down: hips up=0.1; arms swing=30 spread=70; elbows bend=20; feet point=14; knees bend=6
+at 0 low
+at 0.12 push
+at 0.55 top out
+at 0.98 down
+at 1.1 low
+lag 0.02

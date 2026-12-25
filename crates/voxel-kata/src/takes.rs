@@ -336,7 +336,7 @@ const SAME: &[&[&str]] = &[
     &["raise", "lift"],
     &["wave", "greet", "hello"],
     &["sneak", "creep", "stealth", "tiptoe", "prowl", "quiet", "quietly"],
-    &["fall", "collapse", "tumble", "slip"],
+    &["fall", "collapse", "slip"],
     &["spin", "twirl", "pirouette", "rotate", "pivot"],
     &["turn", "around"],
     &["drink", "sip", "chug"],
@@ -345,10 +345,10 @@ const SAME: &[&[&str]] = &[
     &["angry", "mad", "furious", "rage", "angrily", "argue", "tantrum"],
     &["happy", "joy", "cheerful", "celebrate", "cheer", "elated", "victory"],
     &["drunk", "stagger", "stumble", "wobble"],
-    &["limp", "injured", "wounded", "hurt", "crutches"],
+    &["limp", "injured", "wounded", "hurt"],
     &["sword", "swordplay", "fence", "fencing", "blade", "swordfight"],
     &["soccer", "football"],
-    &["golf", "putt", "putting", "tee"],
+    &["putt", "putting"],
     &["handstand", "handstands"],
     &["flip", "somersault", "backflip"],
     &["climb", "ladder"],
@@ -394,6 +394,10 @@ const PAIRS: &[(&str, &str, &str)] = &[
     ("ball", "cap", "cap"),
     ("break", "danc", "breakdance"),
     ("ic", "skat", "skate"),
+    ("skat", "ic", "skate"),
+    ("sword", "fight", "sword"),
+    ("golf", "swing", "golfswing"),
+    ("driv", "golf", "golfswing"),
 ];
 
 /// Words that say nothing about the movement.
@@ -603,6 +607,16 @@ impl Pack {
         &self.head.note
     }
 
+    /// Who recorded a take and what it may be used for: the line of the
+    /// note that starts with the front of its id.
+    pub fn source(&self, id: &str) -> &str {
+        let of = |l: &&str| {
+            l.split_once(':')
+                .is_some_and(|(front, _)| !front.is_empty() && id.starts_with(front))
+        };
+        self.head.note.lines().find(of).unwrap_or(&self.head.note)
+    }
+
     pub fn takes(&self) -> &[Take] {
         &self.head.takes
     }
@@ -701,11 +715,18 @@ impl Pack {
                     // Drawn fights are for who asks for them.
                     let drawn = self.head.takes.get(i).is_none() && named[i - self.head.takes.len()].1.starts_with("Anime");
                     let drawn = if drawn && !words.to_lowercase().contains("anime") {
-                        0.7
+                        0.5
                     } else {
                         1.0
                     };
-                    (got / all * drawn / (1.0 + 0.06 * more) * (0.9 + 0.1 * real / 100.0), i)
+                    // "Walks a dog" is not "a dog walks".
+                    let next = |a: &str, b: &str| h.windows(2).any(|w| w[0].0 == a && w[1].0 == b);
+                    let order = if ask.windows(2).any(|w| next(&w[0].0, &w[1].0)) {
+                        1.03
+                    } else {
+                        1.0
+                    };
+                    (got / all * drawn * order / (1.0 + 0.06 * more) * (0.9 + 0.1 * real / 100.0), i)
                 })
             })
             .collect();
@@ -724,7 +745,7 @@ impl Pack {
                     id,
                     words,
                     seconds,
-                    fits: (fits * 100.0).round() / 100.0,
+                    fits: (fits.min(1.0) * 100.0).round() / 100.0,
                     misses: ask
                         .iter()
                         .filter(|a| !has[i].iter().any(|x| x.0 == a.0))
@@ -790,7 +811,7 @@ mod tests {
         assert!(p.takes().len() > 1000 && p.note().contains("Carnegie Mellon"));
         for (words, want) in [
             ("climbs a ladder", "climb ladder"),
-            ("tiptoes past", "sneak"),
+            ("tiptoes past", "tiptoe"),
             ("digs a hole with a shovel", "digging a hole"),
             ("claps and applauds", ""),
             ("throws a baseball", "baseball pitch"),

@@ -1,0 +1,15 @@
+// Putts a golf ball: stands over it, swings the arms like a pendulum, watches it roll, written for the engine.
+pose set: hips turn=88 bend=32 up=-0.05; foot_l at=0.13,0,-0.02; foot_r at=-0.13,0,-0.02; knees bend=16; hand_l at=0.02,0.74,-0.40; hand_r at=-0.02,0.68,-0.40; spine bend=12; neck bend=16; head bend=22
+pose back = set: hand_l at=-0.12,0.77,-0.39; hand_r at=-0.16,0.71,-0.39; chest twist=10
+pose go = set: hand_l at=0.20,0.77,-0.39; hand_r at=0.16,0.71,-0.39; chest twist=-10
+at 0 set
+at 0.7 set: head twist=-40; head bend=0
+at 1.2 set: head twist=-40; head bend=0
+at 1.7 set
+at 2.2 set
+at 2.85 back
+at 3.4 go
+at 3.9 go: head twist=-30; head bend=6
+at 5 set: head twist=-48; neck bend=0; head bend=-6; hips bend=16
+lag 0.03
+event 3.15 hit

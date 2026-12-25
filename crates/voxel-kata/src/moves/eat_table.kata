@@ -1,0 +1,15 @@
+// Sits at a table eating with a spoon; a loop, written for the engine.
+loop
+lag 0.03
+pose rest: hips up=-0.46 fwd=-0.2 bend=4; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=8; chest bend=6; neck bend=8; head bend=10; hand_l at=0.24,0.76,-0.18; hand_r at=0.3,0.8,0.08; elbows roll=30
+pose bite = rest: hand_r at=0.0,1.13,0.04; elbow_r roll=50; neck bend=12; spine bend=13; head bend=2
+at 0 rest
+at 0.35 rest: hand_r at=0.33,0.78,0.04
+at 1.05 bite
+at 1.35 bite
+at 2.1 rest
+at 2.6 rest: hand_r at=0.32,0.78,0.03; head twist=8
+at 3.3 bite
+at 3.6 bite
+at 4.4 rest: head bend=2
+at 5.4 rest

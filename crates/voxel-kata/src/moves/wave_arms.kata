@@ -1,0 +1,10 @@
+// Waves both arms overhead, crossing them to get attention, a signal for help; a loop, written for the engine.
+loop
+pose in: hips up=-0.02 lean=1; foot_l at=0.04,0,-0.15; foot_r at=-0.04,0,0.15; arms swing=24 spread=172; elbows bend=16; head bend=-8
+pose wide: hips up=-0.05 lean=-1; foot_l at=0.04,0,-0.15; foot_r at=-0.04,0,0.15; arms swing=14 spread=112; elbows bend=22; chest bend=-3; head bend=-6
+at 0 in
+at 0.32 wide
+at 0.64 in: spine lean=3
+at 0.96 wide
+at 1.28 in
+lag 0.03

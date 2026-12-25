@@ -29,6 +29,21 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
         .filter_map(|i| Some((i, map[i]?)))
         .collect();
     let tall = m.body.height();
+    // A badly measured knee folds the wrong way, which reads as a thigh
+    // turned half round with the foot turned back. Such a leg is turned
+    // about, and reaches for the same places with its knee in front.
+    let about: Vec<usize> = feet
+        .iter()
+        .filter_map(|&(i, j)| {
+            let ours = body.bones[body.bones[i].parent?].parent?;
+            let theirs = m.body.bones[m.body.bones[j].parent?].parent?;
+            let name = &m.body.bones[theirs].name;
+            let wrong = (0..m.frames())
+                .filter(|&f| crate::body::numbers(name, m.turns_of(f)[theirs]).z.abs() > 110.0)
+                .count();
+            (stem(name) == "leg" && 2 * wrong > m.frames()).then_some(ours)
+        })
+        .collect();
     let rest = (body.rest(), m.body.rest());
     let paws = if m.body.kind == "human" { Vec::new() } else { paws(m, body) };
     // Animals' hips are not over the middle, and not equally far from it.
@@ -56,6 +71,11 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
             // A bone the recording lacks goes with its parent.
             let w = map[i].map_or(parent, |j| p.rot[j]);
             let w = paws.iter().find(|x| x.0 == i).map_or(w, |x| p.rot[x.1]);
+            let w = if about.contains(&i) || b.parent.is_some_and(|j| about.contains(&j)) {
+                w * DQuat::from_rotation_y(std::f64::consts::PI)
+            } else {
+                w
+            };
             world.push(w);
             turns.push((parent.inverse() * w).normalize());
         }

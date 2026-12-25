@@ -1,0 +1,16 @@
+// Table tennis rally: quick forehand and backhand strokes on springy legs; a loop, written for the engine.
+loop
+pose ready: foot_l at=0.06,0,-0.36; foot_r at=-0.06,0,0.34; knees bend=44; spine bend=26; chest bend=8; hand_r at=0.44,1.02,0.10; hand_l at=0.34,1.02,-0.26; neck bend=-12
+pose fback = ready: hips turn=26; chest twist=16; hand_r at=0.10,0.92,0.52
+pose fhit = ready: hips turn=-8; chest twist=-12; hand_r at=0.50,1.28,0.0
+pose bback = ready: hips turn=-10; chest twist=-8; hand_r at=0.26,0.98,-0.10
+pose bhit = ready: hips turn=6; hand_r at=0.58,1.14,0.20
+at 0 ready
+at 0.3 fback
+at 0.46 fhit snap
+at 0.75 ready
+at 1.0 bback
+at 1.15 bhit snap
+at 1.45 ready
+wave hips lean=2 every=0.72
+lag 0.03

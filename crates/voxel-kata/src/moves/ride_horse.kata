@@ -1,0 +1,10 @@
+// Rides a horse at a trot, reins in the hands; a loop, written for the engine.
+loop
+pose sit: hips up=0.30 bend=3; legs swing=48 spread=26; knees bend=74; feet point=-12; hand_l at=0.36,1.38,-0.07; hand_r at=0.36,1.38,0.07; spine bend=2
+pose rise: hips up=0.40 bend=10 fwd=0.05; legs swing=38 spread=22; knees bend=54; feet point=-14; hand_l at=0.36,1.40,-0.07; hand_r at=0.36,1.40,0.07; spine bend=2
+at 0 sit
+at 0.35 rise
+at 0.7 sit
+wave chest twist=3 every=0.7
+wave head bend=3 every=0.35
+lag 0.03

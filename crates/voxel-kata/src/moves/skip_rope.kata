@@ -1,0 +1,12 @@
+// Skips a rope, small quick jumps, the wrists turning it; a loop, written for the engine.
+loop
+pose land: knees bend=22; legs swing=12; arms swing=2 spread=24; elbows bend=62; elbows roll=-30; feet point=8
+pose fly: knees bend=10; legs swing=3; arms swing=4 spread=26; elbows bend=66; elbows roll=-30; feet point=34; hips up=0.02
+at 0 land
+at 0.11 fly
+at 0.36 fly
+at 0.47 land
+air 0.11-0.36
+wave hands bend=22 every=0.47
+wave elbows bend=7 every=0.47 phase=0.25
+lag 0.03

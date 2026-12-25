@@ -1,0 +1,15 @@
+// Irons a shirt on a board, long strokes, moves the cloth with the other hand, written for the engine.
+base cmu/79_90 to=6
+pose near: hand_r at=0.34,0.98,0.02; hand_l at=0.40,0.96,-0.28; elbow_r roll=40; elbow_l roll=60; spine bend=8; chest bend=6; neck bend=12; head bend=18
+pose far = near: hand_r at=0.44,0.98,0.42; spine lean=6; chest twist=10
+at 0 near
+at 0.8 far
+at 1.5 near
+at 2.3 far: hand_r at=0.52,0.98,0.36
+at 3.0 near
+at 3.3 near: hand_r at=0.34,1.08,0.10
+at 3.8 near: hand_r at=0.34,1.08,0.12; hand_l at=0.42,0.99,-0.12
+at 4.3 near
+at 5.1 far
+at 6 near
+lag 0.03

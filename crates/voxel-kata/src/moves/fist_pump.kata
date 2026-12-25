@@ -1,0 +1,13 @@
+// Pumps a fist: yes! Pulls the elbow down hard, a knee coming up, written for the engine.
+pose stand: arms swing=4 spread=8; elbows bend=16; foot_l at=0.06,0,-0.12; foot_r at=-0.06,0,0.12
+pose up: hips up=-0.03; foot_l at=0.06,0,-0.12; foot_r at=-0.06,0,0.12; arm_r swing=128 spread=16; elbow_r bend=66; arm_l swing=12 spread=16; elbow_l bend=48; chest bend=-6; head bend=-8
+pose pump: hips up=-0.13 bend=12; foot_l at=0.06,0,-0.12; foot_r at=-0.06,0,0.12; arm_r swing=4 spread=16; elbow_r bend=126; arm_l swing=-12 spread=18; elbow_l bend=84; spine bend=14; chest twist=8; head bend=8
+at 0 stand
+at 0.35 up
+at 0.45 up
+at 0.62 pump snap
+at 0.85 up: arm_r swing=100
+at 1.05 pump snap
+at 1.45 pump: head bend=-4
+at 2.1 stand
+lag 0.025

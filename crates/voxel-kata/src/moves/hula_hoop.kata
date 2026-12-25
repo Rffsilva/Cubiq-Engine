@@ -1,0 +1,12 @@
+// Keeps a hula hoop going round the hips; a loop, written for the engine.
+loop
+pose f: hips fwd=0.07 bend=-6 up=-0.04; foot_l on=0.06,0,-0.14; foot_r on=-0.06,0,0.14; arms swing=26 spread=74; elbows bend=88; spine bend=5
+pose r: hips lean=8 up=-0.04; foot_l on=0.06,0,-0.14; foot_r on=-0.06,0,0.14; arms swing=26 spread=78; elbows bend=84; spine lean=-7
+pose b: hips fwd=-0.05 bend=9 up=-0.05; foot_l on=0.06,0,-0.14; foot_r on=-0.06,0,0.14; arms swing=28 spread=74; elbows bend=90; spine bend=-6
+pose l: hips lean=-8 up=-0.04; foot_l on=0.06,0,-0.14; foot_r on=-0.06,0,0.14; arms swing=26 spread=78; elbows bend=84; spine lean=7
+at 0 f
+at 0.16 r
+at 0.32 b
+at 0.48 l
+at 0.64 f
+lag 0.03

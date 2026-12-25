@@ -1,0 +1,11 @@
+// Sit-ups on the floor with the hands at the temples; a loop, written for the engine.
+loop
+pose down: hips bend=-88 up=0.12; legs swing=52; knees bend=98; arms swing=60 spread=70; elbows bend=140; neck bend=12; head bend=8
+pose up: hips bend=-48 up=0.12; legs swing=92; knees bend=98; spine bend=34; chest bend=26; arms swing=52 spread=50; elbows bend=140; neck bend=8; head bend=6
+at 0 down
+at 0.2 down: neck bend=22; chest bend=6
+at 0.85 up
+at 1.0 up
+at 1.7 down: chest bend=8
+at 1.9 down
+lag 0.03

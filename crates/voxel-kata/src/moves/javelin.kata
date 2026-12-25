@@ -1,0 +1,17 @@
+// Throws a spear: runs up with it by the ear, plants the foot, throws over the shoulder, written for the engine.
+pose carry: hips turn=0; foot_l at=0.32,0,-0.10; foot_r at=-0.32,0.05,0.1 point=40; arm_r swing=60 spread=70; elbow_r bend=118; arm_l swing=20 spread=10; elbow_l bend=50; chest bend=-3
+pose back: hips turn=62 fwd=1.1 bend=-8; foot_r on=0.95,0,0.12; foot_l on=1.35,0.18,-0.1; arm_r swing=-18 spread=98; elbow_r bend=8; arm_l swing=80 spread=70; elbow_l bend=20; head twist=-56; spine lean=8
+pose bow: hips turn=14 fwd=1.55 bend=-12; foot_l on=1.98,0,-0.12; foot_r on=1.0,0.04,0.12 point=48; arm_r swing=10 spread=112; elbow_r bend=62; arm_l swing=20 spread=60; elbow_l bend=70; chest bend=-12; head twist=-10
+pose throw: hips turn=-8 fwd=1.76 bend=8; foot_l on=1.98,0,-0.12; foot_r on=1.15,0.05,0.10 point=62; arm_r swing=138 spread=14; elbow_r bend=6; arm_l swing=-14 spread=26; elbow_l bend=70; chest bend=6
+pose after: hips turn=-34 fwd=2.12 bend=16; foot_r on=2.5,0,0.08; foot_l on=2.0,0.12,-0.14 point=50; hand_r at=0.34,0.72,-0.18; arm_l swing=-10 spread=40; elbow_l bend=40; spine bend=24
+at 0 carry
+at 0.32 carry: hips fwd=0.55; foot_r at=0.32,0,0.10; foot_l at=-0.32,0.05,-0.1 point=40
+at 0.68 back
+at 0.94 bow
+at 1.08 throw snap
+at 1.36 after out
+at 1.9 after stop: spine bend=8; hips bend=4
+event 1.08 throw hand_r
+lag 0.03
+plant foot_r 0.3-0.45
+plant foot_l 0-0.14

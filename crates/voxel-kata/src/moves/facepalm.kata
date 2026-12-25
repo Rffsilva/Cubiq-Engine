@@ -1,0 +1,12 @@
+// Facepalm: drops the forehead into the hand and shakes the head, written for the engine.
+base cmu/79_41 to=3
+pose rest: arms swing=3 spread=8; elbows bend=14
+pose palm: hand_r at=0.17,1.50,0.02; elbow_r roll=-30; arm_l swing=4 spread=10; elbow_l bend=18; neck bend=18; head bend=20; chest bend=8
+at 0 rest
+at 0.55 palm
+at 1.0 palm: head twist=7
+at 1.4 palm: head twist=-7
+at 1.8 palm: head twist=6
+at 2.2 palm
+at 3 rest
+lag 0.03

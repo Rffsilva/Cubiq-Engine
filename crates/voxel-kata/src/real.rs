@@ -336,8 +336,12 @@ fn ready(look: &[[[f32; 2]; 17]]) -> Box<[[f32; 52]; LOOK]> {
     x
 }
 
+/// A stretch, from one frame to another: how real it is, and how sure the
+/// net is of each name.
+type Asked = (usize, usize, f32, Vec<f32>);
+
 /// What the net says of every stretch, the middle of all views.
-fn asked(net: &Net, m: &Motion) -> Option<Vec<(usize, usize, f32, Vec<f32>)>> {
+fn asked(net: &Net, m: &Motion) -> Option<Vec<Asked>> {
     let all = joints(m)?;
     let low = all.iter().flatten().copied().reduce(DVec3::min)?;
     let high = all.iter().flatten().copied().reduce(DVec3::max)?;

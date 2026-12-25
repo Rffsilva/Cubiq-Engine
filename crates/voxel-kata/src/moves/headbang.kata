@@ -1,0 +1,21 @@
+// Bangs the head to loud music, the whole back going with it, one fist up, written for the engine.
+base cmu/141_20 from=1 to=5
+pose up: neck bend=-8; head bend=-12; chest bend=-3; spine bend=2; arm_r swing=130 spread=25; elbow_r bend=70; arm_l swing=12 spread=10; elbow_l bend=35; knees bend=14
+pose down: neck bend=26; head bend=30; chest bend=16; spine bend=18; arm_r swing=108 spread=24; elbow_r bend=88; arm_l swing=26 spread=12; elbow_l bend=45; knees bend=28
+at 0 up
+at 0.24 down snap
+at 0.5 up
+at 0.74 down snap
+at 1.0 up
+at 1.24 down snap
+at 1.5 up
+at 1.74 down snap
+at 2.0 up
+at 2.24 down snap
+at 2.5 up
+at 2.74 down snap
+at 3.0 up
+at 3.24 down snap
+at 3.5 up
+at 4 up: neck bend=0; head bend=0
+lag 0.03

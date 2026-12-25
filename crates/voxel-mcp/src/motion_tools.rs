@@ -690,7 +690,7 @@ fn designed(s: &Session, a: MotionDesignArgs) -> ApiResult<MotionDesigned> {
         from: if used.starts_with("move/") {
             "a movement of the engine or the project".into()
         } else {
-            pack.note().into()
+            pack.source(&used).into()
         },
         note: match &clip {
             Some(c) => format!("saved as '{}' of rig '{}'\n{}", c.clip, c.rig, play_it(c)),

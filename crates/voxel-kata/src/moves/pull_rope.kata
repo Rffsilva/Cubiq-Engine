@@ -1,0 +1,12 @@
+// Pulls a rope hand over hand, leaning back, as in a tug of war; a loop, written for the engine.
+loop
+pose a: hips up=-0.22 bend=-16; foot_l at=0.44,0,-0.14; foot_r at=0.14,0,0.16; hand_l at=0.66,1.08,-0.02; hand_r at=0.24,1.02,0.06; spine bend=16; chest twist=14; neck bend=6
+pose m: hips up=-0.24 bend=-20; foot_l at=0.44,0,-0.14; foot_r at=0.14,0,0.16; hand_l at=0.44,1.06,-0.03; hand_r at=0.46,1.16,0.08; spine bend=14; neck bend=6
+pose b: hips up=-0.22 bend=-16; foot_l at=0.44,0,-0.14; foot_r at=0.14,0,0.16; hand_l at=0.24,1.02,-0.06; hand_r at=0.66,1.08,0.02; spine bend=16; chest twist=-14; neck bend=6
+pose n: hips up=-0.24 bend=-20; foot_l at=0.44,0,-0.14; foot_r at=0.14,0,0.16; hand_l at=0.46,1.16,-0.08; hand_r at=0.44,1.06,0.03; spine bend=14; neck bend=6
+at 0 a
+at 0.4 m
+at 0.7 b
+at 1.1 n
+at 1.4 a
+lag 0.04

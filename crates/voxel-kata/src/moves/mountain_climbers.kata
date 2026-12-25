@@ -1,0 +1,9 @@
+// Mountain climbers: hands on the floor, knees run to the chest in turn; a loop, written for the engine.
+loop
+lag 0.02
+pose l: hips bend=74 up=-0.46 fwd=0.76; hand_l on=1.2,0.07,-0.22 bend=-75; hand_r on=1.2,0.07,0.22 bend=-75; leg_l swing=100; knee_l bend=108; foot_l point=20; foot_r on=-0.2,0,0.08 point=70; neck bend=-12; head bend=-10; spine bend=8 twist=8; chest twist=6
+pose r = mirror l
+at 0 l
+at 0.3 r
+at 0.6 l
+wave hips bend=3 every=0.3

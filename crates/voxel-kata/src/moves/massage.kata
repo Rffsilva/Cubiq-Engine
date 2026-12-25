@@ -1,0 +1,14 @@
+// Gives a massage: both hands knead someone's back in turn, written for the engine.
+base cmu/79_90 to=4
+pose a: hand_l at=0.42,0.92,-0.14; hand_r at=0.36,0.90,0.13; elbows roll=70; spine bend=18; chest bend=10; neck bend=6; head bend=10
+pose b: hand_l at=0.36,0.90,-0.15; hand_r at=0.42,0.92,0.12; elbows roll=70; spine bend=20; chest bend=10; neck bend=6; head bend=10
+at 0 a
+at 0.5 b
+at 1.0 a
+at 1.5 b
+at 2.0 a: hand_l at=0.48,0.93,-0.14
+at 2.5 b: hand_r at=0.50,0.93,0.12
+at 3.0 a: hand_l at=0.48,0.93,-0.14
+at 3.5 b
+at 4 a
+lag 0.03
