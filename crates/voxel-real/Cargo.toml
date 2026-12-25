@@ -1,0 +1,13 @@
+[package]
+name = "voxel-real"
+description = "Real things from words: free (CC0) models of furniture, tools, weapons, statues, rocks and more, with their colours, to start from. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+image.workspace = true

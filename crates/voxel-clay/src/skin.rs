@@ -23,9 +23,25 @@ pub struct Skin {
     pub sheet: Option<f32>,
     /// No place inside is farther from the skin than this.
     pub deepest: f32,
+    /// The picture on it, when it is a real thing.
+    pub picture: Option<Pictured>,
     nodes: Vec<Node>,
     order: Vec<u32>,
     sides: Option<Arc<Sides>>,
+}
+
+/// The colours of a real thing (voxel-real) on its skin.
+#[derive(Clone, Debug)]
+pub struct Pictured {
+    pub real: Arc<voxel_real::Real>,
+    /// The thing's own face for each face of the skin.
+    pub faces: Vec<u32>,
+    /// How much of its own colour it keeps under a given one.
+    pub keep: f32,
+    /// How light it is all over.
+    pub light: f32,
+    /// For voxels: where it is not solid it is a shell, at least this thick.
+    pub shell: f32,
 }
 
 /// Which side of the skin a place is on, told from the nearest place of the
@@ -147,6 +163,7 @@ impl Skin {
             crease,
             deepest: f32::MAX,
             sheet: None,
+            picture: None,
             nodes: Vec::new(),
             order: Vec::new(),
             sides: None,
@@ -435,6 +452,9 @@ impl Skin {
     pub fn distance(&self, p: Vec3) -> f32 {
         let Some(near) = self.nearest(p) else { return 1e9 };
         let d = near.0;
+        if let Some(shell) = self.shell() {
+            return self.shelled(p, near, shell);
+        }
         if self.closed {
             if d <= self.deepest && self.boxed(p) && self.holds(p, near) {
                 -d
@@ -449,6 +469,12 @@ impl Skin {
     /// The distance, or something at least as big as `most` if it is not
     /// nearer than that.
     pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
+        if let Some(shell) = self.shell() {
+            let near = self.nearest_within(p, most);
+            // Far from the skin, but it may be deep inside.
+            let near = near.or_else(|| self.boxed(p).then(|| self.nearest(p)).flatten());
+            return near.map_or(most, |n| self.shelled(p, n, shell));
+        }
         if !self.closed {
             return self.nearest_within(p, most + self.half).map_or(most, |n| n.0 - self.half);
         }
@@ -459,6 +485,40 @@ impl Skin {
             None if most < self.deepest && self.boxed(p) && self.winding(p).abs() > 0.5 => self.distance(p),
             None => most,
         }
+    }
+
+    fn shell(&self) -> Option<f32> {
+        self.picture.as_ref().map(|o| o.shell).filter(|s| *s > 0.0)
+    }
+
+    /// Scanned and built things are often open below or made of single
+    /// sheets: solid where the skin goes well round a place, else a shell
+    /// that lies behind the skin.
+    fn shelled(&self, p: Vec3, (d, f, w): (f32, usize, Vec3), shell: f32) -> f32 {
+        if self.boxed(p) && self.winding(p).abs() > 0.5 {
+            return -d;
+        }
+        let [a, b, c] = self.corners(f);
+        let to = p - (a * w.x + b * w.y + c * w.z);
+        if to.dot((b - a).cross(c - a)) <= 0.0 {
+            (d - shell).max(-d)
+        } else {
+            d
+        }
+    }
+
+    /// What the picture shows at a place, no finer than `dot`, on a thing of
+    /// the colour `given`.
+    pub fn pictured(&self, p: Vec3, dot: f32, given: Vec3) -> Option<voxel_real::Look> {
+        let o = self.picture.as_ref()?;
+        let (_, f, w) = self.nearest(p)?;
+        let mut look = o.real.look(o.faces[f] as usize, w, dot);
+        if o.keep < 1.0 {
+            // Its lights and darks stay: carving, seams and dirt.
+            let shade = (voxel_real::light(look.rgb) / o.light.max(0.02)).clamp(0.2, 2.2).powf(0.8);
+            look.rgb = (given * shade).min(Vec3::ONE).lerp(look.rgb, o.keep);
+        }
+        Some(look)
     }
 
     pub fn colour(&self, p: Vec3) -> [f32; 3] {

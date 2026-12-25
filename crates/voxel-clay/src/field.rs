@@ -1438,8 +1438,18 @@ impl<'a> Field<'a> {
         let it = &self.model.items[i];
         let c = &self.model.colours[it.colour];
         let mut rgb = c.rgb;
+        // How rough and how much of a metal it is there.
+        let mut sheen = (c.rough, c.metal);
         if let Shape::Skin(s) = &it.shape {
-            rgb = Vec3::from_array(s.colour(it.back.transform_point3(p)));
+            let q = it.back.transform_point3(p);
+            if let Some(look) = s.pictured(q, least / it.stretch.max(1e-9), c.rgb) {
+                rgb = look.rgb;
+                if s.picture.as_ref().is_some_and(|o| o.keep >= 1.0) {
+                    sheen = (look.rough, look.metal);
+                }
+            } else {
+                rgb = Vec3::from_array(s.colour(q));
+            }
         }
         if let Some((to, along)) = c.to {
             let (lo, hi, reach) = self.parts[it.part];
@@ -1514,8 +1524,8 @@ impl<'a> Field<'a> {
         }
         Paint {
             rgb,
-            rough: if set { c.rough.min(0.08) } else { c.rough },
-            metal: c.metal,
+            rough: if set { c.rough.min(0.08) } else { sheen.0 },
+            metal: sheen.1,
             glow: c.glow,
             clear: if set { 0.0 } else { c.clear },
             // Styles without fine detail stay plain.

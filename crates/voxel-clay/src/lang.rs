@@ -949,7 +949,7 @@ const PLACE_KEYS: &[&str] = &[
 ];
 
 pub const SHAPES: &[&str] = &[
-    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "stone", "loft", "fin", "text", "skin", "line", "seam",
+    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "stone", "loft", "fin", "text", "skin", "real", "line", "seam",
 ];
 
 /// `pick(2,red,white,blue)` is blue: a name by its number from a list, from
@@ -2962,6 +2962,8 @@ impl Reader {
             let own = if word == RAYS { a.raw("ray_color") } else { None };
             let colour = match own.or(a.raw("color")).or(a.raw("colour")) {
                 Some(c) => self.colour(l, c, &ei)?,
+                // A real thing has colours of its own.
+                None if word == "real" => self.colour(l, "#b0a89c", &ei)?,
                 None => match self.model.items.iter().rev().find(|x| x.part == h.part && x.op == Op::Add) {
                     Some(x) => x.colour,
                     None => match self.model.parts[h.part]
@@ -3918,6 +3920,7 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
         "fin" => Ok((fin_shape(a, None)?, none)),
         RAYS => Ok((fin_shape(a, Some(()))?, none)),
         "loft" => loft_shape(a).map(|s| (s, none)),
+        "real" => real::shape(a),
         "text" => {
             let said = a.flags.iter().find_map(|f| match a.env.get(*f) {
                 _ if f.starts_with('"') => Some((*f, f.trim_matches('"').to_string())),
@@ -4552,6 +4555,8 @@ fn skin(a: &Args) -> Res<Shape> {
 /// Works a text out into a model. `style` replaces the text's own style.
 #[path = "lang/animal.rs"]
 pub mod animal;
+#[path = "lang/real.rs"]
+pub mod real;
 
 pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
     if text.len() > 12_000_000 {

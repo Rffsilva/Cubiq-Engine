@@ -8,6 +8,7 @@ pub const HELP: &str = "\
 clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [look=PART] [fine=88] [voxel=0.015625]
 clay look IN.clay|MODEL.glb [parts=true] [letters=true]    what it is, in words
 clay typical THING                          what real ones measure, such as: typical office chair
+clay real [WORDS]                           real things to start from: all, or those that fit the words
 clay picture PICTURE                        a picture's colours, outline and style, in words
 clay like IN.clay PICTURE OUT.png           how like a picture a model looks (ours left)
 clay show MODEL.glb OUT.png                 a real model from four sides
@@ -132,6 +133,11 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
             let words = args[1..].join(" ");
             let k = typical::kind(&words).ok_or_else(|| typical::none(&words))?;
             println!("{}", k.text());
+            Ok(())
+        }
+        Some("real") => {
+            let words = args[1..].join(" ");
+            println!("{}", crate::real_words((!words.is_empty()).then_some(words.as_str())));
             Ok(())
         }
         Some("picture") if args.len() >= 2 => {

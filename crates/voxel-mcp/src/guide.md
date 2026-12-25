@@ -1057,6 +1057,14 @@ exactly that, and the engine counts whether it is so.
   `coat=black` changes the fur, `collar=NAME` puts a collar on.
   `model_language {"example": "animal"}` lists kinds, poses and numbers, and
   shows how to write a kind of your own.
+- Everyday things, weapons, furniture, statues and rocks start from real ones:
+  the line `real sofa_02 height=0.8 color=#6a2f22` puts one of about 750 free
+  scans and fine models in, smooth with its picture or in voxels. It is a
+  shape like any other: resize it, recolour it (`keep=0.5` leaves half its own
+  colours), take one `piece=` of it, cut, paint and build on it.
+  `model_language {"example": "real"}` lists them all, and
+  `{"example": "real old wooden chair"}` finds the nearest to some words. Look
+  there before you write an object from shapes.
 - Seeds, roe, beads or stones are packed into a shape without touching:
   `room pulp apart=0.008` with shapes and `end`, then `ball ... over=pulp`.
 - More people in one model, such as a statue group or two who hold hands,

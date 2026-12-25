@@ -27,6 +27,7 @@ members = [
     "crates/voxel-grain",
     "crates/voxel-human",
     "crates/voxel-animal",
+    "crates/voxel-real",
     "crates/voxel-flare",
     "crates/voxel-glass",
 ]
@@ -96,6 +97,7 @@ voxel-clay = { path = "crates/voxel-clay" }
 voxel-flare = { path = "crates/voxel-flare" }
 voxel-human = { path = "crates/voxel-human" }
 voxel-animal = { path = "crates/voxel-animal" }
+voxel-real = { path = "crates/voxel-real" }
 voxel-brain = { path = "crates/voxel-brain" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
 voxel-ui = { path = "crates/voxel-ui" }
@@ -113,6 +115,10 @@ opt-level = 2
 
 [profile.dev.package.voxel-animal]
 opt-level = 2
+
+[profile.dev.package.voxel-real]
+opt-level = 2
+
 
 [profile.dev.package.voxel-glass]
 opt-level = 2

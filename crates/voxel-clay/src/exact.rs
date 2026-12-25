@@ -24,6 +24,7 @@ pub fn faces(it: &Item) -> Option<Faces> {
             let s = &form.skin;
             (s.points.clone(), s.faces.iter().map(|f| f.map(|c| c.0)).collect())
         }
+        Shape::Skin(s) if s.picture.is_some() => (s.points.clone(), s.faces.iter().map(|f| f.map(|c| c.0)).collect()),
         Shape::Hull { points, round, .. } if *round <= 0.0 => {
             let f = hull(points)?;
             (points.clone(), f.into_iter().map(|t| t.map(|i| i as u32)).collect())
