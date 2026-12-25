@@ -281,7 +281,7 @@ fn hands_come_to_where_they_reach_aim_and_grab() {
         "person man\n{stick}\nreach hand_r at=0.33,1.2,0.05\ngrab stick with hand_l at=0,-0.12,0"
     ))
     .posed();
-    let at = Vec3::from(place(&m, "stick").transform_point3(Vec3::new(0.0, -0.12, 0.0)));
+    let at = place(&m, "stick").transform_point3(Vec3::new(0.0, -0.12, 0.0));
     let far = joint(&m, "hand_l").distance(at);
     assert!((0.04..0.13).contains(&far), "the wrist is a palm away: {far}");
 

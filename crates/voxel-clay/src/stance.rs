@@ -155,7 +155,7 @@ impl Bones<'_> {
         let short = self.limb(all, wrist, hint, 1.0);
         let turned = |b: &Self| {
             let f = b.frames();
-            let own = Mat3A::from(b.base(all[2], &f).matrix3).inverse() * way;
+            let own = b.base(all[2], &f).matrix3.inverse() * way;
             Quat::from_mat3a(&own).normalize()
         };
         // The forearm takes a part of the wrist's twist.
