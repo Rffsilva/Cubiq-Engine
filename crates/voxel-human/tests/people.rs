@@ -215,3 +215,98 @@ fn tights_lie_close_over_the_shoulders() {
         assert!(off[off.len() * 9 / 10] < 0.006, "{:?}", off[off.len() * 9 / 10]);
     }
 }
+
+#[test]
+fn a_hand_says_what_it_was_told() {
+    use voxel_human::hand::Hand;
+    for t in ["fist", "point thumb=0", "grip thick=0.05", "open index=0.5 little=1"] {
+        assert_eq!(Hand::parse(t).expect(t).text(), t);
+    }
+    for (t, says) in [
+        ("claw", "rest fist grip"),
+        ("fist toe=1", "toe"),
+        ("grip thick=2", "thick"),
+        ("fist index=3", "index"),
+    ] {
+        let e = Hand::parse(t).expect_err(t);
+        assert!(e.contains(says), "{t}: {e}");
+    }
+}
+
+#[test]
+fn fingers_close_more_round_thinner_things() {
+    use voxel_human::hand::Hand;
+    let f = make("man");
+    let bend = |t: f32| {
+        Hand::new("grip")
+            .turn("index2_r", &f.closes(true, t))
+            .map_or(0.0, |q| q.angle_between(Quat::IDENTITY))
+    };
+    assert!(
+        bend(0.02) > bend(0.04) && bend(0.04) > bend(0.08),
+        "{} {} {}",
+        bend(0.02),
+        bend(0.04),
+        bend(0.08)
+    );
+}
+
+#[test]
+fn a_smile_lifts_the_corners_of_the_mouth_and_a_shout_drops_the_chin() {
+    let chin = |w: &str| {
+        let f = make(w);
+        let part = f.part("teeth").expect("teeth");
+        part.levels[0]
+            .iter()
+            .flatten()
+            .map(|i| f.at[*i as usize].y)
+            .fold(f32::MAX, f32::min)
+    };
+    assert!(chin("man smile=0") - chin("man shout") > 0.01);
+    let (glad, sad, plain) = (make("man smile"), make("man frown"), make("man"));
+    let far = |a: &Figure, b: &Figure| a.at.iter().zip(&b.at).map(|(p, q)| (*p - *q).length()).fold(0.0, f32::max);
+    assert!(far(&glad, &plain) > 0.003 && far(&sad, &plain) > 0.003);
+    assert!(parse("man smile=2").is_err() && parse("man mouth_open=-1").is_err());
+}
+
+#[test]
+fn a_bust_is_closed_and_stands_on_its_end() {
+    let f = make("woman bust");
+    let skin = f.part("skin").expect("skin");
+    // Corners at one place are one: seams of the texture are no holes.
+    let mut places: Vec<Vec3> = Vec::new();
+    let used: std::collections::BTreeSet<u32> = skin.levels[0]
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|i| f.at[*i as usize].y < 0.2)
+        .collect();
+    let mut one = std::collections::HashMap::new();
+    for i in used {
+        let p = f.at[i as usize];
+        let k = places.iter().position(|q| q.distance(p) < 5e-5);
+        one.insert(i, k.unwrap_or(places.len()));
+        if k.is_none() {
+            places.push(p);
+        }
+    }
+    let mut edges = std::collections::HashMap::new();
+    for t in &skin.levels[0] {
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            if let (Some(a), Some(b)) = (one.get(&t[a]), one.get(&t[b]))
+                && a != b
+            {
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += if a < b { 1 } else { -1 };
+            }
+        }
+    }
+    let open = edges.values().filter(|n| **n != 0).count();
+    assert!(open == 0 && edges.len() > 500, "{open} of {} edges have one side", edges.len());
+    let rest = f.posed(&f.pose(|_| Quat::IDENTITY, Vec3::ZERO)).0;
+    let low = skin.levels[0]
+        .iter()
+        .flatten()
+        .map(|i| rest[*i as usize].y)
+        .fold(f32::MAX, f32::min);
+    assert!(low.abs() < 0.003, "{low}");
+}

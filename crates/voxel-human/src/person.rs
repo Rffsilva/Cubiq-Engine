@@ -25,9 +25,40 @@ pub struct Person {
     pub african: f32,
     pub asian: f32,
     pub european: f32,
+    /// -1 a frown, 0 as the face hangs, 1 a wide smile.
+    pub smile: f32,
+    /// How far the mouth is open, 0 to 1.
+    pub open: f32,
+    /// Only head, neck and shoulders, with a flat end this high.
+    pub bust: Option<f32>,
     /// Named changes from [`changes`], -1 to 1.
     pub changes: BTreeMap<String, f32>,
 }
+
+/// How a face looks when nothing is said: friendly, not hanging.
+pub const CALM: f32 = 0.22;
+
+/// What a full smile and a full frown do to a face.
+const SMILE: &[(&str, f32)] = &[
+    ("mouth-angles-up", 1.0),
+    ("mouth-scale-horiz-incr", 0.45),
+    ("mouth-laugh-lines-in", 0.3),
+    ("l-cheek-volume-incr", 0.35),
+    ("r-cheek-volume-incr", 0.35),
+    ("l-cheek-trans-up", 0.5),
+    ("r-cheek-trans-up", 0.5),
+    ("l-eye-height2-decr", 0.25),
+    ("r-eye-height2-decr", 0.25),
+];
+const FROWN: &[(&str, f32)] = &[
+    ("mouth-angles-down", 1.0),
+    ("mouth-scale-horiz-decr", 0.25),
+    ("eyebrows-trans-down", 0.6),
+    ("eyebrows-angle-down", 1.0),
+    ("mouth-laugh-lines-in", 0.4),
+    ("l-eye-height2-decr", 0.2),
+    ("r-eye-height2-decr", 0.2),
+];
 
 impl Person {
     pub fn man() -> Self {
@@ -41,6 +72,9 @@ impl Person {
             african: 1.0,
             asian: 1.0,
             european: 1.0,
+            smile: CALM,
+            open: 0.0,
+            bust: None,
             changes: BTreeMap::new(),
         }
     }
@@ -166,9 +200,14 @@ pub fn parse(text: &str) -> Result<Person, String> {
                 "heavy" => (p.weight, p.muscle) = (0.82, 0.5),
                 "old" => p.age = 70.0,
                 "young" => p.age = 21.0,
+                "bust" => p.bust = Some(0.0),
+                "smile" => p.smile = 0.75,
+                "frown" => p.smile = -0.8,
+                "laugh" => (p.smile, p.open) = (1.0, 0.45),
+                "shout" => (p.smile, p.open) = (-0.5, 1.0),
                 _ => {
                     return Err(format!(
-                        "'{w}' is no word I know: man, woman, slim, athletic, strong, heavy, young, old, or name=number"
+                        "'{w}' is no word I know: man, woman, slim, athletic, strong, heavy, young, old, bust, smile, frown, laugh, shout, or name=number"
                     ));
                 }
             }
@@ -189,6 +228,9 @@ pub fn parse(text: &str) -> Result<Person, String> {
             "weight" => p.weight = within(0.0, 1.0)?,
             "height" => p.height = within(1.3, 2.3)?,
             "proportions" => p.proportions = within(0.0, 1.0)?,
+            "smile" => p.smile = within(-1.0, 1.0)?,
+            "mouth_open" => p.open = within(0.0, 1.0)?,
+            "bust" => p.bust = Some(within(0.0, 20.0)?),
             "african" | "asian" | "european" => {
                 let m = mix.get_or_insert([0.0f32; 3]);
                 m[["african", "asian", "european"].iter().position(|k| *k == key).unwrap_or(0)] = within(0.0, 1.0)?;
@@ -264,6 +306,9 @@ impl Person {
             for t in if *by > 0.0 { &k.up } else { &k.down } {
                 b.change(&mut at, t, by.abs());
             }
+        }
+        for (name, by) in if self.smile > 0.0 { SMILE } else { FROWN } {
+            b.change(&mut at, name, by * self.smile.abs());
         }
         // Tall and small people are built differently; what is left over is
         // scaled.
