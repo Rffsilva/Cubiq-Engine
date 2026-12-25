@@ -59,6 +59,8 @@ fn piece(line: &str) -> Model {
             "box size=0.01,0.1,0.1 color=#ffffff\n"
         } else if line.starts_with("use tack") {
             "animal horse height=1.5\n"
+        } else if line.contains("_armour") {
+            "person man\n"
         } else {
             ""
         };

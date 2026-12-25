@@ -374,6 +374,67 @@ fn bytes(c: Vec3) -> [u8; 3] {
     (c * 255.0).round().to_array().map(|v| v as u8)
 }
 
+const UPPER: [&str; 13] = [
+    "upper_long",
+    "upper1_front",
+    "upper1_back",
+    "upper1_out",
+    "upper1_in",
+    "upper2_front",
+    "upper2_back",
+    "upper2_out",
+    "upper2_in",
+    "upper3_front",
+    "upper3_back",
+    "upper3_out",
+    "upper3_in",
+];
+const FORE: [&str; 13] = [
+    "fore_long",
+    "fore1_front",
+    "fore1_back",
+    "fore1_out",
+    "fore1_in",
+    "fore2_front",
+    "fore2_back",
+    "fore2_out",
+    "fore2_in",
+    "fore3_front",
+    "fore3_back",
+    "fore3_out",
+    "fore3_in",
+];
+const THIGH: [&str; 13] = [
+    "thigh_long",
+    "thigh1_front",
+    "thigh1_back",
+    "thigh1_out",
+    "thigh1_in",
+    "thigh2_front",
+    "thigh2_back",
+    "thigh2_out",
+    "thigh2_in",
+    "thigh3_front",
+    "thigh3_back",
+    "thigh3_out",
+    "thigh3_in",
+];
+const SHIN: [&str; 13] = [
+    "shin_long",
+    "shin1_front",
+    "shin1_back",
+    "shin1_out",
+    "shin1_in",
+    "shin2_front",
+    "shin2_back",
+    "shin2_out",
+    "shin2_in",
+    "shin3_front",
+    "shin3_back",
+    "shin3_out",
+    "shin3_in",
+];
+
 /// Numbers to place things with, for the text.
 pub fn numbers(f: &Figure) -> Vec<(&'static str, f32)> {
     let m = f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO);
@@ -403,7 +464,8 @@ pub fn numbers(f: &Figure) -> Vec<(&'static str, f32)> {
     let h = joint("head");
     let eye = joint("eye_r") - h;
     let unit = (top - tall) * 1.153;
-    vec![
+    let mut limbs = limbs(f, &at);
+    let mut out = vec![
         ("head_size", tall),
         ("chin_up", low.y - h.y),
         ("crown_up", top - h.y),
@@ -418,7 +480,77 @@ pub fn numbers(f: &Figure) -> Vec<(&'static str, f32)> {
         ("shoulder", joint("arm_r").z),
         ("hip_side", joint("leg_r").z),
         ("leg_long", joint("leg_r").y),
-    ]
+    ];
+    out.append(&mut limbs);
+    out
+}
+
+/// How long the parts of the right arm and leg are, how far foot and trunk
+/// reach, and how thick each is in three places, from its joint: forward,
+/// back, out and in. Armour is fitted with these.
+fn limbs(f: &Figure, at: &[Vec3]) -> Vec<(&'static str, f32)> {
+    let m = f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO);
+    let joint = |n: &str| f.find(n).map_or(Vec3::ZERO, |j| m[j].transform_point3(f.joints[j].bound));
+    let faces: Vec<(usize, [Vec3; 3])> = f
+        .part("skin")
+        .iter()
+        .flat_map(|p| p.levels[0].iter())
+        .map(|t| (main_joint(f, t[0] as usize), t.map(|i| at[i as usize])))
+        .collect();
+    // Forward, back, right and left of a joint, where a level cut at a
+    // height goes through the faces of some joints.
+    let round = |from: Vec3, y: f32, on: &[&str]| {
+        let on: Vec<usize> = on.iter().filter_map(|n| f.find(n)).collect();
+        faces
+            .iter()
+            .filter(|t| on.contains(&t.0))
+            .flat_map(|t| [(0, 1), (1, 2), (2, 0)].map(|(i, j)| (t.1[i], t.1[j])))
+            .filter(|(a, b)| (a.y > y) != (b.y > y))
+            .map(|(a, b)| a.lerp(b, (y - a.y) / (b.y - a.y)) - from)
+            .fold([0.0f32; 4], |a, p| [a[0].max(p.x), a[1].min(p.x), a[2].max(p.z), a[3].min(p.z)])
+    };
+    let mut out = Vec::new();
+    for (names, from, to, on) in [
+        (&UPPER, "arm_r", "elbow_r", &["arm_r", "arm_twist_r", "elbow_r"][..]),
+        (
+            &FORE,
+            "elbow_r",
+            "hand_r",
+            &["elbow_r", "elbow_twist_r", "arm_twist_r", "hand_r"][..],
+        ),
+        (&THIGH, "leg_r", "knee_r", &["leg_r", "knee_r"][..]),
+        (&SHIN, "knee_r", "foot_r", &["knee_r", "leg_r", "foot_r"][..]),
+    ] {
+        let (a, b) = (joint(from), joint(to));
+        out.push((names[0], a.y - b.y));
+        for (k, t) in [0.2, 0.5, 0.85].into_iter().enumerate() {
+            let y = a.y + (b.y - a.y) * t;
+            let sides = round(a, y, on);
+            out.extend((0..4).map(|i| (names[1 + k * 4 + i], sides[i])));
+        }
+    }
+    let (hips, chest) = (joint("hips"), joint("chest"));
+    let trunk = ["hips", "spine", "chest", "leg_r", "leg_l"];
+    let hip = round(hips, joint("leg_r").y, &trunk);
+    let waist = round(hips, (hips.y + chest.y) * 0.5, &trunk);
+    let breast = round(chest, chest.y + (joint("neck").y - chest.y) * 0.3, &trunk);
+    let foot = round(joint("foot_r"), 0.02, &["foot_r", "toe_r"]);
+    out.extend([
+        ("chest_wide", breast[2]),
+        ("hip_front", hip[0]),
+        ("hip_back", hip[1]),
+        ("hip_wide", hip[2]),
+        ("waist_up", (chest.y - hips.y) * 0.5),
+        ("waist_front", waist[0]),
+        ("waist_back", waist[1]),
+        ("waist_wide", waist[2]),
+        ("foot_front", foot[0]),
+        ("foot_back", foot[1]),
+        ("foot_out", foot[2]),
+        ("foot_in", foot[3]),
+        ("foot_down", -joint("foot_r").y),
+    ]);
+    out
 }
 
 /// For each joint, the nearest one at or above it with a solid piece:

@@ -1,4 +1,4 @@
-//! Real things from words: several hundred free models (all CC0, see
+//! Real things from words: about two thousand free models (all CC0, see
 //! data/README.md) with few faces and a small picture each, to start from
 //! where a shape is hard to write. Found by name or by words.
 //!

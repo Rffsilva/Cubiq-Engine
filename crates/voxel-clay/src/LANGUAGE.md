@@ -339,9 +339,9 @@ lists kinds, poses and settings.
     real sofa_02 height=0.8
     real wooden_axe_02 at=0.1,1,0.3 color=#7a2f22 keep=0.5
 
-`real` puts a real thing in, shape and picture: one of about 750 free scans and
-fine models of furniture, tools, weapons, vessels, statues, clothes, machines,
-ships, food, rocks, shells, bones and plants. It is a shape like `box`, so cut
+`real` puts a real thing in, shape and picture: one of about 2,100 free scans
+and models of furniture, tools, weapons, vessels, statues, clothes, machines,
+cars, trains, ships, spacecraft, buildings, food, rocks, shells, bones and plants. It is a shape like `box`, so cut
 it, paint it, recolour it, build on it. For any still object look there before
 you write one: `{"example": "real"}` has the guide and every name,
 `{"example": "real old wooden chair"}` the best fits for some words.
@@ -488,6 +488,27 @@ line. Colours are `#rrggbb` or the name of a `color` above.
       wear helmet #a8b0ba face=nasal
 - No `wear` line: everyday clothes. `wear none`: a plain suit. Hips, and a
   woman's chest, are never bare.
+- A whole suit of armour, helmet included, is one line after the person, fits
+  every body and bends in every pose:
+
+      person man strong height=1.85
+      use knight_armour steel=#8f979f trim=#b08d3e plume=#8e1f24
+      use space_armour plates=#dfe3e8 dark=#23262c light=#39c8ff visor=#12161d bulk=1.2
+      use samurai_armour color=#23252b lace=#a3241f mask=1 horns=1
+      use roman_armour cloth=#9c2a22 crest=#b3241c
+
+  (one of them). `helmet=0` leaves the head free: then write `hair` after it.
+  `pack=0` takes off the space suit's back, `tassets=0` the knight's thigh
+  plates. The suit brings its own cloth, gloves and shoes: a `wear` line after it
+  replaces that piece. Its parts are `main_helm`, `main_cuirass` and so on; add
+  your own on the same joints (`part badge on chest ...`), a cape (`wear cape`),
+  a weapon in the hand. For a robot soldier, a dark knight or a guard change
+  colours first. `limb_plate` makes one plate round a limb.
+- The body's own numbers size such things: `upper fore thigh shin` + `_long`,
+  and in three places down each of them (at 0.2, 0.5 and 0.85 of it) how far
+  it reaches from its joint: `shin2_front shin2_back shin2_out shin2_in`; also
+  `chest_wide`, `waist_up waist_front waist_back waist_wide`, `hip_front
+  hip_back hip_wide`, `foot_front foot_back foot_out foot_in foot_down`.
 - Other armour and hats are shapes like any other, in a part on
   the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
   `cling` after such a part lays it on the cloth, whatever is worn: badges,

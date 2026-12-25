@@ -1072,8 +1072,8 @@ exactly that, and the engine counts whether it is so.
   `model_language {"example": "animal"}` lists kinds, poses and numbers, and
   shows how to write a kind of your own.
 - Everyday things, weapons, furniture, statues and rocks start from real ones:
-  the line `real sofa_02 height=0.8 color=#6a2f22` puts one of about 750 free
-  scans and fine models in, smooth with its picture or in voxels. It is a
+  the line `real sofa_02 height=0.8 color=#6a2f22` puts one of about 2,100
+  free scans and models (furniture, tools, weapons, cars, trains, ships) in, smooth with its picture or in voxels. It is a
   shape like any other: resize it, recolour it (`keep=0.5` leaves half its own
   colours), take one `piece=` of it, cut, paint and build on it.
   `model_language {"example": "real"}` lists them all, and

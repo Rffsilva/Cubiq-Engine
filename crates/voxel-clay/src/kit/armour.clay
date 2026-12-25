@@ -1,0 +1,336 @@
+// Suits of armour for a `person`, sized by the numbers of the body.
+
+def limb_plate "a plate all round a limb: three heights, and there how far it reaches forward, back, out and in" y1=0 f1=0.05 b1=-0.05 o1=0.05 i1=-0.05 y2=-0.1 f2=0.05 b2=-0.05 o2=0.05 i2=-0.05 y3=-0.2 f3=0.05 b3=-0.05 o3=0.05 i3=-0.05 gap=0.012 flare=0.006 rim=0.006 color=steel trim=steel
+  let g = gap*2
+  loft (f1+b1)/2,y1+flare,(o1+i1)/2 ellipse=f1-b1+g+flare*2,o1-i1+g+flare*2 (f1+b1)/2,y1-flare*2,(o1+i1)/2 ellipse=f1-b1+g,o1-i1+g (f2+b2)/2,y2,(o2+i2)/2 ellipse=f2-b2+g,o2-i2+g (f3+b3)/2,y3+flare*2,(o3+i3)/2 ellipse=f3-b3+g,o3-i3+g (f3+b3)/2,y3-flare,(o3+i3)/2 ellipse=f3-b3+g+flare*2,o3-i3+g+flare*2 color=color
+  if rim>0
+    ring r=(f1-b1+g)/2+flare,(o1-i1+g)/2+flare thick=rim*1.4,rim*2 at=(f1+b1)/2,y1+flare,(o1+i1)/2 color=trim
+    ring r=(f3-b3+g)/2+flare,(o3-i3+g)/2+flare thick=rim*1.4,rim*2 at=(f3+b3)/2,y3-flare,(o3+i3)/2 color=trim
+  end
+end
+
+def armour_dome "one round lame of a shoulder piece, open side down" r=0.09 h=0.09 oval=1 rim=0.005 color=steel trim=steel
+  lathe 0,0 r,0 r,h*0.12 r*0.965,h*0.3 r*0.88,h*0.52 r*0.74,h*0.72 r*0.55,h*0.87 r*0.32,h*0.965 0,h smooth oval=oval color=color
+  if rim>0
+    ring r=r*1.0,r*oval thick=rim*1.3,rim*1.8 at=0,rim,0 color=trim
+  end
+end
+
+def knight_armour "a full suit of plate armour with helmet, for the person above" steel=steel trim=trim cloth=#30343c plume=none helmet=1 tassets=1
+  color steel #a9b1bb rough=0.3 metal=0.85
+  color trim #b08d3e rough=0.35 metal=0.85
+  color slit #0c0d10 rough=0.9
+  let k = body_unit/1.8
+  hair none
+  wear jumpsuit cloth cut=tight neck=high front=plain loose=0.003 stuff=leather
+  wear gloves cloth
+  part cuirass on chest at=0,0,0
+    let w = chest_wide+0.018*k
+    let f = chest_front
+    let b = chest_back
+    let y0 = -waist_up*1.05
+    loft (waist_front+waist_back)/2,y0,0 ellipse=waist_front-waist_back+0.085*k,waist_wide*2+0.05*k (f+b)/2+0.012*k,chest_up*0.12,0 ellipse=f-b+0.075*k,w*1.98 (f+b)/2+0.012*k,chest_up*0.42,0 ellipse=f-b+0.085*k,w*2.0 (f+b)/2-0.012*k,chest_up*0.72,0 ellipse=(f-b)*0.92+0.06*k,shoulder*1.72 (f+b)/2-0.03*k,chest_up*0.95,0 ellipse=(f-b)*0.72,shoulder*1.42 (f+b)/2-0.035*k,chest_up*1.03,0 ellipse=(f-b)*0.5,shoulder*0.7 color=steel
+    line f+0.05*k,chest_up*0.8,0 f+0.05*k,chest_up*0.4,0 f,y0,0 width=0.012*k by=0.006*k color=steel
+    line f+0.05*k,chest_up*0.78,shoulder*0.62 f+0.05*k,chest_up*0.66,shoulder*0.3 f+0.05*k,chest_up*0.63,0 f+0.05*k,chest_up*0.66,-shoulder*0.3 f+0.05*k,chest_up*0.78,-shoulder*0.62 width=0.012*k by=0.004*k color=trim
+  part gorget on neck at=0,0,0
+    lathe 0,-0.035*k 0.1*k,-0.035*k 0.095*k,-0.015*k 0.078*k,0.01*k 0.074*k,0.05*k 0.08*k,0.062*k 0,0.062*k smooth oval=1.05 at=0.012*k,0,0 color=steel
+    ring r=0.079*k,0.083*k thick=0.007*k,0.009*k at=0.012*k,0.06*k,0 color=trim
+  part faulds on hips at=0,0,0
+    let cx = (hip_front+hip_back)/2
+    for j 0..3
+      let t = j/3
+      let y = waist_up*0.45-j*0.042*k
+      let a = mix((waist_front-waist_back)/2+0.046*k,(hip_front-hip_back)/2+0.055*k,t)
+      let c = mix(waist_wide+0.03*k,hip_wide+0.042*k,t)
+      loft cx,y+0.02*k,0 ellipse=a*1.9,c*1.9 cx,y-0.03*k,0 ellipse=a*2,c*2 color=steel
+      ring r=a*1.0,c*1.0 thick=0.006*k,0.008*k at=cx,y-0.03*k,0 color=trim
+    end
+    ring r=(waist_front-waist_back)/2+0.046*k,waist_wide+0.03*k thick=0.014*k,0.036*k at=cx,waist_up*0.5+0.012*k,0 color=#3a2417
+    box at=cx+(waist_front-waist_back)/2+0.054*k,waist_up*0.5+0.012*k,0 size=0.012*k,0.05*k,0.055*k round=0.006*k color=trim
+  if tassets>0
+    part tasset on leg at=thigh1_front+0.05*k,-thigh_long*0.02,0.012*k turn=6,0,14
+      plate -0.075*k,0 0.075*k,0 0.082*k,-0.11*k 0.05*k,-0.175*k 0,-0.195*k -0.05*k,-0.175*k -0.082*k,-0.11*k plane=front thick=0.012*k curve=0.022*k color=steel
+      line 0.05*k,-0.006*k,-0.066*k 0.05*k,-0.105*k,-0.072*k 0.05*k,-0.165*k,-0.045*k 0.05*k,-0.183*k,0 0.05*k,-0.165*k,0.045*k 0.05*k,-0.105*k,0.072*k 0.05*k,-0.006*k,0.066*k width=0.009*k by=0.003*k color=trim
+  end
+  part cuisse on leg at=0,0,0
+    let l = thigh_long
+    use limb_plate y1=-l*0.3 f1=thigh1_front b1=thigh1_back o1=thigh1_out i1=thigh1_in*0.94 y2=-l*0.55 f2=thigh2_front b2=thigh2_back o2=thigh2_out i2=thigh2_in y3=-l*0.86 f3=thigh3_front+0.008*k b3=thigh3_back o3=thigh3_out i3=thigh3_in gap=0.021*k flare=0.004*k rim=0.004*k color=steel trim=trim
+  part poleyn on knee at=0,0,0
+    let z = (thigh3_out+thigh3_in)/2
+    ball at=0.012*k,0.004*k,z size=0.18*k,0.17*k,thigh3_out-thigh3_in+0.045*k color=steel
+    hull 0.075*k,0.05*k,z+0.03*k 0.075*k,0.05*k,z-0.03*k 0.075*k,-0.05*k,z+0.03*k 0.075*k,-0.05*k,z-0.03*k 0.112*k,0,z 0.02*k,0,z+0.05*k 0.02*k,0,z-0.05*k round=0.008*k color=steel
+    plate 0,0.062*k 0.05*k,0.045*k 0.034*k,0 0.05*k,-0.045*k 0,-0.062*k -0.05*k,-0.035*k -0.05*k,0.035*k plane=side thick=0.01*k at=-0.005*k,0.004*k,z+(thigh3_out-thigh3_in)/2+0.018*k color=steel
+    cyl r=0.012*k height=0.012*k at=-0.002*k,0.004*k,z+(thigh3_out-thigh3_in)/2+0.024*k aim=right color=trim
+  part greave on knee at=0,0,0
+    let l = shin_long
+    use limb_plate y1=-l*0.13 f1=shin1_front+0.028*k b1=shin1_back o1=shin1_out i1=shin1_in y2=-l*0.45 f2=shin2_front+0.026*k b2=shin2_back o2=shin2_out i2=shin2_in y3=-l*0.92 f3=shin3_front+0.02*k b3=shin3_back o3=shin3_out i3=shin3_in gap=0.028*k flare=0.005*k rim=0.004*k color=steel trim=trim
+    line 0.08*k,-l*0.2,(shin1_out+shin1_in)/2 0.08*k,-l*0.5,(shin2_out+shin2_in)/2 0.06*k,-l*0.84,(shin3_out+shin3_in)/2 width=0.01*k by=0.005*k color=steel
+  part sabaton on foot at=0,foot_down,0
+    loft 0.012*k,-foot_down*0.3,0 ellipse=0.2*k,0.105*k 0.004*k,-foot_down*0.9,0 ellipse=0.15*k,0.11*k 0,-foot_down+0.05*k,0 ellipse=0.125*k,0.105*k color=steel
+    let z = (foot_out+foot_in)/2
+    let w = foot_out-foot_in+0.022*k
+    let a = foot_back-0.014*k
+    let b = foot_front+0.03*k
+    loft a,0,z ellipse=w*0.4,0.02*k a+0.02*k,0,z ellipse=w*0.72,0.17*k mix(a,b,0.3),0,z*0.9 ellipse=w*0.95,0.24*k mix(a,b,0.5),0,z*0.9 ellipse=w*1.04,0.2*k mix(a,b,0.72),0,z ellipse=w*1.05,0.14*k mix(a,b,0.9),0,z ellipse=w*0.7,0.07*k b,0,z ellipse=w*0.12,0.02*k plane=front color=steel
+    cut box at=0,-0.1*k,0 size=1*k,0.2*k,1*k color=slit
+    line mix(a,b,0.42+i*0.1),0.012*k,z+w*0.6 mix(a,b,0.44+i*0.1),0.2*k,z mix(a,b,0.42+i*0.1),0.012*k,z-w*0.6 width=0.007*k by=-0.004*k copies=5 color=slit
+  part pauldron on arm at=0,0,0
+    let r = (upper1_front-upper1_back)/2+0.03*k
+    for j 0..2
+      use armour_dome r=r*(0.86+0.05*(2-j)) h=r*0.8 oval=0.82 rim=0.004*k color=steel trim=trim at=(upper1_front+upper1_back)/2,-0.115*k+j*0.028*k,0.008*k
+    end
+    use armour_dome r=r*1.12 h=r*1.2 oval=1.12 rim=0.006*k color=steel trim=trim at=(upper1_front+upper1_back)/2,-0.032*k,-0.012*k turn=0,-12,0
+    cyl r=0.012*k height=0.014*k at=(upper1_front+upper1_back)/2,-0.012*k,r*1.12 aim=right color=trim
+  part rerebrace on arm at=0,0,0
+    let l = upper_long
+    use limb_plate y1=-l*0.42 f1=upper2_front b1=upper2_back o1=upper2_out i1=upper2_in y2=-l*0.6 f2=upper2_front b2=upper2_back o2=upper2_out i2=upper2_in y3=-l*0.82 f3=upper3_front b3=upper3_back o3=upper3_out i3=upper3_in gap=0.017*k flare=0.003*k rim=0.004*k color=steel trim=trim
+  part couter on elbow at=0,0,0
+    ball at=-0.01*k,0,0 size=0.142*k,0.14*k,0.124*k color=steel
+    plate 0.01*k,0.052*k 0.052*k,0.04*k 0.036*k,0 0.052*k,-0.04*k 0.01*k,-0.052*k -0.045*k,-0.03*k -0.045*k,0.03*k plane=side thick=0.009*k at=0,0,0.06*k color=steel
+    cyl r=0.01*k height=0.012*k at=0,0,0.067*k aim=right color=trim
+  part vambrace on elbow at=0,0,0
+    let l = fore_long
+    use limb_plate y1=-l*0.2 f1=fore1_front b1=fore1_back o1=fore1_out i1=fore1_in y2=-l*0.5 f2=fore2_front b2=fore2_back o2=fore2_out i2=fore2_in y3=-l*0.7 f3=fore2_front*0.9 b3=fore2_back*0.9 o3=fore2_out*0.95 i3=fore2_in*0.9 gap=0.017*k flare=0.003*k rim=0.004*k color=steel trim=trim
+    loft 0,-l*0.68,0 ellipse=0.112*k,0.108*k 0,-l*0.72,0 ellipse=0.108*k,0.104*k 0,-l*0.98,0 ellipse=0.074*k,0.066*k color=steel
+    ring r=0.056*k,0.054*k thick=0.006*k,0.009*k at=0,-l*0.68,0 color=trim
+  part gauntlet on hand at=0,0,0
+    loft 0,0.005*k,0.004*k ellipse=0.07*k,0.052*k 0.004*k,-0.04*k,0.012*k ellipse=0.092*k,0.04*k 0.004*k,-0.082*k,0.014*k ellipse=0.09*k,0.034*k color=steel
+  if helmet>0
+    part helm on head at=(eye_front-0.09*k),0,0
+      let c = (chin_up+crown_up)/2
+      let e = eye_up
+      let s = crown_up-chin_up
+      loft 0,chin_up-0.018*k,0 ellipse=0.175*k,0.15*k 0,chin_up+0.05*k,0 ellipse=0.232*k,0.196*k 0,e,0 ellipse=0.25*k,0.21*k 0,crown_up-0.05*k,0 ellipse=0.236*k,0.194*k 0,crown_up-0.005*k,0 ellipse=0.16*k,0.12*k 0,crown_up+0.024*k,0 ellipse=0.03*k,0.02*k color=steel
+      hull 0.03*k,e+0.016*k,0.112*k 0.03*k,e+0.016*k,-0.112*k 0.11*k,e+0.016*k,0.07*k 0.11*k,e+0.016*k,-0.07*k 0.15*k,e+0.016*k,0 0.03*k,chin_up-0.005*k,0.09*k 0.03*k,chin_up-0.005*k,-0.09*k 0.105*k,chin_up-0.012*k,0.04*k 0.105*k,chin_up-0.012*k,-0.04*k 0.19*k,e-0.05*k,0 0.15*k,chin_up+0.01*k,0 round=0.006*k color=steel
+      line 0.05*k,e+0.004*k,0.105*k 0.1*k,e+0.002*k,0.075*k 0.153*k,e,0 0.1*k,e+0.002*k,-0.075*k 0.05*k,e+0.004*k,-0.105*k width=0.012*k by=-0.012*k color=slit
+      line 0.05*k,e+0.022*k,0.13*k 0.12*k,e+0.022*k,0.08*k 0.17*k,e+0.022*k,0 0.12*k,e+0.022*k,-0.08*k 0.05*k,e+0.022*k,-0.13*k width=0.011*k by=0.005*k color=trim
+      for j 0..3
+        paint cyl r=0.0045*k height=0.08*k at=0.134*k-0.014*k*j,e-0.048*k-i*0.016*k,0.026*k+0.015*k*j copies=3 aim=1,0,0.7 pair color=slit
+      end
+      tube 0.1*k,e+0.05*k,0 0.075*k,crown_up-0.005*k,0 0,crown_up+0.03*k,0 -0.08*k,crown_up-0.01*k,0 -0.12*k,e,0 r=0.006*kx0.016*k,0.007*kx0.02*k,0.007*kx0.022*k,0.007*kx0.02*k,0.006*kx0.01*k wide=right color=steel
+      cyl r=0.017*k height=0.012*k at=0.012*k,e+0.012*k,0.112*k aim=right pair color=trim
+      if plume!=none
+        for j 0..5
+          tube -0.07*k,crown_up+0.005*k,0 -0.1*k,crown_up+0.1*k-0.01*k*j,0.008*k*(j-2.5) -0.19*k-0.01*k*j,crown_up+0.12*k-0.025*k*j,0.012*k*(j-2.5) -0.28*k,crown_up-0.02*k-0.04*k*j,0.014*k*(j-2.5) -0.29*k,crown_up-0.16*k-0.03*k*j,0.01*k*(j-2.5) r=0.008*k,0.022*k,0.03*k,0.024*k,0.004*k color=plume blend=0.01*k
+        end
+      end
+  end
+end
+
+def space_armour "a full suit of science fiction armour with a visor helmet, for the person above" plates=shell dark=under light=glow visor=glass helmet=1 pack=1 bulk=1
+  color shell #dfe3e8 rough=0.35
+  color under #23262c rough=0.55
+  color joints #4b515b rough=0.4 metal=0.5
+  color glass #12161d rough=0.06
+  color glow #39c8ff rough=0.1 glow=0.9
+  let k = body_unit/1.8
+  let q = 0.021*k*bulk
+  hair none
+  wear jumpsuit dark cut=tight neck=high front=plain loose=0.003 stuff=leather panels=#3a3f48
+  wear gloves dark
+  part chestplate on chest at=0,0,0
+    let w = chest_wide+q
+    let f = chest_front
+    let b = chest_back
+    loft (f+b)/2+0.01*k,-0.03*k,0 rect=f-b+0.06*k,w*1.7,0.07*k (f+b)/2+0.012*k,chest_up*0.28,0 rect=f-b+0.085*k+q,w*2,0.08*k (f+b)/2,chest_up*0.62,0 rect=f-b+0.08*k+q,shoulder*1.72,0.07*k (f+b)/2-0.02*k,chest_up*0.9,0 rect=(f-b)*0.85,shoulder*1.5,0.06*k (f+b)/2-0.035*k,chest_up*1.02,0 rect=(f-b)*0.6,shoulder*0.8,0.05*k straight color=plates
+    hull f+0.02*k,chest_up*0.8,0.04*k f+0.02*k,chest_up*0.8,shoulder*0.72 f-0.02*k,chest_up*0.2,shoulder*0.66 f+0.0*k,chest_up*0.12,0.03*k f+0.07*k*bulk,chest_up*0.66,0.05*k f+0.06*k*bulk,chest_up*0.62,shoulder*0.52 f+0.066*k*bulk,chest_up*0.3,0.045*k f+0.05*k*bulk,chest_up*0.32,shoulder*0.48 round=0.01*k pair color=plates
+    hull f+0.03*k,chest_up*0.74,0.03*k f+0.03*k,chest_up*0.74,-0.03*k f+0.03*k,chest_up*0.2,0.022*k f+0.03*k,chest_up*0.2,-0.022*k f+0.062*k,chest_up*0.66,0.026*k f+0.062*k,chest_up*0.66,-0.026*k f+0.056*k,chest_up*0.26,0.018*k f+0.056*k,chest_up*0.26,-0.018*k round=0.006*k color=joints
+    cyl r=0.024*k height=0.012*k at=f+0.066*k,chest_up*0.52,0 aim=front color=light
+    ring r=0.03*k thick=0.009*k at=f+0.066*k,chest_up*0.52,0 aim=front color=joints
+    line f+0.07*k,chest_up*0.36,shoulder*0.5 f+0.09*k,chest_up*0.32,shoulder*0.3 f+0.09*k,chest_up*0.36,shoulder*0.22 straight width=0.009*k by=0.002*k pair color=light
+  part belly on spine at=0,0,0
+    let cx = (waist_front+waist_back)/2+0.008*k
+    ring r=(waist_front-waist_back)/2+0.024*k,waist_wide+0.01*k thick=0.024*k,0.026*k at=cx,0.03*k-0.034*k*i,0 copies=3 color=joints
+  part hipplate on hips at=0,0,0
+    let cx = (hip_front+hip_back)/2
+    loft cx,waist_up*0.55,0 rect=waist_front-waist_back+0.07*k,waist_wide*2+0.06*k,0.08*k cx,waist_up*0.1,0 rect=hip_front-hip_back+0.05*k,hip_wide*2+0.035*k,0.08*k straight color=joints
+    hull hip_front+0.0*k,waist_up*0.6,0.05*k hip_front+0.0*k,waist_up*0.6,-0.05*k hip_front+0.05*k,waist_up*0.45,0.035*k hip_front+0.05*k,waist_up*0.45,-0.035*k hip_front+0.045*k,-0.02*k,0.03*k hip_front+0.045*k,-0.02*k,-0.03*k hip_front-0.02*k,-0.13*k,0.02*k hip_front-0.02*k,-0.13*k,-0.02*k round=0.008*k color=plates
+    box size=0.02*k,0.014*k,0.04*k at=hip_front+0.048*k,waist_up*0.3,0 color=light
+    plate -0.075*k,0.05*k 0.075*k,0.05*k 0.09*k,-0.02*k 0.06*k,-0.13*k 0,-0.15*k -0.06*k,-0.13*k -0.09*k,-0.02*k plane=side thick=0.022*k bevel=0.006*k curve=0.02*k at=(hip_front+hip_back)/2,0,hip_wide+0.045*k turn=0,9,0 pair color=plates
+    line cx-0.05*k,-0.09*k,hip_wide+0.09*k cx,-0.11*k,hip_wide+0.09*k cx+0.05*k,-0.09*k,hip_wide+0.09*k straight width=0.009*k by=0.002*k pair color=light
+  part thighplate on leg at=0,0,0
+    let l = thigh_long
+    use limb_plate y1=-l*0.32 f1=thigh1_front+0.004*k b1=thigh1_back o1=thigh1_out i1=thigh1_in*0.92 y2=-l*0.55 f2=thigh2_front+0.004*k b2=thigh2_back o2=thigh2_out i2=thigh2_in y3=-l*0.82 f3=thigh3_front+0.008*k b3=thigh3_back o3=thigh3_out i3=thigh3_in gap=q flare=0 rim=0 color=plates
+    hull thigh1_front+0.02*k,-l*0.26,0.04*k thigh1_front+0.02*k,-l*0.26,-0.06*k thigh1_front+0.045*k*bulk,-l*0.36,0.02*k thigh1_front+0.045*k*bulk,-l*0.36,-0.045*k thigh3_front+0.035*k*bulk,-l*0.76,-0.002*k thigh3_front+0.035*k*bulk,-l*0.76,-0.035*k thigh3_front,-l*0.82,0.02*k thigh3_front,-l*0.82,-0.05*k round=0.008*k color=plates
+    line 0.02*k,-l*0.36,thigh1_out+0.04*k 0.02*k,-l*0.6,thigh2_out+0.03*k -0.01*k,-l*0.66,thigh2_out+0.03*k -0.01*k,-l*0.8,thigh3_out+0.03*k straight width=0.009*k by=0.002*k color=light
+  part kneeplate on knee at=0,0,0
+    let z = (thigh3_out+thigh3_in)/2
+    ball at=0.012*k,0.004*k,z size=0.185*k,0.18*k,thigh3_out-thigh3_in+0.045*k color=joints
+    hull 0.07*k,0.075*k,z+0.03*k 0.07*k,0.075*k,z-0.03*k 0.07*k,-0.07*k,z+0.026*k 0.07*k,-0.07*k,z-0.026*k 0.135*k,0.03*k,z+0.024*k 0.135*k,0.03*k,z-0.024*k 0.13*k,-0.03*k,z+0.016*k 0.13*k,-0.03*k,z-0.016*k 0.04*k,0,z+0.055*k 0.04*k,0,z-0.055*k round=0.008*k color=plates
+  part shinplate on knee at=0,0,0
+    let l = shin_long
+    use limb_plate y1=-l*0.17 f1=shin1_front+0.028*k b1=shin1_back o1=shin1_out i1=shin1_in y2=-l*0.45 f2=shin2_front+0.026*k b2=shin2_back o2=shin2_out i2=shin2_in y3=-l*0.92 f3=shin3_front+0.02*k b3=shin3_back o3=shin3_out i3=shin3_in gap=q*1.1 flare=0 rim=0 color=plates
+    let z = (shin2_out+shin2_in)/2
+    hull 0.07*k,-l*0.18,z+0.03*k 0.07*k,-l*0.18,z-0.03*k 0.105*k*bulk,-l*0.24,z+0.014*k 0.105*k*bulk,-l*0.24,z-0.014*k 0.085*k*bulk,-l*0.8,z+0.012*k 0.085*k*bulk,-l*0.8,z-0.012*k 0.05*k,-l*0.9,z+0.024*k 0.05*k,-l*0.9,z-0.024*k round=0.006*k color=plates
+    line 0,-l*0.24,shin1_out+0.04*k 0,-l*0.5,shin2_out+0.04*k straight width=0.009*k by=0.002*k color=light
+  part bootplate on foot at=0,foot_down,0
+    let z = (foot_out+foot_in)/2
+    let w = foot_out-foot_in+0.03*k
+    let a = foot_back-0.022*k
+    let b = foot_front+0.028*k
+    loft 0.014*k,-foot_down*0.3,0 rect=0.2*k,0.115*k,0.04*k 0.004*k,-foot_down*0.9,0 rect=0.15*k,0.12*k,0.05*k 0,-foot_down+0.05*k,0 rect=0.14*k,0.125*k,0.05*k color=joints
+    loft a,0.045*k,z rect=w*0.7,0.07*k,0.02*k mix(a,b,0.2),0.06*k,z rect=w*0.95,0.12*k,0.03*k mix(a,b,0.5),0.056*k,z rect=w*1.05,0.112*k,0.03*k mix(a,b,0.8),0.04*k,z rect=w*1.08,0.08*k,0.03*k b,0.03*k,z rect=w*0.8,0.045*k,0.02*k plane=front color=plates
+    loft a-0.004*k,0.012*k,z rect=w*0.75,0.024*k,0.008*k mix(a,b,0.25),0.012*k,z rect=w,0.024*k,0.008*k mix(a,b,0.75),0.012*k,z rect=w*1.14,0.024*k,0.008*k b+0.006*k,0.012*k,z rect=w*0.84,0.024*k,0.008*k plane=front color=dark
+  part shoulderplate on arm at=0,0,0
+    let r = (upper1_front-upper1_back)/2+0.03*k*bulk
+    let c = (upper1_front+upper1_back)/2
+    ball at=c,-0.03*k,0 size=r*2,r*2.1,r*1.8 color=joints
+    hull c+r*0.8,0.03*k,-0.02*k c-r*0.8,0.03*k,-0.02*k c+r*1.15,-0.02*k,0.03*k c-r*1.15,-0.02*k,0.03*k c+r*0.6,r*0.95,0.0 c-r*0.6,r*0.95,0.0 c+r*0.6,r*0.7,r*0.95 c-r*0.6,r*0.7,r*0.95 c+r*0.95,-0.1*k,r*1.0 c-r*0.95,-0.1*k,r*1.0 c+r*0.6,-0.13*k,r*1.05 c-r*0.6,-0.13*k,r*1.05 c,-0.02*k,r*1.25 round=0.012*k color=plates
+    line c+r*0.6,-0.085*k,r*1.3 c-r*0.6,-0.085*k,r*1.3 width=0.01*k by=0.002*k color=light
+  part armplate on arm at=0,0,0
+    let l = upper_long
+    use limb_plate y1=-l*0.46 f1=upper2_front b1=upper2_back o1=upper2_out i1=upper2_in y2=-l*0.6 f2=upper2_front b2=upper2_back o2=upper2_out i2=upper2_in y3=-l*0.8 f3=upper3_front b3=upper3_back o3=upper3_out i3=upper3_in gap=q*0.7 flare=0 rim=0 color=plates
+  part elbowplate on elbow at=0,0,0
+    ball at=-0.006*k,0,0 size=0.13*k,0.13*k,0.115*k color=joints
+    cyl r=0.03*k height=0.02*k at=0,0,0.054*k aim=right round=0.004*k color=plates
+  part foreplate on elbow at=0,0,0
+    let l = fore_long
+    use limb_plate y1=-l*0.22 f1=fore1_front b1=fore1_back o1=fore1_out i1=fore1_in y2=-l*0.5 f2=fore2_front b2=fore2_back o2=fore2_out i2=fore2_in y3=-l*0.92 f3=fore2_front*0.85 b3=fore2_back*0.85 o3=fore2_out*0.9 i3=fore2_in*0.85 gap=q*0.75 flare=0 rim=0 color=plates
+    hull 0.03*k,-l*0.18,0.05*k -0.03*k,-l*0.18,0.05*k 0.025*k,-l*0.28,0.078*k*bulk -0.025*k,-l*0.28,0.078*k*bulk 0.02*k,-l*0.78,0.066*k*bulk -0.02*k,-l*0.78,0.066*k*bulk 0.024*k,-l*0.88,0.04*k -0.024*k,-l*0.88,0.04*k round=0.006*k color=plates
+    box size=0.014*k,l*0.3,0.01*k at=0,-l*0.52,0.0725*k*bulk color=light
+  part handplate on hand at=0,0,0
+    loft 0,0.0,0.006*k rect=0.068*k,0.05*k,0.02*k 0.004*k,-0.04*k,0.013*k rect=0.09*k,0.038*k,0.014*k 0.004*k,-0.078*k,0.015*k rect=0.088*k,0.032*k,0.012*k color=plates
+  part collarplate on neck at=0,0,0
+    lathe 0,-0.05*k 0.1*k,-0.05*k 0.1*k,-0.015*k 0.09*k,0.02*k 0,0.02*k oval=1.1 at=0.01*k,0,0 color=joints
+  if helmet>0
+    part helm on head at=(eye_front-0.09*k),0,0
+      let e = eye_up
+      let c = chin_up
+      let t = crown_up+0.03*k
+      loft 0.004*k,c-0.03*k,0 rect=0.2*k,0.16*k,0.06*k 0.004*k,c+0.03*k,0 rect=0.25*k,0.2*k,0.08*k 0,e,0 rect=0.27*k,0.225*k,0.1*k 0,t-0.05*k,0 rect=0.24*k,0.2*k,0.095*k 0,t-0.012*k,0 rect=0.17*k,0.13*k,0.06*k 0,t,0 rect=0.08*k,0.06*k,0.028*k color=plates
+      inlay plate -0.095*k,0.055*k 0.095*k,0.055*k 0.116*k,0.015*k 0.095*k,-0.03*k 0.04*k,-0.05*k -0.04*k,-0.05*k -0.095*k,-0.03*k -0.116*k,0.015*k plane=front thick=0.18*k at=0.12*k,e,0 color=visor by=0.007*k
+      hull 0.09*k,c+0.06*k,0.06*k 0.09*k,c+0.06*k,-0.06*k 0.158*k,c+0.055*k,0.022*k 0.158*k,c+0.055*k,-0.022*k 0.09*k,c-0.03*k,0.045*k 0.09*k,c-0.03*k,-0.045*k 0.145*k,c-0.012*k,0.02*k 0.145*k,c-0.012*k,-0.02*k round=0.006*k color=joints
+      hull 0.12*k,e+0.06*k,0.018*k 0.12*k,e+0.06*k,-0.018*k 0.1*k,t-0.02*k,0.02*k 0.1*k,t-0.02*k,-0.02*k -0.1*k,t-0.01*k,0.02*k -0.1*k,t-0.01*k,-0.02*k -0.13*k,e+0.04*k,0.014*k -0.13*k,e+0.04*k,-0.014*k 0,t+0.014*k,0.014*k 0,t+0.014*k,-0.014*k round=0.005*k color=plates
+      line 0.04*k,e+0.068*k,0.12*k 0.11*k,e+0.066*k,0.08*k 0.145*k,e+0.064*k,0 0.11*k,e+0.066*k,-0.08*k 0.04*k,e+0.068*k,-0.12*k width=0.009*k by=0.004*k color=light
+      cyl r=0.036*k height=0.03*k at=-0.01*k,e-0.02*k,0.112*k aim=right round=0.006*k pair color=joints
+      cyl r=0.018*k height=0.008*k at=-0.01*k,e-0.02*k,0.128*k aim=right pair color=light
+  end
+  if pack>0
+    part backpack on chest at=chest_back-0.055*k,chest_up*0.45,0
+      loft 0,-0.17*k,0 rect=0.09*k,0.2*k,0.03*k 0,-0.02*k,0 rect=0.13*k,0.27*k,0.035*k 0,0.12*k,0 rect=0.12*k,0.25*k,0.035*k 0.01*k,0.16*k,0 rect=0.08*k,0.18*k,0.03*k straight color=plates
+      box size=0.03*k,0.16*k,0.05*k at=-0.06*k,0.02*k,0.06*k round=0.008*k pair color=joints
+      box size=0.012*k,0.1*k,0.012*k at=-0.076*k,0.03*k,0.06*k pair color=light
+      cyl 0,-0.14*k,0.075*k -0.01*k,-0.22*k,0.08*k r=0.03*k,0.04*k pair color=joints
+      cyl -0.0101*k,-0.218*k,0.08*k -0.0104*k,-0.224*k,0.08*k r=0.03*k pair color=light
+  end
+end
+
+def lamellar "a curved panel of laced rows of small plates, hanging down from its place" wide=0.2 rows=5 row=0.035 out=0.004 curve=0.02 color=lacquer lace=lacing
+  for j 0..rows-1
+    plate rect=wide,row*1.15 plane=front thick=0.009 curve=curve at=out*j,-row*(j+0.5),0 turn=6,0,0 color=color
+    plate rect=wide*0.98,row*0.2 plane=front thick=0.012 curve=curve at=out*j+0.004,-row*(j+0.32),0 turn=6,0,0 color=lace
+  end
+end
+
+def samurai_armour "a samurai's laced armour with a horned helmet, for the person above" color=lacquer lace=lacing trim=gilt cloth=#24262e helmet=1 mask=0 horns=1
+  color lacquer #23252b rough=0.3
+  color lacing #a3241f rough=0.8
+  color gilt #c79a3a rough=0.35 metal=0.8
+  let k = body_unit/1.8
+  hair none
+  wear top cloth arms=1 neck=crossed
+  wear trousers cloth cut=tight
+  wear gloves cloth
+  wear flats #1b1a18
+  part cuirass on chest at=0,0,0
+    let w = chest_wide+0.02*k
+    let f = chest_front
+    let b = chest_back
+    loft (waist_front+waist_back)/2+0.004*k,-waist_up,0 ellipse=waist_front-waist_back+0.085*k,waist_wide*2+0.05*k (f+b)/2+0.012*k,chest_up*0.15,0 ellipse=f-b+0.08*k,w*2 (f+b)/2+0.008*k,chest_up*0.5,0 ellipse=f-b+0.08*k,w*2 (f+b)/2-0.012*k,chest_up*0.72,0 ellipse=(f-b)*0.92+0.05*k,w*1.75 color=color
+    line f+0.06*k,mix(-waist_up*0.8,chest_up*0.55,i/5),0 f*0.6,mix(-waist_up*0.8,chest_up*0.55,i/5),w*0.75 (f+b)/2,mix(-waist_up*0.8,chest_up*0.55,i/5),w+0.02*k b*0.6,mix(-waist_up*0.8,chest_up*0.55,i/5),w*0.75 b-0.05*k,mix(-waist_up*0.8,chest_up*0.55,i/5),0 (f+b)/2,mix(-waist_up*0.8,chest_up*0.55,i/5),-w-0.02*k f*0.6,mix(-waist_up*0.8,chest_up*0.55,i/5),-w*0.75 closed copies=6 width=0.011*k by=0.004*k color=lace
+    ring r=(f-b)*0.46+0.025*k,w*0.875 thick=0.01*k,0.012*k at=(f+b)/2-0.012*k,chest_up*0.72,0 color=trim
+    tube f+0.0*k,chest_up*0.7,shoulder*0.45 f-0.05*k,chest_up*0.93,shoulder*0.5 b+0.02*k,chest_up*0.93,shoulder*0.5 b-0.02*k,chest_up*0.7,shoulder*0.45 r=0.03*kx0.008*k wide=right pair color=color
+  part waistband on hips at=0,0,0
+    let cx = (waist_front+waist_back)/2
+    ring r=(waist_front-waist_back)/2+0.05*k,waist_wide+0.034*k thick=0.016*k,0.05*k at=cx,waist_up*0.8,0 color=lace
+    ball at=waist_front+0.05*k,waist_up*0.8,0.03*k size=0.03*k,0.04*k,0.06*k pair color=lace
+  part skirt on hips at=0,waist_up*0.7,0
+    use lamellar wide=0.13*k rows=5 row=0.042*k out=0.011*k curve=0.012*k color=color lace=lace at=(hip_front+hip_back)/2+((hip_front-hip_back)/2+0.035*k)*cos(i*51.4+25.7),0,(hip_wide+0.03*k)*sin(i*51.4+25.7) turn=0,0,i*51.4+25.7 copies=7
+  part shoulderguard on arm at=0.0,0.045*k,0.066*k
+    use lamellar wide=0.24*k rows=6 row=0.044*k out=0.003*k curve=0.03*k color=color lace=lace turn=0,0,90
+    plate rect=0.245*k,0.02*k plane=front thick=0.014*k curve=0.045*k turn=0,0,90 color=trim
+  part sleeve on elbow at=0,0,0
+    let l = fore_long
+    use limb_plate y1=-l*0.15 f1=fore1_front b1=fore1_back o1=fore1_out i1=fore1_in y2=-l*0.5 f2=fore2_front b2=fore2_back o2=fore2_out i2=fore2_in y3=-l*0.92 f3=fore2_front*0.85 b3=fore2_back*0.85 o3=fore2_out*0.9 i3=fore2_in*0.85 gap=0.018*k flare=0.002*k rim=0.004*k color=color trim=lace
+    line 0,-l*0.2,0.07*k 0,-l*0.88,0.06*k width=0.012*k by=0.004*k color=trim
+  part shinguard on knee at=0,0,0
+    let l = shin_long
+    use limb_plate y1=-l*0.02 f1=shin1_front+0.03*k b1=shin1_back o1=shin1_out i1=shin1_in y2=-l*0.45 f2=shin2_front+0.03*k b2=shin2_back o2=shin2_out i2=shin2_in y3=-l*0.9 f3=shin3_front+0.02*k b3=shin3_back o3=shin3_out i3=shin3_in gap=0.03*k flare=0.003*k rim=0.004*k color=color trim=lace
+    line 0.12*k,-l*0.1+(i-1)*0.0,0.034*k*(i-1) 0.09*k,-l*0.86,0.022*k*(i-1) copies=3 width=0.01*k by=0.005*k color=trim
+  if helmet>0
+    part kabuto on head at=(eye_front-0.09*k),0,0
+      let e = eye_up+0.045*k
+      let t = crown_up-e+0.045*k
+      for j 0..4
+        lathe 0.094*k+0.018*k*j,0 0.098*k+0.018*k*j,0 0.128*k+0.02*k*j,-0.034*k 0.123*k+0.02*k*j,-0.034*k at=-0.012*k-0.006*k*j,e-0.008*k-0.032*k*j,0 color=color
+        ring r=0.127*k+0.02*k*j thick=0.007*k,0.01*k at=-0.012*k-0.006*k*j,e-0.036*k-0.032*k*j,0 color=lace
+      end
+      cut hull 0,e-0.02*k,0.06*k 0,e-0.02*k,-0.06*k 0.5*k,e-0.02*k,0.3*k 0.5*k,e-0.02*k,-0.3*k 0,e-0.4*k,0.06*k 0,e-0.4*k,-0.06*k 0.5*k,e-0.4*k,0.3*k 0.5*k,e-0.4*k,-0.3*k color=color
+      lathe 0,0 0.13*k,0 0.13*k,t*0.2 0.118*k,t*0.5 0.09*k,t*0.78 0.045*k,t*0.96 0,t smooth oval=0.86 at=0,e-0.01*k,0 color=color
+      ring r=0.132*k,0.114*k thick=0.008*k,0.016*k at=0,e,0 color=trim
+      line 0.13*k*cos(i*30),e+0.01*k,0.112*k*sin(i*30) 0.09*k*cos(i*30),e+t*0.78,0.077*k*sin(i*30) 0.02*k*cos(i*30),e+t*0.98,0.02*k*sin(i*30) copies=12 width=0.005*k by=0.003*k color=trim
+      hull 0.1*k,e+0.006*k,0.075*k 0.1*k,e+0.006*k,-0.075*k 0.115*k,e+0.012*k,0.07*k 0.115*k,e+0.012*k,-0.07*k 0.172*k,e-0.006*k,0.045*k 0.172*k,e-0.006*k,-0.045*k 0.172*k,e-0.012*k,0.045*k 0.172*k,e-0.012*k,-0.045*k 0.1*k,e,0.075*k 0.1*k,e,-0.075*k color=color
+      cyl r=0.014*k height=0.024*k at=0,e+t-0.012*k,0 color=trim
+      cyl r=0.022*k height=0.012*k at=0.132*k,e+0.035*k,0 aim=front color=trim
+      if horns>0
+        tube 0.13*k,e+0.035*k,0.01*k 0.15*k,e+0.08*k,0.06*k 0.145*k,e+0.17*k,0.1*k 0.13*k,e+0.26*k,0.098*k r=0.014*kx0.004*k,0.02*kx0.004*k,0.014*kx0.003*k,0.002*k wide=right pair color=trim
+      end
+      if mask>0
+        hull 0.06*k,eye_up-0.03*k,0.07*k 0.06*k,eye_up-0.03*k,-0.07*k 0.125*k,eye_up-0.03*k,0.03*k 0.125*k,eye_up-0.03*k,-0.03*k 0.06*k,chin_up-0.012*k,0.055*k 0.06*k,chin_up-0.012*k,-0.055*k 0.125*k,chin_up-0.012*k,0.025*k 0.125*k,chin_up-0.012*k,-0.025*k 0.14*k,eye_up-0.045*k,0 round=0.008*k color=color
+        line 0.14*k,chin_up+0.028*k,0.034*k 0.14*k,chin_up+0.036*k,0 0.14*k,chin_up+0.028*k,-0.034*k width=0.01*k by=-0.006*k color=lace
+      end
+  end
+end
+
+def roman_armour "a Roman soldier's or officer's armour with a crested helmet, for the person above" steel=steel trim=trim cloth=#9c2a22 leather=strap crest=#b3241c helmet=1
+  color steel #a9b1bb rough=0.35 metal=0.8
+  color trim #b98f3c rough=0.35 metal=0.85
+  color strap #5a341c rough=0.7
+  let k = body_unit/1.8
+  hair none
+  wear dress cloth neck=round arms=0.35 length=knee flare=0.03 folds=18
+  wear sandals leather
+  part cuirass on chest at=0,0,0
+    let w = chest_wide+0.018*k
+    let f = chest_front
+    let b = chest_back
+    loft (waist_front+waist_back)/2+0.004*k,-waist_up*1.2,0 ellipse=waist_front-waist_back+0.085*k,waist_wide*2+0.055*k (f+b)/2+0.012*k,chest_up*0.15,0 ellipse=f-b+0.08*k,w*2 (f+b)/2+0.01*k,chest_up*0.5,0 ellipse=f-b+0.085*k,w*2 (f+b)/2-0.012*k,chest_up*0.74,0 ellipse=(f-b)*0.92+0.05*k,shoulder*1.62 (f+b)/2-0.03*k,chest_up*0.93,0 ellipse=(f-b)*0.7,shoulder*1.2 color=steel
+    for j 0..4
+      line f+0.06*k,chest_up*0.42-0.052*k*j,0 f-0.02*k,chest_up*0.42-0.052*k*j,w*0.8 (f+b)/2,chest_up*0.42-0.052*k*j,w+0.02*k b,chest_up*0.42-0.052*k*j,w*0.8 b-0.04*k,chest_up*0.42-0.052*k*j,0 width=0.008*k by=-0.005*k pair color=strap
+      box size=0.012*k,0.022*k,0.05*k at=f+0.048*k,chest_up*0.42-0.052*k*j-0.026*k,0 round=0.003*k color=trim
+    end
+    ring r=(waist_front-waist_back)/2+0.046*k,waist_wide+0.03*k thick=0.014*k,0.036*k at=(waist_front+waist_back)/2+0.004*k,-waist_up*1.1,0 color=leather
+    box size=0.014*k,0.044*k,0.05*k at=waist_front+0.05*k,-waist_up*1.1,0 round=0.004*k color=trim
+  part straps on hips at=0,waist_up*0.4,0
+    plate rect=0.046*k,0.21*k plane=front thick=0.008*k at=(hip_front+hip_back)/2+((hip_front-hip_back)/2+0.052*k)*cos(i*24),-0.1*k,(hip_wide+0.045*k)*sin(i*24) turn=0,0,i*24 copies=15 color=leather
+    ball size=0.014*k,0.022*k,0.022*k at=(hip_front+hip_back)/2+((hip_front-hip_back)/2+0.058*k)*cos(i*24),-0.06*k,(hip_wide+0.05*k)*sin(i*24) copies=15 color=trim
+    ball size=0.014*k,0.022*k,0.022*k at=(hip_front+hip_back)/2+((hip_front-hip_back)/2+0.058*k)*cos(i*24),-0.17*k,(hip_wide+0.05*k)*sin(i*24) copies=15 color=trim
+  part pauldron on arm at=0,0,0
+    let r = (upper1_front-upper1_back)/2+0.03*k
+    let c = (upper1_front+upper1_back)/2
+    for j 0..2
+      use armour_dome r=r*(0.92+0.05*(2-j)) h=r*0.8 oval=0.9 rim=0.004*k color=steel trim=trim at=c,-0.1*k+j*0.026*k,0.004*k
+    end
+    use armour_dome r=r*1.12 h=r*1.15 oval=1.1 rim=0.006*k color=steel trim=trim at=c,-0.026*k,-0.012*k turn=0,-12,0
+  part bracer on elbow at=0,0,0
+    let l = fore_long
+    use limb_plate y1=-l*0.4 f1=fore2_front b1=fore2_back o1=fore2_out i1=fore2_in y2=-l*0.65 f2=fore2_front*0.95 b2=fore2_back*0.95 o2=fore2_out*0.96 i2=fore2_in*0.95 y3=-l*0.92 f3=fore2_front*0.8 b3=fore2_back*0.8 o3=fore2_out*0.88 i3=fore2_in*0.8 gap=0.008*k flare=0.002*k rim=0.004*k color=leather trim=trim
+  part greave on knee at=0,0,0
+    let l = shin_long
+    use limb_plate y1=-l*0.12 f1=shin1_front+0.01*k b1=shin1_back o1=shin1_out i1=shin1_in y2=-l*0.45 f2=shin2_front+0.01*k b2=shin2_back o2=shin2_out i2=shin2_in y3=-l*0.86 f3=shin3_front+0.008*k b3=shin3_back o3=shin3_out i3=shin3_in gap=0.01*k flare=0.003*k rim=0.004*k color=steel trim=trim
+  if helmet>0
+    part helm on head at=(eye_front-0.09*k),0,0
+      let e = eye_up+0.045*k
+      let t = crown_up-e+0.035*k
+      lathe 0,0 0.124*k,0 0.124*k,t*0.25 0.112*k,t*0.55 0.085*k,t*0.8 0.045*k,t*0.96 0,t smooth oval=0.86 at=0,e-0.01*k,0 color=steel
+      loft -0.06*k,e-0.02*k,0 ellipse=0.13*k,0.2*k -0.075*k,chin_up+0.03*k,0 ellipse=0.12*k,0.19*k -0.115*k,chin_up-0.01*k,0 ellipse=0.17*k,0.24*k -0.12*k,chin_up-0.018*k,0 ellipse=0.17*k,0.24*k color=steel
+      cut box size=0.3*k,0.4*k,0.146*k at=0.09*k,e-0.215*k,0 color=steel
+      plate 0.035*k,0.02*k -0.04*k,0.02*k -0.035*k,-0.06*k -0.005*k,-0.115*k 0.05*k,-0.13*k 0.055*k,-0.1*k 0.028*k,-0.06*k plane=side thick=0.009*k curve=0.006*k at=0.012*k,e-0.02*k,0.087*k turn=0,6,0 pair color=steel
+      ring r=0.127*k,0.11*k thick=0.012*k,0.016*k at=0,e,0 color=trim
+      tube 0.128*k,e+0.004*k,0.05*k 0.15*k,e+0.006*k,0 0.128*k,e+0.004*k,-0.05*k r=0.018*kx0.004*k wide=front color=trim
+      tube 0.08*k,e+t*0.85,0 0,e+t+0.02*k,0 -0.08*k,e+t*0.85,0 r=0.01*k color=trim
+      if crest!=none
+        loft 0.125*k,e+t*0.62,0 rect=0.02*k,0.024*k,0.006*k 0.11*k,e+t+0.03*k,0 rect=0.1*k,0.028*k,0.01*k 0,e+t+0.055*k,0 rect=0.09*k,0.032*k,0.01*k -0.11*k,e+t*0.85,0 rect=0.1*k,0.032*k,0.01*k -0.165*k,e-0.02*k,0 rect=0.1*k,0.028*k,0.01*k -0.18*k,e-0.13*k,0 rect=0.06*k,0.02*k,0.006*k follow color=crest
+      end
+  end
+end

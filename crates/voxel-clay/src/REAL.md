@@ -9,8 +9,16 @@ fine models that are free for everybody (CC0). It is a shape like `box`: it goes
 into parts, copies, `pair` and `def`, and other shapes cut, blend, paint and
 stand on it. A real thing looks better than anything written from shapes, so
 look here first for every everyday object, weapon, tool, piece of furniture,
-statue, vessel, shell, rock or old machine. `{"example": "real old wooden
+statue, vessel, shell, rock, vehicle, train, spacecraft or old machine. `{"example": "real old wooden
 chair"}` gives the twelve that fit some words best, with their sizes.
+
+About half are simple models of few flat faces in clean colours, made for games:
+`lowpoly_...` (cars, trains, ships, buildings, food, furniture, nature),
+`cube_...`, `blocky_person_...`, `cute_...`, `toy_...`. Take those for a low
+poly, toy or cartoon look, or as the body of something you build on; for a
+lifelike look take a scan. Three of each family come first in a search; words
+like `lowpoly train carriage` show the others. Sizes of the simple ones are
+rough, so give yours.
 
 It stands on 0, its middle at `at`, its front forward (+x). Its size is the real
 one; `height=`, `long=` (forward) or `wide=` (sideways) gives another and keeps

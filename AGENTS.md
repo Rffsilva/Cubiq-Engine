@@ -163,7 +163,7 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-clay` | Clay, the 3D model language: text to model, report, drawing, copies of model files (no engine code in it) |
 | `voxel-grain` | Grain, the surface texture language: text to a repeating picture with relief, report, the built-in textures (no engine code in it) |
 | `voxel-human` | Real people from words: MakeHuman's CC0 base (packed by `tools/pack.py`), shape changes, joints, skin weights, checks against real adults; `human` binary (no engine code in it). Clay's `person` line uses it |
-| `voxel-real` | Real things from words: 759 free (CC0) models with small pictures (`data/things.bin`, sources in `data/README.md`, packed by `tools/pack.py`), found by name or words. Clay's `real` line uses it |
+| `voxel-real` | Real things from words: 2,140 free (CC0) models with small pictures (`data/things.bin`, sources in `data/README.md`, packed by `tools/pack.py`), found by name or words. Clay's `real` line uses it |
 | `voxel-animal` | Real animals from words: 25 bodies made from CC0 models (sources in `data/README.md`, packed by `tools/pack.py`), joints, skin weights, proportions, poses as text (`data/poses.txt`). Clay's `animal` line uses it; its kinds and coats are Clay text (`voxel-clay/src/kit/animals.clay`) |
 | `voxel-library` | The starter library: props, characters, sounds and effects made from code (no outside art) |
 | `voxel-egui` | egui painter for the pinned wgpu, winit input glue |
