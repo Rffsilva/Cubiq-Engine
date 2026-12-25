@@ -143,7 +143,6 @@ pub fn tube_around(stops: &[Stop], own: Affine3A, r: f32) -> Vec<Stop> {
                 side,
                 wide: s.wide * k,
                 thin: s.thin * k,
-                ..*s
             },
         )
     };
@@ -160,7 +159,6 @@ pub fn tube_around(stops: &[Stop], own: Affine3A, r: f32) -> Vec<Stop> {
                     side: w[0].side.lerp(w[1].side, t),
                     wide: mix(w[0].wide, w[1].wide),
                     thin: mix(w[0].thin, w[1].thin),
-                    ..w[0]
                 })
                 .1,
             );

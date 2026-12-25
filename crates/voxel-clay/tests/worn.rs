@@ -198,3 +198,61 @@ fn grown_surfaces_stand_out_in_shape_and_colour() {
         assert!(var > 0.02, "{s} varies by {var}");
     }
 }
+
+#[test]
+fn numbers_can_be_picked_and_angles_found() {
+    let high = |sum: &str| {
+        let m = parse(&format!("box size=1,{sum},1")).unwrap();
+        let (lo, hi) = m.items[0].bounds();
+        hi.y - lo.y
+    };
+    for (sum, is) in [
+        ("pick(0,1,2,3)", 1.0),
+        ("pick(4,1,2,3)", 2.0),
+        ("pick(-1,1,2,3)", 3.0),
+        ("asin(0.5)", 30.0),
+        ("acos(0)", 90.0),
+        ("atan(1)", 45.0),
+        ("atan(1,-1)", 135.0),
+    ] {
+        assert!((high(sum) - is).abs() < 1e-3, "{sum} is {}", high(sum));
+    }
+    wrong("box size=pick(1)", 1, "a list");
+    wrong("box size=1,asin(2),1", 1, "from -1 to 1");
+    wrong("path a spiral r=1 turns=2", 1, "a spiral needs r");
+    // A flat spiral runs from one distance to the other, all in one height.
+    let (lo, hi) = parse("path a spiral r=0.1,0.5 turns=3 at=0,1,0\ntube a r=0.01").unwrap().items[0].bounds();
+    assert!(
+        (hi.x - 0.51).abs() < 0.01 && (lo.y - 0.99).abs() < 1e-3 && (hi.y - 1.01).abs() < 1e-3,
+        "{lo} {hi}"
+    );
+}
+
+#[test]
+fn a_melted_joint_keeps_its_colours_apart() {
+    let m = parse("part a\n  ball size=0.4 color=#ff0000\npart b on a at=0.3,0,0 melt=0.1\n  ball size=0.4 color=#0000ff").unwrap();
+    let f = voxel_clay::field::Field::new(&m);
+    // Nearer to one ball by 8 mm is wholly its colour.
+    let at = |x: f32| f.paint(&f.groups[0], Vec3::new(0.15 + x, 0.13, 0.0)).0.rgb;
+    assert!(at(-0.008).x > 0.95 && at(0.008).z > 0.95, "{} {}", at(-0.008), at(0.008));
+}
+
+#[test]
+fn the_new_pieces_of_the_kit_fill_the_size_asked_for() {
+    for (text, size) in [
+        ("shingles wide=2 long=1 size=0.2", [1.04, 0.07, 2.0]),
+        ("weatherboards wide=2 height=1 board=0.1", [0.05, 1.05, 2.0]),
+        ("bow size=0.4 band=0.1", [0.17, 0.45, 0.5]),
+        ("rose size=0.2 stem=0", [0.22, 0.12, 0.22]),
+        ("flame height=1 wide=0.4", [0.4, 1.1, 0.4]),
+        ("barcode", [0.0; 3]),
+        ("small_print", [0.0; 3]),
+    ] {
+        let m = made(&format!("box size=0.001 color=#ffffff\nuse {text}"));
+        let (lo, hi) = m.bounds();
+        let got = hi - lo;
+        for k in 0..3 {
+            assert!(size[k] == 0.0 || got[k] < size[k] * 1.3 && got[k] > size[k] * 0.6, "{text}: {got}");
+        }
+    }
+}

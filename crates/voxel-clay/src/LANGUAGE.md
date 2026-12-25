@@ -14,8 +14,9 @@ Places are `forward,up,right` in metres: `0.2,1.5,0` is 0.2 in front of
 the middle, 1.5 up. A model faces forward and stands on height 0. Sizes
 are full sizes in the same order: `size=0.3,0.5,0.4` is 0.3 deep, 0.5
 tall, 0.4 wide. Any number may be a sum: `at=0,h*0.5,w/2` (no spaces;
-`+ - * / % ^ ( )`, `sin cos tan` in degrees, `sqrt abs min max mix floor
-round odd rnd`). `let h = 1.8` names a number.
+`+ - * / % ^ ( )`, `sin cos tan` and back `asin acos atan atan(rise,run)` in
+degrees, `sqrt abs min max mix floor round odd rnd`, and `pick(i,0.1,0.3,0.2)`
+takes one of a list by number, from 0). `let h = 1.8` names a number.
 
 ## A small example
 
@@ -171,6 +172,8 @@ around that place; then the next place with its points, and so on:
   count from the place on the curve. Spikes, belly plates, links, rivets.
 - `path NAME` and places names a curve; the name stands for those places in
   `along`, `tube`, `line`, `seam` and `loft`. Also `straight`, `closed`.
+- `path NAME spiral r=0.02,0.3 turns=4` lies flat, from the middle out: a rope,
+  a snail, a hot plate.
 - `path NAME helix r=0.3 height=2 turns=4` winds up from `at=`: stairs,
   springs, cables. `r=0.3,0.1` narrows, `from=90` starts on the right (0 is
   the front), `left` winds the other way.
@@ -190,7 +193,8 @@ letter needs 4 of them to be read (about `height=0.065`), 7 to look its best
 Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
 `pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy
-(0 when there is one): `r=0.05-0.01*i`.
+(0 when there is one): `r=0.05-0.01*i`. `n` is the same counted from 1, on
+parts and pieces with copies; so `pick(i,...)` starts with the first.
 
 Strewn about, for leaves, petals, grass, stones, rivets, crowds (up to 5000
 copies of a shape, a kit piece or a part):
@@ -485,8 +489,9 @@ A mirror shows the sky and the ground around it, so give chrome a light
 colour (`#e8eaee`) and round forms; a flat side shows one plain tone.
 
 `color=red,white` on `copies` goes through the list copy by copy.
-`color=pick(n,red,white,blue)` takes one by number: 0 is the first, and
-after the last it starts again.
+`color=pick(i,red,white,blue)` takes one by number: 0 is the first, and
+after the last it starts again. (`i` counts copies from 0, `n` from 1: with
+`n` it would start at white.)
 
 `clear=0.7` lets that much light through: 0 is solid, glass is 0.7, a wing
 0.5, water 0.5. It shows in pictures, in the files `clay glb` and

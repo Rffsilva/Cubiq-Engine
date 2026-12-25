@@ -1563,7 +1563,7 @@ impl<'a> Field<'a> {
                 }
                 Step::Out(k) => {
                     if let Some((e, mine, was, wi, wt, wb)) = outer.pop() {
-                        let kc = (k * 0.1).max(1e-6);
+                        let kc = (k * 0.03).max(1e-6);
                         let t = if e > 1e8 {
                             0.0
                         } else if d > 1e8 {
@@ -1594,7 +1594,8 @@ impl<'a> Field<'a> {
                     }
                     let e = it.distance(p);
                     // Colours meet over a much shorter way than shapes do.
-                    let kc = (k * 0.1).max(1e-6);
+                    // A melted joint keeps a clean line, `blend=` mixes more.
+                    let kc = (it.blend * 0.1).max(k * 0.015).max(1e-6);
                     let t = ((own - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0);
                     let t = if d > 1e8 { 1.0 } else { t };
                     if t > 0.0 {

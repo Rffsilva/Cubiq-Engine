@@ -3361,8 +3361,8 @@ fn path(l: &Line, env: &Env) -> Res<(String, Vec<String>)> {
         return fault(l, "a path needs a name", example);
     };
     let taken = [
-        "helix", "smooth", "straight", "closed", "flat", "base", "pair", "round", "shell", "land", "level", "cling", "follow", "mirror",
-        "up", "down", "front", "back", "left", "right", "in", "out", "tip", "twigs",
+        "helix", "spiral", "smooth", "straight", "closed", "flat", "base", "pair", "round", "shell", "land", "level", "cling", "follow",
+        "mirror", "up", "down", "front", "back", "left", "right", "in", "out", "tip", "twigs",
     ];
     if taken.contains(&name.as_str()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return fault(
@@ -3374,10 +3374,12 @@ fn path(l: &Line, env: &Env) -> Res<(String, Vec<String>)> {
     let a = Args::new(l, 2, env);
     let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
     let mut pts: Vec<Vec3>;
-    if a.flag("helix") {
+    let spiral = a.flag("spiral");
+    if a.flag("helix") || spiral {
         let r = match a.nums("r")?.as_deref() {
-            Some([r]) => (*r, *r),
+            Some([r]) if !spiral => (*r, *r),
             Some([p, q]) => (*p, *q),
+            _ if spiral => return fault(l, "a spiral needs r", "how far from its middle it starts and ends: r=0.01,0.1"),
             _ => {
                 return fault(
                     l,
