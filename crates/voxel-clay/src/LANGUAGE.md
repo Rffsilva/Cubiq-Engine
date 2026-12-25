@@ -36,17 +36,23 @@ round odd rnd`). `let h = 1.8` names a number.
 | `ball` | `size=` (one number or three) or `r=` |
 | `box` | `size=` `round=` edges; `top=0.5` a smaller top, `top=1,0` a ridge |
 | `cyl` | `r=0.2 height=1`, `r=0.2,0` a cone, or two places: `cyl 0,0,0 0,1,0 r=0.1`; `round=` |
-| `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin (`wide=up` says which way the width runs, else right); `straight` `closed` `flat` (square ends) |
+| `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin: the first is half the width and runs along `wide=` (`wide=up`, else right), the second half the thickness; `straight` `closed` `flat` (square ends); `round=0.05` bends the corners of a `straight` one like a pipe |
 | `lathe` | an outline `radius,height` turned round the up axis: cups, vases, bells; `smooth`; trace the inside too for a hollow one; `oval=0.6` makes it narrower to the sides |
-| `plate` | a flat outline with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
-| `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180`; two sizes make an oval: `r=0.3,0.2` is forward,right |
+| `plate` | a flat outline (points, `ellipse=` or `rect=`, see `loft`) with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
+| `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` leaves a part of it, half to each side of the front (`turn=0,0,90` brings its middle to the right); two sizes make an oval: `r=0.3,0.2` is forward,right |
 | `hull` | the tightest solid around 4 or more places: blades, roofs, rocks, anything with flat sides; `round=` |
 | `loft` | a form through a row of outlines, see below: propeller blades, boat hulls, gun stocks, caps |
+| `line` `seam` | a thin line on the skin through places, see below |
 | `text` | letters: `text "FIRST AID" height=0.1`, see below |
 
 A shape is centred on `at=`. `box` and `cyl` with the word `base` stand on
 it instead. `aim=1,1,0` or `aim=front+up` turns a shape's up side that way;
-`turn=bend,lean,twist` turns in degrees (forward, right, to the right).
+`turn=bend,lean,twist` turns in degrees (forward, right, to the right). It
+leans first, then bends, then twists, each about the forward, up and right
+of the part, not of the turned shape. `aim` goes the shortest way: after
+`aim=right` or `aim=left` the front still looks forward; after
+`aim=front` the top looks forward and the front looks down (`back`: up).
+With both, `turn` comes first, then `aim`.
 `color=` picks the colour (else the colour used before in that part).
 
 How shapes meet in a part:
@@ -64,6 +70,7 @@ How shapes meet in a part:
   stroke slides onto the nearest skin by itself, so rough places will do.
   A `ball` raises a lump or dents a hollow. This is what tells a face from
   a mask: press in the fold beside the nose, the lines of a frown.
+- `line`, `seam` and `inlay` lie on the skin: see below.
 - `hollow=0.02` leaves a wall that thick.
 - `sides=6` on a ball, cyl or tube gives it that many flat sides, with a
   corner at every place of the tube: clean low-poly forms. A flat side, not
@@ -89,7 +96,57 @@ around that place; then the next place with its points, and so on:
 - `smooth` rounds the outlines. From place to place it bends softly;
   `straight` goes without a bend. Point 1 runs to point 1, so give the
   outlines the same number of points, from the same corner on.
+- An outline may be a word in place of points: `ellipse=0.3,0.2` (full
+  sizes, in the order of `plane`), `rect=0.3,0.2,0.03` (the last rounds the
+  corners). `loft 0,0,0 rect=0.3,0.3 0,1,0 ellipse=0.1,0.1` goes from
+  square to round.
+- `mirror`: write half of each outline, from one point on the middle to
+  another; the rest is its twin. The middle is where right is 0, with
+  `plane=side` where up is 0.
+- `follow` turns each outline to stand square to the way through the
+  places, for horns, spouts and trunks. Keep it narrower than the bend.
 - An open boat is a loft with a smaller `cut loft` in it.
+
+### Lines, seams and inlays: thin things on the skin
+
+    line 0.3,0.6,0.5 0,0.65,0.5 -0.4,0.6,0.5 width=0.012 color=chrome by=0.004
+    seam 0.1,0.3,0.5 0.1,0.7,0.5 width=0.008
+    inlay plate 0,0.8 0.4,0.8 0.3,1.1 0,1.1 plane=side at=0,0,0.5 color=glass by=0.004
+    inlay ball at=0.9,0.5,0.3 size=0.2,0.14,0.2 color=lamp by=0.01
+
+- `line` goes softly through its places (`straight`: with corners;
+  `closed`: back to the start) and slides onto the nearest skin of its
+  part, so places a little off it will do (up to a seventh of the model). `width=` is its
+  full width and stays the same everywhere; it does not break into dashes
+  at any size. With `color=` it is painted, `by=0.004` raises it, `by=-0.004`
+  presses it in. Trim, panel gaps, stitches, pinstripes, mouths, cracks.
+- `seam` is a pressed line that needs no colour: nearly half as deep as it
+  is wide, and dark inside.
+- `inlay SHAPE ...` sets a pane, a lamp, a badge or a sticker into the skin
+  so that it follows the curve: the shape says only where its edge is. `by=`
+  is how far it stands out, or lies deeper when below 0. A `plate` finds
+  the skin by itself on the side it is nearest to. Glass laid on a solid
+  body is dark and shines, as a car's window does.
+- Write them after the shapes they lie on. All three take `pair`, `copies`
+  and `along`.
+
+### Ways: things in a row along a curve
+
+    path rail helix r=0.8 height=2.8 turns=1.5 at=0,1,0
+    tube rail r=0.02 color=steel
+    box size=0.25,0.04,0.7 along=rail copies=16 level color=oak
+    cyl r=0.03,0 height=0.1 base copies=20 along=0.5,1,0 0,1.3,0 -0.8,0.9,0
+
+- `along=` stands the `copies` evenly on a curve, from its start to its
+  end, turned with it: their front looks along the curve and their up as
+  near to up as it can (`up=right` chooses another way). `level` keeps
+  them upright, for steps and posts. `at`, `turn`, `grow` and the like then
+  count from the place on the curve. Spikes, belly plates, links, rivets.
+- `path NAME` and places names a curve; the name stands for those places in
+  `along`, `tube`, `line`, `seam` and `loft`. Also `straight`, `closed`.
+- `path NAME helix r=0.3 height=2 turns=4` winds up from `at=`: stairs,
+  springs, cables. `r=0.3,0.1` narrows, `from=90` starts on the right (0 is
+  the front), `left` winds the other way.
 
 `text "GATE {i+1}"` writes A to Z, 0 to 9, spaces and
 `. , : ; ! ? ' - _ + = / \ ( ) < > * # % & $`; small letters come out as
@@ -280,7 +337,8 @@ people who walk about by themselves make a model of each. At most 24;
 
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock scales fur bark planks bricks hammered cloth wood
-marble knit, with `size` of one bump and `depth`.
+marble knit feathers, with `size` of one bump and `depth`. `size` is in
+metres on the finished model: `scale=` does not change it.
 
 - `wood`: grain that runs along the piece, with rings on its ends. For
   furniture, handles, stocks.
@@ -288,10 +346,30 @@ marble knit, with `size` of one bump and `depth`.
   width; staves around a cyl. Their ends meet only on something much longer
   than a board is wide. For one board use `wood`.
 - `marble`: soft clouds and thin veins. `knit`: rows of stitches.
-- For these four `size` is the width of one board, one ring, the way
+- `feathers`: rows that lie over each other and hang down; with
+  `run=front` they point to the back. `size` is the width of one.
+- For wood, planks, marble and knit `size` is the width of one board, one ring, the way
   between veins, or one stitch. Leave it out and it suits the piece.
   `lines=#5a5a66` is the colour of grain, veins or gaps, `run=up` (or front,
   right) the way they run when the longest side is not it.
+
+What `rough` and `metal` make of it, in pictures and in the game's files:
+
+| | `rough` | `metal` |
+|---|---|---|
+| mirror, chrome | 0.05 | 1 |
+| polished gold, brass | 0.15 | 1 |
+| steel, a blade | 0.3 | 1 |
+| car paint, glazed pottery | 0.1 | 0 |
+| plastic | 0.4 | 0 |
+| skin, wood, stone, cloth | 0.6 to 0.95 | 0 |
+
+A mirror shows the sky and the ground around it, so give chrome a light
+colour (`#e8eaee`) and round forms; a flat side shows one plain tone.
+
+`color=red,white` on `copies` goes through the list copy by copy.
+`color=pick(n,red,white,blue)` takes one by number: 0 is the first, and
+after the last it starts again.
 
 `clear=0.7` lets that much light through: 0 is solid, glass is 0.7, a wing
 0.5, water 0.5. It shows in pictures, in the files `clay glb` and
@@ -299,7 +377,7 @@ marble knit, with `size` of one bump and `depth`.
 in it as a part of its own. In a smooth model shown in the game it is solid
 for now: use `output voxels` for glass there.
 
-In a game, bark, fur, hammered and cloth, and all of these six, also give the
+In a game, bark, fur, hammered, cloth and the six below also give the
 voxels a matching surface texture.
 Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
 (a beast's: thick, creased, blotched),
@@ -344,7 +422,8 @@ part), `shoulder`, `hip_side`, `leg_long`. Its head's joint is at the chin:
 the top of the head is `head_size` up, the eyes at half.
 
 Your own pieces: `def NAME a=1 b=0.5` ... `end`, used like a kit piece.
-Inside, `for i 1..6` ... `end` and `if a>1` ... `else` ... `end`. A piece may
+`for i 1..6` ... `end` and `if a>1` ... `else` ... `end` work in a piece and
+anywhere else. A piece may
 `cut`, `keep`, `paint`, `raise` and `dent` too: that works on the piece's own
 shapes and never on what is around it.
 
@@ -361,6 +440,9 @@ cleaner faces than many small `ball`s.
 nothing, or some shapes in it do not (it names their line). `hidden`:
 nobody can see it. `thin`: finer than the smallest faces, it breaks up; a
 note says which lines are only too fine for voxels.
+`buried`: a shape lies wholly inside others and cannot be seen (eyes, lamps
+sunk too deep): move it out or make it an `inlay`. `misses`: a `cut`, `dent`,
+`raise`, `paint`, `line` or `inlay` touches nothing.
 `clash`: it runs through a part it does not hang on. `flat colours`: all
 colours are as light as each other. `balance`: it would fall over. The
 letter pictures show which part is where.

@@ -1009,8 +1009,13 @@ exactly that, and the engine counts whether it is so.
   clothes, parts and a pose. They stand still; people who move are models
   of their own.
 - Also in the language: `text "FIRST AID"` for letters, `loft` for blades and
-  hulls, `surface=wood`, `planks`, `marble` and `knit`, and a colour with
-  `clear=0.7` for glass, water and wings (see-through voxels in the game).
+  hulls, `surface=wood`, `planks`, `marble`, `knit` and `feathers`, and a
+  colour with `clear=0.7` for glass, water and wings (see-through voxels in
+  the game). `line` and `seam` lay thin trim and panel gaps on the skin,
+  `inlay` sets panes, lamps and badges into it, `along=` stands copies on a
+  curve and `path NAME helix` winds one (stairs, springs). Chrome is
+  `metal=1 rough=0.05`, car paint `rough=0.1`. The report names shapes that
+  are `buried` and strokes that touch nothing (`misses`).
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,
