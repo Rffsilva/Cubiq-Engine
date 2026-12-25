@@ -14,3 +14,4 @@ at 3.7 smooth
 at 4.2 smooth: hand_r at=0.46,0.58,0.40; chest twist=10
 at 5 grab: hand_l at=0.2,0.8,-0.2; hand_r at=0.2,0.8,0.2; spine bend=10
 lag 0.03
+life 1

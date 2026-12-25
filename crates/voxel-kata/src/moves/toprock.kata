@@ -17,3 +17,4 @@ at 1.33 mirror cross: hips up=-0.06 fwd=0.10 right=0.06 turn=16
 at 1.50 mirror cross: hips up=-0.11 fwd=0.17 right=0.05 turn=18; arms spread=62
 at 1.70 mirror home: hips up=-0.04 fwd=0.08 right=0.06 turn=8; arms spread=25; foot_r at=-0.08,0,0.07; foot_l at=0.04,0.26,-0.14
 at 1.88 mirror home: hips up=-0.10 fwd=0 right=0 turn=0; foot_r at=0,0.03,0.13; foot_l at=0,0,-0.13
+life 0.5

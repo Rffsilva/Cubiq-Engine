@@ -35,6 +35,11 @@ fn check(p: &Person) -> ApiResult<()> {
         colours.extend(w.trim.iter().map(|c| (format!("wear[{i}].trim"), c)));
         colours.extend(w.buttons.iter().map(|c| (format!("wear[{i}].buttons"), c)));
     }
+    for (field, hand) in [("hand_l", &p.hand_l), ("hand_r", &p.hand_r)] {
+        if let Some(h) = hand {
+            voxel_human::hand::Hand::parse(h).map_err(|e| ApiError::invalid(format!("person.{field}"), e))?;
+        }
+    }
     for (field, c) in colours {
         colour(c).map_err(|e| ApiError::invalid(format!("person.{field}"), e))?;
     }

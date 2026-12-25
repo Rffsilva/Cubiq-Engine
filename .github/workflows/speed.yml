@@ -103,6 +103,17 @@ jobs:
           ./after speed --scenes terrain --scales 1 --people 0,1,8,64 --no-calibration \
             --out people.json | tee people.txt
           { echo '```'; cat people.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Effects
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          for v in before after; do
+            [ -x "$v" ] && "./$v" speed --help | grep -q -- --effects || continue
+            { echo "$v"; "./$v" speed --scenes terrain --scales 1 --no-calibration --out "effects-$v.json" \
+              --effects campfire:0,campfire,campfire:4,smoke_plume,smoke_plume:4,steam,blast,splash,waterfall,fountain,snowfall,fog_bank,blizzard,lava_flow,tornado,explosion; } \
+              | tee -a effects.txt
+          done
+          { echo '```'; cat effects.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Crowds of voxel bodies
         shell: bash
         run: |

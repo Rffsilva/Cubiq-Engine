@@ -7,6 +7,8 @@ use std::collections::HashMap;
 pub enum Val {
     Num(f32),
     Word(String),
+    /// Places in a row, each as it is written: `x,y,z`.
+    Path(Vec<String>),
 }
 
 pub type Env = HashMap<String, Val>;
@@ -168,6 +170,7 @@ impl P<'_> {
                 match self.env.get(name) {
                     Some(Val::Num(v)) => Ok(*v),
                     Some(Val::Word(w)) => self.fail(&format!("'{name}' is the word '{w}', not a number")),
+                    Some(Val::Path(_)) => self.fail(&format!("'{name}' is a path, not a number")),
                     None => self.fail(&format!("nothing is called '{name}' here (set it with: let {name} = 1)")),
                 }
             }

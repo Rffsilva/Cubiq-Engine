@@ -642,6 +642,9 @@ impl Kata {
             out.turns.extend(turns);
         }
         let to_play = 1.0 / (step * fps);
+        if self.life > 0.0 {
+            crate::life::enliven(&mut out, self.life, &|end, t| self.touches(end, t / to_play));
+        }
         self.fly(&mut out, to_play);
         self.plant(&mut out, to_play);
         self.grip(&mut out, to_play);
@@ -689,6 +692,29 @@ impl Kata {
                 }
             }
         }
+    }
+
+    /// How much a hand or foot has to be where a beat puts it at the second
+    /// `t` of the text: at the beat and, if the next one puts it on the same
+    /// place, until then.
+    fn touches(&self, end: usize, t: f64) -> f64 {
+        const NEAR: f64 = 0.15;
+        let at = |b: &Beat| b.pose.reach.get(&end).map(|p| p.at);
+        let i = self.beats.partition_point(|b| b.t <= t);
+        let before = i.checked_sub(1).map(|i| &self.beats[i]);
+        let after = self.beats.get(i);
+        if let (Some(a), Some(b)) = (before.and_then(at), after.and_then(at))
+            && a.distance(b) < 0.02
+        {
+            return 1.0;
+        }
+        let near = |b: Option<&Beat>| {
+            b.filter(|b| at(b).is_some()).map_or(0.0, |b| {
+                let u = (1.0 - (b.t - t).abs() / NEAR).clamp(0.0, 1.0);
+                u * u * (3.0 - 2.0 * u)
+            })
+        };
+        near(before).max(near(after))
     }
 
     /// Feet that two beats in a row put on the same spot of the floor stay

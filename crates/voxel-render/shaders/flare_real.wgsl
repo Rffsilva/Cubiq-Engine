@@ -57,6 +57,9 @@ fn real_flame(q: Quad, uv: vec2<f32>, s: f32) -> Ink {
 // Haze: smoke so soft that only its large shapes show, at a third the cost.
 fn real_haze(q: Quad, p: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
     let r = length(p);
+    if (r >= 1.0) {
+        return Ink(q.body, 1.0, 0.0);
+    }
     let at = p * cells_of(q, 2.2) * 0.75 + s;
     let t = q.time * 0.12;
     let z = at + (noise(at * 1.3 + t) - 0.5) * (0.9 + 1.2 * q.rough);
@@ -76,6 +79,10 @@ fn real_smoke(q: Quad, p: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
     let t = q.time * 0.12;
     let cells = cells_of(q, 2.2);
     let r = length(p);
+    // Where even the thickest noise (fbm at most 1.04) leaves nothing.
+    if (r >= 1.0 || (1.0 - r) * 1.3 + 0.47 - q.eaten * 1.1 <= 0.0) {
+        return Ink(q.body, 1.0, 0.0);
+    }
     let at = p * cells * 0.75 + s;
     let roll = vec2<f32>(fbm(at + t), fbm(at + 23.7 - t)) - 0.5;
     let z = at + roll * (0.9 + 1.2 * q.rough);
@@ -84,6 +91,9 @@ fn real_smoke(q: Quad, p: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
     let n = fbm(z * 1.6 + 7.0);
     let high = (1.0 - r) * 1.3 + (n - 0.5) * 0.85 + (bill - 0.6) * 0.32;
     let thick = high - 0.12 - q.eaten * 1.1;
+    if (thick <= 0.0) {
+        return Ink(q.body, 1.0, 0.0);
+    }
     // The side towards the light: how much it falls that way.
     let step = light * 0.16;
     let z2 = (p + step) * cells * 0.75 + s + roll * (0.9 + 1.2 * q.rough);
@@ -292,30 +302,37 @@ fn real_curtain(q: Quad, uv: vec2<f32>, s: f32) -> Ink {
     let cells = cells_of(q, 7.0);
     let tall = max(q.aspect, 0.2);
     let y = uv.y;
-    // Water: long strands that run down, torn at the sides.
-    let sway = (noise(vec2<f32>(uv.x * 3.0 + s, y * tall * 0.8)) - 0.5) * 0.12;
-    let x = (uv.x + sway) * cells;
-    let big = fbm(vec2<f32>(x * 0.9 + s, y * tall * 0.35 + t * 0.8));
-    let fine = fbm(vec2<f32>(x * 3.6 + s + 9.0, y * tall * 0.9 + t * 1.7));
-    let strand = big * 0.55 + fine * 0.6;
-    let torn = 0.03 + 0.22 * q.rough * noise(vec2<f32>(s + 3.0, y * tall * 1.5 + t * 0.7));
-    let torn2 = 0.03 + 0.22 * q.rough * noise(vec2<f32>(s + 31.0, y * tall * 1.5 + t * 0.7));
-    let sides = smoothstep(0.0, 0.1, uv.x - torn) * smoothstep(0.0, 0.1, 1.0 - uv.x - torn2);
-    let ends = smoothstep(1.0, 0.97, y) * smoothstep(0.0, 0.18, y);
-    let wet = smoothstep(0.3, 0.62, strand) * sides * ends;
-    var c = mix(q.edge.rgb, q.body.rgb, smoothstep(0.3, 0.6, strand));
-    c = mix(c, q.core.rgb, smoothstep(0.55, 0.8, strand));
-    // Light: a foot that wanders, rays above it, dense where it folds.
-    let u = uv.x * cells * 0.35 + s;
-    let foot = 0.07 + 0.34 * fbm(vec2<f32>(u * 0.9, t * 0.12));
-    let up = (y - foot) / (1.0 - foot);
-    let bend = u * 2.2 + noise(vec2<f32>(u * 1.3, t * 0.2)) * 2.4;
-    let ray = fbm(vec2<f32>(bend * 3.1, t * 0.35 + up * 0.25)) * 0.6 + fbm(vec2<f32>(bend * 9.0, t * 0.5)) * 0.5;
-    let fold = 0.45 + 0.9 * sq(noise(vec2<f32>(bend * 0.9 + 4.0, t * 0.15)));
-    let veil = smoothstep(0.0, 0.07, up) * exp(-max(up, 0.0) * mix(4.2, 1.8, sq(ray))) * smoothstep(1.0, 0.75, up);
-    let k = clamp(veil * ray * fold * 1.9, 0.0, 1.0) * smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
-    let shine = mix(hot(q, 0.32 + k * 0.75), q.edge.rgb, smoothstep(0.25, 0.9, up) * 0.7);
-    c = mix(c, shine, q.soft);
+    var c = vec3<f32>(0.0);
+    var wet = 0.0;
+    var k = 0.0;
+    if (q.soft < 1.0) {
+        // Water: long strands that run down, torn at the sides.
+        let sway = (noise(vec2<f32>(uv.x * 3.0 + s, y * tall * 0.8)) - 0.5) * 0.12;
+        let x = (uv.x + sway) * cells;
+        let big = fbm(vec2<f32>(x * 0.9 + s, y * tall * 0.35 + t * 0.8));
+        let fine = fbm(vec2<f32>(x * 3.6 + s + 9.0, y * tall * 0.9 + t * 1.7));
+        let strand = big * 0.55 + fine * 0.6;
+        let torn = 0.03 + 0.22 * q.rough * noise(vec2<f32>(s + 3.0, y * tall * 1.5 + t * 0.7));
+        let torn2 = 0.03 + 0.22 * q.rough * noise(vec2<f32>(s + 31.0, y * tall * 1.5 + t * 0.7));
+        let sides = smoothstep(0.0, 0.1, uv.x - torn) * smoothstep(0.0, 0.1, 1.0 - uv.x - torn2);
+        let ends = smoothstep(1.0, 0.97, y) * smoothstep(0.0, 0.18, y);
+        wet = smoothstep(0.3, 0.62, strand) * sides * ends;
+        c = mix(q.edge.rgb, q.body.rgb, smoothstep(0.3, 0.6, strand));
+        c = mix(c, q.core.rgb, smoothstep(0.55, 0.8, strand));
+    }
+    if (q.soft > 0.0) {
+        // Light: a foot that wanders, rays above it, dense where it folds.
+        let u = uv.x * cells * 0.35 + s;
+        let foot = 0.07 + 0.34 * fbm(vec2<f32>(u * 0.9, t * 0.12));
+        let up = (y - foot) / (1.0 - foot);
+        let bend = u * 2.2 + noise(vec2<f32>(u * 1.3, t * 0.2)) * 2.4;
+        let ray = fbm(vec2<f32>(bend * 3.1, t * 0.35 + up * 0.25)) * 0.6 + fbm(vec2<f32>(bend * 9.0, t * 0.5)) * 0.5;
+        let fold = 0.45 + 0.9 * sq(noise(vec2<f32>(bend * 0.9 + 4.0, t * 0.15)));
+        let veil = smoothstep(0.0, 0.07, up) * exp(-max(up, 0.0) * mix(4.2, 1.8, sq(ray))) * smoothstep(1.0, 0.75, up);
+        k = clamp(veil * ray * fold * 1.9, 0.0, 1.0) * smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
+        let shine = mix(hot(q, 0.32 + k * 0.75), q.edge.rgb, smoothstep(0.25, 0.9, up) * 0.7);
+        c = mix(c, shine, q.soft);
+    }
     let a = mix(wet, k, q.soft);
     return Ink(vec4<f32>(c, q.body.a), 1.0, clamp(a * (1.0 - q.eaten), 0.0, 1.0));
 }

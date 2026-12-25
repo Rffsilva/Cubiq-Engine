@@ -831,3 +831,73 @@ fn smooth_pictures_are_sized_by_the_thing() {
         assert!(parse(&format!("model x\n{bad}\nball size=0.1")).is_err(), "{bad}");
     }
 }
+
+/// How far a person's finger bends in the poses of a text, degrees.
+fn bends(m: &voxel_clay::Model, part: &str) -> f32 {
+    let i = m.parts.iter().position(|p| p.name == part).expect(part);
+    let all = m.poses.iter().filter(|p| p.0 == i);
+    all.map(|p| {
+        glam::Quat::from_affine3(&p.1.into())
+            .angle_between(glam::Quat::IDENTITY)
+            .to_degrees()
+    })
+    .sum()
+}
+
+#[test]
+fn a_hand_closes_as_far_as_the_text_says() {
+    let of = |line: &str| bends(&read(&format!("model a\nperson man\n{line}")), "index2_r");
+    let (rest, fist, open, point) = (of(""), of("hand_r fist"), of("hand_r open"), of("hands point"));
+    assert!(fist > 60.0 && rest > 3.0 && rest < 40.0, "{rest} {fist}");
+    assert!(open < rest + 1.0 && point < 15.0, "{open} {point}");
+    for (line, says) in [
+        ("hand_r claw", "rest fist grip"),
+        ("hand_r fist\nhand_r open", "does something already"),
+        ("hold staff in hand_r", "no part 'staff'"),
+        ("part staff in hand_x", "is no hand"),
+        ("part staff in hand_r", "none of its shapes"),
+        ("pose sit seat=3", "seat is how high"),
+    ] {
+        let e = refused(&format!("model a\nperson man\n{line}"));
+        let last = 3 + line.matches('\n').count();
+        assert!(e.contains(says) && e.contains(&format!("line {last}")), "{line}: {e}");
+    }
+    assert!(refused("model a\nball size=1\nhand_r fist").contains("only a person"));
+}
+
+#[test]
+fn a_held_thing_goes_with_the_hand() {
+    let pole = "cyl r=0.015 height=1.4 color=#864";
+    let m = read(&format!("model a\nperson man\npart staff in hand_r\n{pole}"));
+    let find = |n: &str| m.parts.iter().position(|p| p.name.starts_with(n)).expect(n);
+    let (staff, hand) = (find("staff"), find("hand_r"));
+    assert_eq!(m.parts[staff].parent, Some(hand));
+    let gap = (m.parts[staff].frame.translation - m.parts[hand].frame.translation).length();
+    assert!((0.05..0.13).contains(&gap), "in the palm: {gap}");
+    assert_eq!(m.body.as_ref().unwrap().hands[1].as_deref(), Some("grip thick=0.03"));
+    // Made first and put there after, it is the same.
+    let n = read(&format!("model a\nperson man\npart staff on hips\n{pole}\nhold staff in hand_r"));
+    assert!(n.parts[staff].frame.abs_diff_eq(m.parts[staff].frame, 1e-3));
+}
+
+#[test]
+fn who_sits_has_the_thighs_on_the_seat_and_the_feet_on_the_floor() {
+    let hips = |t: &str| {
+        let m = read(&format!("model a\nperson man\n{t}"));
+        let i = m.parts.iter().position(|p| p.name == "hips").unwrap();
+        m.poses.iter().filter(|p| p.0 == i).map(|p| p.1.translation.y).sum::<f32>()
+    };
+    let (low, high) = (hips("pose sit seat=0.40"), hips("pose sit seat=0.50"));
+    assert!((high - low - 0.10).abs() < 0.002, "{low} {high}");
+    assert!(low < -0.35 && hips("") == 0.0);
+}
+
+#[test]
+fn a_bust_has_no_legs_and_stands_on_the_floor() {
+    let m = read("model a\nperson woman bust");
+    let has = |n: &str| m.parts.iter().any(|p| p.name == n);
+    assert!(has("head") && has("jaw") && !has("leg_r") && !has("hand_l"));
+    let all = mesh(&m, Fine::default());
+    let (lo, hi) = all.bounds();
+    assert!(lo.y.abs() < 0.01 && (0.4..0.75).contains(&hi.y), "{lo} {hi}");
+}

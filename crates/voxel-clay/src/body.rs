@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Affine3A, Mat4, Vec3};
+use voxel_human::bust::{Bust, joints, mix, renumber};
 use voxel_human::{Check, Figure, Person};
 
 use crate::field::{Field, Paint};
@@ -30,7 +31,15 @@ pub struct Body {
     pub with: Vec<usize>,
     /// Clothes and hair made for this figure, see [`crate::dress`].
     pub outfit: Option<Arc<Outfit>>,
+    /// What the left and the right hand do, as `voxel_human::hand` reads
+    /// it, when the text says so or they hold something.
+    pub hands: [Option<String>; 2],
+    /// The mouth is open: teeth and tongue show.
+    pub open: bool,
 }
+
+/// The layer of what is too small for voxels: brows, lashes.
+pub const FINE: u32 = u32::MAX;
 
 /// Clothes and hair as sheets round a figure, bound to its joints as its
 /// skin is.
@@ -44,11 +53,65 @@ pub struct Outfit {
     pub faces: Vec<[u32; 3]>,
     /// By face: which piece it is of, from the skin outward.
     pub layer: Vec<u32>,
+    /// By corner of the figure: the skin's colour there (lips, cheeks).
+    pub tint: Vec<Vec3>,
     /// By corner of the figure: under cloth, not seen.
     pub hides: Vec<bool>,
 }
 
+impl voxel_human::bust::Cut for Outfit {
+    fn place(&self, i: u32, rest: &[Mat4]) -> Vec3 {
+        let i = i as usize;
+        mix(rest, &self.joint[i], &self.weight[i]).transform_point3(self.at[i])
+    }
+
+    fn between(&mut self, a: u32, b: u32, t: f32) -> u32 {
+        let (a, b) = (a as usize, b as usize);
+        self.at.push(self.at[a].lerp(self.at[b], t));
+        self.normal
+            .push(self.normal[a].lerp(self.normal[b], t).normalize_or(self.normal[a]));
+        self.paint.push(self.paint[a]);
+        let (j, w) = joints([(a, 1.0 - t), (b, t)].into_iter().map(|(i, k)| (self.joint[i], self.weight[i], k)));
+        self.joint.push(j);
+        self.weight.push(w);
+        self.at.len() as u32 - 1
+    }
+
+    fn end(&mut self, of: &[u32], way: Vec3, out: f32, rest: &[Mat4]) -> u32 {
+        let n = of.len() as f32;
+        let (j, w) = joints(of.iter().map(|i| (self.joint[*i as usize], self.weight[*i as usize], 1.0 / n)));
+        let back = mix(rest, &j, &w).inverse();
+        let mid = of.iter().map(|i| self.place(*i, rest)).sum::<Vec3>() / n + way * out;
+        self.at.push(back.transform_point3(mid));
+        self.normal.push(back.transform_vector3(way).normalize_or(way));
+        self.paint.push(self.paint[of[0] as usize]);
+        self.joint.push(j);
+        self.weight.push(w);
+        self.at.len() as u32 - 1
+    }
+}
+
 impl Outfit {
+    /// Cuts it as a bust is cut and moves it to where that stands. `hair`:
+    /// the first layer that is hair and gets no flat ends.
+    pub fn bust(&mut self, bust: &Bust, hair: u32) {
+        let (all, layer) = (std::mem::take(&mut self.faces), std::mem::take(&mut self.layer));
+        let mut named = layer.clone();
+        named.dedup();
+        for l in named {
+            let mut own: Vec<[u32; 3]> = all.iter().zip(&layer).filter(|f| *f.1 == l).map(|f| *f.0).collect();
+            bust.cut(self, &mut own, (l < hair).then(|| 0.0005 * (l + 1) as f32));
+            self.layer.extend(own.iter().map(|_| l));
+            self.faces.extend(own);
+        }
+        let old = renumber(self.faces.iter_mut());
+        self.at = old.iter().map(|i| self.at[*i] + Vec3::Y * bust.up).collect();
+        self.normal = old.iter().map(|i| self.normal[*i]).collect();
+        self.paint = old.iter().map(|i| self.paint[*i]).collect();
+        self.joint = old.iter().map(|i| self.joint[*i]).collect();
+        self.weight = old.iter().map(|i| self.weight[*i]).collect();
+    }
+
     /// The corners and normals when the joints are moved.
     pub fn posed(&self, by: &[Mat4]) -> (Vec<Vec3>, Vec<Vec3>) {
         (0..self.at.len())
@@ -76,7 +139,7 @@ impl Outfit {
 }
 
 /// The joint that moves a corner most.
-fn main_joint(f: &Figure, i: usize) -> usize {
+pub(crate) fn main_joint(f: &Figure, i: usize) -> usize {
     let w = f.weight[i];
     let k = (1..4).fold(0, |a, b| if w[b] > w[a] { b } else { a });
     f.joint[i][k] as usize
@@ -110,9 +173,11 @@ const WHITE: Vec3 = Vec3::new(0.90, 0.88, 0.85);
 /// The colour of one corner of the figure's part `name`.
 fn tint(name: &str, front: f32, c: [Vec3; 3]) -> Option<Vec3> {
     Some(match name {
-        "bare" => c[0],
+        "bare" | "skin" => c[0],
         "tights" => c[1],
         "lashes" => Vec3::new(0.12, 0.09, 0.07),
+        "teeth" => Vec3::new(0.86, 0.83, 0.76),
+        "tongue" => Vec3::new(0.66, 0.32, 0.30),
         "eye" if front > 0.97 => Vec3::splat(0.04),
         "eye" if front > 0.86 => c[2],
         "eye" => WHITE,
@@ -168,14 +233,20 @@ fn close(points: &mut Vec<Vec3>, faces: &mut Vec<[(u32, u32); 3]>) {
     }
 }
 
+/// The parts of a figure that are its solid body: the skin, or what shows
+/// of it and the suit over the rest.
+fn flesh(bare: bool) -> &'static [&'static str] {
+    if bare { &["skin"] } else { &["bare", "tights"] }
+}
+
 /// The solid pieces of a body, joint by joint: colour (0 skin, 1 suit, 2
 /// eye) and shape, seen from the joint.
-pub fn pieces(f: &Figure, colours: [Vec3; 3]) -> Vec<(usize, usize, Shape)> {
+pub fn pieces(f: &Figure, colours: [Vec3; 3], skin: &[Vec3]) -> Vec<(usize, usize, Shape)> {
     let m = f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO);
     let (at, normal) = f.posed(&m);
     let mut out = Vec::new();
     // Skin and suit together are the solid body.
-    for (names, kind) in [(&["bare", "tights"][..], 0), (&["eye"][..], 2)] {
+    for (names, kind) in [(flesh(colours[0] == colours[1]), 0), (&["eye"][..], 2)] {
         type Piece = (Vec<Vec3>, Vec<[(u32, u32); 3]>, Vec<[u8; 3]>, HashMap<[i32; 3], u32>);
         let mut by: HashMap<usize, Piece> = HashMap::new();
         for p in f.parts.iter().filter(|p| names.contains(&p.name.as_str())) {
@@ -190,7 +261,11 @@ pub fn pieces(f: &Figure, colours: [Vec3; 3]) -> Vec<(usize, usize, Shape)> {
                         points.push(at[i] - zero);
                         points.len() as u32 - 1
                     });
-                    let c = tint(&p.name, normal[i].x, colours).unwrap_or(WHITE);
+                    let c = match skin.get(i).filter(|_| p.name == "skin") {
+                        // In steps, for there is a list of them.
+                        Some(c) => (*c * 32.0).round() / 32.0,
+                        None => tint(&p.name, normal[i].x, colours).unwrap_or(WHITE),
+                    };
                     let c = (c * 255.0).round().to_array().map(|v| v as u8);
                     let c = tints.iter().position(|x| *x == c).unwrap_or_else(|| {
                         tints.push(c);
@@ -292,8 +367,9 @@ pub fn put_on(m: &mut Model, outfit: Outfit, bare: bool) {
         body.colours[1] = body.colours[0];
     }
     let body = body.clone();
+    let skin = body.outfit.as_ref().map_or(&[][..], |o| &o.tint);
     // The solid pieces have their colours in them.
-    for (j, kind, shape) in pieces(&body.figure, body.colours.map(|c| m.colours[c].rgb)) {
+    for (j, kind, shape) in pieces(&body.figure, body.colours.map(|c| m.colours[c].rgb), skin) {
         let eye = |i: &Item| i.colour == body.colours[2];
         if let Some(part) = body.part[j]
             && let Some(i) = m
@@ -314,6 +390,20 @@ const PAINTED: &[&str] = &[
 ];
 
 impl Body {
+    /// Clothes hide enough: no suit is worn under them.
+    pub fn bare(&self) -> bool {
+        self.colours[0] == self.colours[1]
+    }
+
+    /// The parts of the figure that are drawn.
+    pub fn drawn(&self) -> impl Iterator<Item = &'static str> {
+        let mouth: &[&str] = if self.open { &["teeth", "tongue"] } else { &[] };
+        let mouth = mouth.iter().copied();
+        // Who is dressed has lashes among the hair.
+        let lashes = self.outfit.is_none().then_some("lashes");
+        flesh(self.bare()).iter().copied().chain(["eye"]).chain(lashes).chain(mouth)
+    }
+
     /// The part whose paint a joint of the figure takes.
     fn limb_of(&self, m: &Model, j: usize) -> usize {
         let mut p = self.part_of(j);
@@ -414,18 +504,25 @@ impl Body {
         let mut paint = vec![Paint::default(); at.len()];
         let mut used = vec![false; at.len()];
         let mut skin = vec![false; at.len()];
-        for p in &f.parts {
+        // The skin shares corners with what shows beside a suit.
+        for p in self
+            .drawn()
+            .chain(self.outfit.is_some().then_some("lashes"))
+            .filter_map(|n| f.part(n))
+        {
             for i in p.levels[0].iter().flatten().map(|i| *i as usize) {
                 let Some(rgb) = tint(&p.name, rest[i].x, c.map(|c| c.rgb)) else {
                     continue;
                 };
                 let of = match p.name.as_str() {
-                    "bare" | "lashes" => c[0],
+                    "bare" | "skin" | "lashes" => c[0],
                     "tights" => c[1],
                     _ => c[2],
                 };
+                let own = self.outfit.as_ref().and_then(|o| o.tint.get(i));
+                let rgb = own.filter(|_| p.name == "skin").copied().unwrap_or(rgb);
                 used[i] = true;
-                skin[i] = matches!(p.name.as_str(), "bare" | "tights");
+                skin[i] = matches!(p.name.as_str(), "bare" | "skin" | "tights");
                 paint[i] = Paint {
                     rgb,
                     rough: of.rough,
@@ -495,7 +592,7 @@ impl Body {
         let f = &self.figure;
         // What is seen: the suit stands off the skin in places.
         let shown = self.shown(m);
-        let all = [self.faces(&shown, "bare", 0), self.faces(&shown, "tights", 0)].concat();
+        let all: Vec<_> = flesh(self.bare()).iter().flat_map(|n| self.faces(&shown, n, 0)).collect();
         (0..3)
             .map(|k| {
                 let upper = ["", "arm_l", "arm_r"][k];
@@ -595,7 +692,7 @@ impl Body {
             ..Mesh::default()
         };
         let shown = self.shown(m);
-        for name in ["bare", "tights", "eye", "lashes"] {
+        for name in self.drawn() {
             for t in self.faces(&shown, name, 0) {
                 let hidden = |i: &u32| self.outfit.as_ref().is_some_and(|o| o.hides.get(*i as usize) == Some(&true));
                 if t.iter().all(hidden) {

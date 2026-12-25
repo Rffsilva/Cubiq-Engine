@@ -1675,7 +1675,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
                 if g.dead.len() >= 4 { "bad" } else { "warn" },
                 "dead_parts",
                 format!("these never move: {}", g.dead.join(", ")),
-                "real bodies move as a whole: turn the chest with the arm, sway the free arm, keep the head on the target; or lay a `wave chest bend=2 every=3` under it",
+                "real bodies move as a whole: turn the chest with the arm, sway the free arm, keep the head on the target; or lay a `wave chest bend=2 every=3` under it, or write `life 1`",
             );
         }
         if let Some(x) = g.spread
@@ -1689,7 +1689,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
                     x * 1000.0,
                     norms::SPREAD.0 * 1000.0
                 ),
-                "add `lag 0.03`, start the hips a beat before the chest and the chest before the arm",
+                "add `lag 0.03`, start the hips a beat before the chest and the chest before the arm, or write `life 1`",
             );
         }
     }

@@ -9,3 +9,4 @@ at 0.4 l
 at 0.6 m: hand_r at=0.40,1.02,0.10; hand_l at=0.40,1.0,-0.10
 at 0.8 r
 lag 0.03
+life 0.5

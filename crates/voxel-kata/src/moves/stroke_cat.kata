@@ -12,3 +12,4 @@ at 3.6 low: head lean=8
 at 4.3 low: hand_r at=0.34,0.32,0.28; chest twist=6
 at 5.2 stand
 lag 0.04
+life 1

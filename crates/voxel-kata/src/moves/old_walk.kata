@@ -18,3 +18,4 @@ at 0.88 mirror reach: hips fwd=0.35 right=-0.015 up=-0.045
 at 0.96 contact: hips fwd=0.38 right=0 up=-0.055
 plant foot_r 0.12-0.4
 plant foot_l 0.6-0.88
+life 1

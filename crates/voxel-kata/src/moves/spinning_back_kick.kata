@@ -18,3 +18,4 @@ at 1.22 down: hips fwd=0.12
 at 1.52 guard: hips turn=385 fwd=0.05 up=-0.08
 at 1.9 guard stop: hips turn=385 fwd=0.05 up=-0.05
 event 0.72 hit
+life 1

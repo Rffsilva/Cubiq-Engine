@@ -12,3 +12,4 @@ at 2.5 offer
 at 3.4 offer: hand_r at=0.45,1.02,0.03; hand_l at=0.42,1.0,-0.06
 at 4.4 offer
 lag 0.04
+life 0.5

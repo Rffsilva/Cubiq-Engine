@@ -12,3 +12,4 @@ at 1.42 after out
 at 2 ready: hips fwd=0.36
 event 1.18 throw hand_r
 lag 0.03
+life 0.5

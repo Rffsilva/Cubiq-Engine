@@ -24,3 +24,4 @@ at 3.68 a
 wave hips lean=4 every=0.46
 wave hand_r twist=30 every=0.46 on=1.8
 lag 0.02
+life 1

@@ -17,3 +17,4 @@ at 4.8 beat: hand_r at=0.34,1.60,0.24
 at 5.0 beat: hand_r at=0.44,1.42,0.22
 at 6 beat: hand_r at=0.28,1.04,0.18
 lag 0.03
+life 1
