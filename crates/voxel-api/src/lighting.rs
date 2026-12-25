@@ -158,6 +158,11 @@ pub struct Lighting {
     /// stays in colour, like a cat's orange); none when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ink_keep: Option<String>,
+    /// A soft shadow on the ground under smooth figures where they touch
+    /// it, 0 (none) to 1 (dark), so that they stand on it. None: 0.75 with
+    /// "toon" (the drawn look has no other cue), 0 with "real".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_shadow: Option<f64>,
 }
 
 /// A black-and-white drawn picture (see [`Lighting::ink`]).
@@ -194,6 +199,9 @@ impl FigureLight {
         *self == FigureLight::Real
     }
 }
+
+/// How dark the shadow under toon figures is when a game sets none.
+pub const TOON_CONTACT: f64 = 0.75;
 
 fn outline_width_default() -> f64 {
     2.5
@@ -254,6 +262,7 @@ impl Default for Lighting {
             rim_colour: None,
             ink: Ink::None,
             ink_keep: None,
+            contact_shadow: None,
         }
     }
 }
@@ -329,6 +338,9 @@ pub struct LightParams {
     pub ink: f32,
     /// Linear colour whose hue stays in colour under ink; None: none.
     pub ink_keep: Option<[f32; 3]>,
+    /// How dark the shadow under smooth figures where they touch the
+    /// ground is, 0 to 1.
+    pub contact_shadow: f32,
 }
 
 impl LightParams {
@@ -366,6 +378,7 @@ impl LightParams {
         rim_colour: None,
         ink: 0.0,
         ink_keep: None,
+        contact_shadow: 0.0,
     };
 
     /// The classic fixed afternoon light (previews, worlds without
@@ -448,6 +461,9 @@ impl Lighting {
         range("wind_heading", self.wind_heading, -360.0, 360.0)?;
         range("outline_width", self.outline_width, 0.0, 12.0)?;
         range("line_swell", self.line_swell, 0.0, 3.0)?;
+        if let Some(c) = self.contact_shadow {
+            range("contact_shadow", c, 0.0, 1.0)?;
+        }
         if !(2..=5).contains(&self.toon_tones) {
             return Err(ApiError::invalid("toon_tones", "2 to 5"));
         }
@@ -577,6 +593,7 @@ impl Lighting {
             Ink::Inverted => 2.0,
         };
         p.ink_keep = self.ink_keep.as_deref().map(|c| linear("ink_keep", c)).transpose()?;
+        p.contact_shadow = self.contact_shadow.unwrap_or(if p.toon { TOON_CONTACT } else { 0.0 }) as f32;
         Ok(p)
     }
 
@@ -671,6 +688,7 @@ impl LightParams {
             rim_colour: both(self.rim_colour, to.rim_colour),
             ink: pick(t, self.ink, to.ink),
             ink_keep: both(self.ink_keep, to.ink_keep),
+            contact_shadow: f(self.contact_shadow, to.contact_shadow),
         }
     }
 }
@@ -801,6 +819,26 @@ mod tests {
         let back: Lighting = toml::from_str(&text).unwrap();
         assert_eq!(back, Lighting::default());
         assert_eq!(toml::from_str::<Lighting>("").unwrap(), Lighting::default());
+    }
+
+    #[test]
+    fn toon_figures_stand_in_their_shadow() {
+        assert_eq!(Lighting::default().params().unwrap().contact_shadow, 0.0);
+        let toon = Lighting {
+            figure_light: FigureLight::Toon,
+            ..Default::default()
+        };
+        assert_eq!(toon.params().unwrap().contact_shadow, TOON_CONTACT as f32);
+        let none = Lighting {
+            contact_shadow: Some(0.0),
+            ..toon.clone()
+        };
+        assert_eq!(none.params().unwrap().contact_shadow, 0.0);
+        let bad = Lighting {
+            contact_shadow: Some(2.0),
+            ..toon
+        };
+        assert!(bad.params().is_err());
     }
 
     #[test]

@@ -358,6 +358,7 @@ impl VoxelServer {
                     width: tw,
                     height: th,
                     view: a.view,
+                    frames: None,
                 });
                 tiles.push(label);
             }

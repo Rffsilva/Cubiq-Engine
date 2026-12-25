@@ -150,6 +150,13 @@ The rest of the text is the same for both. In a smooth model parts that
 makes it bend with a `person`'s body under it, as cloth does. Arms that hang
 against the body are worked out held away from it, so they do not stick.
 
+A smooth model's picture is as fine as the thing needs: people and
+creatures get 2048 dots across it, things up to 0.5 m 512 and things up to
+2.5 m 1024. `output smooth size=1024 faces=12000` chooses for itself (size
+256, 512, 1024, 2048 or 4096; faces 500 to 100000 in the finest copy). Each
+step down needs a quarter of the memory: a picture of 2048 costs about
+60 MB while drawn, so a room of 60 props wants 1024 or less.
+
 ### Skin, eyes, hair and clothes of a person
 
     skin #c99474 lips=#a8505a brows=0.6 stubble=0 freckles=0.5
