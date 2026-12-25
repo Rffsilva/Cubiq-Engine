@@ -29,6 +29,9 @@ pub struct Lie {
     /// Scales point to the far end of the axis along (1) or back (-1).
     tip: f32,
     ball: bool,
+    /// Where hair and scales point, for shapes with flat sides: a roof has
+    /// rows of shingles down each of its slopes.
+    flat: Option<Vec3>,
 }
 
 /// A place on a piece, in metres.
@@ -82,6 +85,10 @@ impl Lie {
             round,
             tip: if on < 0.0 { -1.0 } else { 1.0 },
             ball: matches!(i.shape, Shape::Ball { .. }),
+            flat: matches!(i.shape, Shape::Box { .. } | Shape::Hull { .. } | Shape::Plate { .. }).then(|| match c.run {
+                Some(k) => Vec3::AXES[k] * if way[k] > 0.0 { 1.0 } else { -1.0 },
+                None => way.normalize_or(Vec3::NEG_Y),
+            }),
         }
     }
 
@@ -175,7 +182,10 @@ impl Lie {
                 (0.0, t, l)
             }
             Surface::Feathers => self.feathers(&self.spot(i, p), self.size(c).max(least * 4.0)),
-            Surface::Scales => self.scales(&self.spot(i, p), self.size(c).max(least * 3.4)),
+            Surface::Scales => {
+                let size = self.size(c).max(least * 3.4);
+                self.scales(self.down(i, p, size).unwrap_or_else(|| self.around(&self.spot(i, p), size)), size)
+            }
             Surface::Rock | Surface::Layers => {
                 let size = self.size(c).max(least * 3.5);
                 let q = p * i.stretch / size + Vec3::new(own(1), own(2), own(3)) * 40.0;
@@ -293,9 +303,24 @@ impl Lie {
         )
     }
 
-    /// Rows of round scales, each over the roots of the next, half a scale
-    /// further round.
-    fn scales(&self, s: &Spot, size: f32) -> (f32, f32, f32) {
+    /// A place on a flat side: across it, in scales, and down it, in metres.
+    /// Nothing on sides that scales point straight at or away from.
+    fn down(&self, i: &Item, p: Vec3, size: f32) -> Option<(f32, f32, f32)> {
+        let to = self.flat?;
+        let step = self.half.z / i.stretch * 0.02;
+        let d = |a: Vec3| i.shape.distance(p + a * step) - i.shape.distance(p - a * step);
+        let n = Vec3::new(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)).try_normalize()?;
+        let along = to - n * to.dot(n);
+        if along.length() < 0.2 {
+            return None;
+        }
+        let along = along.normalize();
+        let q = (p - self.mid) * i.stretch;
+        Some((q.dot(n.cross(along)) / size, q.dot(along), 1e6))
+    }
+
+    /// The same on a round piece, where whole scales go round it.
+    fn around(&self, s: &Spot, size: f32) -> (f32, f32, f32) {
         let (hy, hz) = (self.half.y, self.half.z);
         let n = (TAU * ((hy * hy + hz * hz) * 0.5).sqrt() / size).round().max(5.0);
         let u = if self.round || hz * 4.0 > hy {
@@ -309,7 +334,13 @@ impl Lie {
         } else {
             s.along
         };
-        let v = along * self.tip / size * 1.55 + 1000.0;
+        (u, along * self.tip, n)
+    }
+
+    /// Rows of round scales, each over the roots of the next, half a scale
+    /// further round.
+    fn scales(&self, (u, v, n): (f32, f32, f32), size: f32) -> (f32, f32, f32) {
+        let v = v / size * 1.55 + 1000.0;
         let row = v.floor();
         let (mut best, mut id, mut f, mut t, mut edge) = (row, 0.0, 0.0, 0.0, 1.0);
         for k in 0..3 {

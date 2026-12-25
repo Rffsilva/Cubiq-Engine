@@ -232,3 +232,24 @@ fn scales_are_rows_that_point_to_the_tail() {
     }
     assert!(-down > up * 2.0, "up {up}, down {down}");
 }
+
+/// How the light falls on a roof: rows of shingles lie level down its slope,
+/// so a scale further along the ridge it looks the same.
+#[test]
+fn shingles_lie_level_down_a_roof() {
+    let text = "model roof\ncolor r #808080 surface=scales size=0.2 depth=0.02\n\
+        hull 2,0,2 -2,0,2 2,0.2,2 -2,0.2,2 2,1.6,0 -2,1.6,0 2,1.8,0 -2,1.8,0 color=r";
+    let m = parse(text).unwrap();
+    let f = Field::new(&m);
+    let g = &f.groups[0];
+    let at = |x: f32, down: f32| Vec3::new(x, 1.8, 0.0).lerp(Vec3::new(x, 0.2, 2.0), down);
+    let (mut same, mut other) = (0.0f32, 0.0f32);
+    for k in 0..400 {
+        let (x, down) = ((k % 20) as f32 * 0.031 - 0.8, 0.2 + (k / 20) as f32 * 0.03);
+        let d = |x: f32| f.at(g, at(x, down)).d;
+        same = same.max((d(x) - d(x + 0.2)).abs());
+        other = other.max((d(x) - d(x + 0.1)).abs());
+    }
+    assert!(same < 0.002, "{same}");
+    assert!(other > 0.01, "{other}");
+}
