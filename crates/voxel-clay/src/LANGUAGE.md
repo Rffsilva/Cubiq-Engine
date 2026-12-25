@@ -336,6 +336,16 @@ numbers, and poses (stand walk run sit lie upright ...). Its joints are parts.
 Use it for every animal, a toy or a statue too; `{"example": "animal"}`
 lists kinds, poses and settings.
 
+    real sofa_02 height=0.8
+    real wooden_axe_02 at=0.1,1,0.3 color=#7a2f22 keep=0.5
+
+`real` puts a real thing in, shape and picture: one of about 750 free scans and
+fine models of furniture, tools, weapons, vessels, statues, clothes, machines,
+ships, food, rocks, shells, bones and plants. It is a shape like `box`, so cut
+it, paint it, recolour it, build on it. For any still object look there before
+you write one: `{"example": "real"}` has the guide and every name,
+`{"example": "real old wooden chair"}` the best fits for some words.
+
 `output` says how the model is shown; without it the game's look decides
 (tool `project_look`; voxels unless it was changed). `voxels`: cubes like the
 world's. `smooth`: one skin with fine pictures on it that bends at
@@ -792,6 +802,9 @@ letter pictures show which part is where.
 
 ## From words or a picture to a model
 
+0. Is it, or a piece of it, a thing there is a `real` one of? Ask for it by
+   words first (`{"example": "real ..."}`), start from the nearest and change
+   what differs. Write the rest around it.
 1. Say the outline first: what are the two or three biggest masses, how
    tall against wide, where does the weight stand? Get these right before
    any detail: people know a thing by its outline.

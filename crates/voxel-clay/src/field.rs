@@ -506,7 +506,9 @@ impl<'a> Field<'a> {
         let m = self.model;
         let g = &self.groups[last];
         let adds = g.items.iter().filter(|i| m.items[**i].op == Op::Add).count();
-        if adds < 2 || self.round > 0.0 || self.wobble > 0.0 || m.style.get("facets") > 0.0 {
+        let bent = self.round > 0.0 || self.wobble > 0.0 || m.style.get("facets") > 0.0;
+        let real = |i: usize| m.items[i].shape.is_pictured();
+        if adds < 2 || bent && !g.items.iter().any(|i| real(*i)) {
             return self.divide();
         }
         let joins = |i: usize| m.items[i].blend > 0.0 || m.parts[m.items[i].part].melt > 0.0;
@@ -517,7 +519,7 @@ impl<'a> Field<'a> {
         let mut left = adds;
         let mut out: Vec<(usize, Vec<usize>)> = Vec::new();
         for (at, &i) in g.items.iter().enumerate() {
-            if left < 2 || m.items[i].op != Op::Add || joins(i) || !crate::exact::is_thin(&m.items[i]) {
+            if left < 2 || m.items[i].op != Op::Add || joins(i) || !real(i) && (bent || !crate::exact::is_thin(&m.items[i])) {
                 continue;
             }
             let free = g.items.iter().enumerate().all(|(k, &j)| {
@@ -525,16 +527,20 @@ impl<'a> Field<'a> {
                 k == at
                     || match o.op {
                         Op::Add => !joins(j) || !meets(i, j, o.blend.max(m.parts[o.part].melt)),
+                        // Their faces are cut one by one.
+                        _ if real(i) => true,
                         Op::Cut => k < at || !meets(i, j, o.blend),
                         Op::Keep => k < at,
                         _ => true,
                     }
             });
             if free {
-                let on = g.items[at + 1..]
-                    .iter()
-                    .copied()
-                    .filter(|&j| matches!(m.items[j].op, Op::Paint | Op::Press(_)) && meets(i, j, self.least + m.items[j].blend));
+                let on = g.items[at + 1..].iter().copied().filter(|&j| match m.items[j].op {
+                    Op::Add => false,
+                    Op::Keep => real(i) && m.items[i].within.starts_with(&m.items[j].within),
+                    Op::Cut => real(i) && meets(i, j, 0.0) && m.items[i].within.starts_with(&m.items[j].within),
+                    _ => meets(i, j, self.least + m.items[j].blend),
+                });
                 out.push((i, std::iter::once(i).chain(on).collect()));
                 left -= 1;
             }
@@ -1438,8 +1444,18 @@ impl<'a> Field<'a> {
         let it = &self.model.items[i];
         let c = &self.model.colours[it.colour];
         let mut rgb = c.rgb;
+        // How rough and how much of a metal it is there.
+        let mut sheen = (c.rough, c.metal);
         if let Shape::Skin(s) = &it.shape {
-            rgb = Vec3::from_array(s.colour(it.back.transform_point3(p)));
+            let q = it.back.transform_point3(p);
+            if let Some(look) = s.pictured(q, least / it.stretch.max(1e-9), c.rgb) {
+                rgb = look.rgb;
+                if s.picture.as_ref().is_some_and(|o| o.keep >= 1.0 || o.new != [None; 3]) {
+                    sheen = (look.rough, look.metal);
+                }
+            } else {
+                rgb = Vec3::from_array(s.colour(q));
+            }
         }
         if let Some((to, along)) = c.to {
             let (lo, hi, reach) = self.parts[it.part];
@@ -1514,8 +1530,8 @@ impl<'a> Field<'a> {
         }
         Paint {
             rgb,
-            rough: if set { c.rough.min(0.08) } else { c.rough },
-            metal: c.metal,
+            rough: if set { c.rough.min(0.08) } else { sheen.0 },
+            metal: sheen.1,
             glow: c.glow,
             clear: if set { 0.0 } else { c.clear },
             // Styles without fine detail stay plain.

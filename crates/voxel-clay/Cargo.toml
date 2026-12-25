@@ -13,6 +13,7 @@ image.workspace = true
 png.workspace = true
 voxel-human.workspace = true
 voxel-animal.workspace = true
+voxel-real.workspace = true
 voxel-mesh.workspace = true
 
 [[bin]]

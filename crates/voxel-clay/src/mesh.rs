@@ -380,6 +380,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     // Exact faces alone need no working out.
     if let [i] = g.items[..]
         && let Shape::Skin(s) = &m.items[i].shape
+        && s.picture.is_none()
         && st.get("facets") == 0.0
         && st.get("wobble") == 0.0
         && st.get("round") == 0.0
@@ -533,7 +534,8 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         return o;
     }
     // Flat and gently bent stretches need few faces.
-    if busy.is_none() && (!exact || mesh.faces.len() > 3000) {
+    let pictured = g.items.iter().any(|i| pictured(&m.items[*i]));
+    if !pictured && busy.is_none() && (!exact || mesh.faces.len() > 3000) {
         let tint = if g.items.len() > 1 {
             tints(f, g, &mesh)
         } else {
@@ -555,6 +557,9 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     if fine.finish && fine.lines && !m.weather.is_empty() {
         wear_out(f, g, &mut mesh, !exact, fine.cells);
     }
+    if pictured && fine.lines {
+        show(f, g, &mut mesh, fine.cells);
+    }
     let mut normal = vec![Vec3::ZERO; mesh.at.len()];
     for t in 0..mesh.faces.len() {
         let n = mesh.normal(t);
@@ -563,7 +568,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         }
     }
     let mut raw: Vec<(Paint, usize)> = spread(mesh.at.chunks(2000).collect(), |c| {
-        c.iter().map(|p| f.paint(g, *p)).collect::<Vec<_>>()
+        c.iter().map(|p| own_paint(f, g, *p)).collect::<Vec<_>>()
     })
     .concat();
     if g.items.len() > 1 {
@@ -571,7 +576,15 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     }
     // How far
     let mut lift = crate::score::lift(f, g, &mesh.at, fine.lines);
-    let done = |p: Paint, at: Vec3, n: Vec3| if fine.finish { f.finish(p, at, n.normalize_or(Vec3::Y)) } else { p };
+    let done = |p: Paint, at: Vec3, n: Vec3| {
+        let n = n.normalize_or(Vec3::Y);
+        match fine.finish {
+            // Its picture has the dark of its corners in it.
+            true if pictured && m.weather.is_empty() => f.finish_open(p, at, n),
+            true => f.finish(p, at, n),
+            false => p,
+        }
+    };
     let each: Vec<usize> = (0..raw.len()).collect();
     mesh.paint = spread(each.chunks(2000).collect(), |c| {
         c.iter()
@@ -592,7 +605,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         let sharp = |a: usize, b: usize| line(c[a], c[b]) > 0.0;
         // One corner on its own side of the line.
         let lone = (0..3).find(|&k| sharp(k, (k + 1) % 3) && sharp(k, (k + 2) % 3) && !sharp((k + 1) % 3, (k + 2) % 3));
-        let Some(k) = lone else {
+        let Some(k) = lone.filter(|_| !pictured) else {
             out.push(*t);
             continue;
         };
@@ -658,6 +671,82 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         mesh.add(&hair);
     }
     mesh
+}
+
+fn pictured(it: &crate::model::Item) -> bool {
+    it.shape.is_pictured()
+}
+
+/// [`Field::paint`], much faster where a real thing is all there is.
+fn own_paint(f: &Field, g: &Group, p: Vec3) -> (Paint, usize) {
+    match g.items[..] {
+        [i] if pictured(&f.model.items[i]) => (f.item_paint(i, p, g.least), i),
+        _ => f.paint(g, p),
+    }
+}
+
+/// Halves the faces of a real thing until their corners show what its
+/// picture shows, or there are enough.
+fn show(f: &Field, g: &Group, mesh: &mut Mesh, cells: f32) {
+    let ext = (g.hi - g.lo).max_element();
+    let share = (ext / f.size).clamp(0.0, 1.0);
+    let many = f.model.items.iter().filter(|i| pictured(i)).count().max(1);
+    let most = mesh.faces.len() + (cells * 1700.0 * share.powf(1.2) / (many as f32).sqrt()) as usize;
+    let least = f.size / (cells * 4.0);
+    let paint = |at: &[Vec3]| {
+        spread(at.chunks(1000).collect(), |c| {
+            c.iter().map(|p| own_paint(f, g, *p).0.rgb).collect::<Vec<_>>()
+        })
+        .concat()
+    };
+    let mut rgb = paint(&mesh.at);
+    // Faces that were found to be even need no second look.
+    let mut even: std::collections::HashSet<[u32; 3]> = Default::default();
+    while mesh.faces.len() < most {
+        let ask: Vec<[u32; 3]> = mesh
+            .faces
+            .iter()
+            .filter(|t| {
+                let e = crate::score::longest(&mesh.at, t);
+                mesh.at[e.0 as usize].distance(mesh.at[e.1 as usize]) > least && !even.contains(*t)
+            })
+            .copied()
+            .collect();
+        let places: Vec<Vec3> = ask
+            .iter()
+            .flat_map(|t| {
+                let c = t.map(|i| mesh.at[i as usize]);
+                [
+                    (c[0] + c[1]) * 0.5,
+                    (c[1] + c[2]) * 0.5,
+                    (c[2] + c[0]) * 0.5,
+                    (c[0] + c[1] + c[2]) / 3.0,
+                ]
+            })
+            .collect();
+        let seen = paint(&places);
+        let mut marked = HashMap::new();
+        for (t, s) in ask.iter().zip(seen.as_chunks::<4>().0) {
+            let c = t.map(|i| rgb[i as usize]);
+            let meant = [
+                (c[0] + c[1]) * 0.5,
+                (c[1] + c[2]) * 0.5,
+                (c[2] + c[0]) * 0.5,
+                (c[0] + c[1] + c[2]) / 3.0,
+            ];
+            if s.iter().zip(meant).any(|(a, b)| (*a - b).abs().max_element() > 0.035) {
+                marked.insert(crate::score::longest(&mesh.at, t), 0);
+            } else {
+                even.insert(*t);
+            }
+        }
+        if marked.is_empty() {
+            return;
+        }
+        let old = mesh.at.len();
+        crate::score::halve_all(&mut mesh.at, &mut mesh.faces, marked, |_, _, mid| mid);
+        rgb.extend(paint(&mesh.at[old..]));
+    }
 }
 
 /// Makes faces small where rust, scratches or other wear begin and end, and

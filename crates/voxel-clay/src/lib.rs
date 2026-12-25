@@ -81,6 +81,12 @@ pub fn animal_words() -> String {
     lang::animal::words()
 }
 
+/// The real things (`real sofa_02`): the guide and all their names, or the ones
+/// that fit some words best.
+pub fn real_words(find: Option<&str>) -> String {
+    lang::real::words(find)
+}
+
 /// Every word of a `person` line, with a small example.
 pub fn person_words() -> String {
     let short: Vec<String> = voxel_human::person::SHORT.iter().map(|k| format!("`{}`", k.0)).collect();

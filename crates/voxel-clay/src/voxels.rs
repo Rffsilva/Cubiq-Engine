@@ -9,6 +9,7 @@ use crate::blocks::{Fit, Mark};
 use crate::field::{Field, Group, Paint};
 use crate::mesh::Mesh;
 use crate::model::{Model, Op, Surface};
+use crate::shape::Shape;
 use crate::tidy::{self, Grid, Look, Told};
 
 /// Filled cells of a model (or of one part of it).
@@ -93,6 +94,32 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
     v
 }
 
+fn pictured(it: &crate::model::Item) -> bool {
+    it.shape.is_pictured()
+}
+
+fn walls(model: &Model, cell: f32) -> Model {
+    let mut m = model.clone();
+    let mut made: HashMap<(usize, u32), std::sync::Arc<crate::skin::Skin>> = HashMap::new();
+    for it in m.items.iter_mut() {
+        let shell = cell / it.stretch.max(1e-9);
+        if let Shape::Skin(s) = &mut it.shape
+            && s.picture.is_some()
+        {
+            let key = (std::sync::Arc::as_ptr(s) as usize, shell.to_bits());
+            let new = made.entry(key).or_insert_with(|| {
+                let mut new = (**s).clone();
+                if let Some(o) = &mut new.picture {
+                    o.shell = shell;
+                }
+                std::sync::Arc::new(new)
+            });
+            *s = new.clone();
+        }
+    }
+    m
+}
+
 fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], under: bool) -> Voxels {
     if model.items.is_empty() {
         return Voxels {
@@ -103,6 +130,9 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
             under: vec![],
         };
     }
+    // Open skins of real things get walls a voxel thick.
+    let walled = model.items.iter().any(pictured).then(|| walls(model, cell));
+    let model = walled.as_ref().unwrap_or(model);
     let clean = model.clean;
     let tidy = clean > 0.0;
     // Its colours are the model's own, not those of what is redrawn below.
@@ -300,6 +330,10 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
                     .iter()
                     .any(|(i, (a, b))| a.cmple(p + cell).all() && b.cmpge(p - cell).all() && f.lies(*i).distance(p) < cell * 0.3)
         };
+        if clean >= 0.5 && walled.is_some() {
+            let real = |t: &Told| t.by != Told::WORN && pictured(&model.items[t.by as usize]);
+            tidy::even(&mut cells, &mut told, size, real, dug);
+        }
         if clean >= 0.5 {
             tidy::shape(&mut cells, &mut told, size, &look, dug);
         }
@@ -942,7 +976,9 @@ fn march<'m>(
     row: &mut Vec<Filled>,
 ) {
     // Thin things may slip between the middles of cells.
-    let slips = g.thin < cell * 1.2 || tidy && g.items.iter().any(|i| f.model.items[*i].op == Op::Cut);
+    // A real thing has thin and thick places.
+    let varied = |i: &usize| f.model.items[*i].op == Op::Cut || pictured(&f.model.items[*i]);
+    let slips = g.thin < cell * 1.2 || tidy && g.items.iter().any(varied);
     let more = if slips && !tidy {
         // Very thin ones are made about a cell thick, or they have holes.
         (cell * 0.52 - g.thin * 0.2).max(cell * 0.35)

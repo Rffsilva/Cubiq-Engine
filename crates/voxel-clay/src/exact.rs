@@ -24,6 +24,7 @@ pub fn faces(it: &Item) -> Option<Faces> {
             let s = &form.skin;
             (s.points.clone(), s.faces.iter().map(|f| f.map(|c| c.0)).collect())
         }
+        Shape::Skin(s) if s.picture.is_some() => (s.points.clone(), s.faces.iter().map(|f| f.map(|c| c.0)).collect()),
         Shape::Hull { points, round, .. } if *round <= 0.0 => {
             let f = hull(points)?;
             (points.clone(), f.into_iter().map(|t| t.map(|i| i as u32)).collect())
@@ -187,20 +188,136 @@ pub fn refine(at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 3]>, long: impl Fn([Vec3
     }
 }
 
+/// Takes away the faces of a real thing that lie in a cut (or outside of what
+/// is kept), and closes the hole where the thing is solid.
+fn clip(m: &crate::model::Model, it: &Item, by: &Item, at: &mut Vec<Vec3>, tri: &mut Vec<[u32; 3]>, cell: f32) {
+    let sign = if by.op == Op::Cut { 1.0 } else { -1.0 };
+    let (lo, hi) = by.shape.bounds();
+    let corners = (0..8).map(|i| {
+        let pick = |b: i32, lo: f32, hi: f32| if i & b == 0 { lo } else { hi };
+        by.frame
+            .transform_point3(Vec3::new(pick(1, lo.x, hi.x), pick(2, lo.y, hi.y), pick(4, lo.z, hi.z)))
+    });
+    let (lo, hi) = corners.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+    let fine = cell.max((hi - lo).max_element() / 60.0);
+    // Small faces along the edge of the cut.
+    refine(at, tri, |c| {
+        let (a, b) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+        if a.cmpgt(hi).any() || b.cmplt(lo).any() {
+            return f32::MAX;
+        }
+        let mid = (c[0] + c[1] + c[2]) / 3.0;
+        let reach = c.iter().fold(0.0f32, |r, p| r.max(p.distance(mid)));
+        if by.distance(mid).abs() < reach { fine } else { f32::MAX }
+    });
+    let far = crate::mesh::spread(at.chunks(2000).collect(), |c| {
+        c.iter().map(|p| by.distance(*p) * sign).collect::<Vec<_>>()
+    })
+    .concat();
+    let mut far = far;
+    let mut met: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut out = Vec::with_capacity(tri.len());
+    for t in tri.iter() {
+        let inside = t.map(|i| far[i as usize] < 0.0);
+        let n = inside.iter().filter(|i| **i).count();
+        if n == 0 {
+            out.push(*t);
+        }
+        if n == 0 || n == 3 {
+            continue;
+        }
+        // The corner on its own side first.
+        let k = (0..3).find(|k| inside[*k] == (n == 1)).unwrap_or(0);
+        let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let mut meet = |x: u32, y: u32| {
+            *met.entry((x.min(y), x.max(y))).or_insert_with(|| {
+                let (dx, dy) = (far[x as usize], far[y as usize]);
+                at.push(at[x as usize].lerp(at[y as usize], (dx / (dx - dy)).clamp(0.0, 1.0)));
+                far.push(0.0);
+                at.len() as u32 - 1
+            })
+        };
+        let (ab, ac) = (meet(a, b), meet(a, c));
+        if n == 1 {
+            out.extend([[ab, b, c], [ab, c, ac]]);
+        } else {
+            out.push([a, ab, ac]);
+        }
+    }
+    *tri = out;
+    // The wall of the cut, where it runs through the inside of the thing.
+    let Shape::Skin(skin) = &it.shape else { return };
+    let mut only = by.clone();
+    (only.op, only.part, only.blend) = (Op::Add, 0, 0.0);
+    let mut one = crate::model::Model {
+        style: Default::default(),
+        items: vec![only],
+        body: None,
+        dress: None,
+        figures: vec![],
+        weather: vec![],
+        ..m.clone()
+    };
+    one.parts.truncate(1);
+    one.colours.iter_mut().for_each(|c| c.surface = crate::model::Surface::Smooth);
+    let wall = crate::mesh::mesh(
+        &one,
+        crate::Fine {
+            finish: false,
+            lines: false,
+            fur: false,
+            ..crate::Fine::default()
+        },
+    );
+    let (mut w, mut faces) = (wall.at, wall.faces);
+    refine(&mut w, &mut faces, |_| fine);
+    let from = at.len() as u32;
+    let held = |t: &[u32; 3]| {
+        let mid = t.iter().map(|i| w[*i as usize]).sum::<Vec3>() / 3.0;
+        skin.winding(it.back.transform_point3(mid)).abs() > 0.5
+    };
+    let kept: Vec<[u32; 3]> = faces.into_iter().filter(held).collect();
+    // The wall looks into the cut, and out of what is kept.
+    tri.extend(
+        kept.iter()
+            .map(|t| if sign > 0.0 { [t[0], t[2], t[1]] } else { *t }.map(|i| i + from)),
+    );
+    at.extend(w);
+    // Only corners that a face still has.
+    let mut new = vec![u32::MAX; at.len()];
+    let mut kept = Vec::new();
+    for i in tri.iter_mut().flatten() {
+        let n = &mut new[*i as usize];
+        if *n == u32::MAX {
+            *n = kept.len() as u32;
+            kept.push(at[*i as usize]);
+        }
+        *i = *n;
+    }
+    *at = kept;
+}
+
 /// The faces of a group that is one known shape, painted and pressed, or
 /// none. `cell`: the grid it would have had; `long`: the longest side.
 pub fn of(f: &Field, g: &Group, cell: f32, long: f32) -> Option<Faces> {
     let m = f.model;
-    if ["facets", "wobble", "round"].iter().any(|k| m.style.get(k) != 0.0) {
-        return None;
-    }
     let mut adds = g.items.iter().filter(|i| m.items[**i].op == Op::Add);
     let (one, None) = (*adds.next()?, adds.next()) else { return None };
-    if g.items.iter().any(|i| matches!(m.items[*i].op, Op::Cut | Op::Keep)) {
+    let it = &m.items[one];
+    let real = it.shape.is_pictured();
+    let cuts: Vec<&Item> = g
+        .items
+        .iter()
+        .map(|i| &m.items[*i])
+        .filter(|i| matches!(i.op, Op::Cut | Op::Keep))
+        .collect();
+    if !real && (!cuts.is_empty() || ["facets", "wobble", "round"].iter().any(|k| m.style.get(k) != 0.0)) {
         return None;
     }
-    let it = &m.items[one];
     let (mut at, mut tri) = faces(it)?;
+    for c in cuts {
+        clip(m, it, c, &mut at, &mut tri, cell);
+    }
     let relief = m.style.get("detail") > 0.0 && m.colours[it.colour].is_relief();
     // Wide strokes and soft paint need corners to show on.
     let soft: Vec<(Vec3, Vec3)> = g
