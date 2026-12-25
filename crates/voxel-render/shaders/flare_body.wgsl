@@ -8,7 +8,7 @@ struct Look {
     right: vec3<f32>,
     depth_h: f32,
     up: vec3<f32>,
-    _a: f32,
+    coarse: f32,
     jitter: vec2<f32>,
     size: vec2<f32>,
 }

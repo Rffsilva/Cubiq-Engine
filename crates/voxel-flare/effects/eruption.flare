@@ -1,0 +1,11 @@
+flare eruption "a volcano erupting: fountains of lava under a cloud of ash"
+look real
+loop 1.5
+color main #ff6414
+color core #ffe08a
+color edge #7a1202
+at 0-1.5 smoke rate=16 pos=0,1.5,0 area=0.4 dir=up spread=14 speed=3..5 drag=0.5 size=1.2>3.6 life=1.6..2.4 color=#4a3c3a core=#a06848 edge=#141012 rough=0.8 eaten=0.1>0>0.6 behind=1
+at 0-1.5 spark rate=280 dir=up spread=24 speed=6..12 rise=-9.8 life=0.9..1.7 size=0.06 stretch=5..10
+at 0-1.5 disc rate=26 dir=up spread=10 speed=4..8 rise=-9 size=0.3>0.8 life=0.5..0.9 eaten=0>0.8 rough=1
+at 0-1.5 glow size=5 pos=0,1,0 fade=0.35
+at 0-1.5 light size=24 amount=4 color=main

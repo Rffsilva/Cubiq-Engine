@@ -1,0 +1,10 @@
+flare waterfall "a waterfall: white water falling, mist at its foot"
+look real
+loop 2
+color main #c4d0d6
+color core #ffffff
+color edge #5c7480
+at 0-2 curtain pos=0,0,-0.3 size=3 stretch=1.66 cells=7 rough=0.8 fade=1 flow=0.8 color=#8a9ca4 core=#c8d4d8 edge=#30424a
+at 0-2 smoke rate=120 pos=-1.2..1.2,5,0..0.3 dir=down spread=1 speed=1.2..1.8 drag=0 rise=-5 life=1.05..1.15 size=0.2>0.42 stretch=5 turn=0 spin=0 rough=1 soft=0.4 cells=2 eaten=0.1>0.4 fade=1>0.85 color=core core=core edge=main
+at 0-2 spark rate=200 pos=-1.4..1.4,4.9,0.4 dir=down spread=4 speed=1.2..2 drag=0 rise=-5 life=1.1..1.15 size=0.02..0.04 stretch=2.5 color=core core=core edge=main fade=0.7
+at 0-2 smoke rate=20 pos=-1.4..1.4,0.2,0.4 dir=up spread=60 speed=0.3..0.8 size=0.8>2 life=1.6..2.4 soft=0.85 rough=1 flow=0.5 fade=0>0.8>0 color=main core=core edge=edge

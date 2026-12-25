@@ -1,0 +1,11 @@
+flare campfire "a campfire: warm flames over embers, sparks drifting up"
+look real
+loop 1.6
+color main #ff7a14
+color core #ffe9a8
+color edge #7a1602
+at 0-1.6 flame rate=9 area=0.16 within=floor size=0.45..0.75>0.3 stretch=1.7..2.4 life=0.5..0.9 eaten=0.35>0>0.2>1 rough=0.6 add=0.7 follow=no
+at 0-1.6 flame count=3 area=0.12 within=floor size=0.7 stretch=1.4 rough=0.5 add=0.5 eaten=0.05
+at 0-1.6 glow size=2.6 fade=0.3 edge=#401000 pos=0,0.4,0
+at 0-1.6 spark rate=14 area=0.15 dir=up spread=20 speed=0.8..2 rise=0.5 drag=0.6 life=0.6..1.4 size=0.012 stretch=3..6
+at 0-1.6 light size=7 amount=2 color=main

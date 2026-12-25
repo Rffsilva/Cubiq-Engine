@@ -3,7 +3,7 @@
 use glam::{DVec3, Quat, Vec2, Vec3};
 
 use crate::lang::{Curve, Face, HEIGHT, Ink, Keep, Kind, Line, Paint, Way, Within};
-use crate::{Flare, Frame, Lamp, ON_TOP, Painting, Quad, Shape, Spot, Stage, Stick, View};
+use crate::{Flare, Frame, Lamp, ON_TOP, Painting, Quad, REAL, Shape, Spot, Stage, Stick, View};
 
 /// Seconds in which lasting shapes of a stopped loop vanish.
 const LET_GO: f64 = 0.2;
@@ -267,7 +267,7 @@ impl Ctx<'_> {
 
     fn paints(&self, l: &Line, x: f32, vis: f32) -> Paints {
         let body = self.mix(&l.color, x);
-        let solid = matches!(l.kind, Kind::Smoke | Kind::Shard);
+        let solid = matches!(l.kind, Kind::Smoke | Kind::Shard | Kind::Spray);
         let core = l.core.as_ref().map(|c| self.mix(c, x)).unwrap_or_else(|| {
             let w = if solid { 0.45 } else { 0.88 };
             [0, 1, 2, 3].map(|i| if i < 3 { body[i] + (1.0 - body[i]) * w } else { body[3] })
@@ -318,7 +318,7 @@ impl Ctx<'_> {
             warp: it.val(&l.warp, 27) * it.s,
             aspect: 1.0,
             shape: shape as u32,
-            flags: if l.on_top { ON_TOP } else { 0 },
+            flags: if l.on_top { ON_TOP } else { 0 } | if l.real { REAL } else { 0 },
             seed: it.dice.roll(28) * 97.0 + (boil * 7.31) % 89.0,
             ..Default::default()
         }
@@ -414,6 +414,11 @@ fn shape_of(k: Kind) -> Shape {
         Kind::Crack => Shape::Crack,
         Kind::Lines => Shape::Lines,
         Kind::Gleam => Shape::Gleam,
+        Kind::Spray => Shape::Spray,
+        Kind::Bubble => Shape::Bubble,
+        Kind::Curtain => Shape::Curtain,
+        Kind::Crust => Shape::Crust,
+        Kind::Pool => Shape::Pool,
         _ => Shape::Disc,
     }
 }

@@ -1,0 +1,9 @@
+flare tesla_arcs "electric arcs snapping from a coil"
+look real
+loop 0.5
+color main #6f49a8
+color core #ffffff
+color edge #6439ac
+at 0-0.5 bolt every=0.1 count=5 dir=any long=0.8..1.5 size=1 width=0.059 points=2.2 rough=0.38 jag=0.18 life=0.14 eaten=0.019>0.53
+at 0-0.5 glow size=1.4 fade=0.75 rough=1
+at 0-0.5 light size=4.3 amount=0.91 color=main

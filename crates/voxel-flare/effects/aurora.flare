@@ -1,0 +1,11 @@
+flare aurora "the northern lights: green curtains in the sky"
+look real
+loop 8
+color main #28c868
+color core #c8ffd8
+color edge #4a3494
+at 0-8 curtain pos=-1,3,2 size=13 stretch=0.46 soft=1 cells=9 flow=0.6 fade=1
+at 0-8 curtain pos=2.5,3.6,4 size=11 stretch=0.5 soft=1 cells=6 flow=0.5 fade=0.7 seed=4 turn=6
+at 0-8 curtain pos=-3,2.8,0 size=8 stretch=0.45 soft=1 cells=5 flow=0.7 fade=0.8 seed=9 turn=-7
+at 0-8 glow color=main core=main pos=0,4.4,3 size=13 fade=0.35 edge=#0c3020
+at 0-8 light size=30 amount=0.8

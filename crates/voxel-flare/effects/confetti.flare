@@ -1,0 +1,10 @@
+flare confetti "coloured paper confetti thrown up and fluttering down"
+look real
+color main #ff3c6c
+color core #ffe040
+color edge #30b0ff
+color fourth #5ce060
+at 0 shard count=55 pos=0,0.3,0 dir=up spread=34 speed=4..9 drag=2.2 rise=-3.4 life=2.2..3.4 size=0.05..0.09 stretch=1.6 spin=-700..700 turn=any color=main core=main edge=main fade=1>1>0
+at 0 shard count=55 pos=0,0.3,0 dir=up spread=34 speed=4..9 drag=2.2 rise=-3.4 life=2.2..3.4 size=0.05..0.09 stretch=1.6 spin=-700..700 turn=any color=core core=core edge=core fade=1>1>0
+at 0 shard count=55 pos=0,0.3,0 dir=up spread=34 speed=4..9 drag=2.2 rise=-3.4 life=2.2..3.4 size=0.05..0.09 stretch=1.6 spin=-700..700 turn=any color=edge core=edge edge=edge fade=1>1>0
+at 0 shard count=55 pos=0,0.3,0 dir=up spread=34 speed=4..9 drag=2.2 rise=-3.4 life=2.2..3.4 size=0.05..0.09 stretch=1.6 spin=-700..700 turn=any color=fourth core=fourth edge=fourth fade=1>1>0

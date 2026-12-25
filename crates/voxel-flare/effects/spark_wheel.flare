@@ -1,0 +1,10 @@
+flare spark_wheel "burning steel wool swung in a circle: a wheel of sparks"
+look real
+loop 0.5
+color main #ffa03a
+color core #a98c78
+color edge #85401d
+at 0-0.5 spark rate=363 area=0.89 within=shell dir=out speed=2.7..6 rise=-18 drag=1.1 life=0.3..0.9 size=0.025 stretch=33..84
+at 0-0.5 ring size=4.6 width=0.086 rough=0.77 eaten=0
+at 0-0.5 glow size=3 fade=0.31
+at 0-0.5 light size=15 amount=2.7 color=main

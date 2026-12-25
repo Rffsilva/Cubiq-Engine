@@ -1,0 +1,9 @@
+flare sandstorm "a wall of sand rolling in"
+look real
+// inside: a camera stands in it
+loop 5
+color main #b88a58
+color core #e0bc8a
+color edge #6e4c2c
+at 0-5 smoke count=26 pos=-7..7,0.6..4,-1..1 size=3..5 rough=0.9 soft=0.3 eaten=0.05 flow=1.2 color=main core=core edge=edge
+at 0-5 smoke rate=8.8 pos=-7..7,0.3,0 dir=1,0.2,0 speed=1.2..2.5 size=1.5>3 life=2.4..3.2 soft=0.8 fade=0>0.8>0 color=main core=core edge=edge flow=0.62

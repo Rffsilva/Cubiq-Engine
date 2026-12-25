@@ -1,0 +1,10 @@
+flare waterspout "a waterspout: a pale funnel standing on the sea"
+look real
+loop 3
+color main #a5b2ba
+color core #c5ced5
+color edge #54626c
+at 0-3 beam pos=0,7,0 dir=0.05,-1,0 long=7.11 size=1.57 open=0.463 width=1 rough=0.574 soft=1 color=main core=core fade=1 eaten=0.397 flow=0.538
+at 0-3 smoke count=29 pos=0,0.2..7,0 area=0.0946 within=rim orbit=192 size=0.386..0.771 soft=0.467 rough=0.895 color=main core=core edge=edge
+at 0-3 smoke count=15 pos=0,7,0 area=6.49 within=floor size=3.42..5.13 stretch=0.381 rough=0.8 eaten=0.0739 color=main core=core edge=edge
+at 0-3 spray rate=15 area=0.404 within=rim dir=up spread=32.3 size=0.461>0.918 life=0.7 cells=6.92 color=main core=core edge=edge

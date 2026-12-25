@@ -1,0 +1,12 @@
+flare rocket_launch "a rocket engine lifting off: a hard jet of flame into rolling smoke"
+look real
+loop 2.5
+color main #ffa030
+color core #fff8e0
+color edge #a03408
+at 0-2.5 beam pos=0,3.4,0 dir=down long=2.8 size=0.5 open=1.5 width=1 rough=0.5 flow=3 eaten=0
+at 0-2.5 disc rate=36 pos=0,0.9,0 dir=down spread=14 speed=2..4 size=0.5>1.2 life=0.4 rough=1 eaten=0.1>0.7
+at 0-2.5 smoke rate=12 pos=0,0.2,0 dir=1,0.12,0 spread=24 speed=1.2..2.8 drag=0.5 size=0.7>2.4 life=2.2..3.5 rough=1 eaten=0.05>0.1>1 color=#cfc8c0 core=#ffe8c8 edge=#6c6460 flow=0.62
+at 0-2.5 smoke rate=12 pos=0,0.2,0 dir=-1,0.12,0 spread=24 speed=1.2..2.8 drag=0.5 size=0.7>2.4 life=2.2..3.5 rough=1 eaten=0.05>0.1>1 color=#cfc8c0 core=#ffe8c8 edge=#6c6460 flow=0.62
+at 0-2.5 glow core=main pos=0,2.4,0 size=4 fade=0.7
+at 0-2.5 light size=16 amount=3 color=main

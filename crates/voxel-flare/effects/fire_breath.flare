@@ -1,0 +1,10 @@
+flare fire_breath "a tongue of fire blown out sideways, by a fire breather or a flamethrower"
+look real
+loop 1
+color main #ff8416
+color core #fff0b4
+color edge #7c1a02
+at 0-1 disc rate=34 dir=1,0.12,0 spread=9 speed=5..7 drag=1.4 size=0.25>1.3..1.9 life=0.5..0.8 eaten=0>0.1>0.9 rough=1
+at 0-1 flame rate=20 pos=0.6..2.8,0.1,0 size=0.6..1 stretch=1.5 life=0.3..0.5 eaten=0.2>0>1 rough=1 add=0.6 follow=no
+at 0-1 glow size=3 pos=1.6,0.2,0 fade=0.25 edge=#401000
+at 0-1 light size=10 amount=3 color=main
