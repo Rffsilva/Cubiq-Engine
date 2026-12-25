@@ -82,6 +82,8 @@ pub mod screens;
 pub mod scripts;
 #[path = "snapshots.rs"]
 pub mod snapshots;
+#[path = "sound_pack.rs"]
+pub mod sound_pack;
 #[path = "sound_takes.rs"]
 pub mod sound_takes;
 #[path = "sounds.rs"]
