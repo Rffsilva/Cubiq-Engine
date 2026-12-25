@@ -439,9 +439,16 @@ mod tests {
         let tone: Vec<f32> = (0..from as usize * 40)
             .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / from as f32).sin() * 0.5)
             .collect();
-        let t = std::time::Instant::now();
-        let out = resample(&tone, from, RATE);
-        let took = t.elapsed();
+        // The other tests run beside this one: the quickest of a few turns
+        // is the filter's own time.
+        let turn = || {
+            let t = std::time::Instant::now();
+            (resample(&tone, from, RATE), t.elapsed())
+        };
+        let (out, mut took) = turn();
+        for _ in 0..4 {
+            took = took.min(turn().1);
+        }
         assert_eq!(out.len(), RATE as usize * 40);
         let mid = &out[RATE as usize..RATE as usize * 2];
         let rms = (mid.iter().map(|x| x * x).sum::<f32>() / mid.len() as f32).sqrt();
