@@ -151,6 +151,11 @@ async fn copies_a_file_and_reads_a_picture() {
     assert!(p["reading"].as_str().unwrap().contains("color c1 #"), "{p}");
     let k = ok(&mut c, "model_compare", json!({"name": "mug", "file": l["picture"]})).await;
     assert!(k["score"].as_f64().unwrap() > 70.0, "{k}");
+    let t = ok(&mut c, "model_typical", json!({"what": "office chair"})).await;
+    assert!(t["text"].as_str().unwrap().contains("real models measured"), "{t}");
+    assert!(t["next"].as_str().unwrap().contains("kind=office_chair"), "{t}");
+    let t = ok(&mut c, "model_typical", json!({})).await;
+    assert!(t["text"].as_str().unwrap().contains("lighthouse"), "{t}");
     let bad = c.call("model_picture", json!({"file": "voxel.toml"})).await.unwrap();
     assert!(!bad.ok);
 }
@@ -186,15 +191,18 @@ async fn a_real_person_is_saved_both_ways() {
 async fn drafts_leave_nothing_behind() {
     let tmp = tempfile::tempdir().unwrap();
     let mut c = start(tmp.path()).await;
-    let count = || {
-        let t = std::fs::read_to_string(tmp.path().join("game/materials.toml")).unwrap();
+    let count = |root: &std::path::Path| {
+        let t = std::fs::read_to_string(root.join("game/materials.toml")).unwrap();
         t.matches("[[material]]").count()
     };
-    let mut first = None;
     for colour in ["#c03030", "#30a040", "#3040c0"] {
         let text = format!("model ball\nball size=0.8 color={colour}");
-        ok(&mut c, "model_write", json!({"name": "ball", "source": text, "overwrite": true})).await;
-        assert!(count() <= *first.get_or_insert(count()), "{colour}: {} of {first:?}", count());
+        let a = json!({"name": "ball", "source": text, "overwrite": true});
+        ok(&mut c, "model_write", a.clone()).await;
+        // As many colours as in a game that never had another one.
+        let fresh = tempfile::tempdir().unwrap();
+        ok(&mut start(fresh.path()).await, "model_write", a).await;
+        assert_eq!(count(tmp.path()), count(fresh.path()), "{colour}");
     }
     ok(&mut c, "material_define", json!({"name": "later", "color": "#112233"})).await;
     let look = ok(&mut c, "project_clean", json!({})).await;

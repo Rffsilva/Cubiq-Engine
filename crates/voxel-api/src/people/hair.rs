@@ -101,7 +101,7 @@ const LINE: [(f32, f32); 11] = [
     (180.0, -44.0),
 ];
 
-fn turn_up(d: Vec3) -> (f32, f32) {
+pub(super) fn turn_up(d: Vec3) -> (f32, f32) {
     (d.z.atan2(d.x), d.y.clamp(-1.0, 1.0).asin())
 }
 
@@ -111,7 +111,7 @@ pub fn dir(turn: f32, up: f32) -> Vec3 {
 }
 
 /// Where hair starts, degrees up, by the degrees from the front.
-fn hairline(t: f32) -> f32 {
+pub(super) fn hairline(t: f32) -> f32 {
     let k = LINE.windows(2).find(|w| t <= w[1].0).unwrap_or(&LINE[9..11]);
     let s = (t - k[0].0) / (k[1].0 - k[0].0);
     k[0].1 + (k[1].1 - k[0].1) * s
@@ -168,9 +168,9 @@ impl Skull {
     }
 }
 
-struct Dice(u32);
+pub(super) struct Dice(pub u32);
 impl Dice {
-    fn roll(&mut self) -> f32 {
+    pub fn roll(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let mut h = self.0;
         h ^= h >> 15;
@@ -178,27 +178,27 @@ impl Dice {
         h ^= h >> 13;
         (h & 0xff_ffff) as f32 / 16_777_216.0
     }
-    fn both(&mut self) -> f32 {
+    pub fn both(&mut self) -> f32 {
         self.roll() * 2.0 - 1.0
     }
 }
 
-struct Maker<'a> {
-    skull: &'a Skull,
+pub(super) struct Maker<'a> {
+    pub skull: &'a Skull,
     rods: Vec<Rod>,
     head: u8,
     neck: u8,
     chest: u8,
     /// A joint of the rig that swings the tail, all of it.
-    mane: Option<u8>,
+    pub mane: Option<u8>,
     neck_y: f32,
     chest_y: f32,
-    out: Shell,
+    pub out: Shell,
 }
 
 impl Maker<'_> {
     /// Out of the head and the body, `off` clear of them.
-    fn clear(&self, p: Vec3, off: f32) -> Vec3 {
+    pub fn clear(&self, p: Vec3, off: f32) -> Vec3 {
         let mut p = p;
         let v = p - self.skull.mid;
         // Lets go bit by bit below the skull, or the hair there kinks.
@@ -267,7 +267,7 @@ impl Maker<'_> {
         out
     }
 
-    fn weights(&self, y: f32) -> ([u8; 4], [f32; 4]) {
+    pub fn weights(&self, y: f32) -> ([u8; 4], [f32; 4]) {
         if let Some(j) = self.mane {
             return ([j, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
         }
@@ -331,7 +331,7 @@ impl Maker<'_> {
 }
 
 /// Roots evenly over the scalp, always the same ones.
-fn roots(f: &Figure, s: &Skull, many: usize, dice: &mut Dice) -> Vec<Vec3> {
+pub(super) fn roots(f: &Figure, s: &Skull, many: usize, dice: &mut Dice) -> Vec<Vec3> {
     let mut sum = 0.0;
     let list: Vec<([Vec3; 3], f32)> = f.part("skin").expect("skin").levels[0]
         .iter()
@@ -376,7 +376,7 @@ pub fn knot(s: &Skull, style: Hair) -> Option<Vec3> {
     Some(s.mid + to * (s.far(to) + 0.010 * s.size))
 }
 
-fn maker<'a>(f: &Figure, s: &'a Skull) -> Maker<'a> {
+pub(super) fn maker<'a>(f: &Figure, s: &'a Skull) -> Maker<'a> {
     let id = |n: &str| f.find(n).unwrap_or(0) as u8;
     let y = |n: &str| f.find(n).map_or(0.0, |i| f.joints[i].bound.y);
     let still = f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO);
@@ -406,7 +406,14 @@ fn plait(s: &Skull, side: f32) -> Vec3 {
 
 /// A skin of hair over the whole scalp, `thick` metres over it by the
 /// direction and the degrees inside the hairline.
-fn cap(f: &Figure, s: &Skull, cols: usize, rows: usize, thick: impl Fn(Vec3, f32) -> f32, tint: impl Fn(Vec3, f32) -> f32) -> Shell {
+pub(super) fn cap(
+    f: &Figure,
+    s: &Skull,
+    cols: usize,
+    rows: usize,
+    thick: impl Fn(Vec3, f32) -> f32,
+    tint: impl Fn(Vec3, f32) -> f32,
+) -> Shell {
     let head = f.find("head").unwrap_or(0) as u8;
     let mut out = Shell::default();
     for r in 0..=rows {

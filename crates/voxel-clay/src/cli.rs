@@ -7,12 +7,13 @@ use crate::*;
 pub const HELP: &str = "\
 clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [look=PART] [fine=88] [voxel=0.015625]
 clay look IN.clay|MODEL.glb [parts=true] [letters=true]    what it is, in words
+clay typical THING                          what real ones measure, such as: typical office chair
 clay picture PICTURE                        a picture's colours, outline and style, in words
 clay like IN.clay PICTURE OUT.png           how like a picture a model looks (ours left)
 clay show MODEL.glb OUT.png                 a real model from four sides
 clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
-clay glb IN.clay OUT.glb [pose=true]         for other programs; pose=true: as its pose lines say
+clay glb IN.clay OUT.glb [pose=true] [cells=64 | voxel=0.0156]   for other programs; pose=true: as its pose lines say; cells: as voxels
 clay smooth IN.clay OUT.glb [faces=N] [size=N]   one bending skin (default: by the model's size) with joints and fine pictures
 clay bake IN.clay OUT [size=2048] [faces=60000] [see=all@20,head@30]    fine detail as pictures; draws the views asked for
 clay web IN.clay|MODEL.glb OUT.json [faces=30000] [fine=88]";
@@ -73,13 +74,15 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
     match args.first().map(|s| s.as_str()) {
         Some("draw") if args.len() >= 3 => {
             let t = std::time::Instant::now();
-            let m = load(&args[1], args, read)?.posed();
+            let mut m = load(&args[1], args, read)?.posed();
             let fine = Fine {
                 cells: setting(args, "fine", 88.0),
                 ..Fine::default()
             };
             let cell = setting(args, "voxel", 0.0f32);
             let me = if cell > 0.0 {
+                // As it would stand in a game that shows it in voxels.
+                m.smooth = false;
                 voxels::cubes(&m, cell, true)
             } else {
                 mesh(&m, fine)
@@ -123,6 +126,12 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
                 report::report(&o.mesh, &o.names, None)
             };
             println!("{}", r.text(parts, letters));
+            Ok(())
+        }
+        Some("typical") if args.len() >= 2 => {
+            let words = args[1..].join(" ");
+            let k = typical::kind(&words).ok_or_else(|| typical::none(&words))?;
+            println!("{}", k.text());
             Ok(())
         }
         Some("picture") if args.len() >= 2 => {
@@ -253,10 +262,37 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
         }
         Some("glb") if args.len() >= 3 => {
             let mut m = load(&args[1], args, read)?;
-            if setting(args, "pose", false) {
-                m = m.posed();
+            let still = m.clone();
+            m = m.posed();
+            let moved = m.items.iter().zip(&still.items).any(|(a, b)| a.frame != b.frame);
+            if !setting(args, "pose", false) {
+                if moved {
+                    eprintln!("note: it stands at rest here; pose=true keeps the pose its text gives");
+                }
+                m = still;
             }
-            std::fs::write(&args[2], glb::glb(&mesh(&m, Fine::default()), &m)).map_err(|e| e.to_string())
+            // `cells=64`: voxels, so many along its longest side.
+            let cells = setting(args, "cells", 0.0f32);
+            let mut cell = setting(args, "voxel", 0.0f32);
+            if cells > 0.0 {
+                // Only its size counts here, not what is on it.
+                let mut bare = m.clone();
+                bare.weather.clear();
+                bare.items
+                    .retain(|i| i.lay == crate::model::Lay::No && i.op != crate::model::Op::Paint);
+                let few = Fine {
+                    cells: 48.0,
+                    ..Fine::default()
+                };
+                let (lo, hi) = mesh(&bare, few).bounds();
+                cell = (hi - lo).max_element() / cells;
+            }
+            let me = if cell > 0.0 {
+                voxels::cubes(&m, cell, true)
+            } else {
+                mesh(&m, Fine::default())
+            };
+            std::fs::write(&args[2], glb::glb(&me, &m)).map_err(|e| e.to_string())
         }
         // One jointed skin with fine pictures, the body too.
         Some("smooth") if args.len() >= 3 => {

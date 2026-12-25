@@ -1,20 +1,39 @@
-glass boss_hud "A boss: its name, its long life bar with phases, and your own small signs."
+glass boss_hud "A boss fight: its name and long life bar with marked phases, a warning before the great blow, and your own signs."
 look ember
 hud
-preview boss="Orvath, the Hollow King" hp=6120 max=9000 health=58 stamina=34 flasks=4 souls=18420 warn=true
+preview boss="Orvath, the Hollow King" about="Second phase" hp=6120 max=9000 health=58 stamina=34 mana=70 flasks=4 souls=18420 warn="Unblockable! Dodge"
+preview phases=[{"x":433},{"x":867}]
+preview skills=[{"icon":"sword","on":true},{"icon":"shield"},{"icon":"fire","cooldown":0.4}]
 
-col at=bottom y=-96 w=1000 gap=10 across=fill
-  row along=apart across=end
-    heading "{boss}"
-    small "{hp:,}"
-  bar boss value=hp max=max h=22 .health react=hp,flash
-col at=top_left w=460 gap=7 across=start
-  bar value=health .health h=20 w=460 react=health,shake
-  bar value=stamina .stamina h=14 w=340
-row at=bottom_left gap=12
-  slot "" icon=flask value=flasks if=false
-  icon flask icon_size=46 .bad
-  number "{flasks}" size=44
-row at=bottom_right gap=12
-  icon flame icon_size=34
+col foe at=bottom y=-120 w=1300 gap=8 across=fill enter=rise,0.6
+  row gap=20 along=middle
+    icon skull icon_size=48 .bad
+    heading "{boss}" size=58
+    icon skull icon_size=48 .bad
+  stack w=full
+    bar boss value=hp max=max w=1300 h=40 full=bad react=hp,flash
+    shape each=phases at=left x={it.x} w=4 h=40 fill=ink/80
+    text "{hp:,} / {max:,}" size=24 color=white readable=no outline=4,black/80
+  text "{about}" text=center size=26
+
+row warn at=center y=-190 gap=14 if=warn enter=grow,0.12 loop=pulse,0.5
+  icon warning icon_size=48 .bad
+  heading "{warn}" size=46
+
+row vitals at=top_left gap=16 across=middle
+  stack
+    shape w=104 h=104 corner=ellipse fill=deep/80 line=3,edge/70
+    icon shield-chevron icon_size=62
+  col gap=7
+    bar value=health .health h=32 w=520 react=health,shake
+    bar value=mana .mana h=20 w=400
+    bar value=stamina .stamina h=20 w=340
+
+row at=bottom_left gap=10
+  icon flask icon_size=54 .bad
+  number "{flasks}" size=54
+row at=bottom_right gap=10
+  icon flame icon_size=40
   number "{souls:,}" size=40 count
+col skills at=right gap=10
+  slot skill each=skills value=it key="{i}" w=92 h=92

@@ -20,6 +20,8 @@ pub struct Said {
     pub held: Vec<(usize, usize, usize)>,
     /// Metres up to what the person sits on; none: as high as suits.
     pub sits: Option<Option<f32>>,
+    /// How it stands and what the hands reach for.
+    pub stance: crate::stance::Said,
 }
 
 /// Where a thing that is held stands, from the hand's own frame.
@@ -54,11 +56,11 @@ pub fn shift(m: &mut Model, part: usize, by: Affine3A) {
 
 /// How thick a thing is where the hand closes on it; none: nothing of it is
 /// there.
-fn thick(m: &Model, part: usize) -> Option<f32> {
+fn thick(m: &Model, part: usize, at: Vec3) -> Option<f32> {
     let on = with_all(m, part);
     let its: Vec<_> = m.items.iter().filter(|i| on[i.part] && i.op == Op::Add).collect();
     let far = |p: Vec3| its.iter().map(|i| i.distance(p)).fold(f32::MAX, f32::min);
-    let f = m.parts[part].frame;
+    let f = m.parts[part].frame * Affine3A::from_translation(at);
     const STEP: f32 = 0.002;
     if far(f.translation.into()) > 0.004 {
         return None;
@@ -80,7 +82,7 @@ pub fn finish(m: &mut Model, said: &Said) -> Result<(), (usize, String, String)>
     let mut hands = said.hands.clone();
     for &(part, hand, line) in &said.held {
         let name = m.parts[part].name.clone();
-        let Some(t) = thick(m, part) else {
+        let Some(t) = thick(m, part, Vec3::ZERO) else {
             return Err((
                 line,
                 format!("the hand closes at the joint of '{name}', and none of its shapes is there"),
@@ -104,6 +106,26 @@ pub fn finish(m: &mut Model, said: &Said) -> Result<(), (usize, String, String)>
             hand.thick = Some((t * 1000.0).round() / 1000.0);
         }
     }
+    let own: Vec<usize> = m.poses.iter().map(|p| p.0).collect();
+    if let Some(b) = &mut m.body {
+        b.hands = hands.each_ref().map(|h| h.as_ref().map(Hand::text));
+    }
+    if let Some(seat) = said.sits {
+        sit(m, seat);
+    }
+    let grips = crate::stance::finish(m, &said.stance, own, said.sits.is_some(), thick)?;
+    for (k, t) in grips.into_iter().enumerate() {
+        if let Some(t) = t {
+            let hand = hands[k].get_or_insert_with(|| Hand::new("grip"));
+            if hand.shape == "grip" && hand.thick.is_none() {
+                hand.thick = Some((t * 1000.0).round() / 1000.0);
+            }
+        } else if hands[k].is_none()
+            && let Some(t) = m.body.as_ref().and_then(|b| b.hands[k].as_ref())
+        {
+            hands[k] = Hand::parse(t).ok();
+        }
+    }
     let posed = |m: &Model, i: usize| m.poses.iter().any(|p| p.0 == i);
     for (k, hand) in hands.iter().enumerate() {
         let rest = Hand::new("rest");
@@ -125,9 +147,6 @@ pub fn finish(m: &mut Model, said: &Said) -> Result<(), (usize, String, String)>
     }
     if let Some(b) = &mut m.body {
         b.hands = hands.map(|h| h.map(|h| h.text()));
-    }
-    if let Some(seat) = said.sits {
-        sit(m, seat);
     }
     Ok(())
 }

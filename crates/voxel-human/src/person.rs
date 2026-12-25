@@ -25,23 +25,55 @@ pub struct Person {
     pub african: f32,
     pub asian: f32,
     pub european: f32,
+    /// How soft the face is, 0 to 1: see [`SOFT`]. None: as much as
+    /// `female`.
+    pub soft: Option<f32>,
     /// -1 a frown, 0 as the face hangs, 1 a wide smile.
     pub smile: f32,
     /// How far the mouth is open, 0 to 1.
     pub open: f32,
     /// Only head, neck and shoulders, with a flat end this high.
     pub bust: Option<f32>,
+    /// How high the heels are off the floor, metres: the foot stands on its
+    /// ball and the whole body is higher.
+    pub heels: f32,
     /// Named changes from [`changes`], -1 to 1.
     pub changes: BTreeMap<String, f32>,
 }
 
 /// How a face looks when nothing is said: friendly, not hanging.
-pub const CALM: f32 = 0.22;
+pub const CALM: f32 = 0.25;
+
+/// What makes a face soft: small chin, jaw and nose, open eyes, full lips,
+/// high brows, a slim neck. The base's own woman has little of it.
+const SOFT: &[(&str, f32)] = &[
+    ("mouth_scale_horiz", -0.15),
+    ("mouth_lowerlip_volume", 0.35),
+    ("mouth_upperlip_volume", 0.5),
+    ("eye_scale", 0.45),
+    ("eye_height2", 0.2),
+    ("chin_width", -0.35),
+    ("chin_height", -0.3),
+    ("chin_bones", -0.4),
+    ("nose_scale_horiz", -0.45),
+    ("nose_volume", -0.4),
+    ("nose_scale_vert", -0.15),
+    ("nose_point_width", -0.25),
+    ("nose_point_up", 0.2),
+    ("nose_scale_depth", -0.2),
+    ("forehead_trans_forward", 0.2),
+    ("forehead_nubian", 0.3),
+    ("eyebrows_trans_up", 0.2),
+    ("neck_scale_horiz", -0.35),
+    ("cheek_bones", 0.3),
+    ("head_fat", 0.1),
+];
 
 /// What a full smile and a full frown do to a face.
 const SMILE: &[(&str, f32)] = &[
-    ("mouth-angles-up", 1.0),
-    ("mouth-scale-horiz-incr", 0.45),
+    ("mouth-angles-up", 1.45),
+    ("mouth-scale-horiz-incr", 0.6),
+    ("mouth-lowerlip-ext-up", 0.25),
     ("mouth-laugh-lines-in", 0.3),
     ("l-cheek-volume-incr", 0.35),
     ("r-cheek-volume-incr", 0.35),
@@ -72,9 +104,11 @@ impl Person {
             african: 1.0,
             asian: 1.0,
             european: 1.0,
+            soft: None,
             smile: CALM,
             open: 0.0,
             bust: None,
+            heels: 0.0,
             changes: BTreeMap::new(),
         }
     }
@@ -228,9 +262,11 @@ pub fn parse(text: &str) -> Result<Person, String> {
             "weight" => p.weight = within(0.0, 1.0)?,
             "height" => p.height = within(1.3, 2.3)?,
             "proportions" => p.proportions = within(0.0, 1.0)?,
+            "soft" => p.soft = Some(within(0.0, 1.0)?),
             "smile" => p.smile = within(-1.0, 1.0)?,
             "mouth_open" => p.open = within(0.0, 1.0)?,
             "bust" => p.bust = Some(within(0.0, 20.0)?),
+            "heels" => p.heels = within(0.0, 0.12)?,
             "african" | "asian" | "european" => {
                 let m = mix.get_or_insert([0.0f32; 3]);
                 m[["african", "asian", "european"].iter().position(|k| *k == key).unwrap_or(0)] = within(0.0, 1.0)?;
@@ -301,9 +337,18 @@ impl Person {
         for side in ["l", "r"] {
             b.change(&mut at, &format!("{side}-foot-scale-incr"), 0.35 * self.female);
         }
-        for (name, by) in &self.changes {
+        let soft = self.soft();
+        // The base looks sleepy and grim: eyes and brows a little up.
+        for (name, by) in [("eye-height2-incr", 0.22), ("eye-height1-incr", 0.15)] {
+            for side in ["l", "r"] {
+                b.change(&mut at, &format!("{side}-{name}"), by);
+            }
+        }
+        b.change(&mut at, "eyebrows-trans-up", 0.2);
+        let own = self.changes.iter().map(|(n, by)| (n.as_str(), *by));
+        for (name, by) in own.chain(SOFT.iter().map(|(n, by)| (*n, by * soft))) {
             let Some(k) = changes().get(name) else { continue };
-            for t in if *by > 0.0 { &k.up } else { &k.down } {
+            for t in if by > 0.0 { &k.up } else { &k.down } {
                 b.change(&mut at, t, by.abs());
             }
         }
@@ -333,6 +378,11 @@ impl Person {
             *a *= scale;
         }
         at
+    }
+
+    /// How soft the face is, 0 to 1.
+    pub fn soft(&self) -> f32 {
+        self.soft.unwrap_or(self.female).clamp(0.0, 1.0)
     }
 
     fn tall(b: &Base, at: &[Vec3]) -> f32 {

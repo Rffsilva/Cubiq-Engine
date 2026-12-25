@@ -4,10 +4,10 @@
 
 use std::f32::consts::TAU;
 
-use glam::Vec3;
+use glam::{Vec3, Vec3Swizzles};
 
 use crate::model::{Colour, Item, Surface};
-use crate::noise::{hash1, hash3, rough, smooth};
+use crate::noise::{cells, cells_at, hash1, hash3, rough, smooth};
 use crate::shape::Shape;
 
 /// 0 below `a`, 1 above `b`, soft between.
@@ -26,6 +26,12 @@ pub struct Lie {
     half: Vec3,
     /// Turned round the axis along: staves and stitches go around it.
     round: bool,
+    /// Scales point to the far end of the axis along (1) or back (-1).
+    tip: f32,
+    ball: bool,
+    /// Where hair and scales point, for shapes with flat sides: a roof has
+    /// rows of shingles down each of its slopes.
+    flat: Option<Vec3>,
 }
 
 /// A place on a piece, in metres.
@@ -36,7 +42,8 @@ struct Spot {
 }
 
 impl Lie {
-    pub fn new(i: &Item, c: &Colour) -> Lie {
+    /// `way`: where hair and scales point, in the shape's own frame.
+    pub fn new(i: &Item, c: &Colour, way: Vec3) -> Lie {
         let knit = matches!(c.surface, Surface::Knit | Surface::Feathers);
         let (lo, hi) = i.shape.bounds();
         let e = hi - lo;
@@ -63,11 +70,25 @@ impl Lie {
             Shape::Cyl { .. } | Shape::Lathe { .. } | Shape::Ball { .. } => (half, axes[0] == 1),
             _ => (half, false),
         };
+        // A tube counts from its start on, others along their axis.
+        let on = match &i.shape {
+            Shape::Tube { stops, .. } => {
+                let k = stops.len() / 2;
+                way.dot(stops[k].at - stops[k.saturating_sub(1)].at)
+            }
+            _ => way[axes[0]],
+        };
         Lie {
             axes,
             mid: (lo + hi) * 0.5,
             half: half.max(Vec3::splat(1e-6)),
             round,
+            tip: if on < 0.0 { -1.0 } else { 1.0 },
+            ball: matches!(i.shape, Shape::Ball { .. }),
+            flat: matches!(i.shape, Shape::Box { .. } | Shape::Hull { .. } | Shape::Plate { .. }).then(|| match c.run {
+                Some(k) => Vec3::AXES[k] * if way[k] > 0.0 { 1.0 } else { -1.0 },
+                None => way.normalize_or(Vec3::NEG_Y),
+            }),
         }
     }
 
@@ -98,19 +119,46 @@ impl Lie {
         }
     }
 
-    /// Boards without a size of their own are at most a quarter as wide as
-    /// the piece.
-    fn board(&self, c: &Colour) -> f32 {
-        if c.sized || c.surface != Surface::Planks {
-            c.size
-        } else {
-            c.size.min(self.half.y * 0.5)
-        }
+    /// How large the pattern is on this piece. Without a size of its own it
+    /// is no larger than suits the piece: boards are at most a quarter as
+    /// wide as it is.
+    pub fn size(&self, c: &Colour) -> f32 {
+        let most = match c.surface {
+            _ if c.sized => return c.size,
+            Surface::Planks => 0.5,
+            Surface::Wood => 0.2,
+            Surface::Marble => 1.5,
+            Surface::Rough => 0.6,
+            Surface::Rock => 0.8,
+            Surface::Layers => 0.25,
+            Surface::Driftwood => 0.5,
+            Surface::Husk => 0.25,
+            Surface::Rings => 0.4,
+            Surface::Bark | Surface::Bricks => 0.4,
+            Surface::Scales => 0.3,
+            Surface::Hammered | Surface::Feathers => 0.35,
+            Surface::Knit => 0.2,
+            Surface::Cloth => 0.12,
+            Surface::Fur => 0.08,
+            _ => return c.size,
+        };
+        c.size.min(self.half.y * most).max(2e-4)
     }
 
-    /// Smaller boards have finer gaps.
-    pub fn share(&self, c: &Colour) -> f32 {
-        self.board(c) / c.size
+    /// How deep it is: when the text does not say, an eighth of its size and
+    /// little against the thickness of the piece.
+    pub fn depth(&self, c: &Colour) -> f32 {
+        if c.deep {
+            return c.depth;
+        }
+        let share = match c.surface {
+            Surface::Cloth => 0.04,
+            Surface::Bark | Surface::Rock => 0.16,
+            Surface::Layers => 0.25,
+            Surface::Rings => 0.08,
+            _ => 0.12,
+        };
+        (self.size(c) * share).min(self.half.z * 0.12)
     }
 
     /// Height (-1 to 1), tint, and how much of the colour of lines there is.
@@ -119,20 +167,51 @@ impl Lie {
         let own = |k: i32| hash3(nth as i32, k, 7, 905);
         match c.surface {
             Surface::Planks => {
-                let (h, t) = self.planks(&self.spot(i, p), self.board(c).max(least * 3.0), least);
+                let (h, t) = self.planks(&self.spot(i, p), self.size(c).max(least * 3.0), least);
                 (h, t, 0.0)
             }
             Surface::Wood => {
-                let (t, l) = wood(&self.spot(i, p), c.size.max(least * 2.5), own(1), own(2));
-                (0.0, t, l)
+                let (t, l) = wood(&self.spot(i, p), self.size(c).max(least * 2.5), own(1), own(2));
+                // Deep only when the text says how deep.
+                (if c.deep { -l } else { 0.0 }, t, l)
             }
             Surface::Marble => {
-                let q = p * i.stretch / c.size + Vec3::new(own(1), own(2), own(3)) * 40.0;
-                let (t, l) = marble(q, least / c.size);
+                let size = self.size(c);
+                let q = p * i.stretch / size + Vec3::new(own(1), own(2), own(3)) * 40.0;
+                let (t, l) = marble(q, least / size);
                 (0.0, t, l)
             }
-            Surface::Feathers => self.feathers(&self.spot(i, p), c.size.max(least * 4.0)),
-            _ => self.knit(&self.spot(i, p), c.size.max(least * 2.5)),
+            Surface::Feathers => self.feathers(&self.spot(i, p), self.size(c).max(least * 4.0)),
+            Surface::Scales => {
+                let size = self.size(c).max(least * 3.4);
+                self.scales(self.down(i, p, size).unwrap_or_else(|| self.around(&self.spot(i, p), size)), size)
+            }
+            Surface::Rock | Surface::Layers => {
+                let size = self.size(c).max(least * 3.5);
+                let q = p * i.stretch / size + Vec3::new(own(1), own(2), own(3)) * 40.0;
+                if c.surface == Surface::Rock {
+                    rock(q)
+                } else {
+                    // Lying flat, or across the way that `run` says.
+                    layers(match c.run {
+                        Some(0) => q.yxz(),
+                        Some(2) => q.xzy(),
+                        _ => q,
+                    })
+                }
+            }
+            Surface::Bark | Surface::Driftwood | Surface::Husk | Surface::Rings => {
+                let size = self.size(c).max(least * if c.surface == Surface::Rings { 5.0 } else { 3.2 });
+                let s = self.spot(i, p);
+                let q = Vec3::new(s.along, s.a, s.b) / size + Vec3::new(own(1), own(2), own(3)) * 40.0;
+                match c.surface {
+                    Surface::Bark => bark(q),
+                    Surface::Driftwood => driftwood(q),
+                    Surface::Husk => husk(q),
+                    _ => rings(q),
+                }
+            }
+            _ => self.knit(&self.spot(i, p), self.size(c).max(least * 2.5)),
         }
     }
 
@@ -224,6 +303,65 @@ impl Lie {
         )
     }
 
+    /// A place on a flat side: across it, in scales, and down it, in metres.
+    /// Nothing on sides that scales point straight at or away from.
+    fn down(&self, i: &Item, p: Vec3, size: f32) -> Option<(f32, f32, f32)> {
+        let to = self.flat?;
+        let step = self.half.z / i.stretch * 0.02;
+        let d = |a: Vec3| i.shape.distance(p + a * step) - i.shape.distance(p - a * step);
+        let n = Vec3::new(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)).try_normalize()?;
+        let along = to - n * to.dot(n);
+        if along.length() < 0.2 {
+            return None;
+        }
+        let along = along.normalize();
+        let q = (p - self.mid) * i.stretch;
+        Some((q.dot(n.cross(along)) / size, q.dot(along), 1e6))
+    }
+
+    /// The same on a round piece, where whole scales go round it.
+    fn around(&self, s: &Spot, size: f32) -> (f32, f32, f32) {
+        let (hy, hz) = (self.half.y, self.half.z);
+        let n = (TAU * ((hy * hy + hz * hz) * 0.5).sqrt() / size).round().max(5.0);
+        let u = if self.round || hz * 4.0 > hy {
+            (s.b / hz).atan2(s.a / hy) / TAU * n
+        } else {
+            s.a / size
+        };
+        // Along the bend of a ball, not straight through it.
+        let along = if self.ball {
+            (s.along / self.half.x).clamp(-1.0, 1.0).asin() * self.half.x
+        } else {
+            s.along
+        };
+        (u, along * self.tip, n)
+    }
+
+    /// Rows of round scales, each over the roots of the next, half a scale
+    /// further round.
+    fn scales(&self, (u, v, n): (f32, f32, f32), size: f32) -> (f32, f32, f32) {
+        let v = v / size * 1.55 + 1000.0;
+        let row = v.floor();
+        let (mut best, mut id, mut f, mut t, mut edge) = (row, 0.0, 0.0, 0.0, 1.0);
+        for k in 0..3 {
+            let r = row - 2.0 + k as f32;
+            let q = u + r.rem_euclid(2.0) * 0.5;
+            let mid = q.floor() + 0.5;
+            let x = (q - mid) * 2.0;
+            let long = 1.05 + 1.0 * (1.0 - x * x).max(0.0).sqrt();
+            if v - r < long {
+                (best, id, f, t, edge) = (r, mid.rem_euclid(n), x, (v - r) / long, long - (v - r));
+                break;
+            }
+        }
+        let wild = hash3(id as i32, best as i32, 9, 917) - 0.5;
+        // Dark where the one above ends, light along its own rim.
+        let root = 1.0 - ramp(0.45, 0.72, t);
+        let rim = 1.0 - ramp(0.0, 0.28, edge);
+        let h = (t * 1.9 - 1.1 - f * f * 0.3).clamp(-1.0, 1.0);
+        (h, wild * 0.14 + (t - 0.6) * 0.18 - root * 0.42, rim * 0.3)
+    }
+
     fn knit(&self, s: &Spot, size: f32) -> (f32, f32, f32) {
         let u = if self.round {
             let n = (TAU * self.half.y.max(self.half.z) / size).round().max(4.0);
@@ -242,6 +380,12 @@ impl Lie {
     }
 }
 
+/// How much of a pattern is left where faces or voxels of size `least` can
+/// hardly show it: finer than those it would be nothing but noise.
+pub fn shown(size: f32, least: f32) -> f32 {
+    if least <= 0.0 { 1.0 } else { ramp(1.2, 2.4, size / least) }
+}
+
 /// Rings of growth round a heart that lies beside the piece, drawn out
 /// along it.
 fn wood(s: &Spot, size: f32, x: f32, y: f32) -> (f32, f32) {
@@ -257,6 +401,103 @@ fn wood(s: &Spot, size: f32, x: f32, y: f32) -> (f32, f32) {
     let broad = rough(p * Vec3::new(0.03, 0.15, 0.15) + o, 927);
     let line = late * (0.65 + 0.5 * hash1(ring * 0.37 + x)) + (streak - 0.25).max(0.0) * 0.35;
     (broad * 0.13 + (hash1(ring * 0.71) - 0.5) * 0.08, line.clamp(0.0, 1.0))
+}
+
+/// Plates of old bark, long along the trunk, with deep cracks between.
+fn bark(q: Vec3) -> (f32, f32, f32) {
+    let bend = Vec3::new(0.0, smooth(q * 0.7, 1401), smooth(q * 0.7, 1402)) * 0.45;
+    let (a, b, id) = cells(q * Vec3::new(0.3, 1.0, 1.0) + bend, 1403);
+    let crack = 1.0 - ramp(0.03, 0.3, b - a);
+    let fibre = smooth(q * Vec3::new(0.5, 4.5, 4.5), 1405);
+    let flake = smooth(q * Vec3::new(1.6, 2.2, 2.2), 1407);
+    let h = (1.0 - crack) * (0.75 + 0.5 * id) - 0.35 - crack * 0.65 + fibre * 0.16 + flake * 0.14;
+    (h.clamp(-1.0, 1.0), (id - 0.5) * 0.3 + fibre * 0.12 + flake * 0.12, crack * 0.85)
+}
+
+/// Fibres that run along, and splits between them that open here and there.
+fn driftwood(q: Vec3) -> (f32, f32, f32) {
+    let w = q + Vec3::new(0.0, smooth(q * 0.35, 1411), smooth(q * 0.35, 1412)) * 0.5;
+    let split = |k: f32, seed: u32, wide: f32| {
+        let open = ramp(-0.05, 0.4, smooth(w * Vec3::new(0.16, 0.7, 0.7) * k, seed + 1));
+        (1.0 - ramp(0.0, wide, smooth(w * Vec3::new(0.05, 1.0, 1.0) * k, seed).abs())) * open
+    };
+    let deep = split(1.0, 1413, 0.13).max(split(2.3, 1417, 0.2) * 0.6);
+    let fibre = smooth(w * Vec3::new(0.1, 5.0, 5.0), 1421) * 0.6 + smooth(w * Vec3::new(0.06, 2.4, 2.4), 1423) * 0.6;
+    let broad = rough(q * Vec3::new(0.12, 0.35, 0.35), 1425);
+    (
+        (0.3 + fibre * 0.4 + broad * 0.3 - deep * 1.3).clamp(-1.0, 1.0),
+        fibre * 0.26 + broad * 0.3,
+        deep * 0.9,
+    )
+}
+
+/// Faces of broken stone, each tilted its own way, with cracks between some.
+fn rock(q: Vec3) -> (f32, f32, f32) {
+    let bend = Vec3::new(smooth(q * 1.3, 1431), smooth(q * 1.3, 1432), smooth(q * 1.3, 1433)) * 0.12;
+    let (a, b, id, v) = cells_at(q + bend, 1435);
+    let h = |k: i32| hash3((id * 65_000.0) as i32, k, 3, 1437) * 2.0 - 1.0;
+    let way = Vec3::new(h(1), h(2), h(3)).normalize_or(Vec3::Y);
+    let crack = (1.0 - ramp(0.0, 0.07, b - a)) * ramp(-0.1, 0.25, smooth(q * 0.8, 1439));
+    let grit = rough(q * 5.0, 1441);
+    let up = (id - 0.5) * 0.7 + v.dot(way) * 1.1 + grit * 0.16 - crack * 0.5;
+    (
+        up.clamp(-1.0, 1.0),
+        h(4) * 0.09 + grit * 0.16 + rough(q * 0.5, 1443) * 0.14,
+        crack * 0.7,
+    )
+}
+
+/// Beds of stone one on the other, up along y: some stand out, some have
+/// crumbled back, all are broken across here and there.
+fn layers(q: Vec3) -> (f32, f32, f32) {
+    let y = q.y + smooth(q * Vec3::new(0.25, 0.1, 0.25), 1451) * 0.7 + smooth(q * Vec3::new(1.4, 0.3, 1.4), 1452) * 0.08;
+    // Thick and thin beds.
+    let y = y + smooth(Vec3::new(3.0, y * 0.45, 5.0), 1453) * 1.1;
+    let row = y.floor();
+    let t = y - row;
+    let r = |k: i32| hash3(row as i32, k, 7, 1455) - 0.5;
+    let gap = 1.0 - ramp(0.01, 0.09, t.min(1.0 - t));
+    let (a, b, id) = cells(Vec3::new(q.x * 0.45 + row * 3.7, 0.5, q.z * 0.45 + row * 1.9), 1457);
+    let split = (1.0 - ramp(0.0, 0.05, b - a)) * ramp(0.0, 0.3, smooth(q * 0.6, 1458));
+    let grit = rough(q * Vec3::new(3.0, 6.0, 3.0), 1459);
+    let h = r(1) * 1.3 + (id - 0.5) * 0.5 + grit * 0.2 - gap.max(split * 0.5) * 0.4;
+    (
+        h.clamp(-1.0, 1.0),
+        r(2) * 0.34 + (id - 0.5) * 0.1 + grit * 0.12,
+        gap.max(split) * 0.6,
+    )
+}
+
+/// Wrinkles and fibres of a dried leaf or stalk, darker where it is oldest.
+fn husk(q: Vec3) -> (f32, f32, f32) {
+    let w = q + Vec3::new(0.0, smooth(q * 0.3, 1461), smooth(q * 0.3, 1462)) * 0.7;
+    let fold = 1.0 - (rough(w * Vec3::new(0.14, 1.0, 1.0), 1463).abs() * 3.2).min(1.0);
+    let fibre = smooth(w * Vec3::new(0.12, 4.0, 4.0), 1465);
+    let old = ramp(-0.05, 0.55, rough(q * Vec3::new(0.12, 0.35, 0.35), 1467) + fold * 0.2);
+    (
+        (fold * 1.5 - 0.7 + fibre * 0.25).clamp(-1.0, 1.0),
+        fibre * 0.2 + fold * 0.14,
+        old * 0.75,
+    )
+}
+
+/// Short creases across a root, each only part of the way round, and pale
+/// dry scars beside them.
+fn rings(q: Vec3) -> (f32, f32, f32) {
+    let bend = smooth(q * 0.5, 1471) * 0.35;
+    let mark = |k: f32, seed: u32, wide: f32| {
+        let p = Vec3::new((q.x + bend) * k, q.y * 0.3, q.z * 0.3);
+        let here = ramp(0.0, 0.35, smooth(Vec3::new(q.x * k * 0.7, q.y * 0.55, q.z * 0.55), seed + 1));
+        (1.0 - ramp(0.0, wide, smooth(p, seed).abs())) * here
+    };
+    let (crease, scar) = (mark(0.9, 1473, 0.16), mark(1.7, 1477, 0.2));
+    let swell = smooth(Vec3::new(q.x * 0.35, q.y * 0.12, q.z * 0.12), 1481);
+    let blotch = rough(q * Vec3::new(0.4, 0.3, 0.3), 1483);
+    (
+        (swell * 0.7 - crease * 1.1 - scar * 0.3).clamp(-1.0, 1.0),
+        blotch * 0.2 - crease * 0.35,
+        scar * 0.75,
+    )
 }
 
 /// Veins: a few strong ones that wander, thin ones between, and clouds.
@@ -283,6 +524,12 @@ pub fn usual_lines(s: Surface, rgb: Vec3) -> Vec3 {
         Surface::Marble if light < 0.35 => rgb.lerp(Vec3::splat(0.92), 0.7),
         Surface::Marble => rgb * Vec3::new(0.52, 0.54, 0.58),
         Surface::Wood => rgb * Vec3::new(0.56, 0.5, 0.45),
+        Surface::Scales => rgb.lerp(Vec3::ONE, 0.45),
+        Surface::Bark => rgb * Vec3::new(0.36, 0.33, 0.31),
+        Surface::Driftwood => rgb * Vec3::new(0.3, 0.27, 0.25),
+        Surface::Rock => rgb * 0.45,
+        Surface::Husk => rgb * Vec3::new(0.5, 0.4, 0.34),
+        Surface::Rings => rgb.lerp(Vec3::new(0.9, 0.8, 0.68), 0.5),
         _ => rgb * 0.55,
     }
 }

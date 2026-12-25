@@ -26,13 +26,14 @@ members = [
     "crates/voxel-clay",
     "crates/voxel-grain",
     "crates/voxel-human",
+    "crates/voxel-animal",
     "crates/voxel-flare",
     "crates/voxel-glass",
 ]
 
 [workspace.package]
 edition = "2024"
-version = "0.13.0"
+version = "0.14.0"
 rust-version = "1.94"
 
 [workspace.dependencies]
@@ -94,6 +95,7 @@ voxel-grain = { path = "crates/voxel-grain" }
 voxel-clay = { path = "crates/voxel-clay" }
 voxel-flare = { path = "crates/voxel-flare" }
 voxel-human = { path = "crates/voxel-human" }
+voxel-animal = { path = "crates/voxel-animal" }
 voxel-brain = { path = "crates/voxel-brain" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
 voxel-ui = { path = "crates/voxel-ui" }
@@ -107,6 +109,9 @@ opt-level = 2
 
 # Builds and draws models: far too slow without.
 [profile.dev.package.voxel-human]
+opt-level = 2
+
+[profile.dev.package.voxel-animal]
 opt-level = 2
 
 [profile.dev.package.voxel-glass]

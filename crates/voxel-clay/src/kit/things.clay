@@ -45,10 +45,18 @@ def pine "a pointed evergreen tree" height=5 trunk=bark leaves=needles layers=5
   cyl r=h*(0.2-0.032*i*5/layers),h*0.03*(1-i/layers) height=h*0.3 round=0.01 at=0,h*(0.16+0.68*i/layers),0 base copies=layers color=leaves
 end
 
-def rock "a boulder" size=1 flat=0.7 seed=1 color=stone
-  color stone #87837a surface=rough size=0.3 depth=0.03
-  let s = size*0.5
-  hull s*cos(20+seed*9),0,s*sin(20) s*0.9*cos(80),0,s*0.9*sin(80+seed*7) -s*0.8,0,s*0.55 -s,0,-s*0.2 -s*0.35,0,-s*0.85 s*0.6,0,-s*0.75 s*0.7,s*flat,s*0.1 s*0.1,s*flat*1.5,s*0.4 -s*0.55,s*flat*1.35,s*0.15 -s*0.4,s*flat*1.1,-s*0.5 s*0.35,s*flat*1.4,-s*0.35 round=s*0.05 color=color
+def rock "a broken boulder; each seed is another" size=1 flat=0.7 seed=1 steps=1 color=stone
+  color stone #87837a surface=rock
+  stone size=size,size*flat,size*0.85 base seed=seed steps=steps color=color
+end
+
+def rock_pile "a heap of broken rocks, no two alike" size=2 height=1.2 count=9 seed=1 color=stone
+  color stone #87837a surface=rock
+  let s = size
+  // two large ones lean on each other, the rest lie around them
+  stone size=s*0.62,height,s*0.6 base at=-s*0.12,0,s*0.1 turn=0,4,seed*40 seed=seed steps=2 color=color
+  stone size=s*0.5,height*0.62,s*0.52 base at=s*0.1,0,-s*0.24 turn=5,0,seed*70 seed=seed+0.5 steps=1 color=color
+  stone size=s*(0.14+0.2*rnd(seed*7+i)),height*(0.16+0.3*rnd(seed*5+i)),s*(0.14+0.2*rnd(seed*3+i)) base at=s*(0.34+0.08*rnd(seed+i))*cos(i*360/count),-height*0.02,s*(0.34+0.08*rnd(seed+i))*sin(i*360/count) turn=0,0,i*77 seed=seed+0.3 copies=count color=color
 end
 
 def barrel "a wooden barrel with iron bands" height=0.9 wood=wood iron=iron
@@ -100,4 +108,71 @@ def house "a small house; joint house_door opens" wide=4 deep=5 wall=2.4 roof=1.
   part door at=d/2+0.04,0.32,-w*0.3
     box size=0.1,1.9,0.95 base at=0,0,0.475 round=0.02 color=beams
     ball at=0.08,0.95,0.82 size=0.08 color=glass
+end
+
+// Print for labels: flat, front out. Bend it around a bottle with wrap=.
+def barcode "a bar code to print on a pack; bend it with wrap=" wide=0.03 height=0.018 bars=16 seed=1 ink=ink
+  color ink #20201f
+  paint plate rect=wide/bars*(0.25+0.6*rnd(seed*9+i)),height plane=front thick=height*0.4 at=0,0,wide*((i+0.5)/bars-0.5) copies=bars color=ink
+end
+
+def small_print "rows of words too small to read; bend it with wrap=" wide=0.05 height=0.02 rows=5 seed=1 ink=ink
+  color ink #3a352c
+  let h = height/rows
+  paint plate rect=wide*(0.1+0.13*rnd(seed*7+i)),h*0.42 plane=front thick=height*0.4 at=0,height/2-h*(floor(i/4)+0.5),wide*((i%4)*0.23-0.38+0.05*rnd(seed*3+i)+0.08*rnd(seed+floor(i/4))) copies=rows*4-1 color=ink
+end
+
+def shingles "a slope of roof shingles, from its top edge at the joint down to the front; tilt it with turn=30,0,0" wide=2 long=1.5 size=0.2 color=slate
+  color slate #6b5648 rough=0.9
+  let cols = floor(wide/size)+2
+  let rows = floor(long/size*1.6)+1
+  let step = long/rows
+  box size=step*1.6,size*0.1,size*(0.84+0.1*rnd(i*3)) at=(floor(i/cols)+0.5)*step,size*(0.13+0.05*rnd(i*7)),((i%cols)-(cols-1)/2+0.5*odd(floor(i/cols))-0.25)*size turn=-7,1.5*rnd(i)-0.7,0 copies=rows*cols color=color
+  box size=long,size*0.12,wide at=long/2,0,0 color=color
+  keep box size=long*1.04,size*4,wide at=long/2,0,0
+end
+
+def weatherboards "a wall of boards that lie over each other, facing front, standing on its joint" wide=2 height=2 board=0.15 color=boards
+  color boards #b9ab93 surface=wood rough=0.8
+  let rows = max(1,round(height/board))
+  box size=board*0.13,height/rows*1.1,wide*(1-0.004*rnd(i)) at=board*0.14,height/rows*(i+0.5),0 turn=-9,0,0 copies=rows color=color
+  box size=board*0.08,height,wide at=-board*0.02,height/2,0 color=color
+end
+
+def bow "a tied ribbon bow, facing front" size=0.2 band=0.05 color=ribbon
+  color ribbon #c22f45 rough=0.45
+  let s = size
+  let t = size*0.022
+  tube 0.02*s,0,0 0.1*s,0.2*s,0.24*s 0.05*s,0.21*s,0.5*s 0,0.02*s,0.56*s -0.06*s,-0.05*s,0.32*s -0.02*s,0,0 r=band*0.35xt,band*0.6xt,band*0.72xt,band*0.7xt,band*0.6xt,band*0.35xt wide=front flat pair color=color
+  tube 0.01*s,0,0 0.05*s,-0.25*s,0.12*s 0.02*s,-0.5*s,0.17*s 0.05*s,-0.75*s,0.3*s r=band*0.3xt,band*0.5xt,band*0.55xt,band*0.6xt wide=right flat pair color=color
+  ball size=band*0.9,band*0.95,band*0.8 at=0.02*s,0,0 color=color
+end
+
+def rose "a rose in bloom on its stem, growing up; stem=0 is the flower alone" size=0.08 stem=0.3 color=petal leaf=leaf
+  color petal #b3142c to=#d8394a along=up rough=0.6
+  color leaf #3c6b35 rough=0.7
+  let s = size/2
+  let h = stem
+  // three rounds of petals, the inner ones stand steeper
+  for k 1..3
+    let a = pick(k-1,1,0.74,0.5)
+    let up = pick(k-1,0.62,0.84,1)
+    fin 0.12*s,h,-0.1*s 0.14*s,h,0 0.12*s,h,0.1*s to a*0.72*s,h+up*s,-a*0.62*s a*1.04*s,h+up*0.96*s,-a*0.26*s a*1.04*s,h+up*0.96*s,a*0.26*s a*0.72*s,h+up*s,a*0.62*s belly=a*0.22*s,-0.12*s,0 thick=s*0.05 ring=5 turn=0,0,k*31 color=color
+  end
+  tube 0.16*s*cos(i*40)*(1-i/12),h+(0.35+0.05*i)*s,0.16*s*sin(i*40)*(1-i/12) 0.02*s,h+0.98*s,0 r=0.13*s,0.09*s copies=8 color=color
+  if stem>0
+    tube 0,0,0 0.03*h,h*0.5,0 0,h,0 r=s*0.1 color=leaf
+    fin 0,h-0.02*s,0 0.2*s,h-0.1*s,0.1*s to 0,h-0.02*s,0 0.2*s,h-0.1*s,-0.1*s 0.75*s,h+0.02*s,0 thick=s*0.05 ring=5 color=leaf
+    plate 0,0 0.35*s,0.22*s 0.8*s,0.26*s 1.5*s,0 0.8*s,-0.26*s 0.35*s,-0.22*s plane=top smooth thick=s*0.05 at=0,h*(0.35+0.25*i),0 turn=-30,0,40+170*i copies=2 color=leaf
+  end
+end
+
+def flame "a burning flame, standing on its joint; each seed is another" height=0.5 wide=0.25 seed=1 outer=fire inner=heart
+  color fire #ff5a12 to=#ffb021 along=down glow=0.9 rough=1
+  color heart #ffe46a glow=1 rough=1
+  let h = height
+  let w = wide/2
+  tube 0,0,0 w*0.12,h*0.2,0 -w*0.2,h*0.5,w*0.12 w*0.12,h*0.8,0 0,h,-w*0.1 r=w*0.5,w*0.86,w*0.56,w*0.2,w*0.01 color=outer
+  tube w*0.35*cos(i*72+seed*50),h*0.04,w*0.35*sin(i*72+seed*50) w*0.72*cos(i*72+seed*50),h*0.2,w*0.72*sin(i*72+seed*50) w*0.62*cos(i*72+seed*50+25),h*(0.3+0.15*rnd(seed*7+i)),w*0.62*sin(i*72+seed*50+25) w*0.8*cos(i*72+seed*50+10),h*(0.45+0.35*rnd(seed*7+i)),w*0.8*sin(i*72+seed*50+10) r=w*0.3,w*0.4,w*0.24,w*0.01 copies=5 blend=w*0.2 color=outer
+  paint ball size=w*2.3,h*0.44,w*2.3 at=0,h*0.12,0 blend=h*0.12 color=inner
 end

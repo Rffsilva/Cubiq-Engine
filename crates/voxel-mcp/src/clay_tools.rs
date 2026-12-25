@@ -9,6 +9,7 @@
 //!   model file.
 //! - `model_source`: the text of a saved model.
 //! - `model_match`: write an existing model file in Clay.
+//! - `model_typical`: what real things of a kind measure.
 //! - `model_picture`: what a picture shows: colours, outline, drawing.
 //! - `model_compare`: how like a model file or a picture a model is.
 //! - `model_export`: a GLB file for other programs.
@@ -28,7 +29,7 @@ use voxel_api::{ApiError, ApiResult, ErrorCode};
 use voxel_clay::draw::{Picture, View, draw};
 use voxel_clay::picture::{self, Seen};
 use voxel_clay::report::report;
-use voxel_clay::{Fine, Mesh, Style, compare, glb, matcher, original};
+use voxel_clay::{Fine, Mesh, Style, compare, glb, matcher, original, typical};
 
 use crate::render_tools::{image_result, rel, save};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
@@ -208,6 +209,22 @@ pub struct ModelMatched {
     pub saved: Option<ClaySaved>,
     /// Ours left, the original right.
     pub picture: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelTypicalArgs {
+    /// A kind of thing: "chair", "sports car", "lighthouse". Leave out for
+    /// the list of kinds.
+    #[serde(default)]
+    pub what: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ModelTypical {
+    /// What real ones measure, or the list of kinds.
+    pub text: String,
+    pub next: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -393,12 +410,13 @@ impl VoxelServer {
 #[tool_router(router = clay_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, man (a sculpted face with hair), ranger (a real person, smooth, in clothes that bend), cherry (a tree in flower), samurai, temple, tractor, wasp, wizard); {\"example\": \"person\"} lists every word for a real human body.",
+        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, man (a sculpted face with hair), ranger (a real person, smooth, in clothes that bend), cherry (a tree in flower), samurai, temple, tractor, wasp, wizard); {\"example\": \"person\"} lists every word for a real human body, {\"example\": \"animal\"} the kinds, poses and proportions of real animals.",
         annotations(read_only_hint = true)
     )]
     async fn model_language(&self, Parameters(a): Parameters<ModelLanguageArgs>) -> Result<Json<ModelLanguage>, ToolError> {
         let reference = match &a.example {
             Some(n) if n == "person" => voxel_clay::person_words(),
+            Some(n) if n == "animal" => voxel_clay::animal_words(),
             None => voxel_clay::language(),
             Some(n) => voxel_clay::EXAMPLES
                 .iter()
@@ -416,7 +434,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Make a 3D model from a Clay text (see model_language): a character, creature, prop, building, vehicle, anything, in any of 20 art styles. A line `person woman athletic age=30 height=1.68` starts from a real human body with a face and hands, and lines `skin #c99474`, `hair ponytail #5a2f1a`, `wear top #35503a neck=high` dress it; it is shown in voxels, unless a line `output smooth` (or the game's look, see project_look) makes it one smooth skin that bends at its joints (assets/clay/<name>.glb). Saves the text (assets/clay/<name>.clay), a prefab with its own materials, and a rig when it has joints. Answers with a picture from four sides and a report in words: whether the counts asked for with `meant wing=6 arm=3` are right, parts that float, hide, clash or are too thin, sizes, proportions, colours, letter pictures. Fix what it names and write again. A mistake in the text comes back with its line and saves nothing. Example: {\"name\": \"demon\", \"source\": \"model demon\\nstyle painted\\nmeant wing=6 arm=3\\nbody human height=2.3 muscle=1\\npart arm3 on chest at=-0.06,chest_up*0.6,shoulder*0.7 is=human_arm size=body_unit thick=arm_thick\\npart wing on chest at=chest_back,chest_up*0.7,0.09 pair copies=3 step=0,-0.16,0 spin=0,34,0 is=wing_bat\"}.",
+        description = "Make a 3D model from a Clay text (see model_language): a character, creature, prop, building, vehicle, anything, in any of 20 art styles. A line `person woman athletic age=30 height=1.68` starts from a real human body with a face and hands, and lines `skin #c99474`, `hair ponytail #5a2f1a`, `wear top #35503a neck=high` dress it; a line `animal tiger height=0.95 pose=walk` starts from a real animal's body with its coat (about 40 kinds; proportions by numbers); it is shown in voxels, unless a line `output smooth` (or the game's look, see project_look) makes it one smooth skin that bends at its joints (assets/clay/<name>.glb). Saves the text (assets/clay/<name>.clay), a prefab with its own materials, and a rig when it has joints. Answers with a picture from four sides and a report in words: whether the counts asked for with `meant wing=6 arm=3` are right, parts that float, hide, clash or are too thin, sizes, proportions, colours, letter pictures. Fix what it names and write again. A mistake in the text comes back with its line and saves nothing. Example: {\"name\": \"demon\", \"source\": \"model demon\\nstyle painted\\nmeant wing=6 arm=3\\nbody human height=2.3 muscle=1\\npart arm3 on chest at=-0.06,chest_up*0.6,shoulder*0.7 is=human_arm size=body_unit thick=arm_thick\\npart wing on chest at=chest_back,chest_up*0.7,0.09 pair copies=3 step=0,-0.16,0 spin=0,34,0 is=wing_bat\"}.",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<ModelWritten>()
     )]
@@ -673,6 +691,26 @@ impl VoxelServer {
         };
         let (img, data): (Image, ModelMatched) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "What real things of a kind measure, from about 390 kinds in several hundred thousand real 3D models: height against width, depth, how full they are, where along the height the mass sits (seat, handle, crown), how many colours and parts, and the usual colours. Ask before you write a model, for true proportions; then add the line `meant kind=chair` and the report says where yours differs. Without `what` it lists the kinds. Example: {\"what\": \"office chair\"}.",
+        annotations(read_only_hint = true)
+    )]
+    async fn model_typical(&self, Parameters(a): Parameters<ModelTypicalArgs>) -> Result<Json<ModelTypical>, ToolError> {
+        let what = a.what.unwrap_or_default();
+        if what.trim().is_empty() {
+            let all: Vec<&str> = typical::kinds().iter().map(|k| k.name.as_str()).collect();
+            return Ok(Json(ModelTypical {
+                text: all.join(", "),
+                next: "ask for one: {\"what\": \"chair\"}".into(),
+            }));
+        }
+        let kind = typical::kind(&what).ok_or_else(|| ToolError(ApiError::invalid("what", typical::none(&what))))?;
+        Ok(Json(ModelTypical {
+            text: kind.text(),
+            next: format!("write it with model_write and the line: meant kind={}", kind.name.replace(' ', "_")),
+        }))
     }
 
     #[tool(

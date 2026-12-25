@@ -85,6 +85,8 @@ page leave
   top_right left center right bottom_left bottom bottom_right`, moved by `x=`
   and `y=`. Anything with `at` inside a box is pinned to that box. In a row,
   column or grid `x=` and `y=` nudge one thing and leave the others alone.
+  Both also take a value: `icon skull each=near at=center x={it.x} y={it.y}`
+  puts marks on a map, `x={mark}` a line on a bar.
 - `w` and `h`: units, `50%` or `full`; `min_w max_w min_h`; `grow=1` takes
   the room that is left; `pad=20` or `pad=ACROSS,DOWN` or four sides.
 

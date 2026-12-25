@@ -1055,13 +1055,29 @@ exactly that, and the engine counts whether it is so.
   body real adults do not have is refused, with the measure that is off.
   Armour that fits (`wear plate chest`), printed cloth, fists and things
   held in them (`part staff in hand_r`), `pose sit`, smiles and busts are
-  words too: see "Real people" in the language.
+  words too: see "Real people" in the language. Nobody has to stand like a
+  doll: `pose relaxed` (or walk ready lunge folded on_hip), `reach hand_r
+  at=...`, `aim hand_r at=...` for a held sword or gun and `grab sword with
+  hand_l` for the second hand.
+- A real animal is never sculpted either: the line
+  `animal tiger height=0.95 pose=walk` puts one in with its coat, eyes and
+  joints as parts (about 40 kinds: cats, dogs, horses, cattle, deer, bears,
+  birds, reptiles, fish). Numbers bend it (`leg neck bulk head ear tail`...),
+  so one kind makes many, toys too; `pose=sit`, `run` and `upright` (a
+  statue) are words, `collar=NAME` puts a collar on.
+  `model_language {"example": "animal"}` lists kinds, poses and numbers, and
+  shows how to write a kind of your own.
 - More people in one model, such as a statue group or two who hold hands,
   stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
   clothes, parts and a pose. They stand still; people who move are models
   of their own.
-- Also in the language: `text "FIRST AID"` for letters, `loft` for blades and
-  hulls, `surface=wood`, `planks`, `marble`, `knit` and `feathers`, and a
+- Also in the language: `text "FIRST AID"` for letters, `wrap=0.03` to bend a
+  label (text, plates, lines, a whole `def`) around a bottle, `loft` for blades and
+  hulls, `surface=wood`, `planks`, `marble`, `knit`, `feathers`, `bark`,
+  `driftwood`, `rock`, `layers`, `husk` and `rings` (a root), `stone` for
+  broken rocks that are never alike (`use rock_pile` for a heap), a layer of
+  wear over everything (`weather old amount=0.4`, `weather rust only=steel`,
+  also dirt, stains, edges, scratches, fade, drips, moss, dust), and a
   colour with `clear=0.7` for glass, water and wings (see-through voxels in
   the game). `line` and `seam` lay thin trim and panel gaps on the skin,
   `inlay` sets panes, lamps and badges into it, `along=` stands copies on a
@@ -1071,7 +1087,9 @@ exactly that, and the engine counts whether it is so.
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,
-  `wear top #35503a neck=high`, `wear skirt ...`). Armour, hats and swords
+  `wear top #35503a neck=high`, `wear skirt ...`; also dress, heels, flats,
+  sandals, hood, and `seams=` on a tight suit). Make-up, partings, fringes and
+  waves are words there too. Armour, hats and swords
   are ordinary shapes in parts on the joints. With `output smooth`,
   `model_write` saves who it is as `assets/people/<name>.json` and the
   rig's `smooth` names it; the text stays the source, so change the text,
@@ -1081,6 +1099,12 @@ exactly that, and the engine counts whether it is so.
   `"smooth_characters"` (people and creatures smooth, things voxels) or
   `"smooth"` (things too). The world is always voxels. It also changes the
   models there are. A line in one model's text goes before it.
+- Voxels are tidied: paint, holes and copies too close together lose some,
+  small paint and strings get whole voxels, shades run together, lone specks
+  go, eyes and brows stay. So let what matters be a voxel wide or more and
+  stand two apart; letters need `height` of 4 voxels to be read, 7 to look
+  good. `output voxels clean=0.5` tidies less, `clean=0` not at all, and
+  `colours=12` allows only so many colours.
 - `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
   `output voxels` keeps to voxels. The text is the same for
@@ -1103,6 +1127,10 @@ exactly that, and the engine counts whether it is so.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).
+- `model_typical {"what": "office chair"}` says what real ones measure
+  (height against width, how full, where the mass sits, usual colours), from
+  about 390 kinds in several hundred thousand real models. Ask before you
+  write; `meant kind=office_chair` in the text then checks yours.
 - `model_picture {"file": "refs/art.png"}` reads a picture: colours ready
   to paste, how it is drawn, how wide the thing is at each height, its
   outline in letters. Then write the model, and

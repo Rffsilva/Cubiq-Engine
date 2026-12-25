@@ -18,6 +18,8 @@ pub struct Model {
     pub style: Style,
     /// What it should have: ("wing", 6).
     pub meant: Vec<(String, usize)>,
+    /// What real thing it should measure like: "office chair".
+    pub kind: Option<String>,
     /// Turns of joints for looking at it, away from its rest.
     pub poses: Vec<(usize, Affine3A)>,
     pub notes: Vec<String>,
@@ -35,6 +37,12 @@ pub struct Model {
     /// faces of its finest copy, when the text chooses them.
     pub smooth_size: Option<usize>,
     pub smooth_faces: Option<usize>,
+    /// `output voxels clean=0.5 colours=12`: how much voxels are tidied, 0
+    /// to 1, and how many colours there are at most.
+    pub clean: f32,
+    pub tones: Option<usize>,
+    /// Rust, dirt and wear laid over all of it, in the order of the text.
+    pub weather: Vec<crate::weather::Weather>,
 }
 
 /// A person in a model of something else, or beside another person.
@@ -70,6 +78,7 @@ impl Model {
             colours: vec![],
             style: Style::default(),
             meant: vec![],
+            kind: None,
             poses: vec![],
             notes: vec![],
             body: None,
@@ -79,6 +88,9 @@ impl Model {
             told: false,
             smooth_size: None,
             smooth_faces: None,
+            clean: 1.0,
+            tones: None,
+            weather: vec![],
         }
     }
 
@@ -88,10 +100,18 @@ impl Model {
         for (k, f) in self.figures.iter().enumerate() {
             let s = f.stand(self);
             let n = m.colours.len();
+            // People do not rust with the things around them.
+            for w in &mut m.weather {
+                w.off.push(Only::Parts(vec![f.part]));
+            }
             m.colours.extend(s.colours);
             m.items.extend(s.items.into_iter().map(|i| Item {
                 part: f.part,
                 colour: i.colour + n,
+                only: match i.only {
+                    Some(Only::Colour(c)) => Some(Only::Colour(c + n)),
+                    _ => None,
+                },
                 // Pieces cut and paint only what is their own.
                 within: std::iter::once(u32::MAX - k as u32).chain(i.within).collect(),
                 ..i
@@ -99,6 +119,15 @@ impl Model {
         }
         m.figures.clear();
         m
+    }
+
+    /// The part whose shapes a part's own are worked out with: it melts
+    /// into that one, or it is that one.
+    pub fn melted(&self, mut part: usize) -> usize {
+        while let (Some(p), true) = (self.parts[part].parent, self.parts[part].melt > 0.0) {
+            part = p;
+        }
+        part
     }
 
     /// A person or a creature, not a thing: it has a head and joints.
@@ -186,6 +215,13 @@ pub enum Lay {
     Inlay,
 }
 
+/// What paint keeps to: one colour, or some parts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Only {
+    Colour(usize),
+    Parts(Vec<usize>),
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     pub part: usize,
@@ -205,6 +241,8 @@ pub struct Item {
     /// The kit pieces it came out of, outermost first: what one cuts
     /// away or paints is only its own.
     pub within: Vec<u32>,
+    /// Paint that colours only this.
+    pub only: Option<Only>,
     pub line: usize,
 }
 
@@ -304,6 +342,14 @@ pub enum Surface {
     Knit,
     /// Rows of feathers that lie over each other.
     Feathers,
+    /// Old grey wood, split along its grain.
+    Driftwood,
+    /// Stone that broke in layers.
+    Layers,
+    /// Dried plant skin: fibres and long wrinkles.
+    Husk,
+    /// A root's: creases and scars across it.
+    Rings,
 }
 
 impl Surface {
@@ -319,13 +365,22 @@ impl Surface {
     pub fn is_grain(self) -> bool {
         matches!(
             self,
-            Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers
+            Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers | Surface::Scales
+        ) || self.is_grown()
+    }
+
+    /// Bark, broken stone and the like: worked out finely, for their form
+    /// is what one sees.
+    pub fn is_grown(self) -> bool {
+        matches!(
+            self,
+            Surface::Bark | Surface::Rock | Surface::Driftwood | Surface::Layers | Surface::Husk | Surface::Rings
         )
     }
 
     /// Only colour, no relief.
     pub fn is_flat(self) -> bool {
-        matches!(self, Surface::Wood | Surface::Marble)
+        matches!(self, Surface::Wood | Surface::Marble | Surface::Fur)
     }
 
     /// The size of its pattern in metres, when none is given.
@@ -339,6 +394,12 @@ impl Surface {
             Surface::Marble => 0.15,
             Surface::Knit => 0.012,
             Surface::Feathers => 0.05,
+            Surface::Fur => 0.006,
+            Surface::Scales => 0.04,
+            Surface::Cloth => 0.02,
+            Surface::Driftwood => 0.04,
+            Surface::Rock | Surface::Layers => 0.2,
+            Surface::Husk | Surface::Rings => 0.01,
             _ => 0.08,
         }
     }
@@ -365,6 +426,10 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("marble", Surface::Marble),
     ("knit", Surface::Knit),
     ("feathers", Surface::Feathers),
+    ("driftwood", Surface::Driftwood),
+    ("layers", Surface::Layers),
+    ("husk", Surface::Husk),
+    ("rings", Surface::Rings),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -388,8 +453,14 @@ pub struct Colour {
     pub surface: Surface,
     pub depth: f32,
     pub size: f32,
-    /// The text gives the size; otherwise boards fit the piece they are on.
+    /// The text gives the size; otherwise it fits the piece it is on.
     pub sized: bool,
+    /// The text gives the depth.
+    pub deep: bool,
+    /// How long the hairs of fur are, when the text says, and how flat they
+    /// lie: 1 on the skin, 0 upright.
+    pub length: Option<f32>,
+    pub lie: f32,
     /// Colour of veins, grain lines and the gaps between stitches.
     pub lines: Option<Vec3>,
     /// The axis of a shape that boards and grain follow, else its longest.
@@ -398,6 +469,13 @@ pub struct Colour {
 }
 
 impl Colour {
+    /// It has bumps that faces and voxels show. Wood only when the text
+    /// says how deep its grain is.
+    pub fn is_relief(&self) -> bool {
+        let s = self.surface;
+        s != Surface::Smooth && !s.is_deep() && (!s.is_flat() || s == Surface::Wood && self.deep)
+    }
+
     pub fn plain(name: &str, rgb: Vec3) -> Colour {
         Colour {
             name: name.into(),
@@ -411,6 +489,9 @@ impl Colour {
             depth: 0.0,
             size: 0.1,
             sized: false,
+            deep: false,
+            length: None,
+            lie: 0.95,
             lines: None,
             run: None,
             marks: None,

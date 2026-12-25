@@ -12,13 +12,37 @@ pub struct Form {
     pub skin: Skin,
     /// About how thin it is.
     pub thin: f32,
+    /// What it was made of, for those who draw it again: voxels do.
+    pub made: Option<Made>,
     /// The same for forms that are the same.
     id: u64,
+}
+
+pub struct Made {
+    pub stops: Vec<Stop>,
+    pub plane: Plane,
+    pub smooth: bool,
+    pub straight: bool,
 }
 
 impl std::fmt::Debug for Form {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "form {:x}", self.id)
+    }
+}
+
+impl Form {
+    pub fn of(skin: Skin, thin: f32) -> Form {
+        let mut id = 0xcbf2_9ce4_8422_2325u64;
+        for v in skin.points.iter().flat_map(|p| p.to_array()) {
+            id = (id ^ v.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Form {
+            skin,
+            thin,
+            made: None,
+            id,
+        }
     }
 }
 
@@ -56,7 +80,7 @@ fn even(line: &[Vec2], n: usize) -> Vec<Vec2> {
 }
 
 /// Fills a flat outline with triangles, ear by ear.
-fn fill(line: &[Vec2]) -> Vec<[usize; 3]> {
+pub fn fill(line: &[Vec2]) -> Vec<[usize; 3]> {
     let way = area(line).signum();
     let mut left: Vec<usize> = (0..line.len()).collect();
     let mut out = Vec::new();
@@ -114,7 +138,14 @@ pub fn loft(stops: &[Stop], plane: Plane, smooth: bool, straight: bool) -> Optio
         .zip(stops)
         .map(|(l, s)| l.iter().map(|p| s.at + plane.back(*p, 0.0)).collect::<Vec<Vec3>>())
         .collect();
-    skin(lines, rows, straight)
+    let mut form = skin(lines, rows, straight)?;
+    form.made = Some(Made {
+        stops: stops.to_vec(),
+        plane,
+        smooth,
+        straight,
+    });
+    Some(form)
 }
 
 /// Like [`loft`], with the outlines turned so that they stay square to the
@@ -223,16 +254,8 @@ fn skin(lines: Vec<Vec<Vec2>>, rows: Vec<Vec<Vec3>>, straight: bool) -> Option<F
     let mut thin: Vec<f32> = lines.iter().map(|l| 2.0 * area(l).abs() / around(l).max(1e-9)).collect();
     thin.sort_by(f32::total_cmp);
     let thin = thin[thin.len() / 4].max(thin[thin.len() - 1] * 0.2) * 1.2;
-    let mut id = 0xcbf2_9ce4_8422_2325u64;
-    for v in points.iter().flat_map(|p| p.to_array()) {
-        id = (id ^ v.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    }
     let faces = faces.into_iter().map(|f| f.map(|i| (i, 0))).collect();
-    Some(Form {
-        skin: Skin::new(points, faces, vec![[0; 3]], 0.0, 40.0),
-        thin,
-        id,
-    })
+    Some(Form::of(Skin::new(points, faces, vec![[0; 3]], 0.0, 40.0), thin))
 }
 
 #[cfg(test)]

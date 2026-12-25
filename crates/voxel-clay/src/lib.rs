@@ -9,15 +9,19 @@
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod bake;
+pub mod blocks;
 pub mod body;
 pub mod branch;
 pub mod cli;
+mod coat;
 pub mod compare;
 pub mod deep;
 pub mod draw;
 pub mod dress;
+mod exact;
 pub mod expr;
 pub mod field;
+mod fin;
 pub mod glb;
 pub mod grain;
 pub mod lang;
@@ -31,12 +35,17 @@ pub mod noise;
 pub mod original;
 pub mod picture;
 pub mod report;
+pub mod rock;
 pub mod score;
 pub mod shape;
 pub mod skin;
 pub mod smooth;
+mod stance;
 pub mod style;
+pub mod tidy;
+pub mod typical;
 pub mod voxels;
+pub mod weather;
 pub mod web;
 
 pub use field::{Field, Paint};
@@ -66,6 +75,11 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("wasp", include_str!("examples/wasp.clay")),
     ("wizard", include_str!("examples/wizard.clay")),
 ];
+
+/// Every animal, pose and setting of the `animal` line.
+pub fn animal_words() -> String {
+    lang::animal::words()
+}
 
 /// Every word of a `person` line, with a small example.
 pub fn person_words() -> String {
