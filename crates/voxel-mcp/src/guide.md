@@ -2553,9 +2553,50 @@ digging have power 10.
   rules with `game.set_breaking` and hear `"broken"`; `game.shoot` with
   `explode` strikes with power 10. See "Breaking things" in the script
   reference.
+- Whole buildings, a street or a city: `game.collapse{min, max}` takes a
+  building down for the price of its hole; see "Taking a city apart".
 - To see it: start a game with `play_start`, strike from a script or as a
   player, and look with `play_view`. `play_observe` says which things near
   you can break, how far they are cracked, and "you broke the barrel".
+
+## Taking a city apart
+
+Many buildings within a few seconds: use `game.collapse` for all of them,
+not explosions. Blows and loose pieces are simulated one by one, which
+is right for a few and far too slow for fifty houses.
+- Keep a list of boxes, one for each building, from the ground up with a
+  little room around it. `collapse_test {"min": [0,0,0], "max": [7,10,8]}`
+  says what of it falls, what stays, how long it takes and how high the
+  rubble lies. If it lists grass or dirt, raise `min` y. Towers over
+  16,384 cubic metres take several boxes side by side.
+- Start all in one tick (up to 64, the rest in the next), each with its own `delay`, growing with the
+  distance from the blast, and `toward` pointing away from it: a wave runs
+  through the town.
+  ```lua
+  local function blast(at, houses)
+    for _, h in ipairs(houses) do
+      local dx = (h.min[1] + h.max[1]) / 2 - at[1]
+      local dz = (h.min[3] + h.max[3]) / 2 - at[3]
+      local d = math.sqrt(dx * dx + dz * dz)
+      game.collapse{name = h.name, min = h.min, max = h.max,
+        delay = d / 25, toward = {dx, 0, dz}}
+    end
+  end
+  ```
+- The game's part happens in `"collapse"`: `down` false is the moment it
+  gives way (shake the view, clear out the furniture and the lamps
+  inside), `down` true the landing (damage who is near, score, loot).
+- Far away needs nothing from you: each player's machine draws fewer
+  and coarser pieces the further a building is.
+- `rubble` 0.35 is a heap one can climb; 0 leaves an empty plot. Rubble
+  is ordinary voxels: it can be dug, and is saved with the world. A
+  save made while buildings wait for their `delay` does not know that
+  they were to fall.
+- For the one house next to the player add a `game.strike` or two before
+  it goes: a few real pieces to bump into beside the many that are only
+  drawn.
+- Look at it with `play_step` to the middle of the fall and `play_view`;
+  `cubiq bench-collapse --houses 50 --seconds 5` times it on a machine.
 
 ## Time travel: rewind a game and find when something happened
 

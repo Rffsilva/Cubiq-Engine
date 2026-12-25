@@ -147,6 +147,17 @@ pub enum SimEvent {
         pieces: usize,
         gone: bool,
     },
+    /// A building gives way (`game.collapse`), or with `down` lies on the
+    /// ground.
+    Collapse {
+        entity: EntityId,
+        name: String,
+        /// Its box, metres.
+        min: [f64; 3],
+        max: [f64; 3],
+        by: Option<EntityId>,
+        down: bool,
+    },
     /// A body fell out of the world and was removed.
     FellOut {
         entity: EntityId,
@@ -482,6 +493,7 @@ impl Sim {
             body: None,
             walk: None,
             projectile: None,
+            collapse: None,
             moves: None,
             effects: Vec::new(),
             slow: None,

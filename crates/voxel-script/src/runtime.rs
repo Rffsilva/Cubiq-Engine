@@ -116,6 +116,22 @@ fn thin_interrupt(lua: &Lua) -> mlua::Result<()> {
 pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 /// What `game.strike` understands.
 const STRIKE_FIELDS: &[&str] = &["pos", "radius", "power", "dir", "push", "chunks", "world", "objects", "by"];
+/// What `game.collapse` understands.
+const COLLAPSE_FIELDS: &[&str] = &[
+    "min",
+    "max",
+    "name",
+    "delay",
+    "pieces",
+    "toward",
+    "rubble",
+    "dust",
+    "dust_material",
+    "power",
+    "sound",
+    "land_sound",
+    "by",
+];
 /// Voxel edits scripts may make per tick.
 pub const MAX_EDITS_PER_TICK: u32 = 64;
 /// Path searches scripts may start per tick.
@@ -990,6 +1006,31 @@ impl ScriptRules {
                 SimEvent::BrokeOff { entity, voxels } => {
                     for (s, f) in self.handlers("break") {
                         self.call(ac, &s, &f, (entity.0, *voxels), "'break'");
+                    }
+                }
+                SimEvent::Collapse {
+                    entity,
+                    name,
+                    min,
+                    max,
+                    by,
+                    down,
+                } => {
+                    let info = |lua: &Lua| -> mlua::Result<Table> {
+                        let t = lua.create_table()?;
+                        t.raw_set("id", entity.0)?;
+                        t.raw_set("name", name.as_str())?;
+                        t.raw_set("min", pos_table(lua, *min)?)?;
+                        t.raw_set("max", pos_table(lua, *max)?)?;
+                        t.raw_set("by", by.map(|b| b.0))?;
+                        t.raw_set("down", *down)?;
+                        Ok(t)
+                    };
+                    for (s, f) in self.handlers("collapse") {
+                        match info(&self.lua) {
+                            Ok(t) => self.call(ac, &s, &f, t, &format!("'collapse' of '{name}'")),
+                            Err(e) => self.failed(ac, &s, &e),
+                        }
                     }
                 }
                 SimEvent::Broken {
@@ -2056,6 +2097,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 body: None,
                 walk: None,
                 projectile: None,
+                collapse: None,
                 moves: None,
                 effects: Vec::new(),
                 slow: None,
@@ -2794,6 +2836,95 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .strike_preview(&blow, &a.breaking.ready)
                 .map_err(|e| rt_err(format!("game.strike_check: {}", e.message)))?;
             lua.to_value(&d)
+        })?,
+    )?;
+    let collapse_of = |name: &'static str, t: &Table| -> mlua::Result<voxel_net::collapses::Ask> {
+        for k in t.clone().pairs::<Value, Value>() {
+            let k = k?.0.to_string()?;
+            if !COLLAPSE_FIELDS.contains(&k.as_str()) {
+                return Err(rt_err(format!(
+                    "{name}: there is no field '{k}' (fields: {})",
+                    COLLAPSE_FIELDS.join(", ")
+                )));
+            }
+        }
+        let num = |k: &str, or: f64, lo: f64, hi: f64| match t.get::<Value>(k)? {
+            Value::Nil => Ok(or),
+            Value::Integer(n) if (lo..=hi).contains(&(n as f64)) => Ok(n as f64),
+            Value::Number(n) if (lo..=hi).contains(&n) => Ok(n),
+            _ => Err(rt_err(format!("{name}: {k} must be a number from {lo} to {hi}"))),
+        };
+        let text = |k: &str| match t.get::<Value>(k)? {
+            Value::Nil => Ok(None),
+            Value::String(s) => Ok(Some(s.to_str()?.to_string())),
+            _ => Err(rt_err(format!("{name}: {k} must be text"))),
+        };
+        let corner = |k: &str| vec3(&t.get::<Value>(k)?, &format!("{name}: {k}")).map(|v| v.to_array());
+        Ok(voxel_net::collapses::Ask {
+            spec: voxel_api::collapse::CollapseSpec {
+                min: corner("min")?,
+                max: corner("max")?,
+                power: num("power", voxel_api::breaking::USUAL_POWER, 0.0, 1e6)?,
+                rubble: num("rubble", voxel_api::collapse::USUAL_RUBBLE, 0.0, 1.0)?,
+            },
+            name: text("name")?.unwrap_or_default(),
+            pieces: num(
+                "pieces",
+                voxel_api::collapse::USUAL_PIECES as f64,
+                1.0,
+                voxel_api::collapse::MAX_PIECES as f64,
+            )? as u16,
+            toward: match t.get::<Value>("toward")? {
+                Value::Nil => None,
+                v => {
+                    let d = vec3(&v, &format!("{name}: toward"))?;
+                    let flat = glam::DVec2::new(d.x, d.z);
+                    (flat.length() > 1e-6).then(|| (flat / flat.length().max(1.0)).to_array())
+                }
+            },
+            dust: num("dust", 1.0, 0.0, 3.0)?,
+            dust_material: text("dust_material")?.unwrap_or_else(|| "concrete".into()),
+            delay: num("delay", 0.0, 0.0, voxel_net::collapses::MAX_DELAY)?,
+            sound: text("sound")?.unwrap_or_else(|| "break".into()),
+            land_sound: text("land_sound")?.unwrap_or_else(|| "impact".into()),
+            by: match t.get::<Value>("by")? {
+                Value::Nil => None,
+                Value::Integer(n) if n >= 0 => Some(EntityId(n as u32)),
+                Value::Number(n) if n >= 0.0 => Some(EntityId(n as u32)),
+                _ => return Err(rt_err(format!("{name}: by must be an entity id"))),
+            },
+        })
+    };
+    set(
+        "collapse",
+        scope.create_function(move |lua, t: Table| {
+            let ask = collapse_of("game.collapse", &t)?;
+            {
+                let mut r = rt.borrow_mut();
+                r.edits += 1;
+                if r.edits > MAX_EDITS_PER_TICK {
+                    return Err(rt_err(format!(
+                        "game.collapse: at most {MAX_EDITS_PER_TICK} voxel edit calls per tick"
+                    )));
+                }
+            }
+            let times = ac.borrow_mut().collapse(ask).map_err(|e| rt_err(format!("game.collapse: {e}")))?;
+            let out = lua.create_table()?;
+            out.raw_set("id", times.id.0)?;
+            out.raw_set("falls", times.falls)?;
+            out.raw_set("down", times.down)?;
+            Ok(out)
+        })?,
+    )?;
+    set(
+        "collapse_check",
+        scope.create_function(move |lua, t: Table| {
+            let ask = collapse_of("game.collapse_check", &t)?;
+            let a = ac.borrow();
+            let bad = |e: voxel_api::ApiError| rt_err(format!("game.collapse_check: {}", e.message));
+            let job = a.session.collapse_job(&ask.spec, &a.breaking.ready, 0).map_err(bad)?;
+            let plan = this.untimed(|| job.run()).map_err(bad)?;
+            lua.to_value(&a.session.collapse_taken(&plan))
         })?,
     )?;
     set(

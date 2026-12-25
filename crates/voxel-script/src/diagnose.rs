@@ -954,6 +954,7 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "dig" => &[("pos", Pos, false), ("radius", Num, false)],
         "fill" => &[("pos", Pos, false), ("radius", Num, false), ("material", Any, true)],
         "box" => &[("min", Pos, false), ("max", Pos, false), ("material", Any, true)],
+        "collapse" | "collapse_check" => &[("building", Tab, false)],
         "strike" | "strike_check" => &[("blow", Tab, false)],
         "set_breaking" => &[("rules", Tab, true)],
         "breaking" => &[],
