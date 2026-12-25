@@ -20,6 +20,8 @@ pub struct Way {
     pub fringe: f32,
     /// 0 straight to 1 big waves.
     pub wave: f32,
+    /// Has no picture of strands, so its shape and shades show them.
+    pub bare: bool,
 }
 
 /// Styles made of locks.
@@ -51,7 +53,21 @@ struct Lock {
 
 /// One lock along a path; `out` is away from the head.
 fn lock(m: &mut Maker, path: &[Vec3], out: impl Fn(Vec3) -> Vec3, l: Lock, fine: usize) {
-    let top = l.across.max(3);
+    let bare = m.bare && l.across > 5 && fine == 1;
+    let top = if bare { 19 } else { l.across.max(3) };
+    // More and finer strands, less of a rope.
+    let many = if bare { 3.6 } else { 1.0 };
+    let rough = if bare { 0.7 } else { 0.9 };
+    let l = if bare {
+        Lock {
+            wide: l.wide * 1.3,
+            deep: l.deep * 0.6,
+            light: 0.35 + 0.65 * l.light,
+            ..l
+        }
+    } else {
+        l
+    };
     let all = top + 2;
     let long: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
     let steps = ((long / if l.across > 5 { 0.014 } else { 0.011 }) as usize / fine).clamp(4, 90);
@@ -74,13 +90,20 @@ fn lock(m: &mut Maker, path: &[Vec3], out: impl Fn(Vec3) -> Vec3, l: Lock, fine:
             let (x, h) = if k < top {
                 let x = k as f32 / (top - 1) as f32 * 2.0 - 1.0;
                 // Strands along it, some higher than others.
-                let ridge = noise(Vec3::new(x * 2.6 + l.seed, t * 1.6, l.seed), 51) - 0.5;
-                (x, (1.0 - x * x).sqrt() * (1.0 + 0.9 * ridge))
+                let ridge = noise(Vec3::new(x * 2.6 * many + l.seed, t * 1.6, l.seed), 51) - 0.5;
+                (x, (1.0 - x * x).sqrt() * (1.0 + rough * ridge))
             } else {
-                (if k == top { 0.5 } else { -0.5 }, -0.5)
+                (if k == top { 0.5 } else { -0.5 }, if bare { -0.2 } else { -0.5 })
             };
-            let strand = noise(Vec3::new(x * 4.2 + l.seed, t * 2.5, l.seed * 3.0), 52);
-            let shade = (0.62 + 0.72 * strand) * (0.72 + 0.28 * (t * 5.0).min(1.0));
+            let strand = noise(Vec3::new(x * 4.2 * many + l.seed, t * 2.5, l.seed * 3.0), 52);
+            let mut shade = (0.62 + 0.72 * strand) * (0.72 + 0.28 * (t * 5.0).min(1.0));
+            if bare {
+                // A band of light round the head, broken up by the strands.
+                let high = (mid - m.skull.mid).normalize_or(Vec3::Y).y + 0.16 * (strand - 0.5);
+                let band = |at: f32, wide: f32| (-((high - at) / wide).powi(2)).exp();
+                shade = (1.0 + 1.5 * (strand - 0.5)).clamp(0.45, 1.5) * (0.80 + 0.20 * (t * 5.0).min(1.0));
+                shade *= 0.94 + 0.42 * band(0.66, 0.13) + 0.16 * band(-0.62, 0.10);
+            }
             m.out.corners.push(Corner {
                 at: mid + side * (x * w) + up * (h * w * l.deep),
                 normal: if h < 0.0 { -up } else { (up + side * x * 0.8).normalize_or(up) },
@@ -88,7 +111,7 @@ fn lock(m: &mut Maker, path: &[Vec3], out: impl Fn(Vec3) -> Vec3, l: Lock, fine:
                 uv: glam::Vec2::new(x * 0.5 + 0.5, t),
                 joint,
                 weight,
-                tint: Vec3::splat(l.light * shade * if h < 0.0 { 0.6 } else { 1.0 }),
+                tint: Vec3::splat(l.light * shade * if h < 0.0 { 0.65 } else { 1.0 }),
                 open: 1.0,
             });
         }
@@ -305,6 +328,7 @@ fn ball(m: &mut Maker, at: Vec3, axis: Vec3, r: f32, flat: f32, hole: Option<f32
 /// All locks of a style. `level` 0 is the fullest.
 pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
     let mut m = maker(f, s);
+    m.bare = w.bare;
     let mut dice = Dice(19);
     let k = s.size;
     let fine = [1, 2, 3, 4][level.min(3)];
@@ -363,18 +387,19 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
                 }
             }
             // Loose thin ones over it.
-            for _ in 0..if curly { 0 } else { 26 / (fine * fine) } {
+            let bare = w.bare && fine == 1;
+            for _ in 0..if curly { 0 } else { 26 / (fine * fine) * if bare { 5 } else { 1 } } {
                 let turn = dice.both().signum() * (54.0 + 120.0 * dice.roll());
                 let from = part_at(soft((turn.abs() - 58.0) / 65.0), w.parting);
                 let up = end + 0.05 * k * dice.roll();
                 let path = curtain(&m, &body, from, turn, (0.015 + 0.003 * dice.roll()) * k, up, w.wave, turn * 0.03);
                 let l = Lock {
-                    wide: 0.004 * k,
+                    wide: if bare { 0.0011 + 0.0012 * dice.roll() } else { 0.004 } * k,
                     deep: 0.5,
                     ends: (0.4, 0.1),
                     light: 1.0 + 0.2 * dice.both(),
                     seed: dice.roll() * 90.0,
-                    across: 7,
+                    across: if bare { 3 } else { 7 },
                 };
                 lock(&mut m, &path, round, l, fine);
             }
@@ -475,6 +500,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
         }
         _ => {}
     }
+    let high = if w.bare { 0.0065 } else { 0.012 };
     if w.fringe > 0.0 && !matches!(style, Hair::Crop | Hair::Swept) {
         for layer in 0..2 {
             let many = 17 / fine.min(2) as i32;
@@ -487,7 +513,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
                     .map(|i| {
                         let t = i as f32 / 8.0;
                         let d = over(from, to, t);
-                        s.mid + d * (s.far(d) + 0.002 + (0.012 + 0.003 * layer as f32) * k * soft(t * 2.5))
+                        s.mid + d * (s.far(d) + 0.002 + (high + 0.003 * layer as f32) * k * soft(t * 2.5))
                     })
                     .collect();
                 let l = Lock {

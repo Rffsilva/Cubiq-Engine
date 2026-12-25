@@ -191,6 +191,8 @@ pub(super) struct Maker<'a> {
     chest: u8,
     /// A joint of the rig that swings the tail, all of it.
     pub mane: Option<u8>,
+    /// Locks without a picture: see `locks::Way`.
+    pub bare: bool,
     neck_y: f32,
     chest_y: f32,
     pub out: Shell,
@@ -392,6 +394,7 @@ pub(super) fn maker<'a>(f: &Figure, s: &'a Skull) -> Maker<'a> {
         neck: id("neck"),
         chest: id("chest"),
         mane: None,
+        bare: false,
         neck_y: y("neck"),
         chest_y: y("chest"),
         out: Shell::default(),

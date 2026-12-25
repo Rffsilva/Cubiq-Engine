@@ -68,51 +68,79 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
         let mut prims = String::new();
         for (k, faces) in by[i].iter().enumerate().filter(|f| !f.1.is_empty()) {
             let from = bin.len();
-            let n = faces.len() * 3;
-            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-            for c in faces.iter().flat_map(|f| mesh.corners(*f)) {
-                let q = turn(c - joint);
-                for a in 0..3 {
-                    lo[a] = lo[a].min(q[a]);
-                    hi[a] = hi[a].max(q[a]);
-                    bin.extend(q[a].to_le_bytes());
+            // Corners that are the same in all are there once.
+            let mut known: std::collections::HashMap<[u32; 10], u32> = Default::default();
+            let mut list: Vec<u32> = Vec::with_capacity(faces.len() * 3);
+            let mut all: Vec<[u32; 10]> = Vec::new();
+            for f in faces {
+                let (at, way) = (mesh.corners(*f), normals[*f]);
+                for c in 0..3 {
+                    let v = mesh.paint[mesh.faces[*f][c] as usize];
+                    let (p, w) = (turn(at[c] - joint), turn(way[c].normalize_or(Vec3::Y)));
+                    let rgb = v.rgb.to_array().map(|x| (lin(x) * 65535.0).round());
+                    let one = [
+                        p[0],
+                        p[1],
+                        p[2],
+                        w[0],
+                        w[1],
+                        w[2],
+                        rgb[0],
+                        rgb[1],
+                        rgb[2],
+                        ((1.0 - v.clear) * 65535.0).round(),
+                    ];
+                    let one = one.map(f32::to_bits);
+                    list.push(*known.entry(one).or_insert_with(|| {
+                        all.push(one);
+                        all.len() as u32 - 1
+                    }));
                 }
             }
-            for v in faces.iter().flat_map(|f| normals[*f]) {
-                bin.extend(turn(v.normalize_or(Vec3::Y)).iter().flat_map(|v| v.to_le_bytes()));
+            let (n, faces) = (all.len(), list.len());
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for c in &all {
+                for a in 0..3 {
+                    let q = f32::from_bits(c[a]);
+                    lo[a] = lo[a].min(q);
+                    hi[a] = hi[a].max(q);
+                }
             }
-            for c in faces.iter().flat_map(|f| mesh.faces[*f]).map(|v| mesh.paint[v as usize]) {
-                bin.extend(
-                    c.rgb
-                        .to_array()
-                        .iter()
-                        .flat_map(|v| ((lin(*v) * 65535.0).round() as u16).to_le_bytes()),
-                );
-                bin.extend((((1.0 - c.clear) * 65535.0).round() as u16).to_le_bytes());
-            }
+            bin.extend(all.iter().flat_map(|c| &c[..3]).flat_map(|v| v.to_le_bytes()));
+            bin.extend(all.iter().flat_map(|c| &c[3..6]).flat_map(|v| v.to_le_bytes()));
+            bin.extend(
+                all.iter()
+                    .flat_map(|c| &c[6..])
+                    .flat_map(|v| (f32::from_bits(*v) as u16).to_le_bytes()),
+            );
+            bin.extend(list.iter().flat_map(|v| v.to_le_bytes()));
             let sep = if n_views > 0 { "," } else { "" };
             let _ = write!(
                 views,
-                r#"{sep}{{"buffer":0,"byteOffset":{from},"byteLength":{l}}},{{"buffer":0,"byteOffset":{b},"byteLength":{l}}},{{"buffer":0,"byteOffset":{c},"byteLength":{d}}}"#,
+                r#"{sep}{{"buffer":0,"byteOffset":{from},"byteLength":{l}}},{{"buffer":0,"byteOffset":{b},"byteLength":{l}}},{{"buffer":0,"byteOffset":{c},"byteLength":{d}}},{{"buffer":0,"byteOffset":{e},"byteLength":{g}}}"#,
                 l = n * 12,
                 b = from + n * 12,
                 c = from + n * 24,
-                d = n * 8
+                d = n * 8,
+                e = from + n * 32,
+                g = faces * 4
             );
             let _ = write!(
                 slots,
-                r#"{sep}{{"bufferView":{n_views},"componentType":5126,"count":{n},"type":"VEC3","min":{lo:?},"max":{hi:?}}},{{"bufferView":{},"componentType":5126,"count":{n},"type":"VEC3"}},{{"bufferView":{},"componentType":5123,"normalized":true,"count":{n},"type":"VEC4"}}"#,
+                r#"{sep}{{"bufferView":{n_views},"componentType":5126,"count":{n},"type":"VEC3","min":{lo:?},"max":{hi:?}}},{{"bufferView":{},"componentType":5126,"count":{n},"type":"VEC3"}},{{"bufferView":{},"componentType":5123,"normalized":true,"count":{n},"type":"VEC4"}},{{"bufferView":{},"componentType":5125,"count":{faces},"type":"SCALAR"}}"#,
                 n_views + 1,
-                n_views + 2
+                n_views + 2,
+                n_views + 3
             );
             let sep = if prims.is_empty() { "" } else { "," };
             let _ = write!(
                 prims,
-                r#"{sep}{{"attributes":{{"POSITION":{n_views},"NORMAL":{},"COLOR_0":{}}},"material":{k}}}"#,
+                r#"{sep}{{"attributes":{{"POSITION":{n_views},"NORMAL":{},"COLOR_0":{}}},"indices":{},"material":{k}}}"#,
                 n_views + 1,
-                n_views + 2
+                n_views + 2,
+                n_views + 3
             );
-            n_views += 3;
+            n_views += 4;
         }
         let at = turn(joint - p.parent.map_or(Vec3::ZERO, |q| m.parts[q].joint()));
         let kids: Vec<usize> = (0..m.parts.len()).filter(|k| m.parts[*k].parent == Some(i)).collect();

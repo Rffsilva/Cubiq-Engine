@@ -40,6 +40,12 @@ pub struct Body {
 
 /// The layer of what is too small for voxels: brows, lashes.
 pub const FINE: u32 = u32::MAX;
+/// The layer of hair and the like that would hide in voxels what matters
+/// more there: a face, a shoe over its sole.
+pub const LOOSE: u32 = FINE - 1;
+
+/// Inside an open mouth.
+pub const THROAT: Vec3 = Vec3::new(0.349, 0.152, 0.152);
 
 /// An eye in the model, with its brow.
 pub struct Eye {
@@ -71,6 +77,8 @@ pub struct Outfit {
     pub hides: Vec<bool>,
     /// The layers under this one are clothes, the others hair.
     pub cloth: u32,
+    /// The layers that are soles of shoes.
+    pub soles: Vec<u32>,
     /// Stiff plates among them: layer, where it is worn, line of the text.
     pub plates: Vec<(u32, &'static str, usize)>,
     /// Layers that are the trim of a plate.
@@ -173,6 +181,17 @@ impl Outfit {
                 )
             })
             .unzip()
+    }
+
+    /// The same on the figure it was made for: it goes in at the shoulders
+    /// as the skin does.
+    pub fn posed_on(&self, f: &Figure, by: &[Mat4]) -> (Vec<Vec3>, Vec<Vec3>) {
+        let shoulders = f.shoulders(by);
+        let (mut at, normal) = self.posed(by);
+        for (i, p) in at.iter_mut().enumerate() {
+            *p = shoulders.settle(*p, &self.joint[i], &self.weight[i]);
+        }
+        (at, normal)
     }
 
     /// The joint that moves a face most.
@@ -317,9 +336,14 @@ pub fn pieces(f: &Figure, colours: [Vec3; 3], skin: &[Vec3]) -> Vec<(usize, usiz
                         points.push(at[i] - zero);
                         points.len() as u32 - 1
                     });
+                    let lips = colours[0] * Vec3::new(0.95, 0.80, 0.78);
                     let c = match skin.get(i).filter(|_| p.name == "skin") {
+                        // Only voxels are made of these: there an open mouth
+                        // is lips, not a hole as large as the chin.
+                        Some(c) if *c == THROAT => lips,
                         // In steps, for there is a list of them.
                         Some(c) => (*c * 32.0).round() / 32.0,
+                        None if p.name == "tongue" && !skin.is_empty() => lips,
                         None => tint(&p.name, normal[i].x, colours).unwrap_or(WHITE),
                     };
                     let c = (c * 255.0).round().to_array().map(|v| v as u8);
@@ -427,10 +451,10 @@ fn finer_paint(m: &Model, o: &mut Outfit) {
     if works.is_empty() || o.cloth == 0 {
         return;
     }
-    let by = body.moves(m);
+    let (by, figure) = (body.moves(m), body.figure.clone());
     let mut more = 0;
     for _ in 0..3 {
-        let at = o.posed(&by).0;
+        let at = o.posed_on(&figure, &by).0;
         let mut mid: HashMap<(u32, u32), u32> = HashMap::new();
         let (faces, layers) = (std::mem::take(&mut o.faces), std::mem::take(&mut o.layer));
         for (t, l) in faces.into_iter().zip(layers) {
@@ -524,7 +548,7 @@ impl Body {
     /// The clothes and hair as faces, bent as the model stands.
     pub fn worn(&self, m: &Model, finish: bool) -> Option<Mesh> {
         let o = self.outfit.as_ref()?;
-        let (at, normal) = o.posed(&self.moves(m));
+        let (at, normal) = o.posed_on(&self.figure, &self.moves(m));
         let mut paint = o.paint.clone();
         self.paint_cloth(m, o, &at, &normal, &mut paint);
         if finish && m.style.values != crate::style::Style::default().values {
@@ -557,7 +581,7 @@ impl Body {
     /// deep at most: of each side of it, the one that is cut the most evenly.
     pub fn plate_under(&self, m: &Model, layer: u32, soft: &[(u32, Cloth)]) -> (f32, f32) {
         let Some(o) = &self.outfit else { return (0.0, 0.0) };
-        let at = o.posed(&self.moves(m)).0;
+        let at = o.posed_on(&self.figure, &self.moves(m)).0;
         let places = self.figure.posed(&self.moves(m)).0;
         let skins = self.skins(m, &places);
         let under_it: Vec<_> = soft.iter().filter(|c| c.0 < layer).collect();
@@ -605,7 +629,7 @@ impl Body {
 
     fn cloth_of(&self, m: &Model, keep: impl Fn(u32) -> bool) -> Option<Cloth> {
         let o = self.outfit.as_ref().filter(|o| o.cloth > 0)?;
-        let (at, normal) = o.posed(&self.moves(m));
+        let (at, normal) = o.posed_on(&self.figure, &self.moves(m));
         let layers = o.faces.iter().zip(&o.layer);
         let all: Vec<[u32; 3]> = layers.filter(|f| *f.1 < o.cloth && keep(*f.1)).map(|f| *f.0).collect();
         let skins = (0..3)
@@ -684,7 +708,7 @@ impl Body {
         let (still, normal) = f.posed(&rest);
         // The middles of the faces of brows; lashes are of the same layer.
         let brows: Vec<(Vec3, Paint)> = self.outfit.as_ref().map_or(vec![], |o| {
-            let all = o.posed(&to).0;
+            let all = o.posed_on(f, &to).0;
             let own = o.faces.iter().zip(&o.layer).filter(|(_, l)| **l == FINE);
             own.map(|(t, _)| (t.iter().map(|i| all[*i as usize]).sum::<Vec3>() / 3.0, o.paint[t[0] as usize]))
                 .collect()

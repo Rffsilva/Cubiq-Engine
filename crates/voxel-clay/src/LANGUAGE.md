@@ -379,9 +379,11 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   and `beard_color`: `hair afro #1c1410 beard=goatee`.
 - `wear` one line for each piece, in the order they are put on, each over
   the last: top jacket coat dress skirt trousers jumpsuit overalls belt socks
-  shoes boots trainers heels flats sandals sleeves gloves hood plate helmet. All take `stuff`
+  shoes boots trainers heels flats sandals sleeves gloves hood plate helmet vest
+  backpack cape. All take `stuff`
   (cloth silk leather metal), `trim` (a second colour), `loose` (metres off the
-  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints
+  skin), `creases` (0 to 1: folds at elbow, knee, waist and
+  ankle, deeper where the pose bends them; 0 is flat). `low`: metres a top goes below the hip joints
   (0.1 the hips, 0.45 the knees), or how high a belt is. A top listed before
   the trousers is tucked in.
   `arms` and `legs` say how far down it reaches, 1 = wrist or ankle; `neck`
@@ -392,7 +394,13 @@ line. Colours are `#rrggbb` or the name of a `color` above.
 - Printed cloth: `stripes=#colour`, `chevron=#colour` or `check=#colour`,
   with `every` (metres from line to line, 0.06), `amount` (how much of the
   cloth the lines take, 0.5) and, for stripes, `run=up` (they go round when
-  nothing is said). The name of a `color` with stripes does the same.
+  nothing is said). The name of a `color` with stripes, spots or patches
+  does the same.
+- Camouflage: `camo=woodland`, `jungle`, `desert`, `urban` or `snow`, or up to
+  four colours of your own over the piece's colour, `camo=#4a5a33,#3a2c1e`.
+  `pixels=0.012` makes it digital: squares that large, in metres.
+  `spots=#colour` and `flowers=#colour` are prints too. `every` is how large
+  the pattern is. Collars, pockets and helmets with `face=combat` take it.
 - `pockets` of trousers: 2 in front, 4 with two behind, 6 with two on the
   thighs.
 - What has sleeves also takes `front` (plain buttons zip open), `gap`
@@ -439,12 +447,23 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   #colour face=nasal`: `face` is open, nasal (a bar over the nose), cheeks or
   closed (a slit for the eyes). `wear gloves #colour` take `cuffs` (metres up
   the arm). List them after the clothes.
+- A soldier's things fit any body: `wear vest #colour pouches=3` (0 to 4 in
+  front), `wear belt ... pouches=4`, `wear backpack #colour size=1 roll=#colour`
+  (a rolled mat on top), `wear helmet ... face=combat` (a cloth cover, a rim
+  and a chin strap; no hair comes through). Boots, shoes and trainers have
+  soles, seams, tongue and laces; `buttons=` colours the laces.
+- `wear cape #colour length=1.1 folds=8 flare=0.1`: from the neck over the
+  shoulders, `length` metres down; `buttons=` colours its clasp.
+
+      wear trousers #6b6d45 camo=woodland pockets=6
+      wear vest #55573a pouches=3
+      wear helmet #6b6d45 camo=woodland face=combat
 
       wear plate chest shoulders #a8b0ba trim=#c09040
       wear helmet #a8b0ba face=nasal
 - No `wear` line: everyday clothes. `wear none`: a plain suit. Hips, and a
   woman's chest, are never bare.
-- Other armour, hats and capes are shapes like any other, in a part on
+- Other armour and hats are shapes like any other, in a part on
   the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
   `cling` after such a part lays it on the cloth, whatever is worn: badges,
   buckles, pads. `paint` and `inlay` on a joint that has cloth over it colour
@@ -494,8 +513,11 @@ shape the skin, not the cloth over it.
 
 - `pose WORD`: relaxed (weight on one leg), walk (in the middle of a step),
   ready (to fight), lunge (a long step, low), folded (arms folded), on_hip (a
-  hand on the hip; both without `side`). `side=left` or `right` is the leg
+  hand on the hip; both without `side`), ride (astride, reins in the hands). `side=left` or `right` is the leg
   that bears the weight or is in front, or the hand. Feet stay on the floor.
+  A rider: `animal horse height=1.5 pose=walk`, `use tack height=1.5
+  blanket=#8e2a2a` (saddle, stirrups, bridle, reins), then `figure man
+  at=-0.3,0.6,0` with a `person` 1.8 tall and `pose ride`.
   Words may be combined: `pose relaxed`, then `pose on_hip side=left`.
 - They only turn joints. A line of your own for a joint (`pose head
   twist=12`) wins over the word, wherever it stands; one for the hips or a

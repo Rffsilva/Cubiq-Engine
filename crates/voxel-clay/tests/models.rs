@@ -57,6 +57,8 @@ fn piece(line: &str) -> Model {
         // Print needs something to be printed on.
         let under = if line.contains("barcode") || line.contains("small_print") {
             "box size=0.01,0.1,0.1 color=#ffffff\n"
+        } else if line.starts_with("use tack") {
+            "animal horse height=1.5\n"
         } else {
             ""
         };

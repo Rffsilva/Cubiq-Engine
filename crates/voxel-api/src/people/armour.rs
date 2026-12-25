@@ -74,6 +74,8 @@ pub enum Face {
     Cheeks,
     /// Only a slit for the eyes.
     Closed,
+    /// A soldier's: over the ears, with a strap under the chin.
+    Combat,
 }
 
 /// Makes a plate stiff: it is shaped on the body as it stands at rest and
@@ -179,6 +181,15 @@ pub fn edge(face: Face, turn: f32) -> f32 {
             (130.0, -44.0),
             (180.0, -44.0),
         ],
+        Face::Combat => &[
+            (0.0, 19.0),
+            (38.0, 16.0),
+            (58.0, 6.0),
+            (72.0, -11.0),
+            (100.0, -15.0),
+            (128.0, -17.0),
+            (180.0, -20.0),
+        ],
         _ => &[
             (0.0, 20.0),
             (34.0, 19.0),
@@ -265,7 +276,17 @@ pub fn helmet(f: &Figure, w: &Wear, level: usize) -> Shell {
         }
     }
     out.weld();
-    out.even(3, 0.4);
+    out.even(if face == Face::Combat { 12 } else { 3 }, 0.4);
+    if face == Face::Combat {
+        // A cover of cloth: taut, with a few creases, and a short brim.
+        for c in &mut out.corners {
+            let d = (c.at - s.mid).normalize_or(Vec3::Y);
+            let brim = soft((d.x - 0.55) / 0.35) * soft(1.0 - c.uv.x / 0.022);
+            let crease = (rough(d * 9.0, 31) - 0.5) * 2.0;
+            c.at += d * (brim * 0.010 + crease * 0.0016);
+            c.tint *= 1.0 - 0.14 * (-crease).max(0.0) - 0.20 * soft(1.0 - c.uv.x / 0.006);
+        }
+    }
     if face == Face::Closed {
         let slit = |p: Vec3| {
             let v = p - s.mid;

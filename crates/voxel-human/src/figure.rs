@@ -149,15 +149,74 @@ impl Figure {
 
     /// The corners and their normals in a pose.
     pub fn posed(&self, m: &[Mat4]) -> (Vec<Vec3>, Vec<Vec3>) {
+        let shoulders = self.shoulders(m);
         (0..self.at.len())
             .map(|i| {
                 let k = (0..4).fold(Mat4::ZERO, |s, a| s + m[self.joint[i][a] as usize] * self.weight[i][a]);
                 (
-                    k.transform_point3(self.at[i]),
+                    shoulders.settle(k.transform_point3(self.at[i]), &self.joint[i], &self.weight[i]),
                     k.transform_vector3(self.normal[i]).normalize_or(Vec3::Y),
                 )
             })
             .unzip()
+    }
+}
+
+/// The shoulders in a pose. The corners stand with half raised arms: when an
+/// arm hangs, its thick upper end would stand out as a ball. Here it goes in,
+/// as a real one does.
+pub struct Shoulders {
+    /// Place, the way down the arm, the way out, how much; for each side.
+    sides: Vec<(Vec3, Vec3, Vec3, f32)>,
+    /// How much of each joint takes part.
+    takes: Vec<bool>,
+    unit: f32,
+}
+
+impl Figure {
+    pub fn shoulders(&self, m: &[Mat4]) -> Shoulders {
+        let tall = self.joints.iter().map(|j| j.bound.y).fold(0.0, f32::max) / 0.90;
+        let at = |n: &str| self.find(n).map(|j| m[j].transform_point3(self.joints[j].bound));
+        let sides = ["_l", "_r"].iter().filter_map(|s| {
+            let side = if *s == "_l" { -1.0 } else { 1.0 };
+            let (from, to) = (at(&format!("arm{s}"))?, at(&format!("elbow{s}"))?);
+            let chest = m[self.find("chest")?];
+            let down = (to - from).normalize_or(Vec3::NEG_Y);
+            let out = chest.transform_vector3(Vec3::Z * side);
+            let up = chest.transform_vector3(Vec3::Y).normalize_or(Vec3::Y);
+            let k = ((-down.dot(up) - 0.72) / 0.24).clamp(0.0, 1.0);
+            let out = (out - down * out.dot(down)).normalize_or_zero();
+            Some((from, down, out, k * k * (3.0 - 2.0 * k)))
+        });
+        let takes = |n: &str| ["arm", "collar", "chest"].iter().any(|k| n.starts_with(k));
+        Shoulders {
+            sides: sides.collect(),
+            takes: self.joints.iter().map(|j| takes(&j.name)).collect(),
+            unit: tall / 1.75,
+        }
+    }
+}
+
+impl Shoulders {
+    /// Where a place of the skin, or of cloth over it, goes.
+    pub fn settle(&self, p: Vec3, joint: &[u8; 4], weight: &[f32; 4]) -> Vec3 {
+        let share: f32 = (0..4)
+            .filter(|i| self.takes.get(joint[*i] as usize) == Some(&true))
+            .map(|i| weight[i])
+            .sum();
+        if share < 0.01 {
+            return p;
+        }
+        let mut p = p;
+        for (from, down, out, much) in &self.sides {
+            let v = (p - *from) / self.unit;
+            let (t, w) = (v.dot(*down), v.dot(*out));
+            let along = (1.0 - ((t - 0.005) / 0.115).powi(2)).max(0.0);
+            let side = (w / 0.060).clamp(0.0, 1.0);
+            let k = along * along * side * side * (3.0 - 2.0 * side) * much * share;
+            p -= *out * (0.022 * self.unit * k);
+        }
+        p
     }
 }
 
