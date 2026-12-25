@@ -100,7 +100,7 @@ jobs:
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
-          ./after speed --scenes terrain --scales 1 --people 0,1,8,64 --no-calibration \
+          ./after speed --scenes terrain --scales 1,0.6 --people 0,1,8,20 --no-calibration \
             --out people.json | tee people.txt
           { echo '```'; cat people.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Effects
