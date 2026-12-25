@@ -10,8 +10,8 @@ use voxel_human::Figure;
 use voxel_human::bust::mix;
 
 use super::hair::{Skull, dir};
-use super::shape::{Corner, Shell};
 use super::paint::rough;
+use super::shape::{Corner, Shell};
 use super::wear::{Map, Wear};
 
 /// Where a plate is.

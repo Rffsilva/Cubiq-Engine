@@ -259,7 +259,8 @@ at which height, too. Ask first what real ones measure: the tool
 least 150 real models). Leave it out for things that are meant to be odd.
 
 `pose arm swing=30 spread=20` shows it posed, in Kata's words (`bend lean
-twist swing spread`), without changing the model at rest.
+twist swing spread`), without changing the model at rest. A `person` also
+stands in whole poses and reaches for places: see "How somebody stands".
 
 ## Real people, and smooth or voxels
 
@@ -303,26 +304,34 @@ step down needs a quarter of the memory: a picture of 2048 costs about
 
 ### Skin, eyes, hair and clothes of a person
 
-    skin #c99474 lips=#a8505a brows=0.6 stubble=0 freckles=0.5
+    skin #c99474 lips=#a8505a brows=0.6 freckles=0.5 blush=0.3 liner=0.5
     eyes #4f6b3c
-    hair ponytail #5a2f1a length=0.3
+    hair ponytail #5a2f1a length=0.3 fringe=0.4
     wear shoes #3b2819 legs=0.8 stuff=leather
     wear trousers #4a4438 legs=0.95
     wear top #35503a arms=0.9 neck=high loose=0.012
-    wear skirt #35503a up=0.09 length=0.42 top=0.135,0.165 hem=0.23,0.23 pleats=14
+    wear skirt #35503a length=knee flare=0.15 folds=12
     wear belt #5a3b26 low=0.05 loose=0.03 stuff=leather
 
 They are cut and grown on the real body, bend with it, and need a `person`
 line. Colours are `#rrggbb` or the name of a `color` above.
 
+- `skin`: a colour, then `lips= shadow= brow_color=` (colours; `shadow` is
+  on the upper lids) and from 0 to 1 `brows` (how strong), `lashes`, `liner`
+  (a dark line round the eyes), `blush`, `stubble`, `freckles`. Nothing of it
+  must be said: lips, brows and lashes suit the face as it is. How soft the
+  face itself is, chin, jaw, nose and brow, is a word of `person`: `soft=0`
+  to 1; a woman has 1 and a man 0 when nothing is said.
 - `hair`: none crop swept bob long ponytail bun topknot curly afro braids
-  dreads;
-  `length` in metres of what hangs, or of an afro how far it stands out.
+  dreads, made of locks that part and fall as real ones;
+  `length` in metres of what hangs, or of an afro how far it stands out;
+  `parting` left middle right; `fringe` 0 none to 1 down to the brows; `wave`
+  0 straight to 1 big waves.
   `beard=` moustache goatee full, with `beard_length` (metres at the chin)
   and `beard_color`: `hair afro #1c1410 beard=goatee`.
 - `wear` one line for each piece, in the order they are put on, each over
-  the last: top jacket coat trousers jumpsuit overalls belt socks shoes
-  boots trainers skirt sleeves gloves plate helmet. All take `stuff`
+  the last: top jacket coat dress skirt trousers jumpsuit overalls belt socks
+  shoes boots trainers heels flats sandals sleeves gloves hood plate helmet. All take `stuff`
   (cloth silk leather metal), `trim` (a second colour), `loose` (metres off the
   skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints
   (0.1 the hips, 0.45 the knees), or how high a belt is. A top listed before
@@ -347,11 +356,34 @@ line. Colours are `#rrggbb` or the name of a `color` above.
       wear top #f0ece0 neck=collar front=buttons pockets=2
       wear coat #6a4a30 front=open gap=0.15
       wear jumpsuit #e8701a front=zip
-- `skirt` and `sleeves` hang: `up` (metres of the waist over the hips),
-  `length`, `top` and `hem` (half its depth, half its width), `arc=from,to`
-  (degrees it goes round, 0 = front), `pleats`, `pleat_depth`, `joints`
-  (starts of the names of rig parts that swing it). Of sleeves `top` is how
-  thick and `hem` how far under the arm they are at the elbow and the wrist.
+- `dress` (a top with a skirt in one) and `skirt` lie on the body down to the
+  hips and hang from there, clear of the legs in every pose. `length` is short
+  knee calf ankle, or metres from the waist down; `flare` how many metres
+  further the hem stands out than the hips (0 to 0.6, 0.1 when nothing is
+  said); `folds` how many go round it (0 to 40); `ragged` how far the hem is
+  torn (0 to 1). A dress has no sleeves unless you say `arms`, and any `neck`.
+- `heels`, `flats` and `sandals` (a sole and straps) leave the foot free.
+  `high` is how high the heel is, in metres up to 0.12, for heels (0.07 when
+  nothing is said), sandals and boots. The person stands on it: the foot is
+  bent and everything above is higher.
+- A tight suit gets drawn seams with `seams=#colour` and panels down its
+  sides with `panels=#colour`: a top, trousers or a jumpsuit. Seams are too
+  fine for voxels, panels are not.
+- `wear hood #colour` is over the head, open round the face and down to the
+  shoulders; hair under it is hidden. (`neck=hood` is a hood that lies on the
+  back.)
+
+      wear dress #7a2438 neck=vee arms=0.5 length=calf flare=0.2 folds=12
+      wear heels #201418 high=0.08
+      wear jumpsuit #1d1f24 cut=tight neck=high front=plain loose=0.004 stuff=leather seams=#9aa2ad panels=#3a3f4a
+      wear hood #2f3a40
+- `sleeves` hang under the arms: `length` (metres past the wrist), `top` (how
+  thick) and `hem` (how far under the arm), both at the elbow and the wrist,
+  `joints` (starts of the names of rig parts that swing them). A skirt that
+  is given such a shape itself is a stiff bell: `up` (metres of the waist over
+  the hips), `length`, `top` and `hem` (half its depth, half its width),
+  `arc=from,to` (degrees it goes round, 0 = front), `pleats`, `pleat_depth`,
+  `joints`.
 - Armour is cut from the body as clothes are, but stiff, and lies over all
   that is worn before it: `wear plate PLACES #colour`, with any of chest
   shoulders forearms thighs shins, and `loose` (metres off the skin),
@@ -366,10 +398,17 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   woman's chest, are never bare.
 - Other armour, hats and capes are shapes like any other, in a part on
   the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
+  `cling` after such a part lays it on the cloth, whatever is worn: badges,
+  buckles, pads. `paint` and `inlay` on a joint that has cloth over it colour
+  the cloth (`to chest`, then `paint text "7" ...`); on a head they colour the
+  skin, never a hat.
+
+      part badge on chest cling at=0.16,0.08,-0.09
+        cyl r=0.03 height=0.01 turn=90,0,0 color=gold
 
 With `output smooth` the game draws skin, cloth and strands of hair; the
-voxel version wears the same in cubes. Paint and `dent` lines on the body
-show only on a person without these lines.
+voxel version wears the same in cubes. `raise` and `dent` lines on the body
+shape the skin, not the cloth over it.
 
 ### Hands, held things, sitting, faces and busts
 
@@ -386,8 +425,8 @@ show only on a person without these lines.
   close round it as far as it is thick there (to 12 cm); it goes with the
   arm in every pose. Build it round its own 0,0,0, standing up: up is the
   thumb's side. `at` and `turn` move it in the hand. `hold NAME in hand_r`
-  does so with a part made above it. One thing for each hand; a second hand
-  on the same thing you pose yourself.
+  does so with a part made above it. One thing for each hand; for the second
+  hand on the same thing see `grab` below.
 - `pose sit seat=0.45`: thighs on a seat that high (metres), feet on the
   floor, hands on the thighs unless the arms have a pose. Put the seat's
   shape under the person at 0,0,0.
@@ -397,6 +436,33 @@ show only on a person without these lines.
   stands on 0,0,0, dressed by the same lines. `bust=1.1` puts the end that
   high. In a `figure` it stands on a plinth: `figure b at=0,1.1,0`; `style
   stone` makes a statue of it.
+
+### How somebody stands
+
+    pose ready
+    reach hand_r at=0.36,1.12,0.06 up=0.5,1,0 elbow=down+right
+    grab sword with hand_l at=0,-0.16,0
+    pose head twist=12
+
+- `pose WORD`: relaxed (weight on one leg), walk (in the middle of a step),
+  ready (to fight), lunge (a long step, low), folded (arms folded), on_hip (a
+  hand on the hip; both without `side`). `side=left` or `right` is the leg
+  that bears the weight or is in front, or the hand. Feet stay on the floor.
+  Words may be combined: `pose relaxed`, then `pose on_hip side=left`.
+- They only turn joints. A line of your own for a joint (`pose head
+  twist=12`) wins over the word, wherever it stands; one for the hips or a
+  leg turns off what the word does to both legs.
+- `reach hand_r at=forward,up,right`: the palm comes to that place in the
+  model. `up=` is where the thumb's side points, and with it a held blade
+  (`up=front+up`, or three numbers).
+- `aim hand_r at=...`: what the hand holds points at that place, with its
+  top (a sword) or, `with=front`, with its front (a gun).
+- `grab NAME with hand_l at=0,-0.16,0`: the hand closes round a part, at a
+  place counted from that part: the second hand on a sword, a gun or a cup.
+  `down` turns the thumb's side down.
+- All three take `elbow=` (where the elbow points: `down+left`), one of them
+  for each hand, and are worked out after the pose. When an arm is too short
+  the report says by how much.
 
 ### More than one person
 
@@ -554,6 +620,8 @@ note says which lines are only too fine for voxels.
 `buried`: a shape lies wholly inside others and cannot be seen (eyes, lamps
 sunk too deep): move it out or make it an `inlay`. `misses`: a `cut`, `dent`,
 `raise`, `paint`, `line` or `inlay` touches nothing.
+`under cloth`: clothes cut through a plate, a pad or a badge on somebody's
+body, or hide it; it says how deep.
 `clash`: it runs through a part it does not hang on. `flat colours`: all
 colours are as light as each other. `balance`: it would fall over. The
 letter pictures show which part is where.

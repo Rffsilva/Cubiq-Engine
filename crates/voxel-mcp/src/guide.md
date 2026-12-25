@@ -1031,7 +1031,10 @@ exactly that, and the engine counts whether it is so.
   body real adults do not have is refused, with the measure that is off.
   Armour that fits (`wear plate chest`), printed cloth, fists and things
   held in them (`part staff in hand_r`), `pose sit`, smiles and busts are
-  words too: see "Real people" in the language.
+  words too: see "Real people" in the language. Nobody has to stand like a
+  doll: `pose relaxed` (or walk ready lunge folded on_hip), `reach hand_r
+  at=...`, `aim hand_r at=...` for a held sword or gun and `grab sword with
+  hand_l` for the second hand.
 - More people in one model, such as a statue group or two who hold hands,
   stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
   clothes, parts and a pose. They stand still; people who move are models
@@ -1047,7 +1050,9 @@ exactly that, and the engine counts whether it is so.
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,
-  `wear top #35503a neck=high`, `wear skirt ...`). Armour, hats and swords
+  `wear top #35503a neck=high`, `wear skirt ...`; also dress, heels, flats,
+  sandals, hood, and `seams=` on a tight suit). Make-up, partings, fringes and
+  waves are words there too. Armour, hats and swords
   are ordinary shapes in parts on the joints. With `output smooth`,
   `model_write` saves who it is as `assets/people/<name>.json` and the
   rig's `smooth` names it; the text stays the source, so change the text,

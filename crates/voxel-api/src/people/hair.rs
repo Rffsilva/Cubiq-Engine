@@ -406,7 +406,14 @@ fn plait(s: &Skull, side: f32) -> Vec3 {
 
 /// A skin of hair over the whole scalp, `thick` metres over it by the
 /// direction and the degrees inside the hairline.
-pub(super) fn cap(f: &Figure, s: &Skull, cols: usize, rows: usize, thick: impl Fn(Vec3, f32) -> f32, tint: impl Fn(Vec3, f32) -> f32) -> Shell {
+pub(super) fn cap(
+    f: &Figure,
+    s: &Skull,
+    cols: usize,
+    rows: usize,
+    thick: impl Fn(Vec3, f32) -> f32,
+    tint: impl Fn(Vec3, f32) -> f32,
+) -> Shell {
     let head = f.find("head").unwrap_or(0) as u8;
     let mut out = Shell::default();
     for r in 0..=rows {

@@ -71,7 +71,13 @@ pub fn details(s: &Sewn, raw: &[Shell; 4]) -> Vec<(Dye, [Shell; 4])> {
         trouser_pockets(s, &mut add);
     }
     if w.panels.is_some() {
-        add(Dye::Panel, &|r, l| if l < 3 { lifted(r, |c| panel(s, c), |_| 0.0008) } else { Shell::default() });
+        add(Dye::Panel, &|r, l| {
+            if l < 3 {
+                lifted(r, |c| panel(s, c), |_| 0.0008)
+            } else {
+                Shell::default()
+            }
+        });
     }
     if w.seams.is_some() {
         add(Dye::Seam, &|r, l| if l < 2 { seams(s, r) } else { Shell::default() });
@@ -187,7 +193,13 @@ fn panel(s: &Sewn, c: &Corner) -> f32 {
     // How far from the middle the line runs, by height: down the outside
     // of the legs, in to the waist and out to the shoulders.
     let leg = m.middle(Vec3::new(p.x, p.y.min(m.crotch - 0.001), 1.0), true).0.z + 0.010 * t;
-    let line = [(m.crotch, 0.0), (m.hip, 0.066 * t), (m.waist, 0.042 * t), (m.chest.y, 0.056 * t), (m.neck.y, 0.080 * t)];
+    let line = [
+        (m.crotch, 0.0),
+        (m.hip, 0.066 * t),
+        (m.waist, 0.042 * t),
+        (m.chest.y, 0.056 * t),
+        (m.neck.y, 0.080 * t),
+    ];
     let k = line.windows(2).find(|w| p.y < w[1].0).unwrap_or(&line[line.len() - 2..]);
     let u = soft((p.y - k[0].0) / (k[1].0 - k[0].0));
     let from = if k[0].0 == m.crotch { leg } else { k[0].1 };
@@ -198,8 +210,7 @@ fn panel(s: &Sewn, c: &Corner) -> f32 {
 fn seams(s: &Sewn, raw: &Shell) -> Shell {
     let mut r = raw.clone();
     for near in [0.030, 0.012] {
-        r.faces
-            .retain(|f| f.iter().any(|i| seam(s, &r.corners[*i as usize]) > -near));
+        r.faces.retain(|f| f.iter().any(|i| seam(s, &r.corners[*i as usize]) > -near));
         r.finer();
     }
     r.tidy();

@@ -369,7 +369,12 @@ fn tangents(at: &[Vec3], normal: &[Vec3], uv: &[Vec2], parts: &[Part]) -> Vec<Ve
 /// Raises the heels off the floor: each foot turns on its ball, the toes
 /// stay flat, and all above the ankles is lifted.
 fn on_heels(b: &Base, at: &mut [Vec3], high: f32) {
-    let joint = |n: &str| b.joints.iter().find(|j| j.name == n).map_or(Vec3::ZERO, |j| Base::middle(at, &j.cube));
+    let joint = |n: &str| {
+        b.joints
+            .iter()
+            .find(|j| j.name == n)
+            .map_or(Vec3::ZERO, |j| Base::middle(at, &j.cube))
+    };
     let (ankle, ball) = (joint("foot_r"), joint("toe_r"));
     let soft = |v: f32| {
         let v = v.clamp(0.0, 1.0);

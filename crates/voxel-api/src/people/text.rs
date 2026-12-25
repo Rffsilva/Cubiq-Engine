@@ -23,8 +23,7 @@ const PRINTS: [&str; 3] = ["stripes", "chevron", "check"];
 /// `wear` keys of the piece itself, and of how it hangs.
 const PIECE: [&str; 30] = [
     "loose", "arms", "legs", "low", "cut", "neck", "front", "gap", "pockets", "cuffs", "buttons", "creases", "trim", "stuff", "stripes",
-    "chevron", "check", "every", "amount", "run", "rough", "metal", "edge", "face", "flare", "folds",
-    "high", "ragged", "seams", "panels",
+    "chevron", "check", "every", "amount", "run", "rough", "metal", "edge", "face", "flare", "folds", "high", "ragged", "seams", "panels",
 ];
 /// Words for where a dress or a skirt ends, from the floor (0) to the hips.
 const ENDS: [(&str, f32); 4] = [("short", 0.66), ("knee", 0.50), ("calf", 0.30), ("ankle", 0.09)];
@@ -109,7 +108,9 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
                 _ => {
                     return no(
                         s,
-                        format!("skin has no '{k}': a colour, lips= shadow= brow_color= (#colours), brows= lashes= liner= blush= stubble= freckles= (0 to 1)"),
+                        format!(
+                            "skin has no '{k}': a colour, lips= shadow= brow_color= (#colours), brows= lashes= liner= blush= stubble= freckles= (0 to 1)"
+                        ),
                     );
                 }
             };
@@ -197,7 +198,13 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
     }
     for (i, w) in p.wear.iter().enumerate() {
         let print = w.print.iter().map(|p| &p.colour);
-        for c in std::iter::once(&w.colour).chain(&w.trim).chain(&w.buttons).chain(&w.seams).chain(&w.panels).chain(print) {
+        for c in std::iter::once(&w.colour)
+            .chain(&w.trim)
+            .chain(&w.buttons)
+            .chain(&w.seams)
+            .chain(&w.panels)
+            .chain(print)
+        {
             colour(c).map_err(|e| match lines.get(i) {
                 Some(l) => format!("line {l}: {e}"),
                 None => e,
@@ -544,8 +551,8 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
         );
         let long = p.hair_length.unwrap_or(p.hair.length());
         if !super::locks::made_of(p.hair) {
-        let s = under_helmet(&p, &skull, hair::grow(&f, &skull, p.hair, long, 1));
-        add(&mut out, &s, colour(&p.hair_colour)?, (0.5, 0.0), true, false);
+            let s = under_helmet(&p, &skull, hair::grow(&f, &skull, p.hair, long, 1));
+            add(&mut out, &s, colour(&p.hair_colour)?, (0.5, 0.0), true, false);
         }
     }
     for (shell, c) in super::paint::features(&f, &all, &p)? {

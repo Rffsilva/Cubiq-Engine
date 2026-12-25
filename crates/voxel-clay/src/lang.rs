@@ -1599,7 +1599,10 @@ impl Reader {
                 return fault(
                     l,
                     format!("a person cannot stand '{}'", l.words[1]),
-                    format!("pose sit, or one of: {}; or a joint and its turn: pose arm_r swing=30", crate::stance::words()),
+                    format!(
+                        "pose sit, or one of: {}; or a joint and its turn: pose arm_r swing=30",
+                        crate::stance::words()
+                    ),
                 );
             }
             "pose" => {
@@ -2127,7 +2130,12 @@ impl Reader {
         let elbow = direction(&a, "elbow")?;
         a.done(false)?;
         let to = crate::stance::To::At { at, up };
-        self.limbs.stance.reach.push(crate::stance::Reach { hand, to, elbow, line: l.n });
+        self.limbs.stance.reach.push(crate::stance::Reach {
+            hand,
+            to,
+            elbow,
+            line: l.n,
+        });
         Ok(())
     }
 
@@ -2143,12 +2151,23 @@ impl Reader {
             None => None,
             Some("top") => Some(false),
             Some("front") => Some(true),
-            Some(w) => return fault(l, format!("with={w}: the top of the thing points there, or its front"), "with=top or with=front"),
+            Some(w) => {
+                return fault(
+                    l,
+                    format!("with={w}: the top of the thing points there, or its front"),
+                    "with=top or with=front",
+                );
+            }
         };
         let elbow = direction(&a, "elbow")?;
         a.done(false)?;
         let to = crate::stance::To::Aim { at, front };
-        self.limbs.stance.reach.push(crate::stance::Reach { hand, to, elbow, line: l.n });
+        self.limbs.stance.reach.push(crate::stance::Reach {
+            hand,
+            to,
+            elbow,
+            line: l.n,
+        });
         Ok(())
     }
 
@@ -2161,7 +2180,13 @@ impl Reader {
         let hand = self.one_hand(l, l.words.get(3), example)?;
         let part = match self.find(name, scope)[..] {
             [p] => p,
-            [] => return fault(l, format!("there is no part '{name}' to grab"), "write its `part` lines above this one"),
+            [] => {
+                return fault(
+                    l,
+                    format!("there is no part '{name}' to grab"),
+                    "write its `part` lines above this one",
+                );
+            }
             _ => return fault(l, format!("there are several parts '{name}'"), "name one of them, such as staff1"),
         };
         if self.limbs.held.iter().any(|h| h.0 == part && h.1 == hand) {
@@ -2173,7 +2198,12 @@ impl Reader {
         let elbow = direction(&a, "elbow")?;
         a.done(false)?;
         let to = crate::stance::To::Grab { part, at, down };
-        self.limbs.stance.reach.push(crate::stance::Reach { hand, to, elbow, line: l.n });
+        self.limbs.stance.reach.push(crate::stance::Reach {
+            hand,
+            to,
+            elbow,
+            line: l.n,
+        });
         Ok(())
     }
 

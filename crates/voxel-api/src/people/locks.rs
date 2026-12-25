@@ -156,7 +156,8 @@ impl Trunk {
         let j = ((z.abs() * 100.0) as usize).min(14);
         let i = ((self.top - y) * 100.0).max(0.0) as usize;
         let own = self.far.iter().skip(i).take(7).filter_map(|r| r[j]);
-        own.map(|v| if front { v[0] } else { v[1] }).reduce(|a, b| if front { a.max(b) } else { a.min(b) })
+        own.map(|v| if front { v[0] } else { v[1] })
+            .reduce(|a, b| if front { a.max(b) } else { a.min(b) })
     }
 }
 
@@ -191,7 +192,11 @@ fn curtain(m: &Maker, body: &Trunk, from: Vec3, turn: f32, off: f32, end: f32, w
         let mut q = p - Vec3::Y * step.min(p.y - end);
         let low = soft((s.mid.y - 0.06 * k - q.y) / (0.12 * k));
         // In to the neck a little.
-        let z = if front { p.z.abs().clamp(0.070 * k, 0.092 * k) } else { p.z.abs().min(0.105 * k) };
+        let z = if front {
+            p.z.abs().clamp(0.070 * k, 0.092 * k)
+        } else {
+            p.z.abs().min(0.105 * k)
+        };
         q.z += (side * z - q.z) * 0.12 * low;
         // Some between the two lie on the shoulder and end there.
         let rests = off < 0.004 * k && (82.0..112.0).contains(&turn.abs());
@@ -312,7 +317,14 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
             let end = s.mid.y - (w.long - 0.06) * k;
             let layers = [3, 3, 2, 1][level.min(3)];
             // A soft body under them, so that no light shines through.
-            m.out.join(cap(f, s, 72 / fine.min(2), 24 / fine.min(2), |_, i| 0.005 * k * soft(i / 14.0), |_, _| 0.45));
+            m.out.join(cap(
+                f,
+                s,
+                72 / fine.min(2),
+                24 / fine.min(2),
+                |_, i| 0.005 * k * soft(i / 14.0),
+                |_, _| 0.45,
+            ));
             for layer in 0..layers {
                 let many = if curly { 34 } else { 38 } / fine.min(2) as i32;
                 let off = (0.003 + 0.0055 * layer as f32) * k * if curly { 1.9 } else { 1.0 };
@@ -334,7 +346,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
                             ends: (0.6, 0.45),
                             light: 0.62 + 0.18 * layer as f32 + 0.15 * dice.both(),
                             seed: dice.roll() * 90.0,
-                        across: 4,
+                            across: 4,
                         };
                         lock(&mut m, &path, round, l, fine);
                         continue;
@@ -371,7 +383,14 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
             combed(&mut m, f, style, w, fine, &mut dice);
         }
         Hair::Swept => {
-            m.out.join(cap(f, s, 72 / fine.min(2), 24 / fine.min(2), |_, i| 0.006 * k * soft(i / 14.0), |_, _| 0.5));
+            m.out.join(cap(
+                f,
+                s,
+                72 / fine.min(2),
+                24 / fine.min(2),
+                |_, i| 0.006 * k * soft(i / 14.0),
+                |_, _| 0.5,
+            ));
             for layer in 0..5 {
                 let many = (40 - 4 * layer) / fine as i32;
                 for i in 0..many {
@@ -411,7 +430,14 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, w: Way, level: usize) -> Shell {
             }
         }
         Hair::Crop => {
-            m.out.join(cap(f, s, 72 / fine.min(2), 24 / fine.min(2), |d, i| (0.002 + 0.006 * d.y.max(0.0)) * k * soft(i / 10.0), |_, _| 0.55));
+            m.out.join(cap(
+                f,
+                s,
+                72 / fine.min(2),
+                24 / fine.min(2),
+                |d, i| (0.002 + 0.006 * d.y.max(0.0)) * k * soft(i / 10.0),
+                |_, _| 0.55,
+            ));
             let far = [0.0072, 0.0115, 0.02, 0.03][level.min(3)] * k;
             let mut list: Vec<Vec3> = Vec::new();
             for r in roots(f, s, 6000, &mut dice) {
@@ -487,7 +513,14 @@ fn combed(m: &mut Maker, f: &Figure, style: Hair, w: Way, fine: usize, dice: &mu
     let k = s.size;
     let round = away(s);
     let braids = style == Hair::Braids;
-    m.out.join(cap(f, s, 72 / fine.min(2), 24 / fine.min(2), |_, i| 0.0035 * k * soft(i / 14.0), |_, _| 0.5));
+    m.out.join(cap(
+        f,
+        s,
+        72 / fine.min(2),
+        24 / fine.min(2),
+        |_, i| 0.0035 * k * soft(i / 14.0),
+        |_, _| 0.5,
+    ));
     let at = knot(s, style);
     let goal = |turn: f32| match at {
         Some(p) => (p - s.mid).normalize_or(Vec3::NEG_X),
@@ -506,12 +539,17 @@ fn combed(m: &mut Maker, f: &Figure, style: Hair, w: Way, fine: usize, dice: &mu
             } else {
                 dir(turn, hairline(turn.abs()) + 0.8 + 1.2 * dice.roll())
             };
-            let from = if braids { a } else { over(a, to, layer as f32 * 0.10 * dice.roll()) };
+            let from = if braids {
+                a
+            } else {
+                over(a, to, layer as f32 * 0.10 * dice.roll())
+            };
             let path: Vec<Vec3> = (0..=10)
                 .map(|i| {
                     let t = i as f32 / 10.0;
                     let d = over(from, to, t * 0.97);
-                    let lift = (0.0015 + 0.0016 * layer as f32) * k * soft(t * 4.0) + 0.004 * k * (t * 3.1).sin().max(0.0) + 0.008 * k * t.powi(5);
+                    let lift =
+                        (0.0015 + 0.0016 * layer as f32) * k * soft(t * 4.0) + 0.004 * k * (t * 3.1).sin().max(0.0) + 0.008 * k * t.powi(5);
                     s.mid + d * (s.far(d) + 0.0008 + lift)
                 })
                 .collect();
@@ -560,7 +598,13 @@ fn combed(m: &mut Maker, f: &Figure, style: Hair, w: Way, fine: usize, dice: &mu
                 seed: dice.roll() * 90.0,
                 across: 7,
             };
-            lock(m, &path, move |p| Vec3::new(p.x - c.x, 0.0, p.z - c.z).normalize_or(Vec3::NEG_X), l, fine);
+            lock(
+                m,
+                &path,
+                move |p| Vec3::new(p.x - c.x, 0.0, p.z - c.z).normalize_or(Vec3::NEG_X),
+                l,
+                fine,
+            );
         }
         m.mane = None;
     } else {
@@ -601,7 +645,16 @@ fn combed(m: &mut Maker, f: &Figure, style: Hair, w: Way, fine: usize, dice: &mu
             for i in 0..2 {
                 let from = dir(side * (57.0 + 5.0 * i as f32), 30.0);
                 let end = s.mid.y - (0.085 + 0.02 * dice.roll()) * k;
-                let path = curtain(m, &body, from, side * (60.0 + 6.0 * i as f32), 0.007 * k, end, w.wave.max(0.35), i as f32);
+                let path = curtain(
+                    m,
+                    &body,
+                    from,
+                    side * (60.0 + 6.0 * i as f32),
+                    0.007 * k,
+                    end,
+                    w.wave.max(0.35),
+                    i as f32,
+                );
                 let l = Lock {
                     wide: 0.0034 * k,
                     deep: 0.6,

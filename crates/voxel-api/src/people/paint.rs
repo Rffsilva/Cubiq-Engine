@@ -200,10 +200,14 @@ pub fn features(f: &Figure, all: &[Corner], p: &Person) -> Result<Vec<(Shell, Ve
 /// The dark line of the lid's edge, and single lashes on it.
 fn lash_shape(f: &Figure, all: &[Corner], long: f32, liner: f32) -> Shell {
     let mut out = Shell::default();
-    let (Some(skin), Some(balls)) = (f.part("skin"), f.part("eye")) else { return out };
+    let (Some(skin), Some(balls)) = (f.part("skin"), f.part("eye")) else {
+        return out;
+    };
     let rays = |p: &voxel_human::figure::Part| super::shape::Rays::new(p.levels[0].iter().map(|t| t.map(|i| f.at[i as usize])).collect());
     for side in [-1.0f32, 1.0] {
-        let Some(j) = f.find(if side < 0.0 { "eye_l" } else { "eye_r" }) else { continue };
+        let Some(j) = f.find(if side < 0.0 { "eye_l" } else { "eye_r" }) else {
+            continue;
+        };
         let eye = f.joints[j].bound;
         let near = |t: &&[u32; 3]| (f.at[t[0] as usize] - eye).length() < 0.045;
         let own: Vec<[u32; 3]> = skin.levels[0].iter().filter(near).copied().collect();
@@ -266,7 +270,11 @@ fn lash_shape(f: &Figure, all: &[Corner], long: f32, liner: f32) -> Shell {
                 Vec3::new(0.75, 0.75 * up, side * (t - 0.35) * 0.9).normalize()
             };
             let wide = |t: f32| {
-                let much = if upper { 0.0008 + 0.0016 * liner + 0.0004 * long } else { 0.0002 + 0.0008 * liner };
+                let much = if upper {
+                    0.0008 + 0.0016 * liner + 0.0004 * long
+                } else {
+                    0.0002 + 0.0008 * liner
+                };
                 much * (0.45 + 0.55 * (t * 1.6).min(1.0))
             };
             let first = out.corners.len() as u32;
@@ -302,7 +310,12 @@ fn lash_shape(f: &Figure, all: &[Corner], long: f32, liner: f32) -> Shell {
                 let tip = mid + (d + Vec3::Y * 0.7 * up).normalize() * len * 0.45;
                 let n = out.corners.len() as u32;
                 for q in [at - z, at + z, mid + z * 0.7, mid - z * 0.7, tip] {
-                    out.corners.push(Corner { at: q, normal: Vec3::X, tint: Vec3::ONE, ..c });
+                    out.corners.push(Corner {
+                        at: q,
+                        normal: Vec3::X,
+                        tint: Vec3::ONE,
+                        ..c
+                    });
                 }
                 out.faces.extend([[n, n + 1, n + 2], [n, n + 2, n + 3], [n + 3, n + 2, n + 4]]);
             }
@@ -322,7 +335,9 @@ fn iris(f: &Figure, all: &[Corner], colour: Vec3) -> Shell {
     for name in ["eye_l", "eye_r"] {
         let Some(j) = f.find(name) else { continue };
         let eye = f.joints[j].bound;
-        let Some(front) = rays.first(eye, Vec3::new(1.0, 0.003, 0.002).normalize(), 0.05) else { continue };
+        let Some(front) = rays.first(eye, Vec3::new(1.0, 0.003, 0.002).normalize(), 0.05) else {
+            continue;
+        };
         let near = part.levels[0].iter().flatten().min_by(|a, b| {
             let far = |i: &u32| (f.at[*i as usize] - eye - Vec3::X * front).length();
             far(a).total_cmp(&far(b))
@@ -365,7 +380,10 @@ fn iris(f: &Figure, all: &[Corner], colour: Vec3) -> Shell {
         for k in 0..N as u32 {
             faces.push([first, id(1, k), id(1, k + 1)]);
             for r in 1..RINGS.len() as u32 - 1 {
-                faces.extend([[id(r, k), id(r + 1, k), id(r + 1, k + 1)], [id(r, k), id(r + 1, k + 1), id(r, k + 1)]]);
+                faces.extend([
+                    [id(r, k), id(r + 1, k), id(r + 1, k + 1)],
+                    [id(r, k), id(r + 1, k + 1), id(r, k + 1)],
+                ]);
             }
         }
         // The same light in both eyes.
@@ -797,7 +815,10 @@ pub fn lash(colour: Vec3, long: f32) -> Picture {
             let r = |k| hash(i, k, 3, 44);
             let u = (i as f32 + r(0)) / 92.0;
             let from = Vec2::new(u * w, -2.0);
-            let to = Vec2::new((u + (u - 0.4) * 0.09 + (r(1) - 0.5) * 0.03) * w, h * (0.25 + 0.5 * long + 0.25 * r(2)));
+            let to = Vec2::new(
+                (u + (u - 0.4) * 0.09 + (r(1) - 0.5) * 0.03) * w,
+                h * (0.25 + 0.5 * long + 0.25 * r(2)),
+            );
             (from, to, Vec2::new((r(3) - 0.5) * 8.0, 0.0), 1.7, 0.9)
         })
         .collect();

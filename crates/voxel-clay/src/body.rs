@@ -571,7 +571,10 @@ impl Body {
     pub fn soft_cloths(&self, m: &Model) -> Vec<Cloth> {
         let Some(o) = &self.outfit else { return Vec::new() };
         let hard = |l: u32| o.trims.contains(&l) || o.plates.iter().any(|p| p.0 == l);
-        (0..o.cloth).filter(|l| !hard(*l)).filter_map(|l| self.cloth_of(m, |k| k == l)).collect()
+        (0..o.cloth)
+            .filter(|l| !hard(*l))
+            .filter_map(|l| self.cloth_of(m, |k| k == l))
+            .collect()
     }
 
     fn cloth_of(&self, m: &Model, keep: impl Fn(u32) -> bool) -> Option<Cloth> {
@@ -773,7 +776,11 @@ impl Body {
                     _ => c[2],
                 };
                 // Who is dressed has the ring of the eyes as a shape of its own.
-                let rgb = if p.name == "eye" && self.outfit.is_some() { WHITE * 0.94 } else { rgb };
+                let rgb = if p.name == "eye" && self.outfit.is_some() {
+                    WHITE * 0.94
+                } else {
+                    rgb
+                };
                 let own = self.outfit.as_ref().and_then(|o| o.tint.get(i));
                 let rgb = own.filter(|_| p.name == "skin").copied().unwrap_or(rgb);
                 used[i] = true;

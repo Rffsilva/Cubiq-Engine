@@ -722,7 +722,11 @@ impl Map {
                 })
             }),
             cut,
-            widens: if w.round() { w.widens(self.edge(w) - (self.hip - w.low())) } else { 0.0 },
+            widens: if w.round() {
+                w.widens(self.edge(w) - (self.hip - w.low()))
+            } else {
+                0.0
+            },
         }
     }
 
@@ -904,9 +908,7 @@ impl Map {
                     up.min(low).min(self.opening(w, p))
                 }
             }
-            Kind::Skirt if w.flare.is_some() && self.arm_share(c) < 0.3 => {
-                (self.waist + 0.012 * self.tall - p.y).min(p.y - self.edge(w))
-            }
+            Kind::Skirt if w.flare.is_some() && self.arm_share(c) < 0.3 => (self.waist + 0.012 * self.tall - p.y).min(p.y - self.edge(w)),
             Kind::Skirt | Kind::Sleeves | Kind::Helmet | Kind::Hood => -1.0,
             Kind::Plate => self.plate(w.on.unwrap_or(Place::Chest), c),
             Kind::Gloves if self.arm_share(c) < 0.6 => -1.0,
@@ -1353,7 +1355,11 @@ fn tail(f: &Figure, s: &mut Shell, body: &[Corner], m: &Map, w: &Wear, cut: f32,
     let rows = ((long / 0.022).ceil() as usize).max(2);
     let mut at_hem = f32::MAX;
     // It widens as it is cut; the straight legs under it need room.
-    let flare = if w.round() { w.widens(long) } else { ((cut - 0.45) * 0.30).max(0.02) };
+    let flare = if w.round() {
+        w.widens(long)
+    } else {
+        ((cut - 0.45) * 0.30).max(0.02)
+    };
     let folds = if w.round() { w.folds.unwrap_or(9) } else { 0 };
     let room = gap + 0.034;
     let mut ids: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
@@ -1383,7 +1389,11 @@ fn tail(f: &Figure, s: &mut Shell, body: &[Corner], m: &Map, w: &Wear, cut: f32,
             // Folds are as deep as there is cloth for, and wander a little.
             let turn = way.y.atan2(way.x);
             let wave = (turn * folds as f32 + (rough(Vec3::new(way.x * 1.5, t * 1.5, way.y * 1.5), 37) - 0.5) * 2.2).cos();
-            let deep = if folds > 0 { (far / folds as f32 * 1.5).min(0.055) * soft(t * 1.15) } else { 0.0 };
+            let deep = if folds > 0 {
+                (far / folds as f32 * 1.5).min(0.055) * soft(t * 1.15)
+            } else {
+                0.0
+            };
             let ridge = 0.5 + 0.5 * wave;
             let p = far + deep * ridge;
             let p = Vec3::new(mid.x + way.x * p, y, mid.z + way.y * p);
@@ -1459,7 +1469,16 @@ fn tail(f: &Figure, s: &mut Shell, body: &[Corner], m: &Map, w: &Wear, cut: f32,
             let p = mix(c).transform_point3(c.at);
             let turn = ((p.z - mid.z).atan2(p.x - mid.x) / std::f32::consts::TAU).rem_euclid(1.0);
             // Not one as wide as the next.
-            let turn = turn * SLITS + (rough(Vec3::new((turn * std::f32::consts::TAU).cos() * 2.5, (turn * std::f32::consts::TAU).sin() * 2.5, 3.0), 7) - 0.5) * 5.0;
+            let turn = turn * SLITS
+                + (rough(
+                    Vec3::new(
+                        (turn * std::f32::consts::TAU).cos() * 2.5,
+                        (turn * std::f32::consts::TAU).sin() * 2.5,
+                        3.0,
+                    ),
+                    7,
+                ) - 0.5)
+                    * 5.0;
             let k = turn.floor();
             let own = |n: u32| rough(Vec3::new(k * 7.3 + 0.5, 0.5, 0.5), n);
             let half = 0.25 + 0.25 * own(5);
@@ -1787,7 +1806,14 @@ fn raised(all: &[Corner], used: &[[u32; 3]], m: &Map, w: &Wear, gap: f32, level:
         }
         let like = s.corners[first as usize];
         let middle = Vec3::new(mid.x, floor(mid.x), mid.y);
-        tie(&mut s, first, RINGS.len() as u32, n as u32, [middle - Vec3::Y * thick, middle + Vec3::Y * 0.003], like);
+        tie(
+            &mut s,
+            first,
+            RINGS.len() as u32,
+            n as u32,
+            [middle - Vec3::Y * thick, middle + Vec3::Y * 0.003],
+            like,
+        );
         let high = m.raised();
         if high < 0.012 {
             continue;

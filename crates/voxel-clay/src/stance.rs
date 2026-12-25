@@ -168,7 +168,10 @@ impl Bones<'_> {
         self.put(all[2], Affine3A::from_quat(q));
         let rest = voxel_human::figure::twist(q, Vec3::Y);
         let swing = (q * rest.inverse()).angle_between(Quat::IDENTITY);
-        (swing * swing * 2.0 + rest.angle_between(Quat::IDENTITY).powi(2) + short * 200.0, short)
+        (
+            swing * swing * 2.0 + rest.angle_between(Quat::IDENTITY).powi(2) + short * 200.0,
+            short,
+        )
     }
 
     /// Closes a hand on an axis through a place, turned as is easiest.
@@ -201,7 +204,9 @@ impl Bones<'_> {
 
     /// How far elbow and forearm go into the chest.
     fn through(&self, hand: usize) -> f32 {
-        let (Some(all), Some(chest)) = (self.arm(hand), self.part("chest")) else { return 0.0 };
+        let (Some(all), Some(chest)) = (self.arm(hand), self.part("chest")) else {
+            return 0.0;
+        };
         let f = self.frames();
         let (e, w) = (f[all[1]].translation, f[all[2]].translation);
         let c = f[chest].inverse();
@@ -209,7 +214,11 @@ impl Bones<'_> {
             .map(|i| {
                 let p = c.transform_point3a(e.lerp(w, i as f32 / 4.0));
                 let d = Vec3::new(p.x / 0.17, 0.0, p.z / 0.20).length();
-                if p.y > -0.35 && p.y < 0.25 { (1.0 - d).max(0.0) * 12.0 } else { 0.0 }
+                if p.y > -0.35 && p.y < 0.25 {
+                    (1.0 - d).max(0.0) * 12.0
+                } else {
+                    0.0
+                }
             })
             .sum()
     }
@@ -248,7 +257,13 @@ fn stance(b: &mut Bones, s: Stance) {
     }
     let legs: Vec<Option<[usize; 3]>> = ["_l", "_r"]
         .iter()
-        .map(|s| Some([part(b, &format!("leg{s}"))?, part(b, &format!("knee{s}"))?, part(b, &format!("foot{s}"))?]))
+        .map(|s| {
+            Some([
+                part(b, &format!("leg{s}"))?,
+                part(b, &format!("knee{s}"))?,
+                part(b, &format!("foot{s}"))?,
+            ])
+        })
         .collect();
     let (Some(l), Some(r)) = (legs[0], legs[1]) else { return };
     // A leg with a line of its own is left alone, and so are the hips then.
@@ -273,9 +288,14 @@ fn stance(b: &mut Bones, s: Stance) {
     // As high as both legs reach.
     let mut down = 0.0f32;
     for (k, leg) in [l, r].iter().enumerate() {
-        let hip = Vec3::from(b.m.parts[hips].frame.transform_point3a(
-            spin * (b.m.parts[hips].frame.inverse().transform_point3a(b.m.parts[leg[0]].frame.translation)),
-        ));
+        let hip = Vec3::from(
+            b.m.parts[hips].frame.transform_point3a(
+                spin * (b.m.parts[hips]
+                    .frame
+                    .inverse()
+                    .transform_point3a(b.m.parts[leg[0]].frame.translation)),
+            ),
+        );
         let hip = hip + Vec3::new(s.hips.x, 0.0, s.hips.z) * long;
         let flat = Vec3::new(to[k].x - hip.x, 0.0, to[k].z - hip.z).length();
         let most = ((long * 0.9985).powi(2) - flat * flat).max(0.0).sqrt() + to[k].y;
@@ -314,7 +334,13 @@ fn surface(m: &Model, y: f32, z: f32, front: bool) -> f32 {
 }
 
 /// Works out all of it. `thick`: how thick a part is where a hand closes.
-pub fn finish(m: &mut Model, said: &Said, own: Vec<usize>, sits: bool, thick: impl Fn(&Model, usize, Vec3) -> Option<f32>) -> Result<[Option<f32>; 2], (usize, String, String)> {
+pub fn finish(
+    m: &mut Model,
+    said: &Said,
+    own: Vec<usize>,
+    sits: bool,
+    thick: impl Fn(&Model, usize, Vec3) -> Option<f32>,
+) -> Result<[Option<f32>; 2], (usize, String, String)> {
     let mut grips = [None; 2];
     if m.body.is_none() || said.words.is_empty() && said.reach.is_empty() {
         return Ok(grips);
@@ -332,9 +358,11 @@ pub fn finish(m: &mut Model, said: &Said, own: Vec<usize>, sits: bool, thick: im
     // What is grabbed must stand where it goes first.
     order.sort_by_key(|r| matches!(r.to, To::Grab { .. }));
     for r in order {
-        let handle = b.m.body.as_ref().and_then(|x| x.hands[r.hand].as_ref()).and_then(|t| {
-            voxel_human::hand::Hand::parse(t).ok().and_then(|h| h.thick)
-        });
+        let handle =
+            b.m.body
+                .as_ref()
+                .and_then(|x| x.hands[r.hand].as_ref())
+                .and_then(|t| voxel_human::hand::Hand::parse(t).ok().and_then(|h| h.thick));
         let short = match &r.to {
             To::At { at, up } => b.close(r.hand, *at, *up, handle.unwrap_or(0.03), r.elbow),
             To::Aim { at, front } => aim(&mut b, r, *at, *front, handle.unwrap_or(0.03)),
@@ -431,10 +459,12 @@ fn arms(b: &mut Bones, word: &str, side: Option<usize>) {
     let frames = b.frames();
     let place = |b: &Bones, joint: &str, p: Vec3| {
         // A place on the body at rest, moved as the joint moved.
-        b.part(joint).map_or(p, |i| (frames[i] * b.m.parts[i].frame.inverse()).transform_point3(p))
+        b.part(joint)
+            .map_or(p, |i| (frames[i] * b.m.parts[i].frame.inverse()).transform_point3(p))
     };
     let way = |b: &Bones, joint: &str, v: Vec3| {
-        b.part(joint).map_or(v, |i| (frames[i] * b.m.parts[i].frame.inverse()).transform_vector3(v))
+        b.part(joint)
+            .map_or(v, |i| (frames[i] * b.m.parts[i].frame.inverse()).transform_vector3(v))
     };
     let at = |b: &Bones, n: &str| b.part(n).map_or(Vec3::ZERO, |i| b.m.parts[i].joint());
     match word {
