@@ -876,7 +876,7 @@ pub const STARTER_SETS: &[StarterSet] = &[
         ],
         &[
             "Games that change their world (mining, building)",
-            "Game screens (HUD and menus)",
+            "Game screens written in Glass",
             "Playtesting with bots",
         ],
     ),
