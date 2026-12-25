@@ -92,7 +92,7 @@ around that place; then the next place with its points, and so on:
 - An open boat is a loft with a smaller `cut loft` in it.
 
 `text "GATE {i+1}"` writes A to Z, 0 to 9, spaces and
-`. , : ; ! ? ' " - _ + = / \ ( ) < > * # % & $`; small letters come out as
+`. , : ; ! ? ' - _ + = / \ ( ) < > * # % & $`; small letters come out as
 capitals, and what is between braces is worked out. `height=0.1` of a letter, `thick=` how
 deep (sink half of it into the wall), `bold=0.18` (width of a stroke, as a
 share of the height), `space=0.15` between letters, `width=0.5` makes all
