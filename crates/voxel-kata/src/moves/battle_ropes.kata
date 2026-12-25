@@ -1,0 +1,10 @@
+// Battle rope training: half squat, slams two heavy ropes up and down in waves, written for the engine.
+loop
+pose a: hips up=-0.2 bend=24; foot_l at=0.12,0,-0.2; foot_r at=0.12,0,0.2; hand_l at=0.48,1.12,-0.2; hand_r at=0.48,0.62,0.2; neck bend=-10
+pose b = a: hand_l at=0.48,0.62,-0.2; hand_r at=0.48,1.12,0.2
+at 0 a
+at 0.22 b
+at 0.44 a
+wave hips bend=3 every=0.44
+lag 0.03
+life 1

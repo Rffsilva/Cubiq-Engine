@@ -1,0 +1,12 @@
+// Bench pressing: lies on the back on a bench and presses a barbell up from the chest, written for the engine.
+loop
+pose low: hips bend=-90 up=-0.46; legs swing=-8 spread=14; knees bend=78; arms swing=60 spread=50; elbows bend=100
+pose high: hips bend=-90 up=-0.46; legs swing=-8 spread=14; knees bend=78; arms swing=88 spread=10; elbows bend=4
+at 0 high
+at 0.6 low: arms swing=72 spread=34; elbows bend=52; chest bend=-6
+at 0.9 low: chest bend=-4
+at 1.15 low: chest bend=-9; neck bend=6; legs swing=-12
+at 1.9 high: chest bend=-3
+at 2.3 high
+lag 0.06
+life 1

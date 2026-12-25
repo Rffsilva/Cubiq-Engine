@@ -1,0 +1,15 @@
+// Playing the trombone: one hand at the mouthpiece, the other runs the slide far out and back, written for the engine.
+base cmu/141_20 to=6
+pose p: hand_l at=0.20,1.42,-0.05; hand_r at=0.44,1.34,0.05; chest bend=-3
+at 0 p
+at 0.6 p: hand_r at=0.68,1.28,0.05
+at 1.1 p: hand_r at=0.36,1.36,0.05
+at 1.8 p: hand_r at=0.60,1.32,0.05; chest twist=6
+at 2.3 p: hand_r at=0.70,1.26,0.05
+at 3.0 p: hand_r at=0.40,1.36,0.05
+at 3.6 p: hand_r at=0.54,1.34,0.05; chest twist=-6
+at 4.4 p: hand_r at=0.69,1.28,0.05
+at 5.0 p: hand_r at=0.36,1.36,0.05
+at 6 p
+lag 0.03
+life 1

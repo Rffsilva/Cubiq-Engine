@@ -1,0 +1,12 @@
+// Driving a car or a tractor: sits, both hands on the wheel, turns it left and right, looks aside, written for the engine.
+loop
+pose s: hips up=-0.5 fwd=-0.2 bend=-8; foot_l at=0.42,0.06,-0.14; foot_r at=0.46,0.08,0.12 point=-10; hand_l at=0.44,0.98,-0.17; hand_r at=0.44,0.98,0.17; spine bend=8
+at 0 s
+at 0.9 s: hand_l at=0.42,1.10,-0.08; hand_r at=0.44,0.86,0.12
+at 1.6 s: head twist=-18
+at 2.5 s: hand_l at=0.44,0.86,-0.12; hand_r at=0.42,1.10,0.08; head twist=10
+at 3.3 s
+at 4.2 s: hand_r at=0.30,0.66,0.32
+at 5.0 s
+lag 0.03
+life 1

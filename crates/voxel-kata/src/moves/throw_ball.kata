@@ -1,0 +1,12 @@
+// Throws a ball overarm: steps, elbow back and high, a whip of the arm past the ear, written for the engine.
+pose g: foot_l at=0.2,0,-0.16; foot_r at=-0.2,0,0.14; hand_l at=0.36,1.2,-0.2; hand_r at=0.2,1.3,0.2
+pose step = g: foot_l on=0.55,0,-0.16; foot_r on=-0.2,0,0.14 point=30
+at 0 g
+at 0.45 g: hips turn=30 fwd=-0.1; hand_l at=0.5,1.4,-0.3; hand_r at=-0.26,1.52,0.46; chest twist=26
+at 0.75 step: hips turn=10 fwd=0.14 up=-0.08; hand_l at=0.3,1.2,-0.4; hand_r at=-0.06,1.72,0.42; chest twist=20
+at 0.9 step snap: hips fwd=0.24 turn=-10 bend=10 up=-0.1; hand_r at=0.6,1.62,0.1; hand_l at=0.1,1.0,-0.4; chest twist=-20
+at 1.15 step: hips fwd=0.26 turn=-14 bend=16 up=-0.1; hand_r at=0.4,0.9,-0.24; hand_l at=0.0,1.0,-0.36; chest twist=-24
+at 2.0 step: hips fwd=0.2 up=-0.08; hand_r at=0.26,1.0,0.2; hand_l at=0.26,1.0,-0.2
+event 0.9 whoosh
+lag 0.03
+life 1

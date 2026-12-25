@@ -1,0 +1,16 @@
+// Playing the cymbals: swings two cymbals together in front of the chest and opens them wide, written for the engine.
+base cmu/141_20 to=5
+pose open: hand_l at=0.26,1.20,-0.50; hand_r at=0.26,1.30,0.50
+pose hit: hand_l at=0.36,1.18,-0.06; hand_r at=0.36,1.24,0.06
+at 0 open
+at 0.4 hit snap
+at 0.7 open: hand_l at=0.2,1.5,-0.55; hand_r at=0.2,1.55,0.55
+at 1.4 open
+at 1.7 hit snap
+at 2.0 open: hand_l at=0.2,1.5,-0.55; hand_r at=0.2,1.55,0.55
+at 2.8 open
+at 3.1 hit snap
+at 3.5 open: hand_l at=0.2,1.6,-0.5; hand_r at=0.2,1.65,0.5
+at 5 open
+lag 0.03
+life 1

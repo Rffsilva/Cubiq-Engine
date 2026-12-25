@@ -1,0 +1,19 @@
+// Tossing salad: two spoons go in low from both sides, lift and let fall, round the bowl, written for the engine.
+base cmu/79_90 to=5
+pose w: hips bend=8; hand_l at=0.42,0.98,-0.2; hand_r at=0.42,0.98,0.2; elbows roll=30; neck bend=14; head bend=16
+at 0 w
+at 0.3 w: hand_l at=0.42,1.02,-0.06; hand_r at=0.42,1.02,0.06
+at 0.6 w: hand_l at=0.42,1.2,-0.08; hand_r at=0.42,1.2,0.08
+at 0.9 w: hand_l at=0.42,1.12,-0.2; hand_r at=0.42,1.12,0.2
+at 1.2 w
+at 1.5 w: hand_l at=0.46,1.02,-0.06; hand_r at=0.38,1.02,0.06
+at 1.8 w: hand_l at=0.44,1.2,-0.08; hand_r at=0.4,1.2,0.08
+at 2.1 w: hand_l at=0.42,1.12,-0.2; hand_r at=0.42,1.12,0.2
+at 2.4 w
+at 2.7 w: hand_l at=0.42,1.02,-0.06; hand_r at=0.42,1.02,0.06
+at 3.0 w: hand_l at=0.42,1.2,-0.08; hand_r at=0.42,1.2,0.08
+at 3.4 w
+at 3.8 w: hand_l at=0.42,1.2,-0.08; hand_r at=0.42,1.2,0.08
+at 5 w
+lag 0.03
+life 1

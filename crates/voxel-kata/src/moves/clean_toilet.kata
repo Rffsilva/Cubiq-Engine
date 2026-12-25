@@ -1,0 +1,10 @@
+// Cleaning the toilet: bends low over the bowl and scrubs round inside with a brush, written for the engine.
+loop
+pose b: hips bend=58 up=-0.22; foot_l at=0.14,0,-0.16; foot_r at=-0.06,0,0.16; hand_r at=0.5,0.44,0.08; hand_l at=0.34,0.58,-0.24; neck bend=-4; hips turn=0
+at 0 b
+at 0.25 b: hips turn=4; chest twist=5; head twist=6; hand_r at=0.58,0.42,0.02
+at 0.5 b: hand_r at=0.5,0.40,-0.06
+at 0.75 b: hips turn=-4; chest twist=-5; head twist=-6; hand_r at=0.42,0.42,0.02
+at 1.0 b
+lag 0.03
+life 1

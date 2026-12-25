@@ -1,0 +1,13 @@
+// Skiing crosscountry: long gliding strides on skis, one pole and then the other pushed far back, written for the engine.
+loop
+pose a: hips bend=24 up=-0.08; foot_r at=0.30,0,0.10; foot_l at=-0.42,0.08,-0.10 point=40; arm_l swing=70 spread=6; elbow_l bend=24; arm_r swing=-48 spread=8; elbow_r bend=6; neck bend=-12
+pose m: hips bend=22 up=-0.13; foot_r at=0.04,0,0.10; foot_l at=0,0.03,-0.10; arms swing=12; elbows bend=36; neck bend=-12
+pose b = mirror a
+pose n = mirror m
+at 0 a
+at 0.32 m
+at 0.6 b
+at 0.92 n
+at 1.2 a
+lag 0.03
+life 1

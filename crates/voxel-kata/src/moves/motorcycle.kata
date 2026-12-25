@@ -1,0 +1,11 @@
+// Motorcycling: sits on a motorcycle, knees out, hands on the handlebar, leans into the bends, written for the engine.
+loop
+pose st: hips up=-0.2 bend=20; legs swing=62 spread=20; knees bend=88; hand_l by=0.58,0.18,-0.34; hand_r by=0.58,0.18,0.34; elbows spread=10; neck bend=-14
+at 0 st
+at 0.8 st: hips lean=9
+at 1.6 st: spine bend=4; hand_r by=0.58,0.16,0.33
+at 2.4 st: hips lean=-9
+at 3.2 st
+wave hips bend=2 every=0.32
+lag 0.03
+life 1

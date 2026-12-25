@@ -1,0 +1,12 @@
+// Using a sledge hammer: swings it from behind over the head down onto the ground, written for the engine.
+loop
+pose rest: hips bend=30 up=-0.14; foot_l at=0.12,0,-0.24; foot_r at=0.0,0,0.24; hand_l at=0.44,0.66,-0.05; hand_r at=0.46,0.60,0.06; neck bend=4
+pose top: hips bend=-8; foot_l at=0.12,0,-0.24; foot_r at=0,0,0.24; hand_l at=-0.02,1.88,-0.04; hand_r at=0.06,1.82,0.10; chest bend=-10
+at 0 rest
+at 0.7 rest: hand_l at=0.1,1.0,0.2; hand_r at=0.0,0.9,0.44; hips bend=6; chest twist=16
+at 1.15 top
+at 1.45 rest snap: hips bend=44 up=-0.24
+at 1.9 rest
+event 1.45 heavy_hit
+lag 0.03
+life 1

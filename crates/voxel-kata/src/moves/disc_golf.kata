@@ -1,0 +1,11 @@
+// Disc golfing: a run-up with a cross step and a flat backhand throw of the disc, arm drawn across the chest, written for the engine.
+pose ready: hips turn=70; foot_r on=0.1,0,0.05; foot_l on=-0.25,0,0; hand_r at=0.35,1.1,-0.1; hand_l at=0.3,1.1,-0.2
+at 0 ready
+at 0.35 ready: hips turn=95 fwd=0.3; foot_l on=0.4,0,-0.1; foot_r on=0.1,0,0.05
+at 0.75 ready: hips turn=100 fwd=0.6 up=-0.1; foot_l on=0.4,0,-0.1; foot_r on=0.95,0,0.05; arm_r swing=82 spread=-42; elbow_r bend=30; chest twist=38
+at 1.0 ready: hips turn=50 fwd=0.8 up=-0.08; foot_l on=0.45,0,-0.1 point=25; foot_r on=0.95,0,0.05; arm_r swing=70 spread=20; elbow_r bend=50; chest twist=10
+at 1.12 ready: hips turn=20 fwd=0.88 up=-0.06; foot_l on=0.5,0,-0.1 point=35; foot_r on=0.95,0,0.05; arm_r swing=60 spread=84; elbow_r bend=6; chest twist=-10
+at 1.5 ready: hips turn=-20 fwd=1.0; foot_l on=0.9,0.1,-0.3; foot_r on=0.95,0,0.05; arm_r swing=0 spread=110; elbow_r bend=20
+at 2.2 ready: hips turn=-10 fwd=1.05; foot_l on=1.1,0,-0.2; foot_r on=0.95,0,0.1; arm_r swing=10 spread=20; arm_l swing=5 spread=12
+life 0.6
+lag 0.03

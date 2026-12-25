@@ -1,0 +1,13 @@
+// Square dancing: skips round with a partner, arm in arm, then turns back, written for the engine.
+loop
+pose r: leg_r swing=34; knee_r bend=44; hips up=0.03; arm_r swing=62 spread=50; elbow_r bend=96; arm_l swing=-10 spread=40; elbow_l bend=100
+pose l: leg_l swing=34; knee_l bend=44; hips up=0.03; arm_r swing=62 spread=50; elbow_r bend=96; arm_l swing=-10 spread=40; elbow_l bend=100
+at 0 r: hips turn=0 fwd=0 right=0
+at 0.35 l: hips turn=60 fwd=0.2 right=0.05
+at 0.7 r: hips turn=120 fwd=0.25 right=0.3
+at 1.05 l: hips turn=180 fwd=0.05 right=0.45
+at 1.4 r: hips turn=240 fwd=-0.15 right=0.3
+at 1.75 l: hips turn=300 fwd=-0.12 right=0.08
+at 2.1 r: hips turn=360 fwd=0 right=0
+lag 0.03
+life 1

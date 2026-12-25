@@ -1,0 +1,13 @@
+// Making something small at a table: sits bent over it, both hands busy close together, written for the engine.
+loop
+pose s: hips up=-0.46 fwd=-0.2 bend=12; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=12; hand_l at=0.34,0.78,-0.10; hand_r at=0.34,0.80,0.08; neck bend=12; head bend=16
+at 0 s
+at 0.5 s: hand_r at=0.44,0.78,0.14; hand_l at=0.36,0.78,-0.14
+at 1.0 s: hand_r at=0.34,0.84,0.0; hand_l at=0.32,0.78,-0.10
+at 1.6 s: hand_r at=0.30,0.78,0.18; hand_l at=0.42,0.78,-0.10; head twist=6
+at 2.1 s: hand_r at=0.38,0.82,0.02; hand_l at=0.36,0.82,-0.06
+at 2.7 s: hand_r at=0.40,0.77,0.12; hand_l at=0.40,0.77,-0.16
+at 3.3 s: hand_r at=0.48,0.80,0.30; spine bend=16
+at 4.0 s
+lag 0.03
+life 1

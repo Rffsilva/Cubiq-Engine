@@ -1,0 +1,10 @@
+// Exercising with an exercise ball: lies back over a big gym ball, feet on the floor, and crunches up, written for the engine.
+loop
+pose back: hips bend=-72 up=-0.46; legs swing=-10 spread=14; knees bend=86; spine bend=-12; chest bend=-10; arms swing=100 spread=40; elbows bend=130
+pose up: hips bend=-52 up=-0.46; legs swing=6 spread=14; knees bend=86; spine bend=28; chest bend=22; neck bend=10; arms swing=100 spread=40; elbows bend=130
+at 0 back
+at 0.9 up
+at 1.2 up
+at 2.2 back
+lag 0.03
+life 1

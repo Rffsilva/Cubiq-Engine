@@ -1,0 +1,13 @@
+// Abseiling down a rope: leans back from the wall, feet on it, pushes off and slides down, written for the engine.
+meant climb
+pose hang: hips bend=-24 up=2.4; legs swing=84 spread=16; knees bend=14; hand_l by=0.34,0.68,-0.06; hand_r by=-0.02,-0.08,0.28; neck bend=16
+at 0 hang
+at 0.5 hang: hips up=2.28; knees bend=60
+at 0.9 hang: hips up=1.95 fwd=-0.35; knees bend=20
+at 1.4 hang: hips up=1.45 fwd=0; knees bend=52
+at 1.9 hang: hips up=1.35; knees bend=60
+at 2.3 hang: hips up=1.00 fwd=-0.35; knees bend=18
+at 2.8 hang: hips up=0.50 fwd=0; knees bend=52
+at 3.4 hang: hips up=0.45; knees bend=24
+life 0.4
+lag 0.03

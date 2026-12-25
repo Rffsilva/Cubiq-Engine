@@ -1,0 +1,11 @@
+// Clay pottery making at a wheel: sits low, both hands steady round the turning clay, draws it up slowly, written for the engine.
+loop
+pose s: hips up=-0.54 fwd=-0.2 bend=24; foot_l at=0.24,0,-0.30; foot_r at=0.24,0,0.30; hand_l at=0.42,0.62,-0.08; hand_r at=0.42,0.62,0.08; elbows roll=20; neck bend=8; head bend=14
+at 0 s
+at 1.4 s: hand_l at=0.42,0.76,-0.09; hand_r at=0.42,0.76,0.09
+at 2.0 s: hand_l at=0.42,0.78,-0.14; hand_r at=0.42,0.78,0.14
+at 2.8 s: hand_r at=0.34,0.64,0.24
+at 3.6 s
+wave hands bend=2 every=0.3
+lag 0.03
+life 1

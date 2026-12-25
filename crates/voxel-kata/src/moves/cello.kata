@@ -1,0 +1,12 @@
+// Playing the cello: sits with the cello between the knees, left hand on the neck, draws the bow across, written for the engine.
+loop
+pose s: hips up=-0.46 fwd=-0.2 bend=4; foot_l at=0.14,0,-0.30; foot_r at=0.14,0,0.30; hand_l at=0.22,1.18,-0.14; hand_r at=0.38,0.80,0.14; elbow_l roll=20; elbow_r roll=50; neck bend=6; head lean=-6
+at 0 s
+at 0.8 s: hand_r at=0.24,0.80,0.52; chest twist=8
+at 1.5 s: hand_r at=0.40,0.82,0.10; hand_l at=0.26,1.04,-0.10
+at 2.3 s: hand_r at=0.24,0.80,0.54; chest twist=8; hand_l at=0.26,1.04,-0.10
+at 2.8 s: hand_l at=0.22,1.22,-0.14
+at 3.4 s: hand_r at=0.24,0.82,0.48; chest twist=6
+at 4.0 s
+lag 0.03
+life 1

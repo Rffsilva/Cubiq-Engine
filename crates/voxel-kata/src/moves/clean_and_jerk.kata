@@ -1,0 +1,21 @@
+// Clean and jerk: pulls the barbell to the shoulders, dips and drives it overhead, written for the engine.
+pose down: hips bend=58 up=-0.30; hand_l at=0.26,0.24,-0.34; hand_r at=0.26,0.24,0.34; neck bend=-20; head bend=-12; foot_l at=0.12,0,-0.13; foot_r at=0.12,0,0.13
+pose pull: hips bend=6; hand_l at=0.2,0.95,-0.34; hand_r at=0.2,0.95,0.34; feet point=14
+pose rack: hips up=-0.42 bend=16; foot_l at=0.12,0,-0.2; foot_r at=0.12,0,0.2; hand_l at=0.22,1.02,-0.28; hand_r at=0.22,1.02,0.28; arms spread=20
+pose stood: foot_l at=0,0,-0.14; foot_r at=0,0,0.14; hand_l at=0.2,1.42,-0.28; hand_r at=0.2,1.42,0.28
+pose split: hips up=-0.2; foot_l at=0.45,0,-0.12; foot_r at=-0.42,0,0.12 point=40; hand_l at=0.06,1.82,-0.36; hand_r at=0.06,1.82,0.36
+pose top: foot_l at=0,0,-0.14; foot_r at=0,0,0.14; hand_l at=0.04,2.0,-0.36; hand_r at=0.04,2.0,0.36
+at 0 down
+at 0.6 down
+at 1.2 pull
+at 1.5 rack
+at 1.9 rack
+at 2.8 stood
+at 3.4 stood
+at 3.65 stood: hips up=-0.12
+at 3.95 split
+at 4.4 split
+at 5.0 top
+at 6.0 top
+life 0.6
+lag 0.03

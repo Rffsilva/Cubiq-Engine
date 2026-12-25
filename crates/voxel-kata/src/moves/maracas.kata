@@ -1,0 +1,23 @@
+// Playing the maracas: shakes one in each hand by turns, hips swaying, written for the engine.
+base cmu/141_20 to=5
+pose a: hand_l at=0.36,1.28,-0.22; hand_r at=0.34,1.06,0.22; hips lean=5
+pose b: hand_l at=0.34,1.06,-0.22; hand_r at=0.36,1.28,0.22; hips lean=-5
+at 0 a
+at 0.3 b
+at 0.6 a
+at 0.9 b
+at 1.2 a
+at 1.5 b
+at 1.8 a
+at 2.1 b
+at 2.4 a
+at 2.7 b
+at 3.0 a
+at 3.3 b
+at 3.6 a
+at 3.9 b
+at 4.2 a
+at 4.6 b
+at 5 a
+lag 0.03
+life 1

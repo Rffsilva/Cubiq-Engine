@@ -1,0 +1,13 @@
+// Faceplanting: trips while running and falls flat on the face, arms too late, written for the engine.
+pose r1: hips bend=10; leg_r swing=40; knee_r bend=50; leg_l swing=-24; knee_l bend=20; arm_l swing=40; arm_r swing=-40; elbows bend=80
+pose r2 = mirror r1
+at 0 r1: hips fwd=0
+at 0.28 r2: hips fwd=0.75
+at 0.55 r1: hips fwd=1.5
+at 0.8 r2: hips fwd=2.1 bend=30; leg_l swing=6; knee_l bend=60; arms swing=70; elbows bend=30
+at 1.02 r2: hips fwd=2.6 bend=64 up=-0.4; legs swing=0; knees bend=40; arms swing=120; elbows bend=20
+at 1.2 r2: hips fwd=2.95 bend=89 up=-0.86; legs swing=-4; knees bend=16; arms swing=140 spread=30; elbows bend=40; neck bend=-6
+at 1.5 r2: hips fwd=3.05 bend=88 up=-0.86; legs swing=0; knees bend=30; arms swing=140 spread=34; elbows bend=50
+at 2.4 r2: hips fwd=3.05 bend=88 up=-0.86; legs swing=0; knees bend=2; arms swing=140 spread=34; elbows bend=50
+lag 0.01
+life 1

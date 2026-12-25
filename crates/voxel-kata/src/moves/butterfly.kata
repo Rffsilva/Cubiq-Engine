@@ -1,0 +1,13 @@
+// Swimming butterfly stroke: both arms thrown forward over the water together, the body waving, the legs whipping, written for the engine.
+loop
+pose far: hips bend=94 up=0.1; arms swing=170 spread=14; spine bend=8; legs swing=8; knees bend=4; feet point=40
+pose pull: hips bend=84 up=0.16; arms swing=90 spread=16; elbows bend=70; spine bend=-14; neck bend=-26; legs swing=-8; knees bend=50; feet point=40
+pose rec: hips bend=82 up=0.14; arms swing=-10 spread=70; elbows bend=10; spine bend=-16; neck bend=-20; legs swing=10; knees bend=8; feet point=40
+pose fling: hips bend=88 up=0.12; arms swing=100 spread=94; elbows bend=6; spine bend=-6; legs swing=-4; knees bend=36; feet point=40
+at 0 far
+at 0.4 pull
+at 0.7 rec
+at 0.95 fling
+at 1.25 far
+life 0.2
+lag 0.03

@@ -1,0 +1,14 @@
+// Krumping: stomps, chest pops and wild arm swings, low and angry, written for the engine.
+loop
+pose st: hips up=-0.14 bend=14; foot_l at=0.08,0,-0.24; foot_r at=0.08,0,0.24
+at 0 st: arms swing=60 spread=40; elbows bend=90
+at 0.25 st: chest bend=-20; arms swing=-20 spread=60; elbows bend=70; head bend=-12
+at 0.5 st: hips up=-0.24; chest bend=16; arm_r swing=110 spread=20; elbow_r bend=30; arm_l swing=10 spread=40; elbow_l bend=100
+at 0.75 st: chest twist=30; arm_r swing=20 spread=80; elbow_r bend=20; arm_l swing=90; elbow_l bend=110
+at 1.0 st: leg_r swing=70 spread=20; knee_r bend=90; arms swing=130 spread=40; elbows bend=80
+at 1.2 st: hips up=-0.26; foot_r at=0.24,0,0.26; chest bend=22; arms swing=10 spread=50; elbows bend=50
+at 1.5 st: chest bend=-20; arms swing=-10 spread=80; elbows bend=100
+at 1.75 st: chest twist=-30; arm_l swing=110 spread=30; elbow_l bend=24; arm_r swing=0 spread=40; elbow_r bend=110
+at 2.0 st: arms swing=60 spread=40; elbows bend=90
+lag 0.03
+life 1

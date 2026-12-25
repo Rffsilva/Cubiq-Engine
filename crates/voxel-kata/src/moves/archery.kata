@@ -1,0 +1,14 @@
+// Archery: stands side on, nocks an arrow, raises the bow, draws to the cheek, holds and lets go, written for the engine.
+pose st: hips turn=70; foot_l at=0.0,0,-0.18; foot_r at=0.0,0,0.18; head twist=-60; hand_l at=0.20,1.0,-0.30; hand_r at=0.22,1.0,-0.14
+pose aim: hips turn=70; foot_l at=0.0,0,-0.18; foot_r at=0.0,0,0.18; head twist=-62; arm_l swing=8 spread=88; elbow_l bend=4; arm_r swing=20 spread=88; elbow_r bend=140
+at 0 st
+at 0.6 st: hand_r at=0.24,1.02,-0.26; head twist=-20; head bend=12
+at 1.2 st: arm_l swing=20 spread=84; elbow_l bend=6; hand_r at=0.30,1.30,-0.26
+at 2.1 aim
+at 3.2 aim
+at 3.3 aim snap: arm_r swing=-6 spread=92; elbow_r bend=100
+at 4.0 aim: arm_r swing=0 spread=80; elbow_r bend=90
+at 4.8 st
+event 3.3 whoosh
+lag 0.02
+life 1

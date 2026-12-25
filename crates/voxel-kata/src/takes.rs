@@ -371,6 +371,11 @@ const SAME: &[&[&str]] = &[
     &["lunge", "lunges"],
     &["laugh", "giggle"],
     &["shoot", "shot"],
+    &["chase", "chasing"],
+    &["drive", "driving", "steering"],
+    &["repair", "fix", "mend"],
+    &["bicycle", "bike", "cycling", "cyclist"],
+    &["surf", "surfing"],
 ];
 
 /// Two words that are one thing.
@@ -386,6 +391,9 @@ const PAIRS: &[(&str, &str, &str)] = &[
     ("push", "ups", "pushups"),
     ("sit", "ups", "situps"),
     ("pull", "ups", "pullups"),
+    ("push", "up", "pushups"),
+    ("sit", "up", "situps"),
+    ("pull", "up", "pullups"),
     ("jump", "jack", "jumpingjack"),
     ("high", "fiv", "highfive"),
     ("tai", "chi", "taichi"),
@@ -531,10 +539,26 @@ const MANNER: &[&str] = &[
     "politely",
     "gently",
     "tired",
+    "roll",
 ];
 
+/// Verbs that say little without what they are done to: "making pizza"
+/// asks for the pizza, and nothing that is only made answers it. As
+/// [`shortest`] leaves them.
+const LOOSE: &[&str] = &[
+    "bring", "card", "chang", "cut", "get", "giv", "go", "hav", "hold", "ic", "keep", "mak", "open", "paper", "practic", "practis",
+    "prepar", "put", "set", "start", "tak", "thing", "tim", "try", "us", "using", "work",
+];
+
+/// What is left of how well a movement fits when it is of the thing asked
+/// for, but not of what is done to it.
+const OTHER_DEED: f64 = 0.85;
+
+/// Where the other names of a ready move start in what is said of it.
+const ALSO: &str = " Also: ";
+
 /// What being taken for the thing asked can add to how well it fits.
-const TAKEN_FOR: f64 = 0.12;
+const TAKEN_FOR: f64 = 0.35;
 
 /// What a judge that watched people in real films calls each movement of
 /// this crate: every name it knows with its words, and per movement the
@@ -583,6 +607,10 @@ pub fn terms(text: &str) -> Vec<String> {
             once.push(w);
         }
     }
+    // Who throws a punch throws nothing.
+    if once.iter().any(|w| w == "punch") {
+        once.retain(|w| w != "throw");
+    }
     once
 }
 
@@ -598,8 +626,12 @@ fn said(text: &str) -> Vec<String> {
 /// A word without its ending: "clapping", "claps" and "clap" are one.
 fn shortest(w: &str) -> String {
     // What is mixed in a bowl has nothing to do with a bat.
-    if w == "batter" {
-        return w.into();
+    // Nor staring with a star, or burping with a burpee.
+    match w {
+        "batter" => return w.into(),
+        "stare" | "stares" | "staring" => return "stare".into(),
+        "burp" | "burps" | "burping" => return "belch".into(),
+        _ => {}
     }
     if let Some(s) = w.strip_suffix("ies") {
         return format!("{s}y");
@@ -719,10 +751,23 @@ impl Pack {
             })
             .chain(named.iter().map(|(n, d)| {
                 let mut v: Vec<(String, f64)> = terms(n).into_iter().map(|w| (w, 1.0)).collect();
+                let d = d.trim_end_matches("Written by hand");
+                let (d, also) = d.split_once(ALSO).unwrap_or((d, ""));
                 // What a saying starts with is what it is; the rest is detail.
                 for (i, w) in terms(d).into_iter().enumerate() {
                     if !v.iter().any(|x| x.0 == w) {
                         v.push((w, if i < 4 { 0.8 } else { 0.4 }));
+                    }
+                }
+                // Another name counts whole or hardly at all.
+                for name in also.split(',').map(terms) {
+                    let whole = name.iter().all(|w| ask.contains(w));
+                    for w in name {
+                        let sure = if whole { 0.95 } else { 0.3 };
+                        match v.iter_mut().find(|x| x.0 == w) {
+                            Some(x) => x.1 = x.1.max(sure),
+                            None => v.push((w, sure)),
+                        }
                     }
                 }
                 v
@@ -731,7 +776,13 @@ impl Pack {
         let rare = |w: &str| {
             let n = has.iter().filter(|h| h.iter().any(|x| x.0 == w)).count();
             let r = ((has.len() + 1) as f64 / (n + 1) as f64).ln().max(0.3);
-            if MANNER.iter().any(|m| shortest(m) == w) { r * 0.3 } else { r }
+            if LOOSE.contains(&w) {
+                0.5
+            } else if MANNER.iter().any(|m| shortest(m) == w) {
+                r * 0.3
+            } else {
+                r
+            }
         };
         let ask: Vec<(String, f64)> = ask
             .into_iter()
@@ -741,6 +792,13 @@ impl Pack {
             })
             .collect();
         let all: f64 = ask.iter().map(|a| a.1).sum();
+        // "Pushes a car": what is done comes first, and a car that is driven
+        // answers it less than anything that is pushed.
+        let done = ask
+            .first()
+            .filter(|a| ask.len() > 1 && a.1 > 1.0 && !LOOSE.contains(&a.0.as_str()))
+            .map(|a| a.0.as_str());
+        let done = done.filter(|w| has.iter().any(|h| h.iter().any(|x| x.0 == *w)));
         let own: Vec<String> = said(words).into_iter().filter(|w| ask.iter().any(|a| a.0 == kind(w))).collect();
         // The names of the judge that say the same as the words.
         let judge = named_by_judge();
@@ -797,6 +855,10 @@ impl Pack {
                         None => judge.of.get(format!("move/{}", named[i - self.head.takes.len()].0).as_str()),
                     }
                     .and_then(|n| n.iter().position(|n| meant(*n)));
+                    let order = match done {
+                        Some(w) if !h.iter().any(|x| x.0 == w) => order * OTHER_DEED,
+                        _ => order,
+                    };
                     let order = order * place.map_or(1.0, |p| 1.0 + TAKEN_FOR * (1.0 - (p / 3) as f64 / 10.0));
                     (got / all * drawn * order / (1.0 + 0.06 * more) * (0.9 + 0.1 * real / 100.0), i)
                 })
@@ -895,6 +957,27 @@ mod tests {
         };
         let first = &builtin().find("dribbles a basketball", 1)[0];
         assert!(place(&first.id, "dribbling basketball").is_some_and(|p| p < 20), "{first:?}");
+    }
+
+    #[test]
+    fn a_wrong_movement_is_worse_than_none() {
+        let named: Vec<(String, String)> = crate::moves::MOVES.iter().map(|m| (m.0.into(), m.1.into())).collect();
+        let first = |w: &str| builtin().find_with(w, &named, 1).into_iter().next();
+        for (words, want) in [
+            ("pushing a car", "push"),
+            ("playing the saxophone", "clarinet"),
+            ("slicing an onion", "slice_food"),
+            ("plays dodgeball", "chest_pass"),
+            ("making a sandcastle", "build_sand"),
+            ("skipping a stone", "skim_stone"),
+        ] {
+            let f = first(words).unwrap();
+            assert!(f.fits >= 0.3 && (f.id.contains(want) || f.words.contains(want)), "{words}: {f:?}");
+        }
+        // Everything is made or used; that alone answers nothing.
+        for words in ["making cheese", "using a stapler", "getting a tattoo", "opening a refrigerator"] {
+            assert!(first(words).is_none_or(|f| f.fits < 0.3), "{words}: {:?}", first(words));
+        }
     }
 
     #[test]

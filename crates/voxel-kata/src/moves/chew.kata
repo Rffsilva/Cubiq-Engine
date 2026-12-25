@@ -1,0 +1,16 @@
+// Eating with the hands: holds the food up with both hands, bites, chews, bites again, written for the engine.
+loop
+pose s: hips up=-0.46 fwd=-0.2 bend=6; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=8; hand_l at=0.24,1.02,-0.08; hand_r at=0.24,1.02,0.08; arms spread=14; neck bend=6; head bend=4
+pose b = s: hand_l at=0.05,1.14,-0.06; hand_r at=0.05,1.14,0.06; spine bend=13; head bend=8
+at 0 s
+at 0.6 b
+at 1.0 b: head bend=0
+at 1.6 s
+at 2.4 s: head twist=12
+at 3.2 b
+at 3.6 b: head bend=0
+at 4.3 s: hand_l at=0.22,0.96,-0.1
+at 5.2 s
+wave head bend=2 every=0.5
+lag 0.03
+life 1

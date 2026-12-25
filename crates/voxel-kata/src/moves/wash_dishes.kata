@@ -1,0 +1,20 @@
+// Washing dishes at the sink: rubs a plate round with a sponge, rinses, puts it aside to the right, written for the engine.
+base cmu/79_90 to=6
+pose w: hips bend=10; hand_l at=0.42,0.98,-0.10; hand_r at=0.42,1.0,0.08; neck bend=14; head bend=18
+at 0 w
+at 0.25 w: hand_r at=0.48,1.04,0.02
+at 0.5 w: hand_r at=0.42,1.06,-0.06
+at 0.75 w: hand_r at=0.36,1.02,0.02
+at 1.0 w
+at 1.25 w: hand_r at=0.48,1.04,0.02
+at 1.5 w: hand_r at=0.42,1.06,-0.06
+at 2.0 w: hand_l at=0.46,1.12,-0.12; hand_r at=0.46,1.12,0.12
+at 2.7 w: hand_l at=0.3,1.0,0.0; hand_r at=0.36,1.08,0.52; chest twist=20; head twist=16
+at 3.3 w: hand_r at=0.44,0.98,-0.24; hand_l at=0.44,0.98,-0.34; chest twist=-10
+at 3.9 w
+at 4.15 w: hand_r at=0.48,1.04,0.02
+at 4.4 w: hand_r at=0.42,1.06,-0.06
+at 4.65 w: hand_r at=0.36,1.02,0.02
+at 6 w
+lag 0.03
+life 1

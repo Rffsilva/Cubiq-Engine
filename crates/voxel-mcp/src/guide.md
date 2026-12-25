@@ -793,15 +793,17 @@ a dog's gaits, a bird, a snake, an insect...).
   Deal the damage there, so that it always lands with the picture.
 - Start from a real one: `motion_design {"words": "sneaks along quietly",
   "loop_seconds": [0.8, 2], "save_as": "sneak"}` finds the movement among
-  1,777 recordings of people and the 230 ready moves (sports, work,
-  music, dances, fights), and saves it as Kata for the standard
+  1,777 recordings of people and the 354 ready moves (sports, work,
+  kitchen, care, crafts, games, music, dances, fights), and saves it as Kata for the standard
   person: `base cmu/139_32`, to which you add your own beats (keep the
   real legs and breathing, change what the hands do). `from` says whose
   recording it is: all may be used in any product; those with ids
   `100style/...` must be named in the credits. Say what the body does. `found` lists the
   others with how well each fits; take one with `"take": "cmu/139_32"`,
-  a part of it with `from` and `to`. If nothing fits it says so and names
-  the nearest: write that one with `motion_write`. Of movements that fit
+  a part of it with `from` and `to`. Name the deed and the
+  thing ("pushes a car", "slices an onion"): both count, and words like
+  make, use, put or get count hardly at all. If nothing fits it says so
+  and names the nearest: write that one with `motion_write`. Of movements that fit
   the words alike, the first is the one a judge that watched people in
   hundreds of thousands of real film clips takes for it by the movement
   alone.

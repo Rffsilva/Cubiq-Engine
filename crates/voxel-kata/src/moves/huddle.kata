@@ -1,0 +1,12 @@
+// A huddle: bent forward, arms round the shoulders of the others, bouncing, then a shout and up, written for the engine.
+base cmu/141_20 to=5
+pose h: hips bend=34; arms swing=70 spread=78; elbows bend=30; neck bend=6
+at 0 h
+at 0.8 h: hips bend=38 lean=3
+at 1.6 h: hips lean=-3
+at 2.4 h: hips bend=38; head twist=14
+at 3.2 h: hips lean=3
+at 3.8 h: hips bend=8; arms swing=150 spread=16; elbows bend=16; head bend=-14
+at 5 h: hips bend=2; arms swing=10 spread=10; elbows bend=20
+lag 0.03
+life 1

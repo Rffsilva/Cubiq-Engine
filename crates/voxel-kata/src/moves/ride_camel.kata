@@ -1,0 +1,10 @@
+// Riding a camel or an elephant: sits high and wide, rocked slowly forward and back, written for the engine.
+loop
+pose st: hips up=0.4; legs swing=56 spread=36; knees bend=70; hand_l by=0.3,0.18,-0.05; hand_r by=0.3,0.18,0.05
+at 0 st: hips bend=10; spine bend=-6
+at 0.9 st: hips bend=-8 lean=4; spine bend=10
+at 1.8 st: hips bend=10 lean=-4; spine bend=-6
+at 2.7 st: hips bend=-8; spine bend=10
+at 3.6 st: hips bend=10; spine bend=-6
+lag 0.03
+life 1

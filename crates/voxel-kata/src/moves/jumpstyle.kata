@@ -1,0 +1,18 @@
+// Jumpstyle dancing: hops on the beat, kicking the legs forward and back in turn, written for the engine.
+loop
+pose a: hips up=0.05; leg_l swing=52; knee_l bend=16; leg_r swing=-2; knee_r bend=10; arms swing=5 spread=18; elbows bend=50; foot_l point=20
+pose dn: hips up=-0.08; foot_l at=0.05,0,-0.1; foot_r at=-0.02,0,0.1; arms swing=-6 spread=16; elbows bend=44
+pose b: hips up=0.05; leg_l swing=-34; knee_l bend=60; leg_r swing=6; knee_r bend=12; arms swing=14 spread=20; elbows bend=56
+pose c = mirror a
+pose e = mirror b
+at 0 a
+at 0.2 dn
+at 0.4 b
+at 0.6 dn
+at 0.8 c
+at 1.0 dn
+at 1.2 e
+at 1.4 dn
+at 1.6 a
+lag 0.01
+life 1

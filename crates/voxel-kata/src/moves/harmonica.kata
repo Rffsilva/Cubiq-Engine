@@ -1,0 +1,15 @@
+// Playing the harmonica: both hands cupped at the mouth, sliding from side to side, written for the engine.
+base cmu/141_20 to=6
+pose p: hand_l at=0.17,1.47,-0.07; hand_r at=0.17,1.47,0.07; arms spread=24; head bend=6
+at 0 p
+at 0.5 p: hand_r at=0.24,1.44,0.14; chest bend=6
+at 1.0 p: head twist=8; chest bend=-3
+at 1.5 p: hand_r at=0.24,1.44,0.14; head twist=-8; chest bend=7
+at 2.0 p: chest bend=-3
+at 2.6 p: hand_r at=0.25,1.43,0.15; head twist=9; chest bend=7
+at 3.2 p: head twist=-6; chest bend=-4
+at 4.0 p: hand_r at=0.24,1.44,0.14; chest bend=7
+at 5.0 p: head twist=6; chest bend=-3
+at 6 p
+lag 0.03
+life 1

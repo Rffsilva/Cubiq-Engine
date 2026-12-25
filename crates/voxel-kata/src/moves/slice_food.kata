@@ -1,0 +1,22 @@
+// Cutting food on a board: one hand holds it, the other slices with quick small strokes of a knife, written for the engine.
+base cmu/79_90 to=5
+pose k: hips bend=10; hand_l at=0.42,0.96,-0.10; hand_r at=0.40,1.02,0.10; elbow_r roll=40; elbow_l roll=60; neck bend=16; head bend=20
+at 0 k
+at 0.2 k: hand_r at=0.44,0.96,0.08
+at 0.4 k
+at 0.6 k: hand_r at=0.44,0.96,0.07
+at 0.8 k: hand_l at=0.42,0.96,-0.12
+at 1.0 k: hand_r at=0.44,0.96,0.05; hand_l at=0.42,0.96,-0.12
+at 1.2 k: hand_l at=0.42,0.96,-0.13
+at 1.4 k: hand_r at=0.44,0.96,0.04; hand_l at=0.42,0.96,-0.13
+at 1.9 k: hand_r at=0.46,1.0,0.24; hand_l at=0.42,0.98,0.0
+at 2.4 k
+at 2.6 k: hand_r at=0.44,0.96,0.08
+at 2.8 k
+at 3.0 k: hand_r at=0.44,0.96,0.06
+at 3.2 k
+at 3.4 k: hand_r at=0.44,0.96,0.04
+at 4.0 k: hand_r at=0.48,1.0,-0.2; hand_l at=0.36,0.98,-0.26
+at 5 k
+lag 0.03
+life 1

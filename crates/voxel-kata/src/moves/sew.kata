@@ -1,0 +1,12 @@
+// Sewing by hand: sits, cloth in the left hand, draws the needle through and out to the side, written for the engine.
+loop
+pose s: hips up=-0.46 fwd=-0.2 bend=6; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=10; hand_l at=0.26,0.82,-0.06; hand_r at=0.28,0.84,0.04; neck bend=14; head bend=16
+at 0 s
+at 0.6 s: hand_r at=0.24,1.02,0.30
+at 1.0 s
+at 1.6 s: hand_r at=0.24,1.02,0.30
+at 2.0 s: hand_l at=0.26,0.84,-0.08
+at 2.6 s: hand_r at=0.24,1.0,0.28
+at 3.0 s
+lag 0.03
+life 1

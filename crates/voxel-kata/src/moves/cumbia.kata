@@ -1,0 +1,14 @@
+// Cumbia: small side steps with swaying hips, one foot back and together, arms bent, swinging, written for the engine.
+loop
+pose r: hips lean=8 right=0.07 turn=12; foot_r at=0.02,0,0.12; foot_l at=-0.22,0,-0.16 point=30; arm_l swing=36 spread=18; arm_r swing=-10 spread=22; elbows bend=84
+pose m: hips lean=0 right=0 turn=0; foot_r at=0.0,0,0.10; foot_l at=0.02,0,-0.10; arms swing=12 spread=20; elbows bend=80; knees bend=14
+pose l = mirror r
+pose n = mirror m
+at 0 r
+at 0.3 m
+at 0.6 l
+at 0.9 n
+at 1.2 r
+wave hips lean=4 every=0.6
+lag 0.03
+life 1

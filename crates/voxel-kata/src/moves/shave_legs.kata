@@ -1,0 +1,11 @@
+// Shaving or waxing legs: sits, one foot up on an edge, long strokes along the shin up to the knee, written for the engine.
+loop
+pose s: hips up=-0.44 fwd=-0.2 bend=14; foot_r at=0.2,0,0.16; foot_l at=0.50,0.30,-0.10; hand_r at=0.52,0.46,-0.04; hand_l at=0.42,0.66,-0.20; spine bend=16; neck bend=10; head bend=10
+at 0 s
+at 0.7 s: hand_r at=0.40,0.82,-0.04; hips bend=8
+at 1.1 s: hand_r at=0.50,0.62,0.04
+at 1.5 s
+at 2.2 s: hand_r at=0.42,0.80,-0.10; hips bend=8
+at 2.8 s
+lag 0.03
+life 1

@@ -1,0 +1,10 @@
+// Rope pushdown at a cable machine: elbows at the sides, pushes the rope down to the thighs, written for the engine.
+loop
+pose up: hips bend=10; knees bend=10; arms swing=10 spread=5; elbows bend=118; head bend=6
+pose dn: hips bend=12; knees bend=12; arms swing=2 spread=8; elbows bend=8; head bend=10
+at 0 up
+at 0.6 dn
+at 0.9 dn
+at 1.6 up
+lag 0.03
+life 1

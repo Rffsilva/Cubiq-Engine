@@ -1,0 +1,13 @@
+// Kayaking: sits low with straight legs, dips the paddle left and right in turn, the chest turning, written for the engine.
+loop
+pose r: hips up=-0.82 bend=6; legs swing=84 spread=10; knees bend=20; hand_r at=0.52,0.44,0.40; hand_l at=0.40,1.02,-0.06; chest twist=-20
+pose rp: hips up=-0.82 bend=2; legs swing=84 spread=10; knees bend=20; hand_r at=0.12,0.44,0.48; hand_l at=0.50,0.98,0.10; chest twist=20
+pose l = mirror r
+pose lp = mirror rp
+at 0 r
+at 0.5 rp
+at 0.85 l
+at 1.35 lp
+at 1.7 r
+lag 0.03
+life 1
