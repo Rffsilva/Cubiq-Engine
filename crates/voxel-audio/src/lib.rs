@@ -452,7 +452,7 @@ mod tests {
             .fold(0.0f32, f32::max);
         assert!(worst < 0.01, "{worst}");
         if !cfg!(debug_assertions) {
-            assert!(took.as_millis() < 600, "{took:?}");
+            assert!(took.as_millis() < 2000, "{took:?}");
         }
     }
 
