@@ -16,6 +16,8 @@ pub enum Mark {
     Plain,
     /// Thin all along: drawn as a line only.
     Line,
+    /// Round, and drawn as a line too where it is thin.
+    Rod,
     /// Made one voxel thick: where it was before, and which way and how
     /// thin, in voxels.
     Thick(Vec3, Vec3, Vec3, f32),
@@ -303,9 +305,14 @@ fn thin_out(m: &mut Model, sizes: &mut [Size], gone: &mut [bool], cell: f32) {
                     continue;
                 }
                 let closed = n > 4 && (of(n - 1).mid - of(0).mid).length() < step.length() * 1.5;
-                let Some(s) = (2..n.min(40)).find(|s| !close(of(*s).mid - of(0).mid)) else { continue };
+                let Some(s) = (2..n.min(40)).find(|s| !close(of(*s).mid - of(0).mid)) else {
+                    continue;
+                };
                 let keep = spaced(n, s, closed);
-                let old: Vec<Vec<(Item, Size)>> = row.iter().map(|l| l.iter().map(|i| (m.items[*i].clone(), sizes[*i])).collect()).collect();
+                let old: Vec<Vec<(Item, Size)>> = row
+                    .iter()
+                    .map(|l| l.iter().map(|i| (m.items[*i].clone(), sizes[*i])).collect())
+                    .collect();
                 for l in &row {
                     for i in l {
                         gone[*i] = true;
@@ -336,7 +343,13 @@ fn thin_out(m: &mut Model, sizes: &mut [Size], gone: &mut [bool], cell: f32) {
         }
         let n = single[0].len();
         let grid = single.len() > 2 && single.iter().all(|r| r.len() * 2 > n && r.len() <= n * 2);
-        work(single.iter().filter(|r| r.len() > 2).map(|r| r.iter().map(|i| vec![*i]).collect()).collect());
+        work(
+            single
+                .iter()
+                .filter(|r| r.len() > 2)
+                .map(|r| r.iter().map(|i| vec![*i]).collect())
+                .collect(),
+        );
         if grid {
             work(vec![single.clone()]);
         }
@@ -531,7 +544,11 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
                 let long = z.long.to_array().map(|l| (1.15 / l.max(0.3)).max(1.0));
                 let (lo, hi) = i.shape.bounds();
                 let mid = (lo + hi) * 0.5;
-                if z.way.iter().zip([i.frame.x_axis, i.frame.y_axis, i.frame.z_axis]).all(|(a, b)| a.dot(b.into()) > 0.0) {
+                if z.way
+                    .iter()
+                    .zip([i.frame.x_axis, i.frame.y_axis, i.frame.z_axis])
+                    .all(|(a, b)| a.dot(b.into()) > 0.0)
+                {
                     let f = i.frame
                         * Affine3A::from_translation(mid)
                         * Affine3A::from_scale(Vec3::from_array(long))
@@ -550,7 +567,8 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
                 continue;
             }
             let loose = if e[2] > e[1] * 3.0 { 0.01 } else { 0.002 };
-            if plain && e[2] > e[0].max(1.0) * 1.8
+            if plain
+                && e[2] > e[0].max(1.0) * 1.8
                 && let Some(axes) = square(&i.frame.matrix3, loose)
             {
                 let mut want = [None; 3];
@@ -614,7 +632,11 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
             }
             continue;
         }
+        let round = matches!(&i.shape, Shape::Tube { stops, .. } if stops.iter().all(|s| s.wide.max(s.thin) < s.wide.min(s.thin) * 1.6));
         for through in necks(i, cell) {
+            if round {
+                marks[k] = Mark::Rod;
+            }
             lines.push(Line {
                 item: k,
                 through,

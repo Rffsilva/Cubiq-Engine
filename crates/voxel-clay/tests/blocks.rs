@@ -11,7 +11,11 @@ fn read(text: &str) -> Model {
 }
 
 fn made(text: &str, cell: f32) -> Voxels {
-    voxels(&read(&format!("model t\ncolor a #808080\ncolor r #ff0000\ncolor b #0000ff\n{text}")), cell, false)
+    voxels(
+        &read(&format!("model t\ncolor a #808080\ncolor r #ff0000\ncolor b #0000ff\n{text}")),
+        cell,
+        false,
+    )
 }
 
 /// Each voxel's place in the world, in voxels, and its colour.
@@ -45,7 +49,11 @@ fn a_string_and_a_blade_are_one_voxel_thick_and_whole() {
         let v = made(&format!("tube 0,0,0 0.3,0.7,0.2 -0.1,1.1,0.5 r={r} color=a"), cell);
         let all: HashSet<IVec3> = at(&v).into_keys().collect();
         let long = 1.1 / cell;
-        assert!(whole(&all) && all.len() as f32 > long * 0.9 && (all.len() as f32) < long * 2.0, "{cell}: {}", all.len());
+        assert!(
+            whole(&all) && all.len() as f32 > long * 0.9 && (all.len() as f32) < long * 2.0,
+            "{cell}: {}",
+            all.len()
+        );
         // Right between the middles of voxels, where it once vanished.
         let v = made(&format!("box size=1,{},{} at=0,0.5,0 color=a", cell * 6.0, cell * 0.4), cell);
         let wide: HashSet<i32> = at(&v).keys().map(|p| p.z).collect();
@@ -57,8 +65,13 @@ fn a_string_and_a_blade_are_one_voxel_thick_and_whole() {
 #[test]
 fn stripes_too_close_for_voxels_lose_every_second_one() {
     // One stripe every 1.4 voxels.
-    let v = made("box size=1,1.4,1 at=0,0.7,0 color=a\npaint box size=2,0.03,2 at=0,0.07*(i+0.5),0 copies=20 color=r", 0.05);
-    let side: Vec<bool> = (0..28).map(|y| at(&v).get(&IVec3::new(9, y, 0)).copied().is_some_and(red)).collect();
+    let v = made(
+        "box size=1,1.4,1 at=0,0.7,0 color=a\npaint box size=2,0.03,2 at=0,0.07*(i+0.5),0 copies=20 color=r",
+        0.05,
+    );
+    let side: Vec<bool> = (0..28)
+        .map(|y| at(&v).get(&IVec3::new(9, y, 0)).copied().is_some_and(red))
+        .collect();
     let n = side.iter().filter(|r| **r).count();
     assert!((9..=10).contains(&n), "{side:?}");
     assert!(side.windows(2).all(|w| !(w[0] && w[1])), "{side:?}");
@@ -70,7 +83,10 @@ fn small_paint_is_clean_and_ornament_too_small_goes() {
     let v = made("box size=1 at=0,0.5,0 color=a\npaint ball size=0.06 at=0.5,0.52,0.13 color=r", 0.05);
     assert_eq!(at(&v).values().filter(|c| red(**c)).count(), 1);
     // Twenty crumbs a fifth of a voxel big: none.
-    let v = made("box size=1 at=0,0.5,0 color=a\npaint ball size=0.01 at=0.5,0.1+0.04*i,0.13 copies=20 color=r", 0.05);
+    let v = made(
+        "box size=1 at=0,0.5,0 color=a\npaint ball size=0.01 at=0.5,0.1+0.04*i,0.13 copies=20 color=r",
+        0.05,
+    );
     assert!(!at(&v).values().any(|c| red(*c)));
 }
 
@@ -92,7 +108,10 @@ fn two_halves_come_out_alike() {
         let v = at(&made(text, cell));
         for (p, c) in &v {
             let twin = v.get(&IVec3::new(p.x, p.y, -1 - p.z));
-            assert!(twin.is_some_and(|t| (*t - *c).abs().max_element() < 1e-3), "{cell}: {p} {c} {twin:?}");
+            assert!(
+                twin.is_some_and(|t| (*t - *c).abs().max_element() < 1e-3),
+                "{cell}: {p} {c} {twin:?}"
+            );
         }
     }
 }
@@ -126,7 +145,9 @@ fn a_text_chooses_how_tidy_and_how_many_colours() {
     let stripes = "color a #808080\ncolor r #ff0000\nbox size=1,1.4,1 at=0,0.7,0 color=a\n\
         paint box size=2,0.03,2 at=0,0.07*(i+0.5),0 copies=20 color=r";
     let v = voxels(&read(&format!("model t\noutput voxels clean=0\n{stripes}")), 0.05, false);
-    let n = (0..28).filter(|y| at(&v).get(&IVec3::new(9, *y, 0)).copied().is_some_and(red)).count();
+    let n = (0..28)
+        .filter(|y| at(&v).get(&IVec3::new(9, *y, 0)).copied().is_some_and(red))
+        .count();
     assert!(n > 15, "{n}");
     for (bad, says) in [
         ("output voxels clean=2", "clean is 0"),
@@ -138,4 +159,29 @@ fn a_text_chooses_how_tidy_and_how_many_colours() {
         let e = parse(&format!("model t\n{bad}\nball size=1")).unwrap_err().to_string();
         assert!(e.contains("line 2") && e.contains(says), "{bad}: {e}");
     }
+}
+
+#[test]
+fn a_thin_wall_round_a_hollow_stays_closed() {
+    // The walls are a quarter of a voxel thick and miss the middles of all.
+    let text = "box size=0.82,0.6,0.82 at=0,0.5,0 color=a\ncut box size=0.77,1,0.77 at=0,0.8,0 color=b";
+    let v = at(&made(text, 0.1));
+    for y in 3..7 {
+        for k in -3..3 {
+            // A wall lies in one of two voxels, on each of the four sides.
+            for way in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                let along = if way.x == 0 { IVec3::X } else { IVec3::Z };
+                let from = way.min(IVec3::ZERO) + IVec3::new(0, y, 0) + along * k;
+                assert!((3..=4).any(|n| v.contains_key(&(from + way * n))), "a gap at height {y}, {way} {k}");
+            }
+        }
+    }
+}
+
+#[test]
+fn fine_lines_do_not_swallow_what_they_are_drawn_on() {
+    let text = "ball size=0.1 at=0,0.5,0 color=a\n\
+        line 0.05*cos(i*30),0.47,0.05*sin(i*30) 0.05*cos(i*30),0.53,0.05*sin(i*30) copies=12 width=0.004 color=r";
+    let v = made(text, 0.03);
+    assert!(!v.cells.is_empty() && v.cells.iter().all(|c| !red(c.1.rgb)), "{:?}", v.cells.len());
 }
