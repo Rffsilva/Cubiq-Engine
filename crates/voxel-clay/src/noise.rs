@@ -44,8 +44,14 @@ pub fn rough(p: Vec3, seed: u32) -> f32 {
 /// Cells like cracked mud: distance to the nearest and the second nearest
 /// of points strewn about, and the nearest one's number.
 pub fn cells(p: Vec3, seed: u32) -> (f32, f32, f32) {
+    let (a, b, id, _) = cells_at(p, seed);
+    (a, b, id)
+}
+
+/// [`cells`], and the way from the nearest point to `p`.
+pub fn cells_at(p: Vec3, seed: u32) -> (f32, f32, f32, Vec3) {
     let f = p.floor();
-    let (mut a, mut b, mut id) = (9.0f32, 9.0f32, 0.0);
+    let (mut a, mut b, mut id, mut way) = (9.0f32, 9.0f32, 0.0, Vec3::ZERO);
     for i in -1..=1 {
         for j in -1..=1 {
             for k in -1..=1 {
@@ -56,6 +62,7 @@ pub fn cells(p: Vec3, seed: u32) -> (f32, f32, f32) {
                 if d < a {
                     b = a;
                     a = d;
+                    way = p - q;
                     id = hash3(x, y, z, seed + 3);
                 } else if d < b {
                     b = d;
@@ -63,5 +70,5 @@ pub fn cells(p: Vec3, seed: u32) -> (f32, f32, f32) {
             }
         }
     }
-    (a, b, id)
+    (a, b, id, way)
 }

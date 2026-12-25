@@ -20,7 +20,7 @@ struct P<'a> {
     text: &'a str,
 }
 
-const FUNCTIONS: &str = "sin cos tan sqrt abs floor round min max mix rnd odd";
+const FUNCTIONS: &str = "sin cos tan asin acos atan sqrt abs floor round min max mix rnd odd pick";
 
 impl P<'_> {
     fn peek(&self) -> u8 {
@@ -191,6 +191,19 @@ impl P<'_> {
             "sin" => (n(1)?, a[0].to_radians().sin()).1,
             "cos" => (n(1)?, a[0].to_radians().cos()).1,
             "tan" => (n(1)?, a[0].to_radians().tan()).1,
+            // The way back, in degrees.
+            "asin" | "acos" if a.len() == 1 && a[0].abs() > 1.0 + 1e-4 => {
+                return self.fail(&format!("{name}() takes a number from -1 to 1, not {}", a[0]));
+            }
+            "asin" => (n(1)?, a[0].clamp(-1.0, 1.0).asin().to_degrees()).1,
+            "acos" => (n(1)?, a[0].clamp(-1.0, 1.0).acos().to_degrees()).1,
+            // atan(rise,run) knows all four quarters.
+            "atan" if a.len() == 2 => a[0].atan2(a[1]).to_degrees(),
+            "atan" if a.len() == 1 => a[0].atan().to_degrees(),
+            "atan" => return self.fail("atan() takes one number, or two: atan(rise,run)"),
+            // By its number, from 0 and around again, as colours are picked.
+            "pick" if a.len() > 1 => a[1 + (a[0].round() as i64).rem_euclid(a.len() as i64 - 1) as usize],
+            "pick" => return self.fail("pick() takes a number and a list: pick(i,0.1,0.3,0.2)"),
             "sqrt" => (n(1)?, a[0].max(0.0).sqrt()).1,
             "abs" => (n(1)?, a[0].abs()).1,
             "floor" => (n(1)?, a[0].floor()).1,

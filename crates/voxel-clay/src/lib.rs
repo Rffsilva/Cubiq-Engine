@@ -35,6 +35,7 @@ pub mod noise;
 pub mod original;
 pub mod picture;
 pub mod report;
+pub mod rock;
 pub mod score;
 pub mod shape;
 pub mod skin;
@@ -43,6 +44,7 @@ pub mod style;
 pub mod tidy;
 pub mod typical;
 pub mod voxels;
+pub mod weather;
 pub mod web;
 
 pub use field::{Field, Paint};

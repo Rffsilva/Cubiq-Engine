@@ -604,6 +604,7 @@ impl Body {
                     clear: 0.0,
                     surface: of.surface,
                     coat: Vec3::ZERO,
+                    item: u32::MAX,
                 };
             }
         }

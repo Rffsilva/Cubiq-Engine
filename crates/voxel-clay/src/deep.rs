@@ -157,6 +157,17 @@ pub fn deep(kind: Surface, q: Spot, s: f32, paint: Option<&mut Paint>) -> f32 {
     }
 }
 
+/// The folds of leather that are large enough for faces and voxels: a net
+/// of creases, and long wrinkles through it. Height (0 to -1) and tint.
+pub fn folds(p: Vec3) -> (f32, f32) {
+    let w = p + warp(p * 0.6, 301) * 0.35;
+    let (a, b, id) = cells(w, 341);
+    let net = (1.0 - ramp(0.0, 0.2, b - a)) * ramp(-0.3, 0.4, smooth(p * 0.35, 343));
+    let long = lines(w * Vec3::new(0.55, 0.16, 0.3), 345, 0.16) * ramp(-0.2, 0.3, smooth(p * 0.25, 347));
+    let h = -net.max(long);
+    (h, h * 0.26 + (id - 0.5) * 0.07 + rough(p * 0.3, 349) * 0.16)
+}
+
 /// Broad colour only, for faces and voxels.
 pub fn broad(kind: Surface, p: Vec3) -> f32 {
     match kind {

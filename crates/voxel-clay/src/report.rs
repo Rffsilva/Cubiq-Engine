@@ -586,7 +586,17 @@ fn buried(r: &mut Report, m: &Model, big: f32) {
             }
             Op::Keep => false,
             _ if person(t) => false,
-            _ => !group[i].iter().any(|g| f.reaches(&f.groups[*g], i)),
+            _ if group[i].iter().any(|g| f.reaches(&f.groups[*g], i)) => false,
+            // A notch may be too narrow to have been felt: is any skin in it?
+            Op::Cut => !group[i].iter().any(|g| {
+                let on = |k: &&usize| **k != i && m.items[**k].op == Op::Add;
+                f.groups[*g]
+                    .items
+                    .iter()
+                    .filter(on)
+                    .any(|k| skin_of(&m.items[*k]).iter().any(|p| t.distance(*p) < 0.0))
+            }),
+            _ => true,
         }
     });
     let mut lines: BTreeMap<(usize, bool), (usize, usize)> = BTreeMap::new();

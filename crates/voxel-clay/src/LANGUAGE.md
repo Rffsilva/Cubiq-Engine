@@ -14,8 +14,9 @@ Places are `forward,up,right` in metres: `0.2,1.5,0` is 0.2 in front of
 the middle, 1.5 up. A model faces forward and stands on height 0. Sizes
 are full sizes in the same order: `size=0.3,0.5,0.4` is 0.3 deep, 0.5
 tall, 0.4 wide. Any number may be a sum: `at=0,h*0.5,w/2` (no spaces;
-`+ - * / % ^ ( )`, `sin cos tan` in degrees, `sqrt abs min max mix floor
-round odd rnd`). `let h = 1.8` names a number.
+`+ - * / % ^ ( )`, `sin cos tan` and back `asin acos atan atan(rise,run)` in
+degrees, `sqrt abs min max mix floor round odd rnd`, and `pick(i,0.1,0.3,0.2)`
+takes one of a list by number, from 0). `let h = 1.8` names a number.
 
 ## A small example
 
@@ -41,6 +42,7 @@ round odd rnd`). `let h = 1.8` names a number.
 | `plate` | a flat outline (points, `ellipse=` or `rect=`, see `loft`) with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
 | `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` leaves a part of it, half to each side of the front (`turn=0,0,90` brings its middle to the right); two sizes make an oval: `r=0.3,0.2` is forward,right |
 | `hull` | the tightest solid around 4 or more places: blades, roofs, rocks, anything with flat sides; `round=` |
+| `stone` | a broken rock that fills its `size=`; every `seed=` and every copy is another one: `stone size=1,0.8,1.2 seed=3 base`; `blocky=0.6` (1 nearly a box, 0 broken any way), `chips=7` corners knocked off, `steps=2` lower blocks that hang on it, `round=` |
 | `loft` | a form through a row of outlines, see below: propeller blades, boat hulls, gun stocks, caps |
 | `fin` | a thin skin with rays between two edges, see below: fins, sails, bats' wings, fans, awnings |
 | `line` `seam` | a thin line on the skin through places, see below |
@@ -170,6 +172,8 @@ around that place; then the next place with its points, and so on:
   count from the place on the curve. Spikes, belly plates, links, rivets.
 - `path NAME` and places names a curve; the name stands for those places in
   `along`, `tube`, `line`, `seam` and `loft`. Also `straight`, `closed`.
+- `path NAME spiral r=0.02,0.3 turns=4` lies flat, from the middle out: a rope,
+  a snail, a hot plate.
 - `path NAME helix r=0.3 height=2 turns=4` winds up from `at=`: stairs,
   springs, cables. `r=0.3,0.1` narrows, `from=90` starts on the right (0 is
   the front), `left` winds the other way.
@@ -189,7 +193,8 @@ letter needs 4 of them to be read (about `height=0.065`), 7 to look its best
 Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
 `pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy
-(0 when there is one): `r=0.05-0.01*i`.
+(0 when there is one): `r=0.05-0.01*i`. `n` is the same counted from 1, on
+parts and pieces with copies; so `pick(i,...)` starts with the first.
 
 Strewn about, for leaves, petals, grass, stones, rivets, crowds (up to 5000
 copies of a shape, a kit piece or a part):
@@ -427,8 +432,8 @@ people who walk about by themselves make a model of each. At most 24;
     color cat #d9893b stripes=#5a3216 every=0.12 amount=0.35
 
 `to` and `along` (up down front back out tip) fade over the part.
-`surface`: rough rock scales fur bark planks bricks hammered cloth wood
-marble knit feathers, with `size` of one bump and `depth`. `size` is in
+`surface`: rough rock layers scales fur bark driftwood husk rings planks
+bricks hammered cloth wood marble knit feathers, with `size` of one bump and `depth`. `size` is in
 metres on the finished model: `scale=` does not change it. Leave `size` and
 `depth` out and they suit the piece: a small foot gets a finer grain than a
 floor. A pattern too fine for faces or voxels fades out there.
@@ -450,7 +455,14 @@ floor. A pattern too fine for faces or voxels fades out there.
   the head: fish, snakes, dragons. `size` is the width of one.
 
 - `wood`: grain that runs along the piece, with rings on its ends. For
-  furniture, handles, stocks.
+  furniture, handles, stocks. It is flat until `depth=0.002` lets the grain
+  stand out, as on old boards.
+- Grown and broken things, in shape and colour: `bark` (plates with deep
+  cracks along the piece), `driftwood` (dead grey wood, split, with knots),
+  `rock` (broken faces that meet in edges), `layers` (stone in beds),
+  `husk` (dry plant skin: fibres and wrinkles) and `rings` (creases and
+  pale scars across a root, such as a carrot). `size` is one plate, crack
+  or bed, `depth` how deep, `lines=` the colour in the cracks.
 - `planks`: boards side by side along the piece, whole ones that fit its
   width; staves around a cyl. Their ends meet only on something much longer
   than a board is wide. For one board use `wood`.
@@ -477,8 +489,9 @@ A mirror shows the sky and the ground around it, so give chrome a light
 colour (`#e8eaee`) and round forms; a flat side shows one plain tone.
 
 `color=red,white` on `copies` goes through the list copy by copy.
-`color=pick(n,red,white,blue)` takes one by number: 0 is the first, and
-after the last it starts again.
+`color=pick(i,red,white,blue)` takes one by number: 0 is the first, and
+after the last it starts again. (`i` counts copies from 0, `n` from 1: with
+`n` it would start at white.)
 
 `clear=0.7` lets that much light through: 0 is solid, glass is 0.7, a wing
 0.5, water 0.5. It shows in pictures, in the files `clay glb` and
@@ -490,12 +503,63 @@ In a game, bark, fur, hammered, cloth and the six below also give the
 voxels a matching surface texture.
 Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
 (a beast's: thick, creased, blotched),
-`leather` (a net of veins, for wings too), `horn` (growth rings), `hair`
+`leather` (a net of veins, for wings too; its folds show without pictures), `horn` (growth rings), `hair`
 (strands, down the part) and `worn` (scratched, dented, rusty metal). Seen
 from afar and in voxels they give a natural mottle; `model_look` with
 `"fine": true` shows them up close. `spots stripes patches` with `every` and
 `amount`. Pick 3 to 5 main colours: one large and quiet, one second, one
 small and strong.
+
+### Wear: rust, dirt, scratches, moss
+
+    weather old amount=0.4
+    weather rust amount=0.6 only=steel
+    weather edges amount=0.5 color=#8a8d90 only=paint
+    weather drips amount=0.5 not=glass
+
+Real things are never clean. A `weather` line lays wear over the finished
+colours of the whole model. It feels the real form: where it is hollow,
+where edges are, what looks up, what hangs under a ledge. `amount` goes from
+0 (new) to 1 (ruined); 0.3 is used, 0.6 is old. Lines lie over each other in
+their order. `only=` and `not=` name colours or parts, with commas.
+
+- `rust`: gathers in corners and low places, ragged, and pits the metal.
+- `dirt`: grime in hollows. `stains`: blotches anywhere.
+- `edges`: paint worn off along sharp edges; `color=` is what is under it.
+- `scratches`: thin bright lines. `fade`: bleached by the sun from above.
+- `drips`: streaks down from ledges, holes and rims.
+- `moss`: green cushions on top and in hollows. `dust`: a film on what looks
+  up; `color=#ffffff strength=1` makes it snow.
+- `old`: fade, dirt, edges and scratches together.
+
+All of it can change: `color` and `to` (the thin rim and the thick middle),
+`size` of its grain and `reach` out of corners in metres, `depth` (metres it
+stands out, below 0 it eats in), `pits` (how ragged), `soft` (its rim),
+`strength` (how much it covers), `rough`, `metal`, `seed` (another chance).
+What draws it: `hollows edges up patches grain`, each about -1 to 2. So
+`weather rust hollows=0 up=1.5` rusts from the top. People stay clean.
+
+### Labels: things bent around a bottle
+
+    def label
+      paint plate rect=0.09,0.05 plane=front thick=0.002 color=cream
+      paint text "TOMATO" height=0.014 at=0,0.01,0 color=red
+      use barcode at=0,-0.012,-0.03 wide=0.02 height=0.012
+    end
+    part can
+      cyl r=0.035 height=0.1 base color=tin
+      use label at=0,0.05,0 wrap=0.035
+    part box at=0,0,0.2
+      box size=0.06,0.12,0.1 base color=white
+      use label at=0.03,0.06,0
+
+`wrap=0.035` bends a shape or a whole piece around the up axis of its part,
+at that radius. Draw it flat, looking to the front: up stays up, right is the
+way around, forward 0 is the skin. Without `wrap` the same piece prints a
+flat side of a carton (`turn=0,0,90` for the right side). Paint goes through
+to the skin, so a bottle may swell or narrow. It works for lines, text and
+raised shapes too: grip ribs, embossed words, a picture made of plates. From
+the kit: `barcode` and `small_print` (rows of words too small to read).
 
 ## Styles
 

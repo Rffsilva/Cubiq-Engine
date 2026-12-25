@@ -269,7 +269,16 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
             let cells = setting(args, "cells", 0.0f32);
             let mut cell = setting(args, "voxel", 0.0f32);
             if cells > 0.0 {
-                let (lo, hi) = mesh(&m, Fine::default()).bounds();
+                // Only its size counts here, not what is on it.
+                let mut bare = m.clone();
+                bare.weather.clear();
+                bare.items
+                    .retain(|i| i.lay == crate::model::Lay::No && i.op != crate::model::Op::Paint);
+                let few = Fine {
+                    cells: 48.0,
+                    ..Fine::default()
+                };
+                let (lo, hi) = mesh(&bare, few).bounds();
                 cell = (hi - lo).max_element() / cells;
             }
             let me = if cell > 0.0 {

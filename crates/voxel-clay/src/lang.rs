@@ -98,6 +98,9 @@ struct Reader {
     /// The kit pieces being carried out right now, numbered.
     within: Vec<u32>,
     pieces: u32,
+    /// Around what the piece being carried out is bent: the frame whose up
+    /// is the axis, and how far from it.
+    wrap: Option<(Affine3A, f32)>,
     /// The line of the text that called the piece being carried out.
     at: usize,
     /// The thin ends of the newest `branches`, in the model's frame.
@@ -823,11 +826,11 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
 
 const PLACE_KEYS: &[&str] = &[
     "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail", "care", "over", "vary", "wild",
-    "seed", "land", "along", "up",
+    "seed", "land", "along", "up", "wrap",
 ];
 
 pub const SHAPES: &[&str] = &[
-    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "fin", "text", "skin", "line", "seam",
+    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "stone", "loft", "fin", "text", "skin", "line", "seam",
 ];
 
 /// `pick(2,red,white,blue)` is blue: a name by its number from a list, from
@@ -1614,6 +1617,7 @@ impl Reader {
                     self.model.meant.push((k.into(), v.round().max(0.0) as usize));
                 }
             }
+            "weather" => self.weather(l, env)?,
             "body" => {
                 let Some(name) = l.words.get(1) else {
                     return fault(l, "a body needs a kind", "for example: body human height=1.8");
@@ -1795,7 +1799,7 @@ impl Reader {
                 };
                 for h in here.clone() {
                     let e = with_here(env, &h);
-                    let (mut places, of) = placing_each(&place, 1, &e, &[], &self.twigs_in(h.frame))?;
+                    let (mut places, of) = placing_each(&place, 1, &e, &["wrap"], &self.twigs_in(h.frame))?;
                     if let Some(on) = self.landing(&Args::new(&place, 1, &e))? {
                         self.land(h.frame, &mut places, &on);
                     }
@@ -1812,7 +1816,12 @@ impl Reader {
                         }
                         e.entry("i".into()).or_insert(Val::Num(0.0));
                         let p = self.params(l, &call, name, &e)?;
-                        self.call(l, name, p, h.part, h.frame * c.frame, self.model.parts[h.part].stem.clone())?;
+                        let bend = wrap_of(&Args::new(&place, 1, &e), self.wrap)?;
+                        let was = self.wrap;
+                        self.wrap = bend.map(|r| (h.frame, r)).or(was);
+                        let done = self.call(l, name, p, h.part, h.frame * c.frame, self.model.parts[h.part].stem.clone());
+                        self.wrap = was;
+                        done?;
                     }
                 }
             }
@@ -1837,7 +1846,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style output color let part to use body person skin eyes hair wear hand_r hold pose meant for if def path cut keep paint inlay raise dent branches figure, or a shape: {}",
+                        "lines start with: model style output color weather let part to use body person skin eyes hair wear hand_r hold pose meant for if def path cut keep paint inlay raise dent branches figure, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -2214,6 +2223,7 @@ impl Reader {
                 depth: 1,
                 within: vec![],
                 pieces: 0,
+                wrap: None,
                 at: 0,
                 twigs: vec![],
                 limbs: Default::default(),
@@ -2252,6 +2262,121 @@ impl Reader {
                 part: h.part,
                 model: r.model,
             });
+        }
+        Ok(())
+    }
+
+    /// `weather rust amount=0.5 only=slide,frame`: a layer of wear.
+    fn weather(&mut self, l: &Line, env: &Env) -> Res<()> {
+        use crate::weather::{KINDS, SUMS, Weather};
+        let names = || KINDS.iter().map(|k| k.name).collect::<Vec<_>>().join(" ");
+        if self.depth > 0 {
+            return fault(
+                l,
+                "`weather` is for the whole model, not for a piece or a figure",
+                "write it outside, and name what it lies on: weather rust only=slide",
+            );
+        }
+        let a = Args::new(l, 1, env);
+        let Some(name) = a.flags.first().copied() else {
+            return fault(
+                l,
+                "weather needs a kind",
+                format!("for example: weather rust amount=0.4. Kinds: {} old", names()),
+            );
+        };
+        a.used.borrow_mut().push(name.into());
+        // `old` is several at once.
+        let kinds: Vec<(&str, f32)> = match name {
+            "old" => vec![("fade", 0.6), ("dirt", 0.9), ("edges", 0.8), ("scratches", 0.6)],
+            n => vec![(n, 1.0)],
+        };
+        let share = |key: &str, v: f32| -> Res<f32> {
+            if (0.0..=1.0).contains(&v) {
+                Ok(v)
+            } else {
+                a.bad(key, "from 0 to 1".into())
+            }
+        };
+        let size = |key: &str| -> Res<Option<f32>> {
+            match a.nums(key)?.as_deref() {
+                None => Ok(None),
+                Some([v]) if *v > 0.0 => Ok(Some(*v)),
+                _ => a.bad(key, "metres, more than 0".into()),
+            }
+        };
+        let amount = share("amount", a.num("amount", 0.5)?)?;
+        for (kind, much) in kinds {
+            let Some(k) = KINDS.iter().find(|k| k.name == kind) else {
+                return fault(l, format!("there is no weather '{kind}'"), format!("there are: {} old", names()));
+            };
+            let mut w = Weather::new(k, amount * much);
+            w.line = l.n;
+            if let Some(c) = a.raw("color").or(a.raw("colour")) {
+                let i = self.colour(l, c, env)?;
+                w.rgb = Some(self.model.colours[i].rgb);
+                // One colour of the text's own, unless it names two.
+                w.to = None;
+            }
+            if let Some(c) = a.raw("to") {
+                let i = self.colour(l, c, env)?;
+                w.to = Some(self.model.colours[i].rgb);
+            }
+            w.size = size("size")?;
+            w.reach = size("reach")?;
+            w.depth = if a.raw("depth").is_some() {
+                Some(a.num("depth", 0.0)?)
+            } else {
+                None
+            };
+            for (key, v) in SUMS.iter().zip(&mut w.sums) {
+                *v = a.num(key, *v)?;
+            }
+            w.pits = a.num("pits", w.pits)?.max(0.0);
+            w.soft = a.num("soft", w.soft)?.max(0.01);
+            w.strength = share("strength", a.num("strength", w.strength)?)?;
+            for (key, v) in [("rough", &mut w.rough), ("metal", &mut w.metal)] {
+                if a.raw(key).is_some() {
+                    *v = Some(share(key, a.num(key, 0.0)?)?);
+                }
+            }
+            w.seed = a.num("seed", 1.0)? as i32 as u32;
+            let list = |key: &str| a.raw(key).map_or(vec![], |v| v.split(',').map(str::to_string).collect::<Vec<_>>());
+            w.only = list("only");
+            w.but = list("not");
+            self.model.weather.push(w);
+        }
+        a.done(false)
+    }
+
+    /// Finds what `only=` and `not=` of the `weather` lines name, now that
+    /// all parts are there.
+    fn weather_on(&mut self) -> Res<()> {
+        let m = &self.model;
+        let find = |names: &[String], line: usize| {
+            names
+                .iter()
+                .map(|n| {
+                    let parts: Vec<usize> = (0..m.parts.len()).filter(|i| matches(&m.parts[*i], n)).collect();
+                    match m.colours.iter().position(|c| c.name == *n) {
+                        Some(c) => Ok(Only::Colour(c)),
+                        None if !parts.is_empty() => Ok(Only::Parts(parts)),
+                        None => Err(Fault {
+                            line,
+                            message: format!("weather: '{n}' is neither a colour nor a part of this model"),
+                            hint: "for example: weather rust only=steel,slide not=grip".into(),
+                        }),
+                    }
+                })
+                .collect::<Res<Vec<Only>>>()
+        };
+        let found = m
+            .weather
+            .iter()
+            .map(|w| Ok((find(&w.only, w.line)?, find(&w.but, w.line)?)))
+            .collect::<Res<Vec<_>>>()?;
+        for (w, (on, off)) in self.model.weather.iter_mut().zip(found) {
+            (w.on, w.off) = (on, off);
         }
         Ok(())
     }
@@ -2354,6 +2479,7 @@ impl Reader {
         let land = self.landing(&n)?;
         let mut new: Vec<Item> = Vec::new();
         let mut spots: Vec<(Copy, Affine3A)> = Vec::new();
+        let mut bends: Vec<Option<(Affine3A, f32)>> = Vec::new();
         for i in 0..count.max(1) {
             let mut ei = e.clone();
             if count > 1 {
@@ -2429,6 +2555,7 @@ impl Reader {
                 }
                 Some(name) => Some(self.only(l, &name, h.part)?),
             };
+            let bend = wrap_of(&a, self.wrap)?;
             a.done(true)?;
             for (c, op) in places
                 .into_iter()
@@ -2454,17 +2581,24 @@ impl Reader {
                     line: if l.kit { self.at } else { l.n },
                 });
                 spots.push((c, own));
+                bends.push(bend.map(|r| (h.frame, r)).or(self.wrap));
             }
         }
         let (mut places, own): (Vec<Copy>, Vec<Affine3A>) = spots.into_iter().unzip();
         if let Some(on) = land {
             self.land(h.frame, &mut places, &on);
         }
-        for ((mut item, c), own) in new.into_iter().zip(places).zip(own) {
+        for (((mut item, c), own), bend) in new.into_iter().zip(places).zip(own).zip(bends) {
             let mut frame = h.frame * c.frame * own;
             // Words are never mirror writing, on the left side neither.
             if word == "text" && frame.matrix3.determinant() < 0.0 {
                 frame *= Affine3A::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+            }
+            if let Some((axis, r)) = bend {
+                wrapped(&mut item, axis.inverse() * frame, r);
+                item.place(axis);
+                self.model.items.push(item);
+                continue;
             }
             item.place(frame);
             if item.op != Op::Add && lay == Lay::No {
@@ -3148,8 +3282,75 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 None => a.bad("hull", "give four or more places that are not all in one plane".into()),
             }
         }
+        "stone" => {
+            let Some(size) = a.vec("size", true)? else {
+                return need("size", "for example: stone size=1,0.8,1.2 seed=3").map(|_| unreachable());
+            };
+            positive("size", size.min_element())?;
+            let blocky = a.num("blocky", 0.6)?;
+            if !(0.0..=1.0).contains(&blocky) {
+                return a.bad("blocky", "from 0 (broken any way) to 1 (nearly a box)".into());
+            }
+            let (chips, steps) = (a.num("chips", 7.0)?, a.num("steps", 0.0)?);
+            if !(0.0..=20.0).contains(&chips) {
+                return a.bad("chips", "0 to 20 corners to knock off".into());
+            }
+            if !(0.0..=8.0).contains(&steps) {
+                return a.bad("steps", "0 to 8 lower blocks around it".into());
+            }
+            // Each copy is another stone.
+            let nth = |k: &str| if let Some(Val::Num(v)) = a.env.get(k) { *v } else { 0.0 };
+            let copy = (nth("i") * 131.0 + (nth("side") < 0.0) as u8 as f32 * 67.0) as i32;
+            let r = crate::rock::Rock {
+                size,
+                seed: ((a.num("seed", 1.0)? * 1000.0) as i32).wrapping_add(copy) as u32,
+                blocky,
+                chips: chips as usize,
+                steps: steps as usize,
+                round: a.num("round", size.min_element() * 0.05)?.max(0.0),
+            };
+            let up = if a.flag("base") { size.y * 0.5 } else { 0.0 };
+            match crate::rock::rock(&r) {
+                Some(s) => Ok((s, shift(Vec3::Y * up))),
+                None => a.bad("seed", "this stone broke to nothing; take another seed".into()),
+            }
+        }
         _ => skin(a).map(|s| (s, none)),
     }
+}
+
+/// `wrap=0.04`: how far from the axis a flat thing is bent around it.
+fn wrap_of(a: &Args, outer: Option<(Affine3A, f32)>) -> Res<Option<f32>> {
+    if a.raw("wrap").is_none() {
+        return Ok(None);
+    }
+    let r = a.num("wrap", 0.0)?;
+    if r <= 0.0 || !r.is_finite() {
+        return a.bad("wrap", "the radius it goes around, in metres: wrap=0.04".into());
+    }
+    if outer.is_some() {
+        return a.bad("wrap", "this is in a piece that is wrapped already".into());
+    }
+    Ok(Some(r))
+}
+
+/// Bends a shape around the up axis: `own` lays it on the flat sheet.
+fn wrapped(item: &mut Item, own: Affine3A, r: f32) {
+    if let Shape::Tube { stops, flat } = &item.shape {
+        item.shape = Shape::Tube {
+            stops: crate::shape::tube_around(stops, own, r),
+            flat: *flat,
+        };
+        return;
+    }
+    let m = &own.matrix3;
+    item.shape = Shape::Wrap(Box::new(crate::shape::Wrap {
+        what: item.shape.clone(),
+        back: own.inverse(),
+        stretch: m.x_axis.length().min(m.y_axis.length()).min(m.z_axis.length()),
+        r,
+        deep: item.op == Op::Paint || matches!(item.op, Op::Press(_)),
+    }));
 }
 
 /// `path NAME 0,0,0 0.5,0.2,0 ...` or `path NAME helix r=0.2 height=1
@@ -3160,8 +3361,8 @@ fn path(l: &Line, env: &Env) -> Res<(String, Vec<String>)> {
         return fault(l, "a path needs a name", example);
     };
     let taken = [
-        "helix", "smooth", "straight", "closed", "flat", "base", "pair", "round", "shell", "land", "level", "cling", "follow", "mirror",
-        "up", "down", "front", "back", "left", "right", "in", "out", "tip", "twigs",
+        "helix", "spiral", "smooth", "straight", "closed", "flat", "base", "pair", "round", "shell", "land", "level", "cling", "follow",
+        "mirror", "up", "down", "front", "back", "left", "right", "in", "out", "tip", "twigs",
     ];
     if taken.contains(&name.as_str()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return fault(
@@ -3173,10 +3374,12 @@ fn path(l: &Line, env: &Env) -> Res<(String, Vec<String>)> {
     let a = Args::new(l, 2, env);
     let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
     let mut pts: Vec<Vec3>;
-    if a.flag("helix") {
+    let spiral = a.flag("spiral");
+    if a.flag("helix") || spiral {
         let r = match a.nums("r")?.as_deref() {
-            Some([r]) => (*r, *r),
+            Some([r]) if !spiral => (*r, *r),
             Some([p, q]) => (*p, *q),
+            _ if spiral => return fault(l, "a spiral needs r", "how far from its middle it starts and ends: r=0.01,0.1"),
             _ => {
                 return fault(
                     l,
@@ -3593,6 +3796,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         depth: 0,
         within: vec![],
         pieces: 0,
+        wrap: None,
         at: 0,
         twigs: vec![],
         limbs: Default::default(),
@@ -3633,6 +3837,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
     }
     r.run(&rest, &mut env, &scope, &mut vec![])?;
     r.limbs()?;
+    r.weather_on()?;
     crate::body::paint_small(&mut r.model);
     if r.model.body.is_some() {
         let on_body = |i: &&Item| {
