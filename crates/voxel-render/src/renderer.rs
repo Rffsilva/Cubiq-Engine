@@ -617,6 +617,9 @@ impl Renderer {
         let cam = input.camera.to_metres();
         light.camera_y = cam.y as f32;
         (light.lamps, light.lamp_count) = crate::frame::nearest_lamps(&self.lamps, cam);
+        if light.contact > 0.0 {
+            (light.contacts, light.contact_count) = self.smooth.contacts(cam);
+        }
         light.water_origin = [cam.x.rem_euclid(WATER_PERIOD_M) as f32, cam.z.rem_euclid(WATER_PERIOD_M) as f32];
         if !self.settings.height_fog {
             light.fog_height = 0.0;

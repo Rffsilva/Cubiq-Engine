@@ -82,18 +82,44 @@ impl<'a> File<'a> {
         self.view(&self.j["accessors"][slot.as_u64()? as usize]["bufferView"])
     }
 
+    /// Numbers of an accessor: floats, or whole numbers that stand for
+    /// fractions, rows maybe spread apart.
     fn floats<const N: usize>(&self, slot: &Value) -> Option<Vec<[f32; N]>> {
+        let a = &self.j["accessors"][slot.as_u64()? as usize];
         let all = self.bytes(slot)?;
+        let kind = a["componentType"].as_u64().unwrap_or(5126);
+        let size = match kind {
+            5126 => 4,
+            5122 | 5123 => 2,
+            5120 | 5121 => 1,
+            _ => return None,
+        };
+        let stride = self.j["bufferViews"][a["bufferView"].as_u64()? as usize]["byteStride"]
+            .as_u64()
+            .map_or(N * size, |s| s as usize);
+        let count = a["count"].as_u64().map_or(all.len() / stride.max(1), |c| c as usize);
+        if stride < N * size || count > 0 && (count - 1) * stride + N * size > all.len() {
+            return None;
+        }
+        let one = |b: &[u8]| -> f32 {
+            match kind {
+                5126 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                5122 => (i16::from_le_bytes([b[0], b[1]]) as f32 / 32767.0).max(-1.0),
+                5123 => u16::from_le_bytes([b[0], b[1]]) as f32 / 65535.0,
+                5120 => (b[0] as i8 as f32 / 127.0).max(-1.0),
+                _ => b[0] as f32 / 255.0,
+            }
+        };
         Some(
-            all.chunks_exact(N * 4)
-                .map(|c| std::array::from_fn(|i| f32::from_le_bytes([c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]])))
+            (0..count)
+                .map(|r| std::array::from_fn(|i| one(&all[r * stride + i * size..])))
                 .collect(),
         )
     }
 
     fn picture(&self, i: usize) -> Option<image::RgbImage> {
         let b = self.view(&self.j["images"][i]["bufferView"])?;
-        Some(image::load_from_memory_with_format(b, image::ImageFormat::Png).ok()?.into_rgb8())
+        Some(image::load_from_memory(b).ok()?.into_rgb8())
     }
 }
 

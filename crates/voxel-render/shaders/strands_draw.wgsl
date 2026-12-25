@@ -165,6 +165,8 @@ fn vs_strand(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let th = dot(along, h);
     let shine = pow(max(1.0 - th * th, 0.0), 24.0) * (1.0 - f32(packed & 255u) / 255.0) * 0.35 * (1.0 - far);
     col += light.sun_colour * (tuft.lit * shine * v * max(dot(n, l) + 0.3, 0.0));
+    // The soft shadow under smooth figures' feet (light.contact).
+    col *= 1.0 - 0.7 * contact_shade(tuft.pos.xyz, vec3<f32>(0.0, 1.0, 0.0));
     col += albedo * (f32((packed >> 8u) & 255u) / 255.0 * GLOW_SCALE * light.glow);
     let fog = fog_amount(dist, view);
     col = mix(col, fog_colour(view, fog.y), fog.x);

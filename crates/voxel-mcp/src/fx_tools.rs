@@ -188,6 +188,7 @@ impl VoxelServer {
                 surface: Some(surface.clone()),
                 seed: 1,
                 start: 0.0,
+                pace: 1.0,
             };
             // Frame the whole effect: the box of its particles over time.
             let (mut lo, mut hi) = (origin, origin);
@@ -268,6 +269,7 @@ impl VoxelServer {
                     width: tw,
                     height: th,
                     view: Default::default(),
+                    frames: None,
                 };
                 let (mut imgs, r, d, inf) = self.render_world_views(ct.clone(), Some(world), vec![view]).await?;
                 tiles.push((imgs.remove(0), format!("{t:.2} s  {} parts", ps.len())));

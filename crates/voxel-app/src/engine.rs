@@ -376,6 +376,7 @@ impl Engine {
         l.rim_colour = p.rim_colour.unwrap_or_default();
         l.toon_tones = p.toon_tones;
         l.line_swell = p.line_swell;
+        l.contact = p.contact_shadow;
         l.ink = p.ink;
         self.renderer.wind = voxel_render::strands::Wind {
             strength: p.wind,

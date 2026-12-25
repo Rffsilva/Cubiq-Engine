@@ -514,3 +514,22 @@ fn light_in_the_middle_of_a_wide_face_stays_there() {
     assert!((0.4..0.75).contains(&area(true)), "{}", area(true));
     assert!(area(false) > 7.5, "{}", area(false));
 }
+
+#[test]
+fn smooth_pictures_are_sized_by_the_thing() {
+    let cup = read("model cup\noutput smooth\ncolor a #808080\nball size=0.1 color=a");
+    assert_eq!(smooth::Care::fit(&cup).dots, 512);
+    let table = read("model table\noutput smooth\ncolor a #808080\nbox size=1.5,0.8,0.9 color=a");
+    assert_eq!(smooth::Care::fit(&table).dots, 1024);
+    let own = read("model cup\noutput smooth size=256 faces=2000\ncolor a #808080\nball size=0.1 color=a");
+    let c = smooth::Care::fit(&own);
+    assert_eq!((c.dots, c.faces), (256, 2000));
+    for bad in [
+        "output smooth size=300",
+        "output smooth faces=10",
+        "output voxels size=512",
+        "output smooth colour=1",
+    ] {
+        assert!(parse(&format!("model x\n{bad}\nball size=0.1")).is_err(), "{bad}");
+    }
+}

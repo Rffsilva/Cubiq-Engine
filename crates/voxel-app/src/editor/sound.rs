@@ -16,6 +16,8 @@ use super::play::Play;
 /// Metres walked per footstep at walking and running speed.
 const STRIDE_WALK: f64 = 0.8;
 const STRIDE_RUN: f64 = 1.3;
+/// Slower time than this (slow motion near standing still) is silent.
+const SILENT_PACE: f32 = 0.05;
 
 /// Whose turn it is, and the recordings.
 type Takes = (usize, Recordings);
@@ -190,6 +192,8 @@ impl GameSound {
     }
 
     /// One frame: start the sounds that happened, move the ears.
+    ///
+    /// Sounds where time runs slower than [`SILENT_PACE`] are not started.
     pub fn update(&mut self, dt: f64, now: f64, game: &mut Play, sampler: &mut Sampler, ear: DVec3, forward: DVec3) {
         let cues = std::mem::take(&mut game.client.core.sounds);
         let steps = std::mem::take(&mut game.clip_events);
@@ -202,27 +206,39 @@ impl GameSound {
             let m = solid_at(sampler, feet - DVec3::Y * 0.1);
             (m != 0).then(|| Surface::of_material(&game.client.core.session.materials().label(m)))
         };
+        // Slow motion (`game.time_scale`) plays sounds lower and slower;
+        // where time stands still, they are not heard.
+        let game_now = game.now();
+        let slow = |game: &Play, by: Option<u32>, at: DVec3| game.client.core.time_scale_for(game_now, by, at) as f32;
         for c in cues {
             let surface = c.material.as_deref().map(Surface::of_material).unwrap_or_default();
+            let k = c.pos.map_or(1.0, |p| slow(game, c.by, DVec3::from_array(p)));
+            if k < SILENT_PACE {
+                continue;
+            }
             if let Some((samples, pitch)) = self.samples(game, &c.name, surface) {
                 plays.push(Sound {
                     samples,
                     pos: c.pos.map(DVec3::from_array),
                     volume: c.volume,
                     // Interface sounds and tunes stay in tune.
-                    pitch: if c.pos.is_some() { pitch } else { 1.0 },
+                    pitch: if c.pos.is_some() { pitch * k } else { 1.0 },
                 });
             }
         }
-        for (feet, ev) in steps {
+        for (feet, ev, by) in steps {
             if ev != "step" {
+                continue;
+            }
+            let k = slow(game, Some(by), feet);
+            if k < SILENT_PACE {
                 continue;
             }
             if let Some(surface) = surface_under(sampler, game, feet)
                 && let Some((s, pitch)) = self.samples(game, "step", surface)
             {
                 plays.push(Sound {
-                    pitch,
+                    pitch: pitch * k,
                     ..voxel_audio::at(s, feet, 0.6)
                 });
             }
@@ -250,11 +266,15 @@ impl GameSound {
         }
         self.was_on_ground = c.on_ground;
         self.last_vy = v.y;
+        let own_k = slow(game, Some(game.client.core.entity), feet);
         for (name, vol) in own {
+            if own_k < SILENT_PACE {
+                break;
+            }
             let surface = surface_under(sampler, game, feet).unwrap_or_default();
             if let Some((s, pitch)) = self.samples(game, name, surface) {
                 plays.push(Sound {
-                    pitch,
+                    pitch: pitch * own_k,
                     ..voxel_audio::at(s, feet + DVec3::Y * 0.05, vol)
                 });
             }
@@ -317,12 +337,15 @@ impl GameSound {
         }
         for l in want.iter().filter(|l| !l.name.is_empty()) {
             let pos = place(l);
+            // A loop at a place or on an entity goes with slow motion.
+            let k = pos.map_or(1.0, |p| slow(game, l.entity, p));
             match self.loops.get_mut(&l.slot) {
                 Some((old, id)) if old.name == l.name && m.is_playing(*id) => {
                     if old.volume != l.volume {
                         m.fade_to(*id, l.volume, l.fade);
                     }
                     m.set_pos(*id, pos);
+                    m.set_pitch(*id, k.max(SILENT_PACE));
                     *old = l.clone();
                 }
                 _ => {
@@ -337,7 +360,7 @@ impl GameSound {
                         samples,
                         pos,
                         volume: 1.0,
-                        pitch: 1.0,
+                        pitch: k.max(SILENT_PACE),
                     };
                     if let Some(id) = m.play_loop(play, l.fade) {
                         m.fade_to(id, l.volume, l.fade);
