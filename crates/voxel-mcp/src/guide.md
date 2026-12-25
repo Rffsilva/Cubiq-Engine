@@ -1695,6 +1695,31 @@ actor's Kata text. Their lamps light the scene and their shake moves the
 camera; in pictures with motion blur they stay sharp (`film_look` with
 `blur: true` shows such a picture, slower).
 
+### Finding clipping in a scene
+
+`play_clipping` checks the running game for parts that go into other
+models, the scene-wide form of Kata's `through_body`: a hand in a bowl, a
+paw in the table, a sword through a wall prop. The game runs on for
+`seconds` (0: only now) and every `step` (default 0.1 s) each entity is
+posed as players see it (its clip, game.reach, game.look_at, game.feet,
+its drawn bodies), every part of a rig on its own and things as their
+prefab. Closed models count as full inside; open ones (a bowl) only where
+they have walls.
+
+- The answer lists each part in a model of another entity by more than
+  `least` (default 1 cm): `part`, `into`, `from_s`..`to_s`, `depth` at its
+  deepest, `deepest_at_s` and `at` (where). An empty list: nothing clips.
+- `pairs` [["man.hand_r", "bowl"]] gives their distance at each look and
+  the nearest (negative: in each other); an entity's name stands for all
+  its parts, `#12` for an entity without a name.
+- `only` checks these entities against each other; `ignore` leaves out
+  what is worn or held on purpose ("man.sword", "cape").
+- Bodies are their rig's voxel parts (8 mm), which a smooth skin sits on.
+
+```json
+{"seconds": 3, "pairs": [["man.hand_r", "bowl"]], "ignore": ["man.spoon"]}
+```
+
 ### Filming a game being played
 
 `play_film` films the running MCP play session (`play_start`) to a video
