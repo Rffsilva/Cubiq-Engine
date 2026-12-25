@@ -729,6 +729,7 @@ impl Renderer {
         split.cut(&mut enc, "primary");
         if people {
             self.smooth.cast(&mut enc);
+            split.cut(&mut enc, "smooth cast");
         }
         let t = self.timers.pass("shadow");
         p.shadow(&mut enc, parity, size, people, self.timers.compute_writes(t));
@@ -756,10 +757,12 @@ impl Renderer {
         if people {
             let t = self.timers.pass("smooth probe");
             p.smooth_probe(&mut enc, self.smooth.drawn, self.timers.compute_writes(t));
+            split.cut(&mut enc, "smooth probe");
             self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size);
+            split.cut(&mut enc, "smooth draw");
             let t = self.timers.pass("smooth");
             p.smooth_light(&mut enc, parity, size, self.timers.compute_writes(t));
-            split.cut(&mut enc, "smooth");
+            split.cut(&mut enc, "smooth light");
         }
         // After people, who may stand behind glass or in water.
         if p.see_through() {
