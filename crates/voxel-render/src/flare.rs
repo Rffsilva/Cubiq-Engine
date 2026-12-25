@@ -25,10 +25,10 @@ const PUSH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// the middle of a cloud must not cost the frame.
 pub const MOST_WORK: f32 = 12.0;
 
-/// The coarsest the effects are drawn when lifelike ones would cost more
-/// than [`MOST_WORK`]: shares of the picture's breadth. Smoke, fog and fire
-/// up close have no fine edges to lose.
-const COARSER: [f32; 4] = [1.0, 0.75, 0.5, 0.35];
+/// The coarsest lifelike effects are drawn to stay within
+/// [`FlarePass::lifelike_work`]: a share of the picture's breadth. Smoke,
+/// fog and fire up close have no fine edges to lose.
+const COARSEST: f32 = 0.3;
 
 /// What a pixel of a shape costs next to a plain one, by its number of
 /// noise lookups.
@@ -132,7 +132,7 @@ impl Look {
     }
 
     /// How coarse to draw so that lifelike shapes fit into the work of a frame.
-    fn coarseness(&self, quads: &[Quad]) -> f32 {
+    fn coarseness(&self, quads: &[Quad], most: f32) -> f32 {
         let big = self.size[0] * self.size[1] / 3_686_400.0;
         let (mut all, mut real) = (0.0, 0.0);
         for q in quads.iter().filter(|q| q.eaten < 1.0) {
@@ -144,15 +144,15 @@ impl Look {
         if real < all * 0.5 {
             return 1.0;
         }
-        let fits = |c: &f32| all * c * c <= MOST_WORK;
-        COARSER.into_iter().find(fits).unwrap_or(COARSER[COARSER.len() - 1])
+        // By degrees, so that nothing jumps when a cloud comes nearer.
+        (most / all.max(1.0e-6)).sqrt().clamp(COARSEST, 1.0)
     }
 
     /// The shapes worth drawing, in order, and whether any bends the picture.
-    fn pick(&self, quads: &[Quad]) -> (Vec<Quad>, bool) {
+    fn pick(&self, quads: &[Quad], most: f32) -> (Vec<Quad>, bool) {
         // This picture next to 2560 x 1440.
         let big = self.size[0] * self.size[1] / 3_686_400.0 * self.coarse * self.coarse;
-        let mut left = MOST_WORK;
+        let mut left = most;
         let mut bends = false;
         let mut out: Vec<Quad> = Vec::with_capacity(quads.len());
         for q in quads.iter().rev() {
@@ -246,6 +246,9 @@ pub struct FlarePass {
     sticks: wgpu::Buffer,
     sampler: wgpu::Sampler,
     format: wgpu::TextureFormat,
+    /// Lifelike shapes are drawn coarser rather than cost more than this,
+    /// counted as [`MOST_WORK`] is (`Settings::effects_work`).
+    pub lifelike_work: f32,
     /// Made when the first effect shows.
     targets: Option<Targets>,
 }
@@ -466,6 +469,7 @@ impl FlarePass {
                 ..Default::default()
             }),
             format,
+            lifelike_work: MOST_WORK,
             targets: None,
         }
     }
@@ -478,7 +482,7 @@ impl FlarePass {
             size: [output.0 as f32, output.1 as f32],
             ..look
         };
-        look.coarse = look.coarseness(&frame.quads);
+        look.coarse = look.coarseness(&frame.quads, self.lifelike_work);
         if self.targets.as_ref().is_none_or(|t| t.size != output) {
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             let view = |label, format, usage| image(device, label, output, format, usage).create_view(&Default::default());
@@ -489,7 +493,7 @@ impl FlarePass {
                 push: view("flare push", PUSH, usage),
             });
         }
-        let (quads, bends) = look.pick(&frame.quads);
+        let (quads, bends) = look.pick(&frame.quads, self.lifelike_work.max(MOST_WORK));
         let bytes: &[u8] = bytemuck::cast_slice(&quads);
         if self.quads.size() < bytes.len() as u64 {
             self.quads = quad_buffer(device, quads.len().next_power_of_two());
@@ -822,14 +826,14 @@ mod tests {
         let mut gone = at(0.0, -5.0, 1.0);
         gone.eaten = 1.0;
         let quads = [at(0.0, -5.0, 1.0), at(0.0, 5.0, 1.0), at(50.0, -5.0, 1.0), gone];
-        assert_eq!(l.pick(&quads).0, vec![quads[0]]);
+        assert_eq!(l.pick(&quads, MOST_WORK).0, vec![quads[0]]);
     }
 
     #[test]
     fn the_nearest_stay_when_too_much_covers_the_picture() {
         let l = look();
         let quads: Vec<Quad> = (0..40).map(|i| at(0.0, -40.0 + i as f32 * 0.5, 50.0)).collect();
-        let (kept, bends) = l.pick(&quads);
+        let (kept, bends) = l.pick(&quads, MOST_WORK);
         assert_eq!(kept.len(), MOST_WORK as usize);
         assert_eq!(kept.last(), quads.last());
         assert!(!bends);
@@ -846,10 +850,11 @@ mod tests {
             };
             (0..n).map(puff).collect::<Vec<Quad>>()
         };
-        assert_eq!(l.coarseness(&smoke(2, voxel_flare::REAL)), 1.0);
-        assert_eq!(l.coarseness(&smoke(8, voxel_flare::REAL)), 0.5);
-        assert_eq!(l.coarseness(&smoke(8, 0)), 1.0);
+        assert_eq!(l.coarseness(&smoke(2, voxel_flare::REAL), 12.0), 1.0);
+        assert_eq!(l.coarseness(&smoke(8, voxel_flare::REAL), 10.0), 0.5);
+        assert_eq!(l.coarseness(&smoke(8, 0), 4.0), 1.0);
+        assert_eq!(l.coarseness(&smoke(80, voxel_flare::REAL), 4.0), COARSEST);
         let c = Look { coarse: 0.5, ..l };
-        assert_eq!(c.pick(&smoke(8, voxel_flare::REAL)).0.len(), 8);
+        assert_eq!(c.pick(&smoke(8, voxel_flare::REAL), MOST_WORK).0.len(), 8);
     }
 }

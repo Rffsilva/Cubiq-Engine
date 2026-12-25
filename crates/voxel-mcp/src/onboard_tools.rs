@@ -87,7 +87,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "assets",
         "Assets",
-        "The starter library (ready-made props, characters, sounds, effects), art pack import, prefabs (model_design makes one from words), materials and textures (texture_write), rigs and clips, procedural graphs.",
+        "Reusable assets: starter library, art packs and credits, prefabs (model_design makes one from words), materials and textures (texture_write makes one from text), rigs, clips, graphs.",
         &[
             "prefab_",
             "model_",
@@ -106,7 +106,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "render",
         "Pictures and capture",
-        "See the world: renders, maps, editor viewport, camera bookmarks, before/after, films, and HTML reports for the person.",
+        "See the world: renders, maps, viewport, camera bookmarks, before/after, fly-through films, HTML reports for the person.",
         &[
             "render_",
             "viewport_",
@@ -120,7 +120,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "test",
         "Tests and checks",
-        "Prove a level works: fact checks, saved tests, golden images, play tests, playtest reports, what real players did (telemetry).",
+        "Prove a level works and keeps working: fact checks, saved tests, golden images, play tests, playtest reports, telemetry.",
         &[
             "world_check",
             "test_",
@@ -165,7 +165,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "effects",
         "Effects",
-        "Drawn effects written as text (anime hits, auras, trails, beams, screen flashes) and particle effects (fire, smoke, sparks): make and preview.",
+        "Drawn effects written as text (hits, auras, trails, beams, flashes) and particles (fire, smoke, sparks): make, preview.",
         &["flare_", "effect_"],
     ),
     (
@@ -183,13 +183,13 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "pins",
         "Pins",
-        "Notes stuck to places, between the owner (editor Pins tab) and agents: list, see, add, reply, resolve.",
+        "Notes stuck to places, between the owner (editor Pins tab) and agents: list, add, reply, resolve, see on a picture.",
         &["pin_"],
     ),
     (
         "team",
         "Several agents on one game",
-        "Agents sharing one server: names, a task board, claims on regions and scripts, messages.",
+        "Agents sharing one server: names, a task board, region and script claims, messages.",
         &["team_", "task_", "region_claim", "region_release"],
     ),
     (
