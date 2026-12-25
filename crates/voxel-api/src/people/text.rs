@@ -4,7 +4,7 @@
 
 use glam::Vec3;
 use serde_json::{Map as Fields, Value as Json, json};
-use voxel_clay::body::{FINE, Outfit, put_on};
+use voxel_clay::body::{FINE, LOOSE, Outfit, put_on};
 use voxel_clay::dress::{Said, Value};
 use voxel_clay::{Model, Paint};
 use voxel_human::Figure;
@@ -568,7 +568,7 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
                 ..Paint::default()
             });
         }
-        let layer = out.layer.iter().rev().find(|l| **l != FINE).map_or(0, |l| l + !same as u32);
+        let layer = out.layer.iter().rev().find(|l| **l < LOOSE).map_or(0, |l| l + !same as u32);
         out.layer.extend(s.faces.iter().map(|_| layer));
         out.faces.extend(s.faces.iter().map(|t| t.map(|i| i + n)));
     };
@@ -593,6 +593,9 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
             out.layer[first..].fill(FINE);
             continue;
         }
+        if q.sole {
+            out.soles.extend(out.layer.last());
+        }
         let last = out.layer.last().copied();
         if let (true, Some(l)) = (q.trim, last) {
             out.trims.push(l);
@@ -603,9 +606,23 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
             out.plates.push((l, on, line.unwrap_or(0)));
         }
     }
-    out.cloth = out.layer.iter().filter(|l| **l != FINE).max().map_or(0, |l| l + 1);
-    for (c, shell) in bulk(&p, &f, &all)? {
-        add(&mut out, &shell[0], c, (0.8, 0.0), false);
+    out.cloth = out.layer.iter().filter(|l| **l < LOOSE).max().map_or(0, |l| l + 1);
+    // Voxels are coarse: there hair leaves the eyes and the mouth free.
+    let eye = f.find("eye_l").map_or(Vec3::ZERO, |j| f.joints[j].bound);
+    let face = |at: Vec3| {
+        let (low, side) = (at.y - eye.y, at.z.abs() / eye.z.abs());
+        at.x > eye.x - 0.050 && (-0.17..0.030).contains(&low) && side < if low > -0.10 { 2.5 } else { 1.9 }
+    };
+    let made = bulk(&p, &f, &all, true)?;
+    let hair = made.len() - (p.beard != super::hair::Beard::None) as usize;
+    for (i, (c, shell)) in made.iter().enumerate() {
+        let first = out.layer.len();
+        add(&mut out, &shell[0], *c, (0.8, 0.0), false);
+        for t in first..out.layer.len() {
+            if i < hair && out.faces[t].iter().any(|v| face(out.at[*v as usize])) {
+                out.layer[t] = LOOSE;
+            }
+        }
     }
     if p.hair != Hair::None {
         // Here no strands are painted on the skin under them.
@@ -635,7 +652,7 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
     }
     out.tint = super::paint::complexion(&f, &seen, colour(&p.skin)?, &p)?
         .into_iter()
-        .map(srgb)
+        .map(|c| if c == super::paint::THROAT { voxel_clay::body::THROAT } else { srgb(c) })
         .collect();
     // Skin that is well under cloth is not drawn.
     let worn: Vec<_> = p.wear.iter().map(|w| map.settled(w)).collect();

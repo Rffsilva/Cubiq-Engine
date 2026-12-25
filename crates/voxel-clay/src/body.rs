@@ -40,6 +40,12 @@ pub struct Body {
 
 /// The layer of what is too small for voxels: brows, lashes.
 pub const FINE: u32 = u32::MAX;
+/// The layer of hair and the like that would hide in voxels what matters
+/// more there: a face, a shoe over its sole.
+pub const LOOSE: u32 = FINE - 1;
+
+/// Inside an open mouth.
+pub const THROAT: Vec3 = Vec3::new(0.349, 0.152, 0.152);
 
 /// An eye in the model, with its brow.
 pub struct Eye {
@@ -71,6 +77,8 @@ pub struct Outfit {
     pub hides: Vec<bool>,
     /// The layers under this one are clothes, the others hair.
     pub cloth: u32,
+    /// The layers that are soles of shoes.
+    pub soles: Vec<u32>,
     /// Stiff plates among them: layer, where it is worn, line of the text.
     pub plates: Vec<(u32, &'static str, usize)>,
     /// Layers that are the trim of a plate.
@@ -328,9 +336,14 @@ pub fn pieces(f: &Figure, colours: [Vec3; 3], skin: &[Vec3]) -> Vec<(usize, usiz
                         points.push(at[i] - zero);
                         points.len() as u32 - 1
                     });
+                    let lips = colours[0] * Vec3::new(0.95, 0.80, 0.78);
                     let c = match skin.get(i).filter(|_| p.name == "skin") {
+                        // Only voxels are made of these: there an open mouth
+                        // is lips, not a hole as large as the chin.
+                        Some(c) if *c == THROAT => lips,
                         // In steps, for there is a list of them.
                         Some(c) => (*c * 32.0).round() / 32.0,
+                        None if p.name == "tongue" && !skin.is_empty() => lips,
                         None => tint(&p.name, normal[i].x, colours).unwrap_or(WHITE),
                     };
                     let c = (c * 255.0).round().to_array().map(|v| v as u8);

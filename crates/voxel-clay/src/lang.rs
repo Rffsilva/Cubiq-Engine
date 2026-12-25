@@ -1971,7 +1971,9 @@ impl Reader {
                 Ok(n) => Value::Numbers(n),
                 // Not a sum: words, or a colour.
                 Err(_) if v.starts_with('#') || v.split(',').all(|w| w.starts_with(|c: char| c.is_ascii_alphabetic())) => {
-                    Value::Words(v.split(',').map(|w| colour(w).unwrap_or_else(|| w.to_string())).collect())
+                    // `stuff=leather` is leather, also when a colour has that name.
+                    let of = |w: &str| colour(w).filter(|_| k != "stuff").unwrap_or_else(|| w.to_string());
+                    Value::Words(v.split(',').map(of).collect())
                 }
                 Err(e) => return fault(l, format!("{k}: {e}"), ""),
             };

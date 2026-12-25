@@ -421,6 +421,8 @@ struct Piece {
     trim: bool,
     /// Too thin for voxels.
     fine: bool,
+    /// The sole of a shoe.
+    sole: bool,
 }
 
 /// Everything a person wears, each piece a little outside the last.
@@ -471,7 +473,9 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
             s
         });
         if bulky && w.on.is_none_or(|on| on == armour::Place::Chest) {
-            map.bulk.set(map.bulk.get().max(w.loose().max(gap) + 0.004));
+            // A plate is flat where the back is hollow.
+            let stiff = if w.kind == Kind::Plate { 0.020 } else { 0.004 };
+            map.bulk.set(map.bulk.get().max(w.loose().max(gap) + stiff));
         }
         if p.wear.iter().any(|w| w.kind == Kind::Plate) {
             laid.push(raw.clone());
@@ -487,6 +491,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 shell,
                 look: look(c * dark, w.stuff()),
                 same,
+                sole: false,
                 plate,
                 trim: false,
                 fine: false,
@@ -539,6 +544,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 plate: None,
                 trim: false,
                 fine: false,
+                sole: false,
             });
         }
         let sewn = tailor::Sewn { f, all, map, w, over, gap };
@@ -579,7 +585,8 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 same: false,
                 plate: None,
                 trim: matches!(w.kind, Kind::Plate | Kind::Helmet),
-                fine: matches!(dye, Dye::Seam | Dye::Laces) || dye == Dye::Lock && w.kind.shoe(),
+                fine: matches!(dye, Dye::Seam | Dye::Laces) || dye == Dye::Lock && w.kind.shoe() || dye == Dye::Web && w.kind == Kind::Helmet,
+                sole: false,
             });
         }
         // Last: where voxels are too large for both, the sole shows.
@@ -596,6 +603,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 plate: None,
                 trim: false,
                 fine: false,
+                sole: true,
             });
         }
     }
@@ -616,7 +624,7 @@ fn under_helmet(p: &Person, s: &Skull, mut hair: Shell) -> Shell {
 
 /// Hair that is a shape and not ribbons, with its colour: an afro, plaits, a
 /// beard.
-fn bulk(p: &Person, f: &Figure, all: &[Corner]) -> Result<Vec<(Vec3, [Shell; 4])>, String> {
+fn bulk(p: &Person, f: &Figure, all: &[Corner], bare: bool) -> Result<Vec<(Vec3, [Shell; 4])>, String> {
     let skull = Skull::new(f);
     let of = colour(&p.hair_colour)?;
     let mut out = Vec::new();
@@ -633,6 +641,7 @@ fn bulk(p: &Person, f: &Figure, all: &[Corner]) -> Result<Vec<(Vec3, [Shell; 4])
             parting: p.parting,
             fringe: p.fringe,
             wave: p.wave,
+            bare,
         };
         out.push((
             of,
@@ -854,7 +863,7 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
             levels: q.shell.map(|s| add(&mut all, s)),
         });
     }
-    for (c, shell) in bulk(p, &f, &all)? {
+    for (c, shell) in bulk(p, &f, &all, false)? {
         parts.push(SmoothPart {
             look: SmoothLook {
                 surface: Surface::Cloth,
