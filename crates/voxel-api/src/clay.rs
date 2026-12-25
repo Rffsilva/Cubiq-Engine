@@ -367,7 +367,9 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
             .with_field("detail")
             .with_hint("leave detail out to get one that fits"));
         }
-        None => [8, 4, 2].into_iter().find(|d| tall(*d) <= RIG_VOXELS).unwrap_or(1),
+        // Its biggest part must fit one prefab's box too: a big lid that
+        // moves is cut out of the whole, so the whole has to fit.
+        None => [8, 4, 2].into_iter().find(|d| tall(*d) <= RIG_VOXELS && fits(*d)).unwrap_or(1),
     };
     let detail = match fine.detail {
         Some(d) if fits(d) => d,
@@ -1142,8 +1144,24 @@ impl Session {
             });
             voxels[(q.x + s.x * (q.y + s.y * q.z)) as usize] = id;
         }
-        let model = VoxelModel::new(s, voxels)
-            .ok_or_else(|| ApiError::new(ErrorCode::LimitExceeded, "the model is too big").with_field("source"))?;
+        let model = VoxelModel::new(s, voxels).ok_or_else(|| {
+            let m = VOXEL / detail as f64;
+            ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "{name} is {} x {} x {} voxels of {:.1} mm ({:.1} x {:.1} x {:.1} m): more than one prefab holds (at most {MAX_MODEL_EDGE} on a side and {MAX_MODEL_VOXELS} in its box)",
+                    s.x,
+                    s.y,
+                    s.z,
+                    m * 1000.0,
+                    s.x as f64 * m,
+                    s.y as f64 * m,
+                    s.z as f64 * m,
+                ),
+            )
+            .with_field("detail")
+            .with_hint("give a coarser detail (leave detail out, or detail=2 or 1), or make that part smaller or several parts")
+        })?;
         self.save_prefab_detail(name, model, detail, about, source, overwrite)
     }
 }

@@ -105,7 +105,9 @@ pub struct LightUniform {
     pub toon: f32,
     /// Width of the toon line, pixels of a picture 1080 high (0 = none).
     pub outline_width: f32,
-    pub _pad: f32,
+    /// How dark the ground is under smooth figures where they touch it,
+    /// 0 to 1 (`contacts`).
+    pub contact: f32,
     /// Linear colour of the toon shadow side (multiplies the figure's).
     pub toon_shadow: [f32; 3],
     /// 1: the toon line is a dark shade of the figure's colour; 0: it is
@@ -124,10 +126,18 @@ pub struct LightUniform {
     pub line_swell: f32,
     /// 0: colour; 1 or 2: ink, with hatching in the shade.
     pub ink: f32,
-    pub _pad3: f32,
+    /// How many of `contacts` there are; the renderer sets it each frame.
+    pub contact_count: u32,
     /// Lamps nearest the camera ([`Lamp`]), set by the renderer.
     pub lamps: [LampUniform; MAX_LAMPS],
+    /// Where smooth figures near the camera stand: feet metres from the
+    /// camera, and how far round them their shadow reaches (see
+    /// `contact_shade` in light.wgsl). Set by the renderer.
+    pub contacts: [[f32; 4]; MAX_CONTACTS],
 }
+
+/// Most figures whose feet shade the ground in one frame.
+pub const MAX_CONTACTS: usize = 16;
 
 /// Most lamps one frame shades (`MAX_LAMPS` in light.wgsl).
 pub const MAX_LAMPS: usize = 16;
@@ -195,7 +205,7 @@ impl Default for LightUniform {
             room_light: 1.0,
             toon: 0.0,
             outline_width: 2.5,
-            _pad: 0.0,
+            contact: 0.0,
             toon_shadow: [0.665, 0.540, 0.665],
             outline_own: 1.0,
             outline_colour: [0.0; 3],
@@ -205,9 +215,10 @@ impl Default for LightUniform {
             rim_on: 0.0,
             line_swell: 0.0,
             ink: 0.0,
-            _pad3: 0.0,
+            contact_count: 0,
             lamp_count: 0,
             lamps: [LampUniform::default(); MAX_LAMPS],
+            contacts: [[0.0; 4]; MAX_CONTACTS],
         }
     }
 }
@@ -230,6 +241,9 @@ mod tests {
         assert_eq!(std::mem::offset_of!(LightUniform, outline_colour), 144);
         assert_eq!(std::mem::offset_of!(LightUniform, rim_colour), 160);
         assert_eq!(std::mem::offset_of!(LightUniform, lamps), 192);
+        assert_eq!(std::mem::offset_of!(LightUniform, contacts), 192 + 32 * MAX_LAMPS);
+        assert_eq!(std::mem::offset_of!(LightUniform, contact), 124);
+        assert_eq!(std::mem::offset_of!(LightUniform, contact_count), 188);
     }
 
     #[test]

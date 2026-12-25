@@ -197,7 +197,16 @@ pub struct ViewRequest {
     pub width: u32,
     pub height: u32,
     pub view: DebugView,
+    /// Frames the picture is built up over (the temporal upscaler and
+    /// light settle); none: [`PICTURE_FRAMES`]. Fewer are faster and
+    /// noisier.
+    pub frames: Option<u32>,
 }
+
+/// Frames a picture is built up over unless a request says otherwise.
+pub const PICTURE_FRAMES: u32 = 16;
+/// Fewest and most frames a request may ask for.
+pub const PICTURE_FRAMES_RANGE: std::ops::RangeInclusive<u32> = 1..=64;
 
 /// The open world, as a renderer needs it.
 #[derive(Clone)]
