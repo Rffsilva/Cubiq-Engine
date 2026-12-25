@@ -948,7 +948,9 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   `assets/people/ronin.json`: `body` (words as
   after `person` in Clay: `model_language {"example": "person"}`), `skin`, `eyes`,
   `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
-  clothes from the skin outward. `person_file` shows the saved ones.
+  clothes from the skin outward (also `plate` with `on`, `helmet`, `gloves`,
+  and a `print`), `hand_l` and `hand_r` (`"fist"`, `"point thumb=0"`).
+  `person_file` shows the saved ones.
   Muscles show from `athletic` (or `muscle=0.6`) up and most on `strong`
   men with little fat; `hair` `bob` and `long` are parted in the middle and
   hang, the others are short or tied. Look at a face with
@@ -1004,6 +1006,9 @@ exactly that, and the engine counts whether it is so.
   `model_language {"example": "person"}` lists its words (about 190 changes
   such as `nose_width`, `lips`, `hand_size`), `ranger` is a whole text. A
   body real adults do not have is refused, with the measure that is off.
+  Armour that fits (`wear plate chest`), printed cloth, fists and things
+  held in them (`part staff in hand_r`), `pose sit`, smiles and busts are
+  words too: see "Real people" in the language.
 - More people in one model, such as a statue group or two who hold hands,
   stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
   clothes, parts and a pose. They stand still; people who move are models
