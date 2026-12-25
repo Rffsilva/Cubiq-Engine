@@ -15,6 +15,8 @@ pub struct Paint {
     pub rough: f32,
     pub metal: f32,
     pub glow: f32,
+    /// How much light goes through: 0 solid, 1 not there.
+    pub clear: f32,
     /// What it feels like: engines with textures can show it.
     pub surface: Surface,
 }
@@ -26,6 +28,7 @@ impl Default for Paint {
             rough: 0.75,
             metal: 0.0,
             glow: 0.0,
+            clear: 0.0,
             surface: Surface::Smooth,
         }
     }
@@ -39,6 +42,7 @@ impl Paint {
             rough: l(self.rough, b.rough),
             metal: l(self.metal, b.metal),
             glow: l(self.glow, b.glow),
+            clear: l(self.clear, b.clear),
             surface: if t < 0.5 { self.surface } else { b.surface },
         }
     }
@@ -55,6 +59,11 @@ pub struct Group {
     pub detail: f32,
     /// All its shapes are of one part.
     pub alone: bool,
+    /// All its shapes let light through.
+    pub clear: bool,
+    /// Size of the faces or voxels it is made of: finer patterns are drawn
+    /// larger. 0 when it is felt exactly.
+    pub least: f32,
     /// Room its box keeps around the shapes.
     pad: f32,
     steps: Vec<Step>,
@@ -173,6 +182,8 @@ pub struct Field<'a> {
     round: f32,
     wobble: f32,
     detail: f32,
+    /// How grain and boards lie on each item.
+    lie: Vec<crate::grain::Lie>,
     /// Strokes laid onto the skin they press, by item.
     laid: Vec<Option<Item>>,
     tree: Vec<Branch>,
@@ -188,17 +199,8 @@ const STAR: [Vec3; 4] = [
     Vec3::new(1.0, 1.0, 1.0),
 ];
 
-/// Which way boards run on a shape, and which way they are split.
-fn board_axes(i: &Item) -> (usize, usize) {
-    let (a, b) = i.shape.bounds();
-    let e = b - a;
-    let mut ax = [0usize, 1, 2];
-    ax.sort_by(|x, y| e[*y].total_cmp(&e[*x]));
-    (ax[0], ax[1])
-}
-
 /// Height (-1 to 1) and tint of a surface at a place.
-fn relief(s: Surface, p: Vec3, axes: (usize, usize)) -> (f32, f32) {
+fn relief(s: Surface, p: Vec3) -> (f32, f32) {
     match s {
         Surface::Smooth => (0.0, 0.0),
         Surface::Rough => {
@@ -223,21 +225,6 @@ fn relief(s: Surface, p: Vec3, axes: (usize, usize)) -> (f32, f32) {
             let n = noise::rough(p * Vec3::new(1.6, 0.3, 1.6), 31);
             let h = 1.0 - (n.abs() * 3.0).min(1.0);
             (-h, -h * 0.55)
-        }
-        Surface::Planks => {
-            let (run, across) = axes;
-            let v = p[across];
-            let row = v.floor();
-            let g = (0.5 - ((v - row) - 0.5).abs()) * 2.0;
-            let q = p[run] * 0.3 + noise::hash1(row) * 7.0;
-            let end = (0.5 - ((q - q.floor()) - 0.5).abs()) * 20.0;
-            let h = -(1.0 - (g * 7.0).min(1.0).min(end.min(1.0)));
-            let mut grain = p * 5.0;
-            grain[run] *= 0.08;
-            (
-                h,
-                h * 0.6 + (noise::hash1(row * 3.7 + q.floor()) - 0.5) * 0.35 + noise::smooth(grain, 41) * 0.12,
-            )
         }
         Surface::Bricks => {
             let row = (p.y * 2.0).floor();
@@ -332,6 +319,11 @@ impl<'a> Field<'a> {
             round: st.get("round") * size,
             wobble: st.get("wobble") * size,
             detail: st.get("detail"),
+            lie: model
+                .items
+                .iter()
+                .map(|i| crate::grain::Lie::new(i, &model.colours[i.colour]))
+                .collect(),
             laid: vec![None; model.items.len()],
             tree: vec![],
             coarse: Default::default(),
@@ -360,6 +352,7 @@ impl<'a> Field<'a> {
             let pad = Vec3::splat(pad + f.wobble * 1.5 + f.round.min(thin) * 0.4 + size * 1e-3);
             let steps = f.steps(&g);
             let alone = g.iter().all(|i| model.items[*i].part == model.items[g[0]].part);
+            let clear = adds().all(|i| model.colours[model.items[*i].colour].clear > 0.0);
             f.groups.push(Group {
                 items: g,
                 lo: a - pad,
@@ -367,6 +360,8 @@ impl<'a> Field<'a> {
                 thin,
                 detail,
                 alone,
+                clear,
+                least: 0.0,
                 pad: pad.x,
                 steps,
                 grid: None,
@@ -771,12 +766,17 @@ impl<'a> Field<'a> {
         // Rounded: shrunk by the smooth joins, then grown back.
         d -= soft * 0.35;
         let c = &m.colours[m.items[item].colour];
-        if c.surface != Surface::Smooth && !c.surface.is_deep() && self.detail > 0.0 {
-            let depth = c.depth * self.detail;
+        let fine = c.surface == Surface::Knit && c.size < g.least * 2.5;
+        if c.surface != Surface::Smooth && !c.surface.is_deep() && !c.surface.is_flat() && !fine && self.detail > 0.0 {
+            let depth = c.depth * self.detail * self.lie[item].share(c);
             if d.abs() < depth * 3.0 {
                 let it = &m.items[item];
-                let local = it.back.transform_point3(q) * it.stretch / c.size;
-                d -= relief(c.surface, local, board_axes(it)).0 * depth;
+                let q = it.back.transform_point3(q);
+                d -= if c.surface.is_grain() {
+                    self.lie[item].feel(it, c, item, q, g.least).0 * depth
+                } else {
+                    relief(c.surface, q * it.stretch / c.size).0 * depth
+                };
             }
             d *= 0.8;
         }
@@ -792,6 +792,16 @@ impl<'a> Field<'a> {
 
     /// All groups at once, felt no farther than `near`.
     pub fn whole(&self, p: Vec3, near: f32) -> f32 {
+        self.whole_of(p, near, false)
+    }
+
+    /// [`Field::whole`] without the groups one sees through: they hide
+    /// nothing and take no light away.
+    pub fn solid(&self, p: Vec3, near: f32) -> f32 {
+        self.whole_of(p, near, true)
+    }
+
+    fn whole_of(&self, p: Vec3, near: f32, solid: bool) -> f32 {
         let far = |b: &Branch| (b.lo - p).max(p - b.hi).max(Vec3::ZERO).length();
         let mut d = near;
         let Some(top) = self.tree.first() else { return d };
@@ -801,6 +811,7 @@ impl<'a> Field<'a> {
                 continue;
             }
             match self.tree[i].next {
+                Ok(g) if solid && self.groups[g].clear => {}
                 Ok(g) => d = d.min(self.at_within(&self.groups[g], p, d).d),
                 Err((a, b)) => {
                     let (fa, fb) = (far(&self.tree[a]), far(&self.tree[b]));
@@ -836,7 +847,7 @@ impl<'a> Field<'a> {
             let node = &nodes[((at.z * N + at.y) * N + at.x) as usize];
             let mut d = f32::from_bits(node.load(Ordering::Relaxed));
             if d.is_nan() {
-                d = self.whole(lo + at.as_vec3() * cell, room);
+                d = self.solid(lo + at.as_vec3() * cell, room);
                 node.store(d.to_bits(), Ordering::Relaxed);
             }
             out += d * w;
@@ -864,7 +875,7 @@ impl<'a> Field<'a> {
         at
     }
 
-    fn item_paint(&self, i: usize, p: Vec3) -> Paint {
+    fn item_paint(&self, i: usize, p: Vec3, least: f32) -> Paint {
         let it = &self.model.items[i];
         let c = &self.model.colours[it.colour];
         let mut rgb = c.rgb;
@@ -906,17 +917,33 @@ impl<'a> Field<'a> {
             }
         }
         if c.surface != Surface::Smooth && self.detail > 0.0 {
-            let t = relief(c.surface, local / c.size, board_axes(it)).1 * self.detail.min(1.5);
-            rgb *= 1.0 + t;
+            let much = self.detail.min(1.5);
+            if c.surface.is_grain() {
+                let (_, tint, line) = self.lie[i].feel(it, c, i, it.back.transform_point3(p), least);
+                rgb = rgb.lerp(
+                    c.lines.unwrap_or_else(|| crate::grain::usual_lines(c.surface, rgb)),
+                    (line * much).min(1.0),
+                );
+                rgb *= 1.0 + tint * much;
+            } else {
+                rgb *= 1.0 + relief(c.surface, local / c.size).1 * much;
+            }
         }
         Paint {
             rgb,
             rough: c.rough,
             metal: c.metal,
             glow: c.glow,
+            clear: c.clear,
             // Styles without fine detail stay plain.
             surface: if self.detail > 0.0 { c.surface } else { Surface::Smooth },
         }
+    }
+
+    /// How near a group is to a place on a surface. Deep in glass it is not
+    /// the glass that shows, but what stands in it.
+    fn told(&self, g: usize, d: f32) -> f32 {
+        if self.groups[g].clear { d.abs() + self.size * 1e-4 } else { d }
     }
 
     /// Groups that come within `r` of a place, the nearest first.
@@ -930,7 +957,7 @@ impl<'a> Field<'a> {
             }
             match b.next {
                 Ok(g) => {
-                    let d = self.at(&self.groups[g], p).d;
+                    let d = self.told(g, self.at(&self.groups[g], p).d);
                     if d < r {
                         v.push((d, g));
                     }
@@ -982,14 +1009,16 @@ impl<'a> Field<'a> {
     pub fn dot(&self, near: &[usize], p: Vec3, n: Vec3, dot: f32, round: Around) -> (Paint, Vec3, f32) {
         let felt = |p: Vec3| {
             let mut best: Option<(Hit, usize)> = None;
+            let mut least = f32::MAX;
             for &i in near {
                 let g = &self.groups[i];
                 let far = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
-                if best.as_ref().is_some_and(|b| far > b.0.d.max(0.0)) {
+                if far > least.max(0.0) {
                     continue;
                 }
                 let hit = self.at(g, p);
-                if best.as_ref().is_none_or(|b| hit.d < b.0.d) {
+                if self.told(i, hit.d) < least {
+                    least = self.told(i, hit.d);
                     best = Some((hit, i));
                 }
             }
@@ -1083,9 +1112,9 @@ impl<'a> Field<'a> {
                     let t = if d > 1e8 { 1.0 } else { t };
                     if t > 0.0 {
                         out = if t >= 1.0 {
-                            self.item_paint(i, p)
+                            self.item_paint(i, p, g.least)
                         } else {
-                            out.mix(self.item_paint(i, p), t)
+                            out.mix(self.item_paint(i, p, g.least), t)
                         };
                     }
                     if e < own {
@@ -1105,7 +1134,7 @@ impl<'a> Field<'a> {
                         (e < 0.0) as u8 as f32
                     };
                     if t > 0.0 {
-                        out = out.mix(self.item_paint(i, p), t);
+                        out = out.mix(self.item_paint(i, p, g.least), t);
                     }
                 }
                 Op::Cut => {
@@ -1114,7 +1143,7 @@ impl<'a> Field<'a> {
                     }
                     let e = -it.distance(p);
                     if e > -self.size * 0.002 && it.colour != m.items[item].colour {
-                        out = self.item_paint(i, p);
+                        out = self.item_paint(i, p, g.least);
                     }
                     d = d.max(e);
                     own = own.max(e);
@@ -1136,13 +1165,14 @@ impl<'a> Field<'a> {
 
     /// What raised, dented and painted strokes do to a place on a skin that
     /// is there already: how far it moves out, and its colour.
-    pub fn worked(&self, p: Vec3, paint: Paint) -> (f32, Paint) {
+    /// `on`: the part the place is on; paint colours only its own part.
+    pub fn worked(&self, p: Vec3, paint: Paint, on: usize) -> (f32, Paint) {
         let (mut up, mut out) = (0.0, paint);
         for (i, it) in self.model.items.iter().enumerate() {
             let (lo, hi) = self.boxes[i];
             match it.op {
                 Op::Press(by) => up += by * self.felt(i, p),
-                Op::Paint if (lo - p).max(p - hi).max(Vec3::ZERO).length() <= it.blend * 0.5 => {
+                Op::Paint if it.part == on && (lo - p).max(p - hi).max(Vec3::ZERO).length() <= it.blend * 0.5 => {
                     let e = it.distance(p);
                     let t = if it.blend > 0.0 {
                         (0.5 - e / it.blend).clamp(0.0, 1.0)
@@ -1150,7 +1180,7 @@ impl<'a> Field<'a> {
                         (e < 0.0) as u8 as f32
                     };
                     if t > 0.0 {
-                        out = out.mix(self.item_paint(i, p), t);
+                        out = out.mix(self.item_paint(i, p, 0.0), t);
                     }
                 }
                 _ => {}
@@ -1172,14 +1202,16 @@ impl<'a> Field<'a> {
     /// What stands around a place on the surface of the groups `near`. It
     /// changes slowly along the surface, so pictures feel it here and there.
     pub fn around(&self, near: &[usize], p: Vec3, n: Vec3) -> Around {
-        let d = near.iter().map(|g| self.at(&self.groups[*g], p).d).fold(f32::MAX, f32::min);
+        let all = near.iter().map(|g| (self.at(&self.groups[*g], p).d, *g));
+        let d = all.min_by(|a, b| self.told(a.1, a.0).total_cmp(&self.told(b.1, b.0)));
+        let d = d.map_or(f32::MAX, |d| d.0);
         let far = self.size * 0.02;
         let p = if d == f32::MAX { p } else { p - n * d.clamp(-far, far) };
         // Light that comes in from all around, near and far.
         let (mut hid, mut w, mut all) = (0.0, 1.0, 0.0);
         for k in [0.004f32, 0.012, 0.03, 0.07] {
             let h = self.size * k;
-            hid += w * (1.0 - (self.whole(p + n * h, h) / h).clamp(0.0, 1.0));
+            hid += w * (1.0 - (self.solid(p + n * h, h) / h).clamp(0.0, 1.0));
             all += w;
             w *= 0.8;
         }
@@ -1201,21 +1233,21 @@ impl<'a> Field<'a> {
                 let h = k * 0.011 * i as f32 * i as f32;
                 let q = p + n * h;
                 // Far off, a rough answer is as good.
-                let d = if i > 1 { self.roughly(q) } else { self.whole(q, h) };
+                let d = if i > 1 { self.roughly(q) } else { self.solid(q, h) };
                 o.corner += w * (1.0 - (d / h).clamp(0.0, 1.0));
                 w *= 0.75;
             }
         }
         if s.get("edges") > 0.0 {
             let h = k * 0.006;
-            let d = self.whole(p - n * h, h);
+            let d = self.solid(p - n * h, h);
             // On a ridge the way in is short on all sides.
             let e = ((h + d) / h).clamp(0.0, 1.0);
             let side = n.any_orthonormal_vector();
             let up = n.cross(side);
             let ridge: f32 = [side, -side, up, -up]
                 .iter()
-                .map(|v| (self.whole(p + *v * h * 1.4 - n * h * 0.25, h * 2.0) / h).clamp(0.0, 1.0))
+                .map(|v| (self.solid(p + *v * h * 1.4 - n * h * 0.25, h * 2.0) / h).clamp(0.0, 1.0))
                 .sum::<f32>()
                 * 0.4;
             o.ridge = (ridge + e * 0.3).clamp(0.0, 1.0);

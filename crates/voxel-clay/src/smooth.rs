@@ -41,6 +41,8 @@ pub struct Look {
     pub rough: f32,
     pub metal: f32,
     pub glow: f32,
+    /// How much light goes through.
+    pub clear: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -420,8 +422,8 @@ fn lean(b: &Baked, frames: &[[Vec4; 3]]) -> Vec<u8> {
     out
 }
 
-/// Rough, metal, glowing.
-type Kind = (u8, bool, bool);
+/// Rough, metal, glowing, and how clear in twentieths.
+type Kind = (u8, bool, bool, u8);
 
 /// A piece of face `t`: its corners as shares of the face's.
 type Cut = ([Vec3; 3], Kind);
@@ -437,10 +439,14 @@ fn pieces(b: &Baked, t: usize, at: [Vec3; 3], deep: u32, out: &mut Vec<Cut>) {
         // Dots on an edge may be a neighbour's.
         .map(|w| b.look(t, (w * 0.94 + all * 0.06).to_array()).0);
     let (mut rough, mut metal, mut glow, mut n) = (0.0, 0, 0, 0);
+    let (mut clear, mut through) = (0, 0.0f32);
     for p in spots {
         rough += p.rough;
         metal += (p.metal > 0.5) as usize;
         glow += (p.glow > 0.25) as usize;
+        clear += (p.clear > 0.02) as usize;
+        // Dots beside the edge of a glass are part of what it is.
+        through = p.clear.max(through);
         n += 1;
     }
     let long = {
@@ -448,7 +454,7 @@ fn pieces(b: &Baked, t: usize, at: [Vec3; 3], deep: u32, out: &mut Vec<Cut>) {
         (0..3).map(|k| q[k].distance(q[(k + 1) % 3])).fold(0.0, f32::max) * b.size as f32
     };
     let mixed = |k: usize| k != 0 && k != n;
-    if deep > 0 && long > 6.0 && (mixed(metal) || mixed(glow)) {
+    if deep > 0 && long > 6.0 && (mixed(metal) || mixed(glow) || mixed(clear)) {
         let (p, q, r) = (mid(0, 1), mid(1, 2), mid(2, 0));
         for at in [[at[0], p, r], [p, at[1], q], [r, q, at[2]], [p, q, r]] {
             pieces(b, t, at, deep - 1, out);
@@ -456,7 +462,12 @@ fn pieces(b: &Baked, t: usize, at: [Vec3; 3], deep: u32, out: &mut Vec<Cut>) {
         return;
     }
     let kind = ((rough / n as f32).clamp(0.0, 0.99) * 12.0) as u8;
-    out.push((at, (kind, metal * 2 > n, glow * 2 > n)));
+    let through = if clear * 2 > n {
+        (through * 20.0).round().max(1.0) as u8
+    } else {
+        0
+    };
+    out.push((at, (kind, metal * 2 > n, glow * 2 > n, through)));
 }
 
 /// Is `p` this part, or does it hang on it?
@@ -532,6 +543,7 @@ fn moved(m: &Model, by: &[Affine3A]) -> Model {
 pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
     let mut m = model.clone();
     m.poses.clear();
+    m.figures.clear();
     if m.parts.len() > 256 {
         return Err(format!("a smooth model has at most 256 joints, and this one has {}", m.parts.len()));
     }
@@ -620,9 +632,19 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
         let bound = bind(&b, &m, &own, true);
         let mut known: HashMap<[u32; 13], u32> = HashMap::new();
         let mut cuts = Vec::new();
+        let clears: Vec<u8> = m
+            .colours
+            .iter()
+            .filter(|c| c.clear > 0.0)
+            .map(|c| (c.clear * 20.0).round().max(1.0) as u8)
+            .collect();
         for t in 0..b.mesh.faces.len() {
             cuts.clear();
             pieces(&b, t, [Vec3::X, Vec3::Y, Vec3::Z], 4, &mut cuts);
+            // As clear as one of the colours, not something between two.
+            for (_, k) in cuts.iter_mut().filter(|c| c.1.3 > 0) {
+                k.3 = clears.iter().copied().min_by_key(|c| c.abs_diff(k.3)).unwrap_or(k.3);
+            }
             for (at, kind) in &cuts {
                 let v = at.map(|w| {
                     let w = w.to_array();
@@ -679,6 +701,7 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
                                 rough: (kind.0 as f32 + 0.5) / 12.0,
                                 metal: kind.1 as u8 as f32,
                                 glow: kind.2 as u8 as f32,
+                                clear: kind.3 as f32 / 20.0,
                             },
                             levels: Default::default(),
                         });
@@ -846,6 +869,34 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
             add(&mut o, "wear", &attributes, &levels, materials.len() - 1);
         }
     }
+    // Who stands still in it: coloured faces that go with one joint.
+    let who = crate::mesh::figures(m, Fine::default());
+    if !who.faces.is_empty() {
+        let to: Vec<Mat4> = s
+            .joints
+            .iter()
+            .zip(&m.parts)
+            .map(|(j, p)| (Mat4::from_translation(p.joint()) * j.undo).inverse())
+            .collect();
+        let n = who.faces.len() as u32;
+        let (mut at, mut normal, mut paint, mut joint) = (vec![], vec![], vec![], vec![]);
+        for (t, normals) in who.normals().iter().enumerate() {
+            let part = who.part[t] as usize;
+            for (p, n) in who.corners(t).iter().zip(normals) {
+                at.push(to[part].transform_point3(*p));
+                normal.push(to[part].transform_vector3(*n).normalize_or(Vec3::Y));
+                joint.push([part as u8, 0, 0, 0]);
+            }
+            paint.extend(who.faces[t].iter().flat_map(|v| who.paint[*v as usize].rgb.to_array()).map(lin));
+        }
+        let count = at.len();
+        let mut attributes = corners(&mut o, at, normal, joint, vec![[1.0, 0.0, 0.0, 0.0]; count]);
+        attributes["COLOR_0"] = o.put(list(&mut paint.into_iter()), count, "VEC3", 5126, Some(34962)).into();
+        materials.push(json!({"name": "tights", "doubleSided": true,
+            "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.8}}));
+        let levels = [(0..n).map(|t| [t * 3, t * 3 + 1, t * 3 + 2]).collect(), vec![], vec![], vec![]];
+        add(&mut o, "figures", &attributes, &levels, materials.len() - 1);
+    }
     let mut images: Vec<Value> = Vec::new();
     if !s.corners.is_empty() {
         let get = |f: fn(&Corner) -> Vec3| s.corners.iter().map(f).collect::<Vec<Vec3>>();
@@ -889,6 +940,13 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
                 "emissiveFactor": [p.look.glow, p.look.glow, p.look.glow], "emissiveTexture": {"index": 0},
                 "normalTexture": {"index": 1}, "occlusionTexture": {"index": 2},
                 "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}}}));
+            if p.look.clear > 0.0
+                && let Some(m) = materials.last_mut()
+            {
+                m["alphaMode"] = "BLEND".into();
+                m["extras"]["clear"] = p.look.clear.into();
+                m["pbrMetallicRoughness"]["baseColorFactor"] = json!([1, 1, 1, 1.0 - p.look.clear]);
+            }
             add(&mut o, &format!("clay{i}"), &attributes, &p.levels, materials.len() - 1);
         }
     }

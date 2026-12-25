@@ -515,6 +515,304 @@ fn light_in_the_middle_of_a_wide_face_stays_there() {
     assert!(area(false) > 7.5, "{}", area(false));
 }
 
+/// What a text is refused with.
+fn refused(text: &str) -> String {
+    match parse(text) {
+        Ok(_) => panic!("taken: {text}"),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// Shares of white seen from one side, in `n` upright strips from the left.
+fn strips(m: &Mesh, yaw: f32, n: usize) -> Vec<f32> {
+    let v = voxel_clay::draw::View {
+        width: 40 * n,
+        height: 200,
+        yaw,
+        pitch: 0.0,
+        ground: false,
+        ..Default::default()
+    };
+    let seen = voxel_clay::draw::seen(m, &v);
+    (0..n)
+        .map(|k| {
+            let here = (0..200).flat_map(|y| (k * 40..(k + 1) * 40).map(move |x| y * 40 * n + x));
+            let white = here
+                .filter(|i| {
+                    let f = seen[*i];
+                    f != u32::MAX && m.paint[m.faces[f as usize][0] as usize].rgb.min_element() > 0.6
+                })
+                .count();
+            white as f32 / 8000.0
+        })
+        .collect()
+}
+
+#[test]
+fn letters_read_the_right_way_round_on_every_side() {
+    // An L, wide on its left: raised, painted, and on both sides of a pair.
+    let box_ = "model t\nstyle clay\ncolor k #101010\ncolor w #ffffff\nbox size=1,1,1 at=0,0.5,0 color=k\n";
+    for (line, yaw) in [
+        ("text \"L\" at=0.5,0.5,0 height=0.8 thick=0.1 color=w", 0.0),
+        ("paint text \"L\" at=0.5,0.5,0 height=0.8 thick=0.1 color=w", 0.0),
+        ("text \"L\" at=0,0.5,0.5 face=right height=0.8 thick=0.1 pair color=w", 90.0),
+        ("text \"L\" at=0,0.5,0.5 face=right height=0.8 thick=0.1 pair color=w", -90.0),
+        ("text \"L\" at=-0.5,0.5,0 face=back height=0.8 thick=0.1 color=w", 180.0),
+    ] {
+        let m = mesh(&read(&format!("{box_}{line}")), Fine::default());
+        let s = strips(&m, yaw, 8);
+        let (left, right) = (s[..4].iter().sum::<f32>(), s[4..].iter().sum::<f32>());
+        assert!(left > 0.3 && left > right * 2.0, "{line}: {s:?}");
+    }
+    // Two numbers one after the other, worked out.
+    let m = read("model t\ntext \"NO {i+1}\" height=0.2 copies=2 step=0,0.5,0");
+    assert_eq!(m.items.len(), 2);
+    let (lo, hi) = m.items[0].bounds();
+    assert!((hi.y - lo.y - 0.2).abs() < 0.02, "{lo} {hi}");
+    let e = refused("model t\ntext \"CAFÉ\" height=0.2");
+    assert!(e.contains("line 2") && e.contains('É'), "{e}");
+    let e = refused("model t\ntext height=0.2");
+    assert!(e.contains("line 2") && e.contains("quotes"), "{e}");
+}
+
+#[test]
+fn grain_runs_along_the_piece() {
+    // How much the colour changes along a board and across it.
+    let change = |text: &str, a: Vec3, b: Vec3| {
+        let m = read(text);
+        let f = Field::new(&m);
+        let at = |p: Vec3| f.paint(&f.groups[0], p).0.rgb;
+        let n = 400;
+        let v: Vec<Vec3> = (0..=n).map(|i| at(a.lerp(b, i as f32 / n as f32))).collect();
+        v.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>()
+    };
+    for (surface, long) in [("wood", 1.0f32), ("planks", 1.0)] {
+        for (size, a, b, c, d) in [
+            (
+                "0.05,1,0.3",
+                (0.0, -0.4, 0.05),
+                (0.0, -0.1, 0.05),
+                (0.0, 0.05, -0.14),
+                (0.0, 0.05, 0.14),
+            ),
+            (
+                "0.05,0.3,1",
+                (0.0, 0.05, -0.4),
+                (0.0, 0.05, -0.1),
+                (0.0, -0.14, 0.05),
+                (0.0, 0.14, 0.05),
+            ),
+        ] {
+            let text = format!("model t\ncolor w #8a5a33 surface={surface}\nbox size={size} color=w");
+            let p = |v: (f32, f32, f32)| Vec3::new(0.0251, v.1, v.2);
+            let (along, over) = (change(&text, p(a), p(b)), change(&text, p(c), p(d)));
+            assert!(over > along * 2.0 * long, "{surface} {size}: along {along}, across {over}");
+        }
+    }
+    // The veins of marble and the stitches show too; a plain colour does not.
+    let line = |s: &str| {
+        let text = format!("model t\ncolor w #8a8a8a{s}\nbox size=0.5 color=w");
+        change(&text, Vec3::new(0.25, -0.2, 0.03), Vec3::new(0.25, 0.2, 0.03))
+    };
+    assert_eq!(line(""), 0.0);
+    assert!(line(" surface=marble") > 0.05);
+    // Stitches stand out of the wool.
+    let m = read("model t\ncolor w #8a8a8a surface=knit\nbox size=0.5 color=w");
+    let f = Field::new(&m);
+    let d: Vec<f32> = (0..200)
+        .map(|i| f.at(&f.groups[0], Vec3::new(0.25, -0.2 + i as f32 * 0.002, 0.033)).d)
+        .collect();
+    let (lo, hi) = d.iter().fold((f32::MAX, f32::MIN), |(a, b), d| (a.min(*d), b.max(*d)));
+    assert!(hi - lo > 0.0005, "{lo} {hi}");
+}
+
+#[test]
+fn glass_lets_what_is_behind_it_through() {
+    let text = "model t\ncolor glass #a0d0ff clear=0.7\ncolor red #ff0000\n\
+        part jar\n  box size=1 at=0,0.5,0 color=glass\npart ball at=0,0.5,0\n  ball size=0.4 color=red";
+    let m = read(text);
+    let made = mesh(&m, Fine::default());
+    let v = voxel_clay::draw::View {
+        width: 90,
+        height: 90,
+        pitch: 0.0,
+        ground: false,
+        ..Default::default()
+    };
+    let i = 45 * 90 + 45;
+    let (front, solid) = (voxel_clay::draw::seen(&made, &v)[i], voxel_clay::draw::seen_solid(&made, &v)[i]);
+    assert_eq!(made.part[front as usize], 0);
+    assert_eq!(made.part[solid as usize], 1);
+    // Both files say how it blends, and give it back.
+    let dir = tempfile::tempdir().unwrap();
+    let care = smooth::Care { faces: 2000, dots: 256 };
+    let s = smooth::smooth(&m, care).unwrap();
+    for (name, bytes) in [
+        ("a.glb", voxel_clay::glb::glb(&made, &m)),
+        ("b.glb", smooth::glb(&m, &s, true, None)),
+    ] {
+        let said = String::from_utf8_lossy(&bytes);
+        assert!(said.contains("\"BLEND\""), "{name}");
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let o = original::load(&path).unwrap();
+        let mut clear: Vec<i32> = o.mesh.paint.iter().map(|p| (p.clear * 10.0).round() as i32).collect();
+        clear.sort_unstable();
+        clear.dedup();
+        assert_eq!(clear, [0, 7], "{name}");
+    }
+    // In voxels too, and the ball is not lost in it.
+    let v = voxel_clay::voxels::voxels(&m, 0.05, false);
+    assert!(v.cells.iter().any(|c| c.1.clear > 0.6) && v.cells.iter().any(|c| c.1.clear == 0.0 && c.1.rgb.x > 0.9));
+    let e = refused("model t\ncolor g #ffffff clear=2\nball size=1 color=g");
+    assert!(e.contains("line 2") && e.contains("clear"), "{e}");
+    let e = refused("model t\ncolor g #ffffff clear=0.5 metal=1\nball size=1 color=g");
+    assert!(e.contains("line 2") && e.contains("metal"), "{e}");
+}
+
+#[test]
+fn a_loft_runs_through_its_outlines() {
+    // Square below, half as wide above: a cut-off pyramid.
+    let m = read("model t\nloft 0,0,0 -1,-1 1,-1 1,1 -1,1 0,2,0 size=1,0.5");
+    let f = |x, y, z| m.items[0].distance(Vec3::new(x, y, z));
+    assert!(f(0.9, 0.05, 0.9) < 0.0 && f(0.9, 1.9, 0.0) > 0.2 && f(0.45, 1.95, 0.45) < 0.0);
+    // Twisted by 90 degrees, a flat bar has turned.
+    let m = read("model t\nloft 0,0,0 -1,-0.1 1,-0.1 1,0.1 -1,0.1 0,0.5,0 0,1,0 0,1.5,0 0,2,0 twist=0,90");
+    let f = |x, y, z| m.items[0].distance(Vec3::new(x, y, z));
+    assert!(f(0.9, 0.02, 0.0) < 0.0 && f(0.0, 0.02, 0.9) > 0.5);
+    assert!(f(0.9, 1.98, 0.0) > 0.5 && f(0.0, 1.98, 0.9) < 0.0);
+    let e = refused("model t\nloft 0,0,0 -1,-1 1,-1 0,2,0");
+    assert!(e.contains("line 2") && e.contains("three or more points"), "{e}");
+    let e = refused("model t\nloft 0,0,0 -1,-1 1,-1 1,1");
+    assert!(e.contains("line 2") && e.contains("two or more places"), "{e}");
+    // An oval ring and an oval bowl.
+    let m = read("model t\nring r=0.5,0.3 thick=0.1\nlathe 0,0 0.5,0 0.5,1 0,1 oval=0.6");
+    for i in &m.items {
+        let (lo, hi) = i.bounds();
+        assert!((hi.x - lo.x) > 0.95 && (hi.z - lo.z) < 0.75, "{lo} {hi}");
+    }
+    let e = refused("model t\nring r=0.5,0.3,0.1");
+    assert!(e.contains("line 2") && e.contains("oval"), "{e}");
+}
+
+#[test]
+fn i_and_seed_and_land_do_what_they_say() {
+    // One copy has an i as well.
+    assert_eq!(read("model t\nball size=0.1+i copies=1").items.len(), 1);
+    assert_eq!(read("model t\npart a at=0,i,0 copies=1\n  ball size=0.1+0.1*i").parts.len(), 1);
+    // Strewn anew.
+    let at = |seed: &str| {
+        let m = read(&format!(
+            "model t\ndef dot\n  ball size=0.1\nend\npart a\nuse dot copies=5 over=2,0,2 {seed}"
+        ));
+        m.items.iter().map(|i| i.frame.translation).collect::<Vec<_>>()
+    };
+    assert_eq!(at("seed=3"), at("seed=3"));
+    assert_ne!(at("seed=3"), at("seed=4"));
+    // Down to the ground under the tree, not onto it.
+    let top = |land: &str| {
+        let m = read(&format!(
+            "model t\npart ground\n  box size=4,0.2,4 at=0,0.1,0\npart tree\n  ball size=2 at=0,2,0\npart grass\n  ball size=0.02 at=0,4,0 copies=30 over=2,1,2 {land}"
+        ));
+        let v = m.items[2..].iter().map(|i| i.frame.translation.y);
+        v.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)))
+    };
+    assert!(top("land").1 > 2.0);
+    let (lo, hi) = top("land=ground");
+    assert!((lo - 0.2).abs() < 0.01 && (hi - 0.2).abs() < 0.01, "{lo} {hi}");
+    let (lo, hi) = top("land=floor");
+    assert!(lo.abs() < 0.01 && hi.abs() < 0.01, "{lo} {hi}");
+    let e = refused("model t\npart a\n  ball size=1\n  ball size=0.1 copies=3 over=1,0,1 land=soil");
+    assert!(e.contains("line 4") && e.contains("soil") && e.contains("land=floor"), "{e}");
+    // Six flat sides: a corner half a step off the front.
+    let m = read("model t\ncyl r=1 height=1 sides=6");
+    let d = |deg: f32| m.items[0].distance(Vec3::new(deg.to_radians().cos(), 0.0, deg.to_radians().sin()));
+    assert!(d(30.0).abs() < 0.01 && d(0.0) > 0.1, "{} {}", d(30.0), d(0.0));
+}
+
+fn problems(text: &str) -> Vec<(String, usize, String)> {
+    let m = read(text);
+    let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
+    let r = report(&mesh(&m, Fine::default()), &names, Some(&m));
+    r.problems.into_iter().map(|p| (p.kind.to_string(), p.line, p.text)).collect()
+}
+
+#[test]
+fn the_report_finds_loose_shapes_in_a_part_and_a_pair_too_many() {
+    let p = problems(
+        "model t\npart desk\n  box size=1,0.1,1 at=0,0.5,0\n  cyl r=0.05 height=0.5 at=0.4,0.25,0.4 pair\n  ball size=0.1 at=0.3*i,0.55+0.2*i,0 copies=3",
+    );
+    let loose: Vec<_> = p.iter().filter(|p| p.0 == "floating").collect();
+    assert_eq!(loose.len(), 1, "{p:?}");
+    assert!(loose[0].1 == 5 && loose[0].2.contains("2 of the 3 shapes"), "{loose:?}");
+    // Side by side, sunk in, or on the ground: nothing to say.
+    let p = problems(
+        "model t\nbox size=1,0.1,1 at=0,0.05,0\nball size=0.3 at=0,0.25,0\nball size=0.2 at=2,0.1,0\nring r=0.5 thick=0.05 at=0,0.12,0",
+    );
+    assert!(p.iter().all(|p| p.0 != "floating"), "{p:?}");
+    let two = "model t\npart arm at=0,1,0.2 pair\n  ball size=0.3\npart cuff on arm at=0,-0.1,0";
+    let p = problems(&format!("{two} pair\n  ball size=0.2"));
+    let said = p.iter().find(|p| p.0 == "note").unwrap();
+    assert!(said.2.contains("line 4") && said.2.contains("4 x 'cuff'"), "{said:?}");
+    let p = problems(&format!("{two}\n  ball size=0.2"));
+    assert!(p.iter().all(|p| p.0 != "note"), "{p:?}");
+}
+
+#[test]
+fn only_what_breaks_up_is_called_thin() {
+    // A chain of 6 mm on a lamp of 2 m draws fine.
+    let lamp = |r: f32| {
+        problems(&format!(
+            "model t\npart lamp\n  cyl r=0.3 height=0.1 at=0,2,0\n  tube 0,2,0 0.3,0.3,0.3 r={r}\n  ball size=0.4 at=0.3,0.2,0.3"
+        ))
+    };
+    assert!(lamp(0.003).iter().all(|p| p.0 != "thin"), "{:?}", lamp(0.003));
+    let p = lamp(0.0004);
+    assert!(p.iter().any(|p| p.0 == "thin" && p.1 == 4 && p.2.contains("0.8 mm")), "{p:?}");
+}
+
+#[test]
+fn paint_on_a_forearm_stays_there() {
+    let m = read("model t\noutput smooth\nperson man\ncolor red #ff0000\nto elbow_r\n  paint box size=2 color=red");
+    let v = voxel_clay::voxels::voxels(&m, 0.02, false);
+    let elbow = m.parts.iter().position(|p| p.name == "elbow_r").unwrap();
+    let red: Vec<&str> = v
+        .cells
+        .iter()
+        .filter(|c| c.1.rgb.x > 0.9 && c.1.rgb.y < 0.1)
+        .map(|c| m.parts[c.2 as usize].name.as_str())
+        .collect();
+    assert!(red.len() > 40, "{}", red.len());
+    assert!(red.iter().all(|n| *n == "elbow_r" || *n == "elbow_twist_r"), "{red:?} {elbow}");
+}
+
+#[test]
+fn several_people_stand_in_one_model() {
+    let text = "model t\ncolor cloth #3355aa\nmeant lamp=1 guard=2\n\
+        part lamp at=0,0,0\n  box size=0.2,1,0.2 at=0,0.5,0 color=cloth\n\
+        figure guard at=0,0,0.9-1.8*i copies=2\n  person man height=1.8\n  wear top cloth arms=0.9\n  \
+        wear trousers #222222 legs=0.9\n  pose arm_r swing=90\nend";
+    let m = read(text);
+    assert_eq!(m.figures.len(), 2);
+    let made = quick(&m);
+    let (lo, hi) = made.bounds();
+    assert!((hi.y - 1.8).abs() < 0.1 && lo.z < -1.0 && hi.z > 1.0, "{lo} {hi}");
+    let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
+    let r = report(&made, &names, Some(&m));
+    assert_eq!(r.wrong(), 0, "{}", r.text(false, false));
+    assert!(r.problems.iter().all(|p| p.kind != "floating"), "{}", r.text(false, false));
+    let v = voxel_clay::voxels::voxels(&m, 0.05, false);
+    for k in 0..3 {
+        assert!(v.cells.iter().filter(|c| c.2 == k).count() > 100);
+    }
+    let e = refused("model t\nperson man\nperson woman");
+    assert!(e.contains("line 3") && e.contains("figure guard"), "{e}");
+    let e = refused("model t\nfigure a\n  meant arm=2\n  person man\nend");
+    assert!(e.contains("line 2") && e.contains("outside of the figure"), "{e}");
+    let e = refused("model t\nfigure a\nend");
+    assert!(e.contains("line 2") && e.contains("nobody"), "{e}");
+}
+
 #[test]
 fn smooth_pictures_are_sized_by_the_thing() {
     let cup = read("model cup\noutput smooth\ncolor a #808080\nball size=0.1 color=a");

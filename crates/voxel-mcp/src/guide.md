@@ -1004,6 +1004,13 @@ exactly that, and the engine counts whether it is so.
   `model_language {"example": "person"}` lists its words (about 190 changes
   such as `nose_width`, `lips`, `hand_size`), `ranger` is a whole text. A
   body real adults do not have is refused, with the measure that is off.
+- More people in one model, such as a statue group or two who hold hands,
+  stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
+  clothes, parts and a pose. They stand still; people who move are models
+  of their own.
+- Also in the language: `text "FIRST AID"` for letters, `loft` for blades and
+  hulls, `surface=wood`, `planks`, `marble` and `knit`, and a colour with
+  `clear=0.7` for glass, water and wings (see-through voxels in the game).
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,

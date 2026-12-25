@@ -29,9 +29,11 @@ fn check(p: &Person) -> ApiResult<()> {
     let named = [("skin", &p.skin), ("eyes", &p.eyes), ("hair_colour", &p.hair_colour)];
     let mut colours: Vec<(String, &String)> = named.into_iter().map(|(n, c)| (n.to_string(), c)).collect();
     colours.extend(p.lips.iter().map(|c| ("lips".to_string(), c)));
+    colours.extend(p.beard_colour.iter().map(|c| ("beard_colour".to_string(), c)));
     for (i, w) in p.wear.iter().enumerate() {
         colours.push((format!("wear[{i}].colour"), &w.colour));
         colours.extend(w.trim.iter().map(|c| (format!("wear[{i}].trim"), c)));
+        colours.extend(w.buttons.iter().map(|c| (format!("wear[{i}].buttons"), c)));
     }
     for (field, c) in colours {
         colour(c).map_err(|e| ApiError::invalid(format!("person.{field}"), e))?;

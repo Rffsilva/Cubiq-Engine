@@ -11,6 +11,7 @@
 pub mod bake;
 pub mod body;
 pub mod branch;
+pub mod cli;
 pub mod compare;
 pub mod deep;
 pub mod draw;
@@ -18,7 +19,10 @@ pub mod dress;
 pub mod expr;
 pub mod field;
 pub mod glb;
+pub mod grain;
 pub mod lang;
+pub mod letters;
+pub mod loft;
 pub mod matcher;
 pub mod mesh;
 pub mod model;

@@ -156,7 +156,7 @@ struct Colours {
 /// Colours this close in every channel, of 255, share a material.
 const SAME_SHADE: u8 = 4;
 
-const KINDS: [&str; 3] = ["", "metal ", "glowing "];
+const KINDS: [&str; 4] = ["", "metal ", "glowing ", "see-through "];
 
 fn about(kind: &str, model: &str) -> String {
     format!("a {kind}colour of the model {model}")
@@ -237,10 +237,10 @@ pub fn dressed(m: &Model) -> ApiResult<Option<(Person, Option<Vec<u8>>)>> {
     let Some(p) = text::person(m).map_err(|e| ApiError::invalid("source", e))? else {
         return Ok(None);
     };
-    let more = m
-        .items
-        .iter()
-        .any(|i| i.word != voxel_clay::body::WORD && i.op == voxel_clay::model::Op::Add);
+    let more = !m.figures.is_empty()
+        || m.items
+            .iter()
+            .any(|i| i.word != voxel_clay::body::WORD && i.op == voxel_clay::model::Op::Add);
     let worn = if more {
         let s = voxel_clay::smooth::smooth(m, voxel_clay::smooth::Care::fit(m)).map_err(|e| ApiError::invalid("source", e))?;
         Some(voxel_clay::smooth::glb(m, &s, false, None))
@@ -266,6 +266,11 @@ pub fn parse(source: &str, style: Option<&str>) -> ApiResult<Model> {
     let mut m = voxel_clay::parse_with(source, style).map_err(|e| bad(e.to_string()))?;
     text::dress(&mut m).map_err(bad)?;
     Ok(m)
+}
+
+/// The `clay` command line with the engine's hair and clothes.
+pub fn command(args: &[String]) -> Result<(), String> {
+    voxel_clay::cli::run(args, |text, style| parse(text, style).map_err(|e| e.message))
 }
 
 /// The report on a model as it stands when posed.
@@ -343,11 +348,12 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     }
     let mut model = parse(source, None)?;
     follow(&mut model, fine.look);
-    if voxel_clay::mesh::is_empty(&model) {
+    if voxel_clay::mesh::is_empty(&model) && model.figures.is_empty() {
         return Err(ApiError::invalid("source", "the model has no shapes").with_hint("add one, for example: ball size=0.5"));
     }
     let posed = model.posed();
-    let f = Field::new(&posed);
+    let flat = posed.flat();
+    let f = Field::new(&flat);
     let size = (f.hi - f.lo).as_dvec3();
     let fits = |d: u8| {
         let n = (size / (VOXEL / d as f64)).ceil() + 2.0;
@@ -622,6 +628,20 @@ const TEXTURES: [Option<&str>; 7] = [
     Some("worn_metal"),
 ];
 
+/// Kinds from here on are see-through, a tenth more each.
+const CLEAR: usize = 3 * TEXTURES.len();
+const ALL_KINDS: usize = CLEAR + 10;
+
+/// How much light goes through a kind.
+fn clear_of(kind: usize) -> f32 {
+    if kind < CLEAR { 0.0 } else { (kind - CLEAR + 1) as f32 / 10.0 }
+}
+
+/// Matt, metal, glowing or see-through, as in [`KINDS`].
+fn sort(kind: usize) -> usize {
+    if kind < CLEAR { kind % 3 } else { 3 }
+}
+
 /// Plain, metal or glowing, for each of the textures.
 fn kind(p: &Paint) -> usize {
     let texture = match p.surface {
@@ -633,6 +653,10 @@ fn kind(p: &Paint) -> usize {
         Surface::Worn | Surface::Hammered => 6,
         _ => 0,
     };
+    // Glass is glass, whatever it feels like: a kind for each tenth.
+    if p.clear > 0.0 {
+        return CLEAR + ((p.clear * 10.0).round() as usize).clamp(1, 10) - 1;
+    }
     texture * 3 + if p.glow > 0.25 { 2 } else { (p.metal > 0.5) as usize }
 }
 
@@ -967,8 +991,8 @@ impl Session {
     /// that is there already and looks the same, else one that only the
     /// last version of the model used, else a new one.
     fn clay_materials(&mut self, name: &str, cells: &[(IVec3, Paint)], most: usize, old: &Old) -> ApiResult<Colours> {
-        let mut hist: [HashMap<[u8; 3], u64>; 3 * TEXTURES.len()] = Default::default();
-        let mut rough = [(0.0f64, 0u64); 3 * TEXTURES.len()];
+        let mut hist: [HashMap<[u8; 3], u64>; ALL_KINDS] = Default::default();
+        let mut rough = [(0.0f64, 0u64); ALL_KINDS];
         for (_, p) in cells {
             let k = kind(p);
             *hist[k].entry(rgb(p)).or_default() += 1;
@@ -977,7 +1001,7 @@ impl Session {
         }
         let kinds = hist.iter().filter(|h| !h.is_empty()).count();
         // Plain colours share by how much of the model they cover.
-        let plain: u64 = rough.iter().step_by(3).map(|r| r.1).sum();
+        let plain: u64 = rough[..CLEAR].iter().step_by(3).map(|r| r.1).sum();
         let base: String = name.chars().take(56).collect();
         let mut mats = self.materials().clone();
         // The model's own, as it made them.
@@ -1014,13 +1038,13 @@ impl Session {
             // Metal and light need few shades.
             let share = if kinds == 1 {
                 most
-            } else if k % 3 == 0 {
+            } else if sort(k) == 0 {
                 ((most * 3 * rough[k].1 as usize).div_ceil(4 * plain.max(1) as usize)).max(2)
             } else {
                 (most / 8).max(4).min(most.max(1))
             };
             let look = crate::textures::Surface {
-                texture: TEXTURES[k / 3].map(String::from),
+                texture: TEXTURES.get(k / 3).copied().flatten().map(String::from),
                 ..crate::textures::Surface::rounded()
             };
             let less = few_colours(h, share);
@@ -1051,10 +1075,10 @@ impl Session {
                     (0..3).map(|i| c[i + 1].abs_diff(w.colour[i])).max()
                 };
                 let fits = |m: &&ProjectMaterial| {
-                    m.metal == (w.kind % 3 == 1)
-                        && (m.emission > 0.0) == (w.kind % 3 == 2)
+                    m.metal == (sort(w.kind) == 1)
+                        && (m.emission > 0.0) == (sort(w.kind) == 2)
                         && !m.liquid
-                        && m.transparency == 0.0
+                        && (m.transparency - clear_of(w.kind)).abs() < 0.01
                         && !used.contains(&m.id)
                         && off(m).is_some_and(|d| d <= far)
                 };
@@ -1099,13 +1123,13 @@ impl Session {
                 name: called,
                 color: format!("#{:02x}{:02x}{:02x}", w.colour[0], w.colour[1], w.colour[2]),
                 roughness: w.rough,
-                emission: if w.kind % 3 == 2 { 0.8 } else { 0.0 },
-                metal: w.kind % 3 == 1,
+                emission: if sort(w.kind) == 2 { 0.8 } else { 0.0 },
+                metal: sort(w.kind) == 1,
                 variation: 0.06,
                 liquid: false,
-                transparency: 0.0,
+                transparency: clear_of(w.kind),
                 strands: None,
-                description: about(KINDS[w.kind % 3], name),
+                description: about(KINDS[sort(w.kind)], name),
             })?);
         }
         if changed {
@@ -1181,5 +1205,31 @@ mod tests {
         left.sort_unstable();
         left.dedup();
         assert_eq!(left.len(), 3);
+    }
+
+    #[test]
+    fn glass_becomes_see_through_blocks() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Session::new(crate::SessionConfig {
+            projects_root: Some(d.path().to_path_buf()),
+        });
+        s.project_create("g", None, "").unwrap();
+        let text = "model jar\noutput voxels\ncolor glass #a0d0ff clear=0.72\ncolor red #ff0000\n\
+            box size=1 at=0,0.5,0 color=glass\npart ball at=0,0.5,0\n  ball size=0.4 color=red";
+        let b = build(text, Default::default(), false).unwrap();
+        s.clay_save("jar", &b, 8, true).unwrap();
+        let mut found: Vec<f32> = s
+            .materials()
+            .project()
+            .iter()
+            .filter(|m| m.description.ends_with("of the model jar"))
+            .map(|m| m.transparency)
+            .collect();
+        found.sort_by(f32::total_cmp);
+        assert_eq!((found[0], *found.last().unwrap()), (0.0, 0.7), "{found:?}");
+        // Written again, it finds its own glass back.
+        let count = s.materials().project().len();
+        s.clay_save("jar", &b, 8, true).unwrap();
+        assert_eq!(s.materials().project().len(), count);
     }
 }

@@ -8,9 +8,11 @@ use std::fmt::Write;
 use glam::Vec3;
 
 use crate::compare::lab;
-use crate::draw::{View, seen};
+use crate::draw::{View, seen, seen_solid};
+use crate::field::Field;
 use crate::mesh::{Mesh, spread};
-use crate::model::{Model, Op, to_hex};
+use crate::model::{Item, Model, Op, to_hex};
+use crate::shape::Shape;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Weight {
@@ -105,20 +107,25 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
     }
     sights.extend([(0.0, 89.0), (0.0, -89.0)]);
     let mut pixels = vec![0u32; m.faces.len()];
+    let glass = m.paint.iter().any(|p| p.clear > 0.0);
     for (yaw, pitch) in sights {
-        for f in seen(
-            m,
-            &View {
-                width: 360,
-                height: 360,
-                yaw,
-                pitch,
-                ground: false,
-                ..View::default()
-            },
-        ) {
-            if f != u32::MAX {
-                pixels[f as usize] += 1;
+        let view = View {
+            width: 360,
+            height: 360,
+            yaw,
+            pitch,
+            ground: false,
+            ..View::default()
+        };
+        let first = seen(m, &view);
+        // What is behind glass can be seen too.
+        let behind = if glass { seen_solid(m, &view) } else { vec![] };
+        for (i, f) in first.iter().enumerate() {
+            if *f != u32::MAX {
+                pixels[*f as usize] += 1;
+            }
+            if let Some(b) = behind.get(i).filter(|b| **b != u32::MAX && *b != f) {
+                pixels[*b as usize] += 1;
             }
         }
     }
@@ -195,9 +202,12 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
         .collect();
     r.facts.push(format!("letters: {}", key.join(" ")));
 
-    if let Some(model) = model {
+    // Who stands in it is measured as its own shapes.
+    let flat = model.map(Model::flat);
+    if let Some(model) = flat.as_ref() {
         counts(&mut r, model);
         floating(&mut r, m, model, big);
+        loose(&mut r, m, model, big);
         hidden(&mut r, model);
         thin(&mut r, model, big);
         clashes(&mut r, m, model, big);
@@ -462,36 +472,183 @@ fn hidden(r: &mut Report, m: &Model) {
     }
 }
 
+/// Shapes thinner than what the model is drawn with.
 fn thin(r: &mut Report, m: &Model, big: f32) {
-    let mut worst: BTreeMap<usize, (f32, &str, String)> = BTreeMap::new();
-    for t in m.items.iter().filter(|t| t.op == Op::Add) {
-        if matches!(t.shape, crate::shape::Shape::Skin(_)) {
-            continue;
-        }
-        let (a, b) = t.shape.bounds();
-        let s = (b - a)
-            * Vec3::new(
-                t.frame.matrix3.x_axis.length(),
-                t.frame.matrix3.y_axis.length(),
-                t.frame.matrix3.z_axis.length(),
-            );
-        let w = s.min_element();
-        if w < big * 0.0025 {
-            let e = worst.entry(t.line).or_insert((w, t.word, m.parts[t.part].name.clone()));
-            e.0 = e.0.min(w);
+    let field = Field::new(m);
+    // As voxels it is thinner than a third of one, unless it is only for
+    // the smooth look.
+    let voxel = if m.smooth { 0.0 } else { (big / 512.0).max(1.0 / 64.0) };
+    let mut worst: BTreeMap<usize, (f32, f32, bool, &str, String)> = BTreeMap::new();
+    for g in &field.groups {
+        let finest = crate::mesh::finest(&field, g);
+        for t in g.items.iter().map(|i| &m.items[*i]).filter(|t| t.op == Op::Add) {
+            if matches!(t.shape, Shape::Skin(_)) {
+                continue;
+            }
+            let w = 2.0
+                * match &t.shape {
+                    Shape::Tube { stops, .. } => stops.iter().map(|s| s.wide.min(s.thin)).fold(0.0, f32::max) * t.stretch,
+                    s => s.thinnest() * 0.5 * t.stretch,
+                };
+            // A flat or straight one on its own gets faces as fine as it is thin.
+            let (a, b) = t.shape.bounds();
+            let own = g.items.len() == 1 && (b - a).min_element() * t.stretch < w * 3.0;
+            let face = if own { 0.0 } else { finest };
+            let least = face.max(voxel * 0.3);
+            if w < least {
+                let e = worst
+                    .entry(t.line)
+                    .or_insert((w, least, w < face, t.word, m.parts[t.part].name.clone()));
+                if w < e.0 {
+                    (e.0, e.1, e.2) = (w, least, w < face);
+                }
+            }
         }
     }
-    for (line, (w, word, part)) in worst.into_iter().take(6) {
+    let (gone, fine): (Vec<_>, Vec<_>) = worst.into_iter().partition(|w| w.1.2);
+    for (line, (w, least, _, word, part)) in gone.into_iter().take(6) {
         let text = format!(
-            "the {word} in '{part}' is only {:.1} mm thick on a model of {:.2} m: it may break up or vanish. Make it at least {:.1} mm.",
+            "the {word} in '{part}' is only {:.1} mm thick on a model of {big:.2} m: it may break up or vanish. Make it at least {:.1} mm.",
             w * 1000.0,
-            big,
-            big * 4.0
+            least * 1000.0
         );
         r.problems.push(Problem {
             weight: Weight::Check,
             kind: "thin",
             text,
+            line,
+        });
+    }
+    // One word is enough on what only voxels cannot show.
+    if let Some((line, (_, least, ..))) = fine.iter().min_by(|a, b| a.1.0.total_cmp(&b.1.0)) {
+        let lines: Vec<String> = fine.iter().take(12).map(|l| l.0.to_string()).collect();
+        r.problems.push(Problem {
+            weight: Weight::Note,
+            kind: "thin",
+            text: format!(
+                "fine as faces, but in voxels of 1/64 m these may break up, being under {:.1} mm: the shapes of line {}{}.",
+                least * 1000.0,
+                lines.join(", "),
+                if fine.len() > 12 { " and more" } else { "" }
+            ),
+            line: *line,
+        });
+    }
+}
+
+/// A way from inside one shape to inside the other that stays in both, or
+/// nearly: they touch.
+fn touch(a: &Item, b: &Item, gap: f32) -> bool {
+    let ((al, ah), (bl, bh)) = (a.bounds(), b.bounds());
+    let (lo, hi) = (al.max(bl) - gap, ah.min(bh) + gap);
+    if (lo - hi).max_element() > 0.0 {
+        return false;
+    }
+    let step = |t: &Item, p: Vec3| {
+        let d = t.distance(p);
+        if d < gap * 0.5 {
+            return (d, p);
+        }
+        let e = (d * 0.01).max(gap * 0.02);
+        let s = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| t.distance(p + v * e) - t.distance(p - v * e));
+        (d, p - Vec3::from(s).normalize_or_zero() * (d - gap * 0.25))
+    };
+    (0..27).any(|i| {
+        let at = Vec3::new((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) * 0.4 + 0.1;
+        let mut p = lo + (hi - lo) * at;
+        for _ in 0..24 {
+            let (_, q) = step(a, p);
+            let (d, q) = step(b, q);
+            if d < gap && a.distance(q) < gap {
+                return true;
+            }
+            p = q;
+        }
+        false
+    })
+}
+
+/// Loose shapes in a part that itself hangs on the rest.
+fn loose(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
+    let items: Vec<&Item> = m.items.iter().filter(|t| t.op == Op::Add).collect();
+    // Strewn leaves and the like: too many to look at one by one.
+    if items.len() > 1500 {
+        return;
+    }
+    let gap = big * 0.004;
+    // What a person wears and its hair lie on the skin, not in it.
+    let slack = |a: &Item, b: &Item| {
+        let body = |t: &Item| t.word == crate::body::WORD;
+        // What melts together reaches a little further.
+        let gap = gap + a.blend.max(b.blend) * 0.25;
+        if body(a) != body(b) { gap.max(0.05) } else { gap }
+    };
+    let boxes: Vec<(Vec3, Vec3)> = items.iter().map(|t| t.bounds()).collect();
+    let mut set: Vec<usize> = (0..items.len()).collect();
+    fn top(s: &[usize], mut i: usize) -> usize {
+        while s[i] != i {
+            i = s[i];
+        }
+        i
+    }
+    for a in 0..items.len() {
+        for b in 0..a {
+            let far = slack(items[a], items[b]);
+            if (boxes[a].0 - boxes[b].1).max(boxes[b].0 - boxes[a].1).max_element() > far {
+                continue;
+            }
+            let (x, y) = (top(&set, a), top(&set, b));
+            let person = items[a].word == crate::body::WORD && items[b].word == crate::body::WORD;
+            if x != y && (person || touch(items[a], items[b], far)) {
+                set[x] = y;
+            }
+        }
+    }
+    let bulk = |i: usize| {
+        let s = boxes[i].1 - boxes[i].0;
+        s.x * s.y + s.y * s.z + s.z * s.x
+    };
+    let mut size: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
+    for i in 0..items.len() {
+        let e = size.entry(top(&set, i)).or_insert((0.0, f32::MAX));
+        e.0 += bulk(i);
+        e.1 = e.1.min(boxes[i].0.y);
+    }
+    let Some(main) = size.iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0)).map(|s| *s.0) else {
+        return;
+    };
+    let ground = mesh.bounds().0.y + big * 0.02;
+    let mut lines: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+    for (i, t) in items.iter().enumerate() {
+        let e = lines.entry(t.line).or_insert((0, i));
+        let k = top(&set, i);
+        // A part that is loose as a whole has been told already.
+        let held = items.iter().enumerate().any(|(j, o)| o.part == t.part && top(&set, j) == main);
+        if k != main && size[&k].1 > ground && held {
+            if e.0 == 0 {
+                e.1 = i;
+            }
+            e.0 += 1;
+        }
+    }
+    for (line, (n, i)) in lines.into_iter().filter(|l| l.1.0 > 0).take(6) {
+        let t = items[i];
+        let all = items.iter().filter(|o| o.line == line).count();
+        let who = match (n, all) {
+            (1, 1) => format!("the {} in '{}' touches", t.word, m.parts[t.part].name),
+            _ => format!(
+                "{n} of the {all} shapes of this line (a {} in '{}') touch",
+                t.word, m.parts[t.part].name
+            ),
+        };
+        let mid = (boxes[i].0 + boxes[i].1) * 0.5;
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "floating",
+            text: format!(
+                "{who} nothing that holds on to the rest, near {:.2},{:.2},{:.2}. Move it closer, unless it should float.",
+                mid.x, mid.y, mid.z
+            ),
             line,
         });
     }
