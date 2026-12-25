@@ -1,0 +1,20 @@
+// Cheerleading moves with sharp arms: high V, low V, T, a high kick and a clap, written for the engine.
+pose ready: foot_l at=0,0,-0.10; foot_r at=0,0,0.10; hand_l at=0.24,1.18,-0.05; hand_r at=0.24,1.18,0.05
+pose highv: hips up=-0.02; foot_l at=0,0,-0.26; foot_r at=0,0,0.26; arms swing=20 spread=142; elbows bend=3; head bend=-8; chest bend=-5
+pose lowv: hips up=-0.08; foot_l at=0,0,-0.26; foot_r at=0,0,0.26; arms swing=12 spread=46; elbows bend=3; knees bend=20
+pose tee: hips up=-0.03; foot_l at=0,0,-0.26; foot_r at=0,0,0.26; arms swing=4 spread=92; elbows bend=3
+pose lift: hips up=-0.03 bend=-4; foot_l at=0,0,-0.02; leg_r swing=122 spread=4; knee_r bend=6; foot_r point=40; arms swing=20 spread=140; elbows bend=4
+at 0 ready
+at 0.3 ready
+at 0.5 highv snap
+at 0.85 highv
+at 1.05 lowv snap
+at 1.4 lowv
+at 1.6 tee snap
+at 1.95 tee
+at 2.3 ready
+at 2.7 lift snap
+at 3.05 ready
+at 3.3 highv snap
+at 3.8 highv
+lag 0.015

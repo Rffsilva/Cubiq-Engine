@@ -1,0 +1,12 @@
+// Lifts the left wrist, looks at the watch, lets it sink, written for the engine.
+base cmu/137_28 to=3.6
+pose rest: arm_l swing=3 spread=7; elbow_l bend=15; head bend=2
+pose look: hand_l at=0.27,1.17,-0.02; elbow_l roll=80; neck bend=14; head bend=20; head twist=-8
+at 0 rest
+at 0.4 rest: elbow_l bend=40; arm_l swing=12
+at 0.85 look
+at 1.5 look: hand_l at=0.26,1.18,-0.02
+at 2.2 look
+at 2.8 rest: elbow_l bend=35
+at 3.6 rest
+lag 0.03

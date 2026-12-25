@@ -1,0 +1,16 @@
+// Kneels in a canoe and paddles, first on the left, then on the right; a loop, written for the engine.
+loop
+pose reach_r: hips up=-0.52 bend=10; legs swing=62 spread=12; knees bend=138; feet point=60; hand_r at=0.62,0.46,0.42; hand_l at=0.40,1.08,0.02; spine bend=16; chest twist=-12; neck bend=-8
+pose pull_r: hips up=-0.52 bend=2; legs swing=62 spread=12; knees bend=138; feet point=60; hand_r at=0.06,0.44,0.44; hand_l at=0.42,0.94,0.10; spine bend=4; chest twist=14
+pose lift_r: hips up=-0.52 bend=4; legs swing=62 spread=12; knees bend=138; feet point=60; hand_r at=0.24,0.94,0.36; hand_l at=0.36,0.96,-0.16; spine bend=4
+pose reach_l = mirror reach_r
+pose pull_l = mirror pull_r
+pose lift_l = mirror lift_r
+at 0 reach_r
+at 0.6 pull_r
+at 1.0 lift_r
+at 1.4 reach_l
+at 2.0 pull_l
+at 2.4 lift_l
+at 2.8 reach_r
+lag 0.03

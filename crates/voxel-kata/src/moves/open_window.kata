@@ -1,0 +1,13 @@
+// Opens a window: grips the lower edge and pushes it up, breathes in, written for the engine.
+base cmu/79_41 to=4
+pose rest: arms swing=4 spread=8; elbows bend=16
+pose grip: hand_l at=0.46,1.04,-0.20; hand_r at=0.46,1.04,0.20; elbows roll=-60; spine bend=12
+pose up: hand_l at=0.46,1.66,-0.20; hand_r at=0.46,1.66,0.20; elbows roll=-60; chest bend=-3; head bend=-6
+at 0 rest
+at 0.7 grip
+at 1.0 grip: hips up=-0.05
+at 1.9 up
+at 2.2 up
+at 3 rest: chest bend=-8; head bend=-8
+at 4 rest
+lag 0.03

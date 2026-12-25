@@ -1,0 +1,26 @@
+// Country line dancing: grapevine to the right, then to the left, thumbs in the belt, a touch and a kick, written for the engine.
+pose hands: hand_l by=0.13,0.06,-0.16; hand_r by=0.13,0.06,0.16
+pose s0 = hands: hips right=0; foot_l on=0,0,-0.09; foot_r on=0,0,0.09
+pose s1 = hands: hips right=0.18 up=-0.04; foot_l on=0,0,-0.09 point=16; foot_r on=0,0,0.44
+pose s2 = hands: hips right=0.40 up=-0.05 turn=12; foot_l on=-0.16,0,0.56; foot_r on=0,0,0.44 point=16
+pose s3 = hands: hips right=0.68 up=-0.04; foot_l on=-0.16,0,0.56 point=20; foot_r on=0,0,0.88
+pose s4 = hands: hips right=0.80 up=-0.02; foot_l on=0.05,0.0,0.68 point=20; foot_r on=0,0,0.88; head bend=8
+pose t1 = hands: hips right=0.62 up=-0.04; foot_r on=0,0,0.88 point=16; foot_l on=0,0,0.44
+pose t2 = hands: hips right=0.40 up=-0.05 turn=-12; foot_r on=-0.16,0,0.32; foot_l on=0,0,0.44 point=16
+pose t3 = hands: hips right=0.12 up=-0.04; foot_r on=-0.16,0,0.32 point=20; foot_l on=0,0,-0.09
+pose t4 = hands: hips right=-0.06 up=-0.03; foot_l on=0,0,-0.09; leg_r swing=34; knee_r bend=12; foot_r point=-10; spine bend=-3
+at 0 s0
+at 0.45 s1
+at 0.9 s2
+at 1.35 s3
+at 1.8 s4
+at 2.25 t1
+at 2.7 t2
+at 3.15 t3
+at 3.6 t4
+at 4.05 s0
+lag 0.045
+wave chest twist=6 every=0.9
+wave elbows bend=7 every=0.9
+wave arms swing=5 every=0.9
+wave head bend=5 every=0.45

@@ -1,0 +1,12 @@
+// Ice skating: skates on ice in long gliding strokes, arms swinging across; a loop on the spot, move it at 3.6 m/s, written for the engine.
+loop
+pose glide_r: hips lean=5 up=-0.19 bend=26 turn=-8; foot_r at=0.10,0,0.05; leg_l swing=-14 spread=24; knee_l bend=24; foot_l point=20; arm_l swing=48 spread=6; arm_r swing=-40 spread=24; elbows bend=24; spine bend=12; neck bend=-16; chest twist=8
+pose close_r: hips up=-0.23 bend=26; foot_r at=0.06,0,0.05; foot_l at=-0.08,0.02,-0.12 point=10; arm_l swing=10 spread=14; arm_r swing=-6 spread=16; elbows bend=30; spine bend=12; neck bend=-16
+pose glide_l = mirror glide_r
+pose close_l = mirror close_r
+at 0 glide_r
+at 0.55 close_r
+at 0.85 glide_l
+at 1.4 close_l
+at 1.7 glide_r
+lag 0.03

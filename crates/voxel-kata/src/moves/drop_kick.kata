@@ -1,0 +1,18 @@
+// A flying drop kick: leaps and strikes with both feet, lands on the back, written for the engine.
+pose guard: hips up=-0.05; foot_l at=0.16,0,-0.12; foot_r at=-0.16,0,0.12; arms swing=26 spread=14; elbows bend=80; spine bend=6
+pose load: hips bend=14 up=-0.26; foot_l at=0.16,0,-0.12; foot_r at=-0.02,0,0.12; arms swing=-46 spread=18; elbows bend=30; spine bend=14
+pose tuck: hips bend=-42; legs swing=104; knees bend=112; arms swing=40 spread=40; elbows bend=50; neck bend=22
+pose strike: hips bend=-76; legs swing=74; knees bend=8; feet point=-10; arms swing=20 spread=58; elbows bend=36; neck bend=26; head bend=8
+pose floor: hips bend=-88 fwd=1.4; legs swing=52; knees bend=66; arms swing=6 spread=58; elbows bend=24; neck bend=18
+at 0 guard
+at 0.36 load
+at 0.46 load out
+at 0.56 load: hips up=0 fwd=0.12 bend=-8; legs swing=0; knees bend=6; feet point=34; arms swing=70
+at 0.78 tuck: hips fwd=0.62
+at 0.92 strike snap: hips fwd=0.95
+at 1.22 floor
+at 1.8 floor: legs swing=44; knees bend=74
+air 0.56-1.22
+lag 0.015
+event 0.92 hit
+event 1.22 land

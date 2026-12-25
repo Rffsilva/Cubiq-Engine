@@ -1,0 +1,15 @@
+// Kicks up into a headstand, holds it, comes down, written for the engine.
+pose squat: hips up=-0.55 bend=60; legs swing=95; knees bend=115; hand_l on=0.42,0.02,-0.2; hand_r on=0.42,0.02,0.2
+pose tuck: hips bend=172 fwd=0.62 up=-0.22; legs swing=112; knees bend=128; hand_l on=0.42,0.02,-0.2; hand_r on=0.42,0.02,0.2; neck bend=4
+pose up: hips bend=180 fwd=0.62 up=-0.20; legs swing=0; knees bend=2; feet point=40; hand_l on=0.42,0.02,-0.2; hand_r on=0.42,0.02,0.2
+at 0 squat
+at 0.3 squat
+at 1.1 tuck
+at 1.5 tuck
+at 2.3 up
+at 2.9 up: legs swing=4
+at 3.6 up: legs swing=-3
+at 4.2 up
+at 5 tuck
+at 5.8 squat
+lag 0.03

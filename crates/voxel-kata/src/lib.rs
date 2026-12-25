@@ -30,6 +30,8 @@ pub mod motion;
 pub mod moves;
 pub mod norms;
 pub mod play;
+pub mod real;
+pub mod takes;
 pub mod together;
 
 /// The language, written for the agents that use it (Markdown).

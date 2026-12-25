@@ -408,6 +408,10 @@ impl Kata {
 
     /// The movement at the times its text says, but for `speed`.
     fn even(&self, fps: f64) -> Motion {
+        let pack = crate::takes::builtin();
+        if let Some(t) = self.take.as_ref().and_then(|id| pack.get(id)) {
+            return pack.motion(t).resampled(fps);
+        }
         let body = &self.body;
         let n = body.bones.len();
         let len = self.seconds();

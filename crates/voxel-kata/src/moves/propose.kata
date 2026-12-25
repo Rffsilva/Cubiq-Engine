@@ -1,0 +1,14 @@
+// Kneels on one knee and proposes marriage, holding out a ring, written for the engine.
+pose stand: arms swing=3 spread=7; elbows bend=14
+pose half: hips up=-0.24 fwd=0.04 bend=10; foot_l on=0.36,0,-0.12; foot_r on=-0.18,0.0,0.10 point=40; arms swing=12 spread=10; elbows bend=36; head bend=6
+pose kneel: hips up=-0.44 fwd=0.0; foot_l on=0.40,0,-0.12; leg_r swing=-4; knee_r bend=94; foot_r point=-28; arms swing=12 spread=10; elbows bend=70; head bend=-8
+pose offer = kneel: hand_r at=0.42,1.0,0.03; hand_l at=0.40,0.99,-0.06; elbows roll=-60; neck bend=-10; head bend=-12; spine bend=5
+at 0 stand
+at 0.3 stand
+at 0.8 half
+at 1.35 kneel
+at 1.7 kneel: hand_r at=0.16,0.68,0.22; hand_l at=0.26,0.72,-0.12; head bend=10
+at 2.5 offer
+at 3.4 offer: hand_r at=0.45,1.02,0.03; hand_l at=0.42,1.0,-0.06
+at 4.4 offer
+lag 0.04

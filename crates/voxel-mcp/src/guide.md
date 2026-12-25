@@ -782,6 +782,22 @@ a dog's gaits, a bird, a snake, an insect...).
   `event 0.3-0.48 trail sword`. Scripts hear of them on the tick they
   happen: `game.on("clip_event", function(id, name, part, clip) ... end)`.
   Deal the damage there, so that it always lands with the picture.
+- Start from a real one: `motion_design {"words": "sneaks along quietly",
+  "loop_seconds": [0.8, 2], "save_as": "sneak"}` finds the movement among
+  1,777 recordings of people and the 230 ready moves (sports, work,
+  music, dances, fights), and saves it as Kata for the standard
+  person: `base cmu/139_32`, to which you add your own beats (keep the
+  real legs and breathing, change what the hands do). `from` says whose
+  recording it is: all may be used in any product; those with ids
+  `100style/...` must be named in the credits. Say what the body does. `found` lists the
+  others with how well each fits; take one with `"take": "cmu/139_32"`,
+  a part of it with `from` and `to`. If nothing fits it says so and names
+  the nearest: write that one with `motion_write`.
+- Does it move like a person? `seen.real` in every report compares the
+  movement with real people in videos: `score` 50 is the middle of real
+  recordings, under 10 something looks off, and `stretches` says when
+  (limbs that do not bend, arms out of step, even glides between poses,
+  jumps). Drawn fights are exaggerated on purpose and score low.
 - Anime fights: write `style anime` and read "Drawn fights" in
   `motion_language`. Poses held long and snapped between, `freeze` for the
   stop on a hit, `tempo` for slow motion; the eyes then check that every

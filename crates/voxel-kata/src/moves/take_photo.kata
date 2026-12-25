@@ -1,0 +1,14 @@
+// Lifts a camera to the eyes, takes photos, looks at the picture, written for the engine.
+base cmu/79_41 to=5
+pose rest: hand_l at=0.28,1.08,-0.08; hand_r at=0.28,1.08,0.08; neck bend=12; head bend=14
+pose aim: hand_l at=0.24,1.55,-0.09; hand_r at=0.24,1.56,0.09; elbows roll=-20; neck bend=6; head bend=2
+at 0 rest
+at 0.5 rest
+at 1.2 aim
+at 1.9 aim: spine bend=6
+at 2.0 aim: spine bend=6; hand_r at=0.24,1.55,0.09
+at 2.8 aim: chest twist=-14
+at 3.4 aim: chest twist=-14; spine bend=6
+at 4.1 rest
+at 5 rest: head bend=20
+lag 0.03

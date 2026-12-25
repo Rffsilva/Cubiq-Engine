@@ -1,0 +1,11 @@
+// Spins a staff or swings a poi in circles, in figures of eight; a loop, written for the engine.
+loop
+pose r: hips up=-0.08 turn=-8; foot_l at=0.16,0,-0.18; foot_r at=-0.14,0,0.18; hand_r at=0.34,1.10,0.34; hand_l at=0.36,1.20,0.10; chest twist=18; elbow_r roll=80
+pose m: hips up=-0.05; foot_l at=0.16,0,-0.18; foot_r at=-0.14,0,0.18; hand_r at=0.42,1.32,0.10; hand_l at=0.42,1.26,-0.10; elbow_r roll=0
+pose l: hips up=-0.08 turn=8; foot_l at=0.16,0,-0.18; foot_r at=-0.14,0,0.18; hand_r at=0.36,1.20,-0.10; hand_l at=0.34,1.10,-0.34; chest twist=-18; elbow_l roll=80
+at 0 r
+at 0.2 m
+at 0.4 l
+at 0.6 m: hand_r at=0.40,1.02,0.10; hand_l at=0.40,1.0,-0.10
+at 0.8 r
+lag 0.03

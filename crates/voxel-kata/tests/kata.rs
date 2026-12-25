@@ -13,12 +13,19 @@ fn ready(name: &str) -> Motion {
 
 #[test]
 fn every_move_that_comes_with_it_is_good() {
-    for (name, _, source) in moves::MOVES {
-        let kata = parse(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let seen = eyes::look_kata(&kata);
-        assert!(seen.scores.overall >= 8.0, "{name}: {}", seen.verdict);
-        assert!(!seen.timeline.is_empty() && !seen.figures.is_empty());
-    }
+    let check = |moves: &[(&str, &str, &str)]| {
+        for (name, _, source) in moves {
+            let kata = parse(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let seen = eyes::look_kata(&kata);
+            assert!(seen.scores.overall >= 8.0, "{name}: {}", seen.verdict);
+            assert!(!seen.timeline.is_empty() && !seen.figures.is_empty());
+        }
+    };
+    std::thread::scope(|s| {
+        for some in moves::MOVES.chunks(moves::MOVES.len().div_ceil(4)) {
+            s.spawn(move || check(some));
+        }
+    });
 }
 
 #[test]
@@ -763,4 +770,52 @@ fn a_dash_is_not_scored_as_sliding() {
         let k = parse(moves::source(name).unwrap()).unwrap();
         assert!(!eyes::look_kata(&k).verdict.contains("slid"), "{name}");
     }
+}
+
+#[test]
+fn recordings_with_biovision_names_are_read() {
+    let m = ready("walk");
+    let mut text = bvh::write(&m);
+    for (s, side) in [("_l", "Left"), ("_r", "Right")] {
+        for (ours, theirs) in [
+            ("collar", "Collar"),
+            ("arm", "Shoulder"),
+            ("elbow", "Elbow"),
+            ("hand", "Wrist"),
+            ("leg", "Hip"),
+            ("knee", "Knee"),
+            ("foot", "Ankle"),
+            ("toe", "Toe"),
+        ] {
+            text = text.replace(&format!("JOINT {ours}{s}\n"), &format!("JOINT {side}{theirs}\n"));
+        }
+    }
+    let read = bvh::read(&text, &bvh::Options::default()).unwrap();
+    let names = |b: &Body| b.bones.iter().map(|b| b.name.clone()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names(&read.body), names(&m.body));
+}
+
+/// Badly placed markers make a knee fold backwards: on another body it
+/// folds forwards, and the foot is where it was.
+#[test]
+fn a_knee_that_was_recorded_backwards_is_put_right() {
+    let mut m = made("pose a: legs swing=10; knees bend=25\npose b: legs swing=20; knees bend=30\nat 0 a\nat 1 b");
+    let n = m.body.bones.len();
+    let (leg, knee, foot) = ("leg_l", "knee_l", "foot_l");
+    let [leg, knee, foot] = [leg, knee, foot].map(|b| m.body.index(b).unwrap());
+    let half = glam::DQuat::from_rotation_y(std::f64::consts::PI);
+    let feet: Vec<_> = m.all_placed();
+    for f in 0..m.frames() {
+        let t = &mut m.turns[f * n..(f + 1) * n];
+        // The thigh leans back and turns about; the foot still points ahead.
+        t[leg] = glam::DQuat::from_rotation_z(-0.6) * t[leg] * half;
+        t[foot] = half * t[foot];
+    }
+    let was = m.placed(5);
+    let now = change::onto(&m, &Body::human(1.75));
+    let p = now.placed(5);
+    assert!(p.at[foot].distance(was.at[foot]) < 0.03, "{} {}", p.at[foot], was.at[foot]);
+    let ahead = |p: &voxel_kata::motion::Placed| p.at[knee].x - (p.at[leg].x + p.at[foot].x) / 2.0;
+    assert!(ahead(&was) < 0.0 && ahead(&p) > 0.0, "{} {}", ahead(&was), ahead(&p));
+    assert!(ahead(&feet[5]) > 0.0);
 }

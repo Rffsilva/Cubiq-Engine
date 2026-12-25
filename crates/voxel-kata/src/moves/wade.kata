@@ -1,0 +1,12 @@
+// Wades through deep snow or water, lifting the knees high and pushing forward, arms out; a loop, written for the engine.
+loop
+pose a: hips bend=16 up=-0.10; foot_l at=0.26,0,-0.13; foot_r at=-0.34,0,0.13 point=40; arm_l swing=-10 spread=44; arm_r swing=36 spread=46; elbows bend=52; spine bend=10 lean=4; chest twist=-10; head bend=6
+pose b: hips bend=20 up=-0.13; foot_l at=-0.02,0,-0.10; foot_r at=0.12,0.40,0.17 point=26; arm_l swing=24 spread=50; arm_r swing=10 spread=54; elbows bend=50; spine bend=12 lean=-7; head bend=6
+pose c = mirror a
+pose d = mirror b
+at 0 a
+at 0.48 b: hips fwd=0.34
+at 0.85 c: hips fwd=0.6
+at 1.33 d: hips fwd=0.94
+at 1.7 a: hips fwd=1.2
+lag 0.04

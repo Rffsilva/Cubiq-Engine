@@ -1,0 +1,26 @@
+// Claps the hands, applauding, written for the engine.
+base cmu/111_28 to=3
+pose open: hand_l at=0.34,1.16,-0.17; hand_r at=0.36,1.18,0.17; elbow_l roll=-20; elbow_r roll=-20
+pose shut: hand_l at=0.36,1.15,-0.035; hand_r at=0.36,1.19,0.035; elbow_l roll=-20; elbow_r roll=-20
+at 0 open
+at 0.13 shut snap
+at 0.31 open
+at 0.44 shut snap
+at 0.63 open: hand_r at=0.37,1.21,0.19
+at 0.76 shut snap
+at 0.95 open: hand_l at=0.33,1.14,-0.19
+at 1.08 shut snap
+at 1.26 open
+at 1.39 shut snap
+at 1.58 open
+at 1.71 shut snap
+at 1.90 open: hand_r at=0.37,1.21,0.19
+at 2.03 shut snap
+at 2.22 open
+at 2.35 shut snap
+at 2.54 open
+at 2.67 shut snap
+at 3 open
+wave chest twist=2 every=0.63
+wave head bend=3 every=1.26
+lag 0.03
