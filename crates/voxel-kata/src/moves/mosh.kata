@@ -1,0 +1,13 @@
+// Mosh pit dancing: jumps and shoves with the shoulders, fists up, written for the engine.
+loop
+pose dn: hips up=-0.16 bend=10; foot_l at=0.05,0,-0.13; foot_r at=0.05,0,0.13; arms swing=100 spread=26; elbows bend=100
+pose up: hips up=0.16; legs swing=6; knees bend=18; feet point=30; arms swing=140 spread=26; elbows bend=60
+at 0 dn
+at 0.26 up
+at 0.5 dn: hips lean=10 right=0.12; chest twist=20
+at 0.76 up: hips right=0.05
+at 1.0 dn: hips lean=-10 right=-0.1; chest twist=-20
+at 1.26 up: hips right=0
+at 1.5 dn
+lag 0.01
+life 1

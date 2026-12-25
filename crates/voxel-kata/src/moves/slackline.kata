@@ -1,0 +1,14 @@
+// Slacklining: balances on a slack rope, arms high to the sides, the hips swaying, one careful step, written for the engine.
+pose bal: foot_r at=0.10,0,0; foot_l at=-0.16,0,0.02 point=10; arms spread=112; elbows bend=52
+at 0 bal
+at 0.5 bal: hips lean=9; arm_l spread=135; arm_r spread=88
+at 0.95 bal: hips lean=-10; arm_l spread=84; arm_r spread=140; spine lean=8
+at 1.4 bal: hips lean=6; arm_l spread=128
+at 1.9 bal: hips lean=-5; leg_l swing=30 spread=16; knee_l bend=40; arm_r spread=132
+at 2.4 bal: hips lean=7; leg_l swing=42 spread=12; knee_l bend=30; arm_l spread=140; arm_r spread=90
+at 2.9 bal: foot_l at=0.20,0,0; foot_r at=-0.12,0,0.02 point=12; hips lean=-6
+at 3.5 bal: foot_l at=0.18,0,0; foot_r at=-0.14,0,0.02 point=12; hips lean=7; arm_r spread=88
+at 4.1 bal: foot_l at=0.18,0,0; foot_r at=-0.14,0,0.02 point=12; hips lean=-4
+wave hips lean=3 every=0.6
+life 0.8
+lag 0.03

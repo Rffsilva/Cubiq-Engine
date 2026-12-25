@@ -1,0 +1,12 @@
+// Swings on a trapeze: hangs by the hands, the body swinging forward and back with the legs, written for the engine.
+loop
+pose f: hips bend=-34 fwd=0.5 up=0.42; arms swing=176 spread=6; legs swing=34; feet point=40
+pose m: hips bend=0 fwd=0 up=0.3; arms swing=178 spread=6; legs swing=-6; feet point=40
+pose b: hips bend=34 fwd=-0.5 up=0.42; arms swing=176 spread=6; legs swing=-28; knees bend=24; feet point=40
+at 0 f
+at 0.6 m
+at 1.2 b
+at 1.8 m: legs swing=14
+at 2.4 f
+lag 0.02
+life 1

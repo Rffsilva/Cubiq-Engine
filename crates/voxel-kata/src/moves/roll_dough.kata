@@ -1,0 +1,17 @@
+// Rolling pastry or pizza dough with a rolling pin: both hands roll away and back on the table, written for the engine.
+base cmu/79_90 to=5
+pose k: hips bend=14; hand_l at=0.34,0.98,-0.2; hand_r at=0.34,0.98,0.2; neck bend=14; head bend=16
+pose f = k: hips bend=26; hand_l at=0.6,0.96,-0.2; hand_r at=0.6,0.96,0.2
+at 0 k
+at 0.5 f
+at 1.0 k
+at 1.5 f
+at 2.0 k
+at 2.5 f: chest twist=8
+at 3.0 k: chest twist=8
+at 3.5 f
+at 4.0 k
+at 4.5 f
+at 5 k
+lag 0.03
+life 1

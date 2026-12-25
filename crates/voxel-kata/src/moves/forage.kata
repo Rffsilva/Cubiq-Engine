@@ -1,0 +1,14 @@
+// Mushroom foraging: walks bent over searching the ground, stoops and picks something up, written for the engine.
+pose w1: hips bend=26; foot_r at=0.24,0,0.10; foot_l at=-0.2,0,-0.10 point=16; arms swing=10 spread=10; elbows bend=30; neck bend=6; head bend=12
+pose w2 = mirror w1
+pose st: hips bend=66 up=-0.36; foot_r at=0.24,0,0.12; foot_l at=-0.16,0,-0.12 point=30; hand_r at=0.46,0.08,0.14; hand_l at=0.24,0.56,-0.1; neck bend=-4
+at 0 w1: hips fwd=0
+at 0.7 w2: hips fwd=0.4; head twist=20
+at 1.4 w1: hips fwd=0.8; head twist=-20
+at 2.2 st: hips fwd=0.95
+at 2.8 st: hand_r at=0.5,0.08,0.05; hips fwd=0.95
+at 3.4 w1: hips fwd=1.0; hand_r at=0.26,1.0,0.0; hand_l at=0.26,0.98,-0.08
+at 4.1 w2: hips fwd=1.4; head twist=14
+at 4.8 w1: hips fwd=1.8; head twist=-14
+lag 0.03
+life 1

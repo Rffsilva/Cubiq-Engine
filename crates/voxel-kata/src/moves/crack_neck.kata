@@ -1,0 +1,13 @@
+// Cracking the neck and knuckles: tips the head hard to one side with a hand, then the other, then presses the fists, written for the engine.
+base cmu/77_02 to=5
+pose n: arms swing=4 spread=8; elbows bend=20
+at 0 n
+at 0.6 n: head lean=26; neck lean=14; hand_r at=0.06,1.62,0.02; hand_l at=0.16,1.44,-0.04
+at 1.2 n: head lean=32; neck lean=18; hand_r at=0.06,1.6,0.05; hand_l at=0.16,1.44,-0.04
+at 2.0 n: head lean=-26; neck lean=-14; hand_l at=0.06,1.62,-0.02; hand_r at=0.16,1.44,0.04
+at 2.6 n: head lean=-32; neck lean=-18; hand_l at=0.06,1.6,-0.05; hand_r at=0.16,1.44,0.04
+at 3.4 n: hand_l at=0.30,1.18,-0.05; hand_r at=0.30,1.18,0.05
+at 3.9 n: hand_l at=0.34,1.14,-0.04; hand_r at=0.34,1.14,0.04; chest bend=6
+at 5 n
+lag 0.03
+life 1

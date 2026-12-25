@@ -1,0 +1,11 @@
+// Riding a segway or a hoverboard: stands still and straight on it, leans a little to go, hands on the bar, written for the engine.
+loop
+pose s: hips bend=4 up=0.16; foot_l at=0.02,0.16,-0.12; foot_r at=0.02,0.16,0.12; hand_l at=0.38,1.08,-0.16; hand_r at=0.38,1.08,0.16
+at 0 s: hips fwd=0
+at 0.8 s: hips bend=9 fwd=0.8; chest bend=4
+at 1.3 s: hips fwd=1.35; head twist=16
+at 1.8 s: chest lean=5; hips bend=6 lean=4 fwd=2.0 turn=10
+at 2.8 s: hips bend=2 lean=-3 fwd=3.0 turn=4
+at 3.6 s: hips bend=4 fwd=3.7 turn=0
+lag 0.06
+life 1

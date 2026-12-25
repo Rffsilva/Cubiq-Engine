@@ -1,0 +1,14 @@
+// Snatch: weight lifting, throws the barbell from the floor to overhead in one pull, caught in a deep squat, written for the engine.
+pose down: hips bend=60 up=-0.32; hand_l at=0.26,0.24,-0.5; hand_r at=0.26,0.24,0.5; neck bend=-20; head bend=-12; foot_l at=0.12,0,-0.13; foot_r at=0.12,0,0.13
+pose pull: hips bend=2; hand_l at=0.18,1.05,-0.45; hand_r at=0.18,1.05,0.45; feet point=18
+pose catch: hips up=-0.5 bend=18; foot_l at=0.14,0,-0.22; foot_r at=0.14,0,0.22; hand_l at=0.12,1.5,-0.5; hand_r at=0.12,1.5,0.5
+pose top: foot_l at=0,0,-0.18; foot_r at=0,0,0.18; hand_l at=0.02,1.95,-0.5; hand_r at=0.02,1.95,0.5
+at 0 down
+at 0.6 down
+at 1.25 pull
+at 1.6 catch
+at 2.1 catch
+at 3.2 top
+at 4.4 top
+life 0.6
+lag 0.03

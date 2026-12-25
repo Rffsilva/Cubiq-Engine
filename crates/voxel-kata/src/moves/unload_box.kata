@@ -1,0 +1,13 @@
+// Unloading a truck or packing: lifts a box from high, turns and sets it down low, again, written for the engine.
+loop
+pose hi: hips bend=2 turn=0; foot_l at=0.1,0,-0.14; foot_r at=0.02,0,0.14; hand_l at=0.44,1.28,-0.2; hand_r at=0.44,1.28,0.2
+pose lo: hips bend=52 up=-0.28 turn=90; foot_l at=0.16,0,-0.16; foot_r at=0.0,0,0.16; hand_l at=0.44,0.42,-0.2; hand_r at=0.44,0.42,0.2; neck bend=-10
+at 0 hi
+at 0.5 hi: hand_l at=0.3,1.08,-0.2; hand_r at=0.3,1.08,0.2
+at 1.1 hi: hips turn=60; hand_l at=0.28,1.0,-0.2; hand_r at=0.28,1.0,0.2
+at 1.9 lo
+at 2.1 lo
+at 2.9 hi: hips turn=40; arms swing=10 spread=10; elbows bend=20
+at 3.5 hi
+lag 0.03
+life 1

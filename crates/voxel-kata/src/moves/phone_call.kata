@@ -1,0 +1,13 @@
+// Talking on the phone: one hand holds it to the ear, the other gestures, shifting from foot to foot, written for the engine.
+base cmu/141_20 to=6
+pose c: hand_r at=0.06,1.55,0.13; arm_r spread=30; head lean=8; arm_l swing=10 spread=8; elbow_l bend=50
+at 0 c
+at 1.0 c: hand_l at=0.36,1.16,-0.28; head twist=10
+at 1.5 c: hand_l at=0.30,1.08,-0.16
+at 2.1 c: hand_l at=0.38,1.18,-0.32
+at 3.0 c: head bend=8
+at 4.0 c: hand_l at=0.34,1.12,-0.3; head twist=-10
+at 4.6 c: hand_l at=0.30,1.05,-0.18
+at 6 c
+lag 0.03
+life 1

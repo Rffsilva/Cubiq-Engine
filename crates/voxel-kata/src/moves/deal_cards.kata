@@ -1,0 +1,14 @@
+// Dealing cards: holds the pack in one hand and flicks cards out round the table, written for the engine.
+loop
+pose s: hips up=-0.46 fwd=-0.2 bend=8; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=8; hand_l at=0.26,0.86,-0.08; hand_r at=0.28,0.88,0.02; neck bend=8; head bend=10
+at 0 s
+at 0.22 s: hand_r at=0.50,0.84,-0.22
+at 0.44 s
+at 0.66 s: hand_r at=0.56,0.84,-0.04
+at 0.88 s
+at 1.1 s: hand_r at=0.52,0.84,0.18
+at 1.32 s
+at 1.54 s: hand_r at=0.36,0.82,0.34
+at 1.76 s
+lag 0.03
+life 1

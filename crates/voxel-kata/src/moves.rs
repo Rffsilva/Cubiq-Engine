@@ -26,7 +26,11 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ("limp", "Walking with a hurt leg; a loop", include_str!("moves/limp.kata")),
     ("crawl", "Crawling on hands and knees; a loop", include_str!("moves/crawl.kata")),
     ("jump", "A high jump on the spot", include_str!("moves/jump.kata")),
-    ("long_jump", "A jump forward", include_str!("moves/long_jump.kata")),
+    (
+        "long_jump",
+        "A jump forward. Also: triple jump",
+        include_str!("moves/long_jump.kata"),
+    ),
     (
         "cheer",
         "Both fists up with a small jump. Written by hand",
@@ -60,7 +64,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ("jump_kick", "A jumping, spinning kick", include_str!("moves/jump_kick.kata")),
     (
         "ball_kick",
-        "A run-up and a kick of a ball on the ground",
+        "A run-up and a kick of a ball on the ground. Also: kicking a field goal, playing kickball, shooting a goal, taking a penalty",
         include_str!("moves/ball_kick.kata"),
     ),
     (
@@ -160,7 +164,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "bat_swing",
-        "A right-handed baseball swing (home plate in front, the pitcher to the left)",
+        "A right-handed baseball swing (home plate in front, the pitcher to the left). Also: playing rounders, playing softball",
         include_str!("moves/bat_swing.kata"),
     ),
     (
@@ -195,7 +199,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "sprint",
-        "A fast run at 5 m/s, one stride (two steps); a loop",
+        "A fast run at 5 m/s, one stride (two steps); a loop. Also: chasing, jaywalking, running on a treadmill",
         include_str!("moves/sprint.kata"),
     ),
     (
@@ -310,7 +314,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "drink",
-        "Lifts a flask in the right hand, takes a sip with the head back, lowers it",
+        "Lifts a flask in the right hand, takes a sip with the head back, lowers it. Also: tasting wine, drinking shots, tasting beer",
         include_str!("moves/drink.kata"),
     ),
     (
@@ -320,7 +324,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "push_box",
-        "Pushes a heavy box, furniture, a cart or a car: leans low into it and drives it along at 0.5 m/s; a loop",
+        "Pushes a heavy box, furniture, a cart or a car: leans low into it and drives it along at 0.5 m/s; a loop. Also: pushing a car, pushing a cart, pushing a wheelchair",
         include_str!("moves/push_box.kata"),
     ),
     (
@@ -601,7 +605,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "aim_rifle",
-        "Shoulders a rifle or paintball gun, aims and fires three shots. Written by hand",
+        "Shoulders a rifle or paintball gun, aims and fires three shots. Also: playing laser tag, playing paintball. Written by hand",
         include_str!("moves/aim_rifle.kata"),
     ),
     (
@@ -611,7 +615,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "badminton",
-        "A badminton smash: turns side on, jumps off, whips the racket over. Written by hand",
+        "A badminton smash: turns side on, jumps off, whips the racket over. Also: playing squash or racquetball. Written by hand",
         include_str!("moves/badminton.kata"),
     ),
     (
@@ -641,7 +645,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "canoe",
-        "Kneels in a canoe and paddles, first on the left, then on the right; a loop. Written by hand",
+        "Kneels in a canoe and paddles, first on the left, then on the right; a loop. Also: docking a boat. Written by hand",
         include_str!("moves/canoe.kata"),
     ),
     (
@@ -661,7 +665,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "clap",
-        "Claps the hands, applauding. Written by hand",
+        "Claps the hands, applauding. Also: applauding. Written by hand",
         include_str!("moves/clap.kata"),
     ),
     (
@@ -676,7 +680,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "cook",
-        "Cooks at a stove: shakes the pan, tosses, turns the food. Written by hand",
+        "Cooks at a stove: shakes the pan, tosses, turns the food. Also: barbequing, cooking sausages, poaching eggs, roasting marshmallows. Written by hand",
         include_str!("moves/cook.kata"),
     ),
     (
@@ -711,7 +715,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "eat_table",
-        "Sits at a table eating with a spoon; a loop. Written by hand",
+        "Sits at a table eating with a spoon; a loop. Also: dining, eating cake, eating spaghetti, eating nachos. Written by hand",
         include_str!("moves/eat_table.kata"),
     ),
     (
@@ -731,7 +735,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "fishing",
-        "Casts a fishing rod overhead and reels in. Written by hand",
+        "Casts a fishing rod overhead and reels in. Also: casting a fishing line. Written by hand",
         include_str!("moves/fishing.kata"),
     ),
     (
@@ -741,7 +745,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "float",
-        "Floats without gravity, weightless, turning slowly, limbs drifting; a loop. Written by hand",
+        "Floats without gravity, weightless, turning slowly, limbs drifting; a loop. Also: being in zero gravity. Written by hand",
         include_str!("moves/float.kata"),
     ),
     (
@@ -766,7 +770,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "guitar",
-        "Plays the guitar standing: left hand on the neck, right hand strums. Written by hand",
+        "Plays the guitar standing: left hand on the neck, right hand strums. Also: playing lute, playing ukulele, playing bass guitar, playing banjo. Written by hand",
         include_str!("moves/guitar.kata"),
     ),
     (
@@ -791,7 +795,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "hug",
-        "Opens the arms, steps in and hugs someone, pats the back. Written by hand",
+        "Opens the arms, steps in and hugs someone, pats the back. Also: kissing, hugging a baby. Written by hand",
         include_str!("moves/hug.kata"),
     ),
     (
@@ -801,7 +805,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "ice_skate",
-        "Ice skating: skates on ice in long gliding strokes, arms swinging across; a loop on the spot, move it at 3.6 m/s. Written by hand",
+        "Ice skating: skates on ice in long gliding strokes, arms swinging across; a loop on the spot, move it at 3.6 m/s. Also: speed skating. Written by hand",
         include_str!("moves/ice_skate.kata"),
     ),
     (
@@ -831,7 +835,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "light_fire",
-        "Kneels at a campfire, lights it and blows on the flame. Written by hand",
+        "Kneels at a campfire, lights it and blows on the flame. Also: cooking on a campfire. Written by hand",
         include_str!("moves/light_fire.kata"),
     ),
     (
@@ -866,12 +870,12 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "pick_apples",
-        "Reaches up to pick apples from a tree and puts them in a bag on the hip. Written by hand",
+        "Reaches up to pick apples from a tree and puts them in a bag on the hip. Also: decorating the christmas tree. Written by hand",
         include_str!("moves/pick_apples.kata"),
     ),
     (
         "propose",
-        "Kneels on one knee and proposes marriage, holding out a ring. Written by hand",
+        "Kneels on one knee and proposes marriage, holding out a ring. Also: marriage proposal. Written by hand",
         include_str!("moves/propose.kata"),
     ),
     (
@@ -881,12 +885,12 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "pull_ups",
-        "Pull-ups on a high bar: from hanging to the chin over the bar; a loop. Written by hand",
+        "Pull-ups on a high bar: from hanging to the chin over the bar; a loop. Also: pull up. Written by hand",
         include_str!("moves/pull_ups.kata"),
     ),
     (
         "push_ups",
-        "Push-ups on the floor, straight as a board; a loop. Written by hand",
+        "Push-ups on the floor, straight as a board; a loop. Also: push up. Written by hand",
         include_str!("moves/push_ups.kata"),
     ),
     (
@@ -936,12 +940,12 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "sing",
-        "Sings into a microphone, the free hand reaching out with the words. Written by hand",
+        "Sings into a microphone, the free hand reaching out with the words. Also: karaoke, gospel singing in church, busking. Written by hand",
         include_str!("moves/sing.kata"),
     ),
     (
         "sit_ups",
-        "Sit-ups on the floor with the hands at the temples; a loop. Written by hand",
+        "Sit-ups on the floor with the hands at the temples; a loop. Also: situp. Written by hand",
         include_str!("moves/sit_ups.kata"),
     ),
     (
@@ -956,7 +960,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "skim_stone",
-        "Skims a flat stone over water: low sidearm throw. Written by hand",
+        "Skims a flat stone over water: low sidearm throw. Also: skipping a stone, skipping stones. Written by hand",
         include_str!("moves/skim_stone.kata"),
     ),
     (
@@ -1011,17 +1015,17 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "stroke_cat",
-        "Squats down and strokes a cat along its back. Written by hand",
+        "Squats down and strokes a cat along its back. Also: petting an animal. Written by hand",
         include_str!("moves/stroke_cat.kata"),
     ),
     (
         "surf",
-        "Surfing: rides a surfboard sideways, low, arms out for balance; a loop. Written by hand",
+        "Surfing: rides a surfboard sideways, low, arms out for balance; a loop. Also: bodysurfing. Written by hand",
         include_str!("moves/surf.kata"),
     ),
     (
         "table_tennis",
-        "Table tennis rally: quick forehand and backhand strokes on springy legs; a loop. Written by hand",
+        "Table tennis rally: quick forehand and backhand strokes on springy legs; a loop. Also: playing ping pong. Written by hand",
         include_str!("moves/table_tennis.kata"),
     ),
     (
@@ -1031,7 +1035,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "take_photo",
-        "Lifts a camera to the eyes, takes photos, looks at the picture. Written by hand",
+        "Lifts a camera to the eyes, takes photos, looks at the picture. Also: photobombing. Written by hand",
         include_str!("moves/take_photo.kata"),
     ),
     (
@@ -1056,17 +1060,17 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "tie_shoes",
-        "Goes down on one knee and ties a shoelace. Written by hand",
+        "Goes down on one knee and ties a shoelace. Also: tying shoe laces. Written by hand",
         include_str!("moves/tie_shoes.kata"),
     ),
     (
         "trumpet",
-        "Plays the trumpet, both hands before the mouth, swaying. Written by hand",
+        "Plays the trumpet, both hands before the mouth, swaying. Also: playing a horn. Written by hand",
         include_str!("moves/trumpet.kata"),
     ),
     (
         "type_keyboard",
-        "Sits typing on a keyboard, looking at the screen; a loop. Written by hand",
+        "Sits typing on a keyboard, looking at the screen; a loop. Also: using a computer, calculating, doing sudoku. Written by hand",
         include_str!("moves/type_keyboard.kata"),
     ),
     (
@@ -1081,7 +1085,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
     ),
     (
         "walk_the_dog",
-        "Walks a dog on a leash, the arm drawn forward by it. Written by hand",
+        "Walks a dog on a leash, the arm drawn forward by it. Also: herding cattle. Written by hand",
         include_str!("moves/walk_the_dog.kata"),
     ),
     (
@@ -1103,6 +1107,601 @@ pub const MOVES: &[(&str, &str, &str)] = &[
         "write_desk",
         "Sits at a desk writing by hand, line after line; a loop. Written by hand",
         include_str!("moves/write_desk.kata"),
+    ),
+    (
+        "deadlift",
+        "Deadlift: grips a heavy barbell on the floor, stands up with it, sets it down; a loop. Also: deadlifting, weight lifting. Written by hand",
+        include_str!("moves/deadlift.kata"),
+    ),
+    (
+        "clean_and_jerk",
+        "Clean and jerk: pulls the barbell to the shoulders, dips and drives it overhead. Also: olympic weight lifting. Written by hand",
+        include_str!("moves/clean_and_jerk.kata"),
+    ),
+    (
+        "snatch_lift",
+        "Snatch: weight lifting, throws the barbell from the floor to overhead in one pull, caught in a deep squat. Written by hand",
+        include_str!("moves/snatch_lift.kata"),
+    ),
+    (
+        "bench_press",
+        "Bench pressing: lies on the back on a bench and presses a barbell up from the chest; a loop. Written by hand",
+        include_str!("moves/bench_press.kata"),
+    ),
+    (
+        "rope_pushdown",
+        "Rope pushdown at a cable machine: elbows at the sides, pushes the rope down to the thighs; a loop. Also: triceps. Written by hand",
+        include_str!("moves/rope_pushdown.kata"),
+    ),
+    (
+        "arm_curls",
+        "Exercising the arms: curls dumbbells, one arm after the other; a loop. Also: exercising arm, biceps curl. Written by hand",
+        include_str!("moves/arm_curls.kata"),
+    ),
+    (
+        "battle_ropes",
+        "Battle rope training: half squat, slams two heavy ropes up and down in waves; a loop. Written by hand",
+        include_str!("moves/battle_ropes.kata"),
+    ),
+    (
+        "ball_exercise",
+        "Exercising with an exercise ball: lies back over a big gym ball, feet on the floor, and crunches up; a loop. Written by hand",
+        include_str!("moves/ball_exercise.kata"),
+    ),
+    (
+        "leg_stretch",
+        "Stretching a leg: sits on the floor, one leg out, reaches for the toes. Also: hamstring stretch. Written by hand",
+        include_str!("moves/leg_stretch.kata"),
+    ),
+    (
+        "fence",
+        "Fencing, the sport: en garde, small steps forward and back, a long lunge with the foil arm straight. Written by hand",
+        include_str!("moves/fence.kata"),
+    ),
+    (
+        "cliff_dive",
+        "Dives off a cliff or a springboard into the water: arms up, leaps, folds and goes in head first. Also: diving, jumping into a pool. Written by hand",
+        include_str!("moves/cliff_dive.kata"),
+    ),
+    (
+        "rappel",
+        "Abseiling down a rope: leans back from the wall, feet on it, pushes off and slides down. Also: rappelling. Written by hand",
+        include_str!("moves/rappel.kata"),
+    ),
+    (
+        "slackline",
+        "Slacklining: balances on a slack rope, arms high to the sides, the hips swaying, one careful step. Written by hand",
+        include_str!("moves/slackline.kata"),
+    ),
+    (
+        "ice_climb",
+        "Ice climbing: swings two ice axes into the wall in turn and kicks the toes in; a loop. Written by hand",
+        include_str!("moves/ice_climb.kata"),
+    ),
+    (
+        "roller_skate",
+        "Roller skating: pushes out to the side with one skate and then the other, knees bent, arms swinging; a loop. Also: inline skating. Written by hand",
+        include_str!("moves/roller_skate.kata"),
+    ),
+    (
+        "longboard",
+        "Longboarding: rides a long board sideways downhill, crouched, leaning into turns; a loop. Also: snowboarding, skateboarding downhill. Written by hand",
+        include_str!("moves/longboard.kata"),
+    ),
+    (
+        "ski_jump",
+        "Ski jumping: crouched run down the ramp, springs up and flies leaning far forward, lands with one ski ahead. Written by hand",
+        include_str!("moves/ski_jump.kata"),
+    ),
+    (
+        "ski_cross",
+        "Skiing crosscountry: long gliding strides on skis, one pole and then the other pushed far back; a loop. Also: nordic walking. Written by hand",
+        include_str!("moves/ski_cross.kata"),
+    ),
+    (
+        "ski_slalom",
+        "Skiing slalom: fast short turns round the gates, the knees swinging from side to side; a loop. Also: ski ballet, skiing mono. Written by hand",
+        include_str!("moves/ski_slalom.kata"),
+    ),
+    (
+        "water_ski",
+        "Water skiing behind a boat: leans back on the rope, arms straight, knees bent over the waves; a loop. Also: wakeboarding, kitesurfing, windsurfing, snowkiting. Written by hand",
+        include_str!("moves/water_ski.kata"),
+    ),
+    (
+        "jet_ski",
+        "Jetskiing: rides a jet ski half standing, hands on the bars, bounced by the waves; a loop. Also: snowmobiling, quad biking. Written by hand",
+        include_str!("moves/jet_ski.kata"),
+    ),
+    (
+        "motorcycle",
+        "Motorcycling: sits on a motorcycle, knees out, hands on the handlebar, leans into the bends; a loop. Also: riding a scooter. Written by hand",
+        include_str!("moves/motorcycle.kata"),
+    ),
+    (
+        "sled",
+        "Rides a sled, a bobsled or a toboggan: sits low, legs ahead, leans into the bends; a loop. Also: tobogganing, bobsledding, luge, sled dog racing. Written by hand",
+        include_str!("moves/sled.kata"),
+    ),
+    (
+        "polo",
+        "Playing polo: on a horse, reins in the left hand, swings a long mallet down past the horse; a loop. Also: a loop. Written by hand",
+        include_str!("moves/polo.kata"),
+    ),
+    (
+        "bull_ride",
+        "Riding a mechanical bull or a bucking horse: one hand down on the rope, the other high, thrown forward and back; a loop. Also: rodeo. Written by hand",
+        include_str!("moves/bull_ride.kata"),
+    ),
+    (
+        "ride_camel",
+        "Riding a camel or an elephant: sits high and wide, rocked slowly forward and back; a loop. Also: riding elephant. Written by hand",
+        include_str!("moves/ride_camel.kata"),
+    ),
+    (
+        "hockey",
+        "Playing hockey on ice, field or road: low, the stick in both hands, dribbles the puck and shoots; a loop. Also: ice hockey, field hockey, road hockey, hurling. Written by hand",
+        include_str!("moves/hockey.kata"),
+    ),
+    (
+        "curling_stone",
+        "Curling, the sport: lunges low from the hack and slides with the stone, lets it go. Written by hand",
+        include_str!("moves/curling_stone.kata"),
+    ),
+    (
+        "golf_chip",
+        "Golf chipping: a short soft swing with a wedge from a narrow stance. Written by hand",
+        include_str!("moves/golf_chip.kata"),
+    ),
+    (
+        "disc_golf",
+        "Disc golfing: a run-up with a cross step and a flat backhand throw of the disc, arm drawn across the chest. Also: throws a frisbee. Written by hand",
+        include_str!("moves/disc_golf.kata"),
+    ),
+    (
+        "billiards",
+        "Playing billiards or pool: bends low over the table, slides the cue back and forth, strikes. Also: snooker. Written by hand",
+        include_str!("moves/billiards.kata"),
+    ),
+    (
+        "darts",
+        "Playing darts: stands side on, aims at eye height and throws with the forearm, three darts. Written by hand",
+        include_str!("moves/darts.kata"),
+    ),
+    (
+        "cricket_bat",
+        "Playing cricket: waits with the bat down, steps out and drives the ball along the ground. Written by hand",
+        include_str!("moves/cricket_bat.kata"),
+    ),
+    (
+        "shuffleboard",
+        "Playing shuffleboard: steps forward and pushes the disc along the floor with a long cue. Also: croquet. Written by hand",
+        include_str!("moves/shuffleboard.kata"),
+    ),
+    (
+        "trapeze",
+        "Swings on a trapeze: hangs by the hands, the body swinging forward and back with the legs; a loop. Also: trapezing, swinging on something. Written by hand",
+        include_str!("moves/trapeze.kata"),
+    ),
+    (
+        "crawl_swim",
+        "Swimming front crawl: flat on the water, one arm over and then the other, legs kicking; a loop. Also: freestyle. Written by hand",
+        include_str!("moves/crawl_swim.kata"),
+    ),
+    (
+        "backstroke",
+        "Swimming backstroke: on the back, the arms going over one after the other like a mill, legs kicking; a loop. Written by hand",
+        include_str!("moves/backstroke.kata"),
+    ),
+    (
+        "butterfly",
+        "Swimming butterfly stroke: both arms thrown forward over the water together, the body waving, the legs whipping; a loop. Written by hand",
+        include_str!("moves/butterfly.kata"),
+    ),
+    (
+        "scuba",
+        "Scuba diving: glides level under water, arms folded low, slow kicks of the fins; a loop. Also: snorkeling, swimming with dolphins or sharks. Written by hand",
+        include_str!("moves/scuba.kata"),
+    ),
+    (
+        "bungee",
+        "Bungee jumping: falls forward off the platform with the arms out, head down, and bounces on the cord. Also: base jumping. Written by hand",
+        include_str!("moves/bungee.kata"),
+    ),
+    (
+        "paraglide",
+        "Paragliding: hangs sitting in the harness, hands up on the lines, legs dangling; a loop. Also: parasailing, parachute, kitesurfing. Written by hand",
+        include_str!("moves/paraglide.kata"),
+    ),
+    (
+        "clarinet",
+        "Playing the clarinet: both hands down the front of a pipe held to the mouth, swaying. Also: playing oboe, playing recorder, saxophone, didgeridoo. Written by hand",
+        include_str!("moves/clarinet.kata"),
+    ),
+    (
+        "flute",
+        "Playing the flute: held out to the right side of the mouth, both elbows up, swaying. Also: playing piccolo. Written by hand",
+        include_str!("moves/flute.kata"),
+    ),
+    (
+        "trombone",
+        "Playing the trombone: one hand at the mouthpiece, the other runs the slide far out and back. Written by hand",
+        include_str!("moves/trombone.kata"),
+    ),
+    (
+        "harmonica",
+        "Playing the harmonica: both hands cupped at the mouth, sliding from side to side. Also: beatboxing, blowing a whistle, playing ocarina. Written by hand",
+        include_str!("moves/harmonica.kata"),
+    ),
+    (
+        "cello",
+        "Playing the cello: sits with the cello between the knees, left hand on the neck, draws the bow across; a loop. Also: double bass. Written by hand",
+        include_str!("moves/cello.kata"),
+    ),
+    (
+        "harp",
+        "Playing the harp: sits, both arms round the harp, the fingers plucking up and down the strings; a loop. Also: playing lyre. Written by hand",
+        include_str!("moves/harp.kata"),
+    ),
+    (
+        "accordion",
+        "Playing the accordion: pulls the bellows open and squeezes them shut, swaying. Also: playing concertina. Written by hand",
+        include_str!("moves/accordion.kata"),
+    ),
+    (
+        "bagpipes",
+        "Playing the bagpipes: the bag under the left arm, both hands on the pipe, standing straight, cheeks to the pipe. Also: bagpipe. Written by hand",
+        include_str!("moves/bagpipes.kata"),
+    ),
+    (
+        "cymbals",
+        "Playing the cymbals: swings two cymbals together in front of the chest and opens them wide. Also: crash. Written by hand",
+        include_str!("moves/cymbals.kata"),
+    ),
+    (
+        "maracas",
+        "Playing the maracas: shakes one in each hand by turns, hips swaying. Also: tambourine, shaker. Written by hand",
+        include_str!("moves/maracas.kata"),
+    ),
+    (
+        "gong",
+        "Playing the gong: swings a soft mallet round into a big hanging gong and lets it ring. Written by hand",
+        include_str!("moves/gong.kata"),
+    ),
+    (
+        "xylophone",
+        "Playing the xylophone: bends over the bars and strikes left and right with two mallets; a loop. Also: marimba, vibraphone. Written by hand",
+        include_str!("moves/xylophone.kata"),
+    ),
+    (
+        "cumbia",
+        "Cumbia: small side steps with swaying hips, one foot back and together, arms bent, swinging; a loop. Also: latin dance. Written by hand",
+        include_str!("moves/cumbia.kata"),
+    ),
+    (
+        "jumpstyle",
+        "Jumpstyle dancing: hops on the beat, kicking the legs forward and back in turn; a loop. Also: shuffle dance, hardstyle. Written by hand",
+        include_str!("moves/jumpstyle.kata"),
+    ),
+    (
+        "krump",
+        "Krumping: stomps, chest pops and wild arm swings, low and angry; a loop. Also: street dance. Written by hand",
+        include_str!("moves/krump.kata"),
+    ),
+    (
+        "square_dance",
+        "Square dancing: skips round with a partner, arm in arm, then turns back; a loop. Also: folk dance, barn dance. Written by hand",
+        include_str!("moves/square_dance.kata"),
+    ),
+    (
+        "zumba",
+        "Zumba: wide steps from side to side with rolling hips, arms sweeping across and up; a loop. Also: dance fitness. Written by hand",
+        include_str!("moves/zumba.kata"),
+    ),
+    (
+        "mosh",
+        "Mosh pit dancing: jumps and shoves with the shoulders, fists up; a loop. Also: pogo, silent disco, nightclub, crowd jumping. Written by hand",
+        include_str!("moves/mosh.kata"),
+    ),
+    (
+        "contort",
+        "Contorting: bends far back into a bridge, hands and feet on the floor. Also: contortion, back bridge. Written by hand",
+        include_str!("moves/contort.kata"),
+    ),
+    (
+        "statue",
+        "Pretending to be a statue: stands frozen in a pose, one arm out, blinks and sways a hair. Written by hand",
+        include_str!("moves/statue.kata"),
+    ),
+    (
+        "metal_detector",
+        "Metal detecting: walks slowly, sweeps the detector from side to side over the ground; a loop. Also: blowing leaves, spraying, weeding. Written by hand",
+        include_str!("moves/metal_detector.kata"),
+    ),
+    (
+        "sand_floor",
+        "Sanding the floor: bent over a machine, pushes it forward and draws it back, step by step; a loop. Also: polishing floor, using bagging machine. Written by hand",
+        include_str!("moves/sand_floor.kata"),
+    ),
+    (
+        "plaster_wall",
+        "Plastering a wall: long sweeps of the trowel up and across the wall, load it again. Also: putting wallpaper on a wall, washing a wall, tagging graffiti. Written by hand",
+        include_str!("moves/plaster_wall.kata"),
+    ),
+    (
+        "wall_roller",
+        "Rolls colour up and down a wall, both hands on the pole. Also: using a paint roller, painting a wall, washing a ceiling. Written by hand",
+        include_str!("moves/wall_roller.kata"),
+    ),
+    (
+        "sledgehammer",
+        "Using a sledge hammer: swings it from behind over the head down onto the ground; a loop. Also: driving a stake, breaking stones, chiseling. Written by hand",
+        include_str!("moves/sledgehammer.kata"),
+    ),
+    (
+        "power_tool",
+        "Using a power drill: leans in, both hands on the tool, holds it against the work and shakes. Also: drill, circular saw, jackhammer, welding, blasting sand. Written by hand",
+        include_str!("moves/power_tool.kata"),
+    ),
+    (
+        "shear_sheep",
+        "Shearing sheep: bent double over the animal between the legs, long strokes with the clippers; a loop. Also: shearing, clipping a dog. Written by hand",
+        include_str!("moves/shear_sheep.kata"),
+    ),
+    (
+        "milk_cow",
+        "Milking a cow or a goat: sits low on a stool and pulls with one hand after the other; a loop. Also: milking goat. Written by hand",
+        include_str!("moves/milk_cow.kata"),
+    ),
+    (
+        "trim_hedge",
+        "Trimming shrubs with hedge shears: opens and shuts them over the bush, moving along. Also: trimming trees, gardening. Written by hand",
+        include_str!("moves/trim_hedge.kata"),
+    ),
+    (
+        "water_plants",
+        "Watering plants: holds out the can, tips it, moves along the row. Also: pouring water, feeding animals. Written by hand",
+        include_str!("moves/water_plants.kata"),
+    ),
+    (
+        "clean_toilet",
+        "Cleaning the toilet: bends low over the bowl and scrubs round inside with a brush; a loop. Also: scrubbing, sandblasting, brushing the floor. Written by hand",
+        include_str!("moves/clean_toilet.kata"),
+    ),
+    (
+        "lay_tiles",
+        "Laying tiles on the floor: kneels, spreads, sets a tile and presses it down with both hands. Also: installing carpet, laying concrete, laying decking, sanding by hand. Written by hand",
+        include_str!("moves/lay_tiles.kata"),
+    ),
+    (
+        "build_sand",
+        "Building a sandcastle: kneels on the beach, scoops sand together with both hands and pats it; a loop. Also: making a snowman, playing with trains, building lego, clam digging. Written by hand",
+        include_str!("moves/build_sand.kata"),
+    ),
+    (
+        "forage",
+        "Mushroom foraging: walks bent over searching the ground, stoops and picks something up. Also: egg hunting, archaeological excavation, litter picking, geocaching. Written by hand",
+        include_str!("moves/forage.kata"),
+    ),
+    (
+        "unload_box",
+        "Unloading a truck or packing: lifts a box from high, turns and sets it down low, again; a loop. Also: unloading truck, delivering mail, moving furniture, packing. Written by hand",
+        include_str!("moves/unload_box.kata"),
+    ),
+    (
+        "knead",
+        "Kneading dough: leans on the table, pushes the dough away with the heels of both hands, folds it back. Also: shaping bread dough, clay pottery making, baking. Written by hand",
+        include_str!("moves/knead.kata"),
+    ),
+    (
+        "roll_dough",
+        "Rolling pastry or pizza dough with a rolling pin: both hands roll away and back on the table. Also: making pizza, making sushi, baking cookies. Written by hand",
+        include_str!("moves/roll_dough.kata"),
+    ),
+    (
+        "slice_food",
+        "Cutting food on a board: one hand holds it, the other slices with quick small strokes of a knife. Also: slicing onion, cutting apple, cutting cake, chopping vegetables, chopping meat, carving. Written by hand",
+        include_str!("moves/slice_food.kata"),
+    ),
+    (
+        "flip_pancake",
+        "Flipping a pancake: shakes the pan, tosses the pancake up with a flick and catches it. Also: frying, scrambling eggs. Written by hand",
+        include_str!("moves/flip_pancake.kata"),
+    ),
+    (
+        "peel",
+        "Peeling potatoes, apples or a banana: holds it in one hand, draws the peeler toward the body again and again. Also: peeling, sharpening knives, grating, carving pumpkin, whittling. Written by hand",
+        include_str!("moves/peel.kata"),
+    ),
+    (
+        "pour_drink",
+        "Pouring a drink: takes the bottle, tips it over the glass held in the other hand, sets it down. Also: pouring beer, pouring wine, pouring milk, making tea, opening a bottle, bartending. Written by hand",
+        include_str!("moves/pour_drink.kata"),
+    ),
+    (
+        "wash_dishes",
+        "Washing dishes at the sink: rubs a plate round with a sponge, rinses, puts it aside to the right. Also: scrubbing pots. Written by hand",
+        include_str!("moves/wash_dishes.kata"),
+    ),
+    (
+        "toss_salad",
+        "Tossing salad: two spoons go in low from both sides, lift and let fall, round the bowl. Also: mixing, preparing salad, making slime, making a cake. Written by hand",
+        include_str!("moves/toss_salad.kata"),
+    ),
+    (
+        "put_on_makeup",
+        "Putting on makeup at a mirror: leans in, dabs the face with small strokes round the eyes and cheeks. Also: putting on lipstick, foundation, mascara, eyeliner, filling eyebrows, curling eyelashes, applying cream, shaving the face. Written by hand",
+        include_str!("moves/put_on_makeup.kata"),
+    ),
+    (
+        "shave_legs",
+        "Shaving or waxing legs: sits, one foot up on an edge, long strokes along the shin up to the knee; a loop. Also: waxing legs, painting toenails, washing feet, smelling feet. Written by hand",
+        include_str!("moves/shave_legs.kata"),
+    ),
+    (
+        "fix_hair",
+        "Doing someone's hair: stands behind, both hands up at the other's head, combs, pulls and winds. Also: braiding hair, curling hair, dyeing hair, cutting hair, ironing hair, blowdrying hair, shaving head. Written by hand",
+        include_str!("moves/fix_hair.kata"),
+    ),
+    (
+        "tie_tie",
+        "Tying a necktie: both hands at the throat, crosses the ends, loops round and pulls the knot up. Also: tying a bow tie, putting on a scarf. Written by hand",
+        include_str!("moves/tie_tie.kata"),
+    ),
+    (
+        "blow_nose",
+        "Blowing the nose: brings a handkerchief up with both hands, blows, wipes, puts it away. Also: using an inhaler, gargling, sniffing. Written by hand",
+        include_str!("moves/blow_nose.kata"),
+    ),
+    (
+        "smoke",
+        "Smoking a cigarette or pipe: lifts it to the mouth, draws, lowers it, breathes the smoke up and out. Also: smoking hookah. Written by hand",
+        include_str!("moves/smoke.kata"),
+    ),
+    (
+        "chew",
+        "Eating with the hands: holds the food up with both hands, bites, chews, bites again; a loop. Also: eating burger, eating hotdog, eating watermelon, eating ice cream, eating chips, eating doughnuts, chewing gum, licking, eating carrots. Written by hand",
+        include_str!("moves/chew.kata"),
+    ),
+    (
+        "text_phone",
+        "Texting on the phone: stands with the phone in both hands before the chest, thumbs going, head bent. Also: looking at phone, using a remote control, playing controller, playing a video game, using a calculator, playing rubiks cube. Written by hand",
+        include_str!("moves/text_phone.kata"),
+    ),
+    (
+        "phone_call",
+        "Talking on the phone: one hand holds it to the ear, the other gestures, shifting from foot to foot. Also: talking on cell phone, answering the phone, listening with headphones. Written by hand",
+        include_str!("moves/phone_call.kata"),
+    ),
+    (
+        "board_game",
+        "Playing a board game or cards at a table: sits thinking, reaches out, moves a piece, sits back; a loop. Also: playing chess, checkers, dominoes, monopoly, scrabble, mahjong, poker, blackjack, playing cards, doing a jigsaw puzzle, playing marbles. Written by hand",
+        include_str!("moves/board_game.kata"),
+    ),
+    (
+        "deal_cards",
+        "Dealing cards: holds the pack in one hand and flicks cards out round the table; a loop. Also: shuffling cards, counting money, card stacking, stacking cups, stacking dice, folding napkins. Written by hand",
+        include_str!("moves/deal_cards.kata"),
+    ),
+    (
+        "sew",
+        "Sewing by hand: sits, cloth in the left hand, draws the needle through and out to the side; a loop. Also: embroidering, needle felting, threading a needle, crocheting, knitting, making jewelry, fly tying. Written by hand",
+        include_str!("moves/sew.kata"),
+    ),
+    (
+        "craft_table",
+        "Making something small at a table: sits bent over it, both hands busy close together; a loop. Also: wrapping a present, folding paper, making paper aeroplanes, scrapbooking, bookbinding, weaving a basket, assembling a computer, using a microscope, repairing, coloring in, calligraphy. Written by hand",
+        include_str!("moves/craft_table.kata"),
+    ),
+    (
+        "pottery",
+        "Clay pottery making at a wheel: sits low, both hands steady round the turning clay, draws it up slowly; a loop. Written by hand",
+        include_str!("moves/pottery.kata"),
+    ),
+    (
+        "unwrap",
+        "Opening a present: sits with it on the lap, tears the paper off with quick pulls, lifts it out. Also: unboxing, tearing paper, ripping paper, shredding paper. Written by hand",
+        include_str!("moves/unwrap.kata"),
+    ),
+    (
+        "inflate",
+        "Inflating a balloon: holds it to the mouth with both hands, breathes in, blows, again. Also: inflating balloons, blowing bubble gum, blowing out candles, blowing glass. Written by hand",
+        include_str!("moves/inflate.kata"),
+    ),
+    (
+        "crack_neck",
+        "Cracking the neck and knuckles: tips the head hard to one side with a hand, then the other, then presses the fists. Also: cracking neck, cracking knuckles, cracking back. Written by hand",
+        include_str!("moves/crack_neck.kata"),
+    ),
+    (
+        "weather_report",
+        "Presenting the weather forecast: half turned to the map, one arm sweeps over it, then back to the viewers. Also: giving a talk, auctioning, news anchoring, testifying, acting in a play. Written by hand",
+        include_str!("moves/weather_report.kata"),
+    ),
+    (
+        "give_award",
+        "Giving or receiving an award: steps up, shakes hands, takes the prize with the other hand, turns to the photo. Also: handing over. Written by hand",
+        include_str!("moves/give_award.kata"),
+    ),
+    (
+        "arrest",
+        "Arresting someone: takes the other's arms from behind, folds them down to the back and cuffs them. Also: handcuffs. Written by hand",
+        include_str!("moves/arrest.kata"),
+    ),
+    (
+        "head_bump",
+        "Headbutting: draws the head and chest back, whips the forehead forward into the other. Also: headbutt, heading a ball. Written by hand",
+        include_str!("moves/head_bump.kata"),
+    ),
+    (
+        "face_plant",
+        "Faceplanting: trips while running and falls flat on the face, arms too late. Also: tripping over. Written by hand",
+        include_str!("moves/face_plant.kata"),
+    ),
+    (
+        "jump_sofa",
+        "Jumping on a sofa or bouncy castle: bounces up and down with loose knees and flying arms; a loop. Also: jumping sofa, bouncing on a bouncy castle, splashing water. Written by hand",
+        include_str!("moves/jump_sofa.kata"),
+    ),
+    (
+        "kayak",
+        "Kayaking: sits low with straight legs, dips the paddle left and right in turn, the chest turning; a loop. Also: canoeing or kayaking, rowing. Written by hand",
+        include_str!("moves/kayak.kata"),
+    ),
+    (
+        "steer_car",
+        "Driving a car or a tractor: sits, both hands on the wheel, turns it left and right, looks aside; a loop. Also: driving tractor, steering car, riding snow blower, bulldozing, changing gear. Written by hand",
+        include_str!("moves/steer_car.kata"),
+    ),
+    (
+        "segway",
+        "Riding a segway or a hoverboard: stands still and straight on it, leans a little to go, hands on the bar; a loop. Also: hoverboarding, using segway, riding escalator. Written by hand",
+        include_str!("moves/segway.kata"),
+    ),
+    (
+        "kick_scooter",
+        "Riding a kick scooter: one foot on the board, the other pushes off the ground again and again; a loop. Also: riding scooter. Written by hand",
+        include_str!("moves/kick_scooter.kata"),
+    ),
+    (
+        "chest_pass",
+        "A chest pass: catches a ball in both hands, steps in and pushes it out from the chest. Also: playing netball, passing a ball, dodgeball, playing keepaway, playing a ball game. Written by hand",
+        include_str!("moves/chest_pass.kata"),
+    ),
+    (
+        "seated_talk",
+        "Sits in a chair and talks: leans in, one hand explains, nods, listens; a loop. Also: answering questions, attending a conference, being interviewed, acting in a play, listening, meeting, arguing at a table, testifying. Written by hand",
+        include_str!("moves/seated_talk.kata"),
+    ),
+    (
+        "unicycle",
+        "Riding a unicycle: upright on one wheel, pedalling, arms out wide, the hips swaying for balance; a loop. Also: balancing on a wheel. Written by hand",
+        include_str!("moves/unicycle.kata"),
+    ),
+    (
+        "baby_crawl",
+        "A baby crawls: on hands and knees, head up, short quick reaches, then sits back. Also: crawling baby, baby waking up, crawling child. Written by hand",
+        include_str!("moves/baby_crawl.kata"),
+    ),
+    (
+        "huddle",
+        "A huddle: bent forward, arms round the shoulders of the others, bouncing, then a shout and up. Also: huddling, team talk, historical reenactment. Written by hand",
+        include_str!("moves/huddle.kata"),
+    ),
+    (
+        "throw_ball",
+        "Throws a ball overarm: steps, elbow back and high, a whip of the arm past the ear. Also: throwing ball, throwing snowballs, throwing water balloon, passing American football. Written by hand",
+        include_str!("moves/throw_ball.kata"),
+    ),
+    (
+        "shop",
+        "Shopping: walks along the shelves, stops, takes something down, looks at it, puts it in the basket on the arm. Also: visiting the zoo, browsing. Written by hand",
+        include_str!("moves/shop.kata"),
+    ),
+    (
+        "archery",
+        "Archery: stands side on, nocks an arrow, draws the bow to the cheek, holds and lets go. Also: shooting an arrow, shooting a bow, drawing a bow, bow and arrow. Written by hand",
+        include_str!("moves/archery.kata"),
     ),
 ];
 

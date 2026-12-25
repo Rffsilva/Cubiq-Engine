@@ -1,0 +1,13 @@
+// Roller skating: pushes out to the side with one skate and then the other, knees bent, arms swinging, written for the engine.
+loop
+pose r: hips up=-0.14 bend=24 lean=8 right=0.12; foot_r at=0.02,0,0.03; foot_l at=-0.22,0.05,-0.42 point=10; arm_l swing=45 spread=16; arm_r swing=-45 spread=20; elbows bend=40; neck bend=-14
+pose m1: hips up=-0.18 bend=26 right=0; foot_r at=0.04,0,0.08; foot_l at=-0.04,0.06,-0.12; arms swing=5 spread=20; elbows bend=40; neck bend=-14
+pose l = mirror r
+pose m2 = mirror m1
+at 0 r
+at 0.32 m1
+at 0.62 l
+at 0.94 m2
+at 1.24 r
+lag 0.03
+life 1

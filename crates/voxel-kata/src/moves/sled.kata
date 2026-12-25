@@ -1,0 +1,11 @@
+// Rides a sled, a bobsled or a toboggan: sits low, legs ahead, leans into the bends, written for the engine.
+loop
+pose st: hips up=-0.82 bend=-14; legs swing=92 spread=12; knees bend=34; hand_l at=0.18,0.16,-0.3; hand_r at=0.18,0.16,0.3; spine bend=10; neck bend=12
+at 0 st
+at 0.7 st: hips lean=12
+at 1.3 st: spine bend=16
+at 2.0 st: hips lean=-12
+at 2.7 st
+wave hips bend=2 every=0.27
+lag 0.03
+life 1

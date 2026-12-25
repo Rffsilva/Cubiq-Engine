@@ -1,0 +1,22 @@
+// Playing darts: stands side on, aims at eye height and throws with the forearm, three darts, written for the engine.
+pose aim: hips turn=-50; foot_r at=0.14,0,0.02; foot_l at=-0.16,0,-0.06; arm_r swing=70 spread=34; elbow_r bend=118; head twist=46; arm_l swing=8 spread=12; elbow_l bend=50
+pose cast = aim: arm_r swing=84 spread=30; elbow_r bend=18; hips lean=5
+at 0 aim
+at 0.5 aim: elbow_r bend=122
+at 0.7 aim: elbow_r bend=124
+at 0.85 cast
+at 1.2 cast
+at 1.8 aim
+at 2.4 aim: elbow_r bend=126
+at 2.55 cast
+at 2.9 cast
+at 3.5 aim
+at 4.1 aim: elbow_r bend=126
+at 4.25 cast
+at 4.8 cast
+wave chest bend=2.5 every=2.4
+wave spine lean=2 every=3
+wave head bend=2 every=1.9
+wave arm_l swing=5 every=2.4
+wave elbow_l bend=6 every=2.4
+lag 0.03

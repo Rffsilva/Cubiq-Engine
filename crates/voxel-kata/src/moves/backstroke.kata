@@ -1,0 +1,15 @@
+// Swimming backstroke: on the back, the arms going over one after the other like a mill, legs kicking, written for the engine.
+loop
+pose r: hips bend=-86 up=0.1; arm_r swing=174 spread=6; arm_l swing=4 spread=8; feet point=40
+pose m: hips bend=-86 up=0.1; arm_r swing=150 spread=70; elbow_r bend=30; arm_l swing=90 spread=4; spine twist=14; feet point=40
+pose l = mirror r
+pose n = mirror m
+at 0 r
+at 0.45 m
+at 0.9 l
+at 1.35 n
+at 1.8 r
+wave leg_l swing=12 every=0.36
+wave leg_r swing=12 every=0.36 phase=0.5
+life 0.3
+lag 0.03

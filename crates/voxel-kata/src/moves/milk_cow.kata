@@ -1,0 +1,9 @@
+// Milking a cow or a goat: sits low on a stool and pulls with one hand after the other, written for the engine.
+loop
+pose s: hips up=-0.64 fwd=-0.16 bend=26; foot_l at=0.3,0,-0.26; foot_r at=0.3,0,0.26; hand_l at=0.52,0.56,-0.08; hand_r at=0.52,0.50,0.08; neck bend=6
+at 0 s
+at 0.35 s: hand_l at=0.52,0.46,-0.08; hand_r at=0.52,0.58,0.08
+at 0.7 s
+wave chest bend=2 every=0.7
+lag 0.03
+life 1

@@ -1,0 +1,13 @@
+// Laying tiles on the floor: kneels, spreads, sets a tile and presses it down with both hands, written for the engine.
+pose k: hips up=-0.46 bend=40; legs swing=30 spread=10; knees bend=112; feet point=50; hand_l at=0.44,0.06,-0.16; hand_r at=0.44,0.06,0.14; neck bend=-6
+at 0 k
+at 0.5 k: hand_r at=0.56,0.06,0.3
+at 1.0 k: hand_r at=0.52,0.06,-0.04
+at 1.5 k: hand_r at=0.62,0.06,0.22
+at 2.2 k: hips bend=20; hand_r at=0.16,0.2,0.36; hand_l at=0.2,0.24,0.1; chest twist=24
+at 3.0 k: hand_l at=0.56,0.06,-0.14; hand_r at=0.56,0.06,0.14; hips bend=46
+at 3.4 k: hand_l at=0.54,0.12,-0.14; hand_r at=0.54,0.12,0.14
+at 3.7 k: hand_l at=0.56,0.05,-0.14; hand_r at=0.56,0.05,0.14; hips bend=48
+at 4.4 k
+lag 0.03
+life 1

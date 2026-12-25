@@ -1,0 +1,14 @@
+// Building a sandcastle: kneels on the beach, scoops sand together with both hands and pats it, written for the engine.
+loop
+pose k: hips up=-0.60 bend=34; legs swing=52 spread=14; knees bend=136; feet point=60; hand_l at=0.40,0.10,-0.28; hand_r at=0.40,0.10,0.28; neck bend=4
+at 0 k
+at 0.6 k: hips bend=40; chest twist=5; hand_l at=0.50,0.18,-0.09; hand_r at=0.50,0.18,0.09
+at 0.9 k: hand_l at=0.50,0.26,-0.09; hand_r at=0.50,0.26,0.09
+at 1.1 k: hips bend=38
+at 1.25 k: hand_l at=0.50,0.18,-0.09; hand_r at=0.50,0.18,0.09
+at 1.6 k: hips bend=30 turn=-6; head twist=-14
+at 1.85 k: hand_l at=0.3,0.08,-0.34; hand_r at=0.52,0.24,0.06; chest twist=-12
+at 2.35 k: hips bend=40; hand_l at=0.50,0.2,-0.08; hand_r at=0.52,0.3,0.04
+at 3.0 k
+lag 0.05
+life 1

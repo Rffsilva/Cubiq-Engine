@@ -1,0 +1,23 @@
+// Trimming shrubs with hedge shears: opens and shuts them over the bush, moving along, written for the engine.
+base cmu/79_90 to=6
+pose a: hips bend=10; hand_l at=0.44,1.12,-0.26; hand_r at=0.44,1.12,0.26
+pose c = a: hand_l at=0.46,1.12,-0.07; hand_r at=0.46,1.12,0.07
+at 0 a
+at 0.3 c
+at 0.6 a
+at 0.9 c
+at 1.2 a: chest twist=10
+at 1.5 c: chest twist=10
+at 1.8 a: chest twist=14
+at 2.1 c: chest twist=14
+at 2.6 a: chest twist=-8
+at 2.9 c: chest twist=-8
+at 3.2 a: chest twist=-12
+at 3.5 c: chest twist=-12
+at 4.0 a: hand_l at=0.44,1.36,-0.26; hand_r at=0.44,1.36,0.26
+at 4.3 c: hand_l at=0.46,1.36,-0.07; hand_r at=0.46,1.36,0.07
+at 4.7 a
+at 5.0 c
+at 6 a
+lag 0.03
+life 1

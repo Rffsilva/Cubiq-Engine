@@ -1,0 +1,13 @@
+// Pouring a drink: takes the bottle, tips it over the glass held in the other hand, sets it down, written for the engine.
+base cmu/141_20 to=5
+pose p: hand_l at=0.36,1.02,-0.08; hand_r at=0.34,0.98,0.24; neck bend=12; head bend=16
+at 0 p
+at 0.7 p: hand_r at=0.36,1.2,0.10
+at 1.2 p: hand_r at=0.36,1.26,0.06; elbow_r roll=60
+at 2.4 p: hand_r at=0.36,1.3,0.05; elbow_r roll=90
+at 2.9 p: hand_r at=0.36,1.2,0.12
+at 3.6 p
+at 4.2 p: hand_l at=0.44,1.12,-0.06
+at 5 p
+lag 0.03
+life 1

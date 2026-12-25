@@ -1,0 +1,15 @@
+// Smoking a cigarette or pipe: lifts it to the mouth, draws, lowers it, breathes the smoke up and out, written for the engine.
+base cmu/141_20 to=6
+pose r: hand_r at=0.24,1.02,0.22; arm_l swing=8 spread=6; elbow_l bend=80; elbow_l roll=60
+pose m = r: hand_r at=0.14,1.48,0.06; arm_r spread=30
+at 0 r
+at 0.8 m
+at 1.5 m: chest bend=-4
+at 2.2 r
+at 2.8 r: head bend=-18; head twist=10
+at 3.6 r
+at 4.4 m
+at 5.0 m: chest bend=-4
+at 6 r
+lag 0.03
+life 1

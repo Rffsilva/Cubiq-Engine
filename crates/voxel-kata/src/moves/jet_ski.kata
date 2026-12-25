@@ -1,0 +1,11 @@
+// Jetskiing: rides a jet ski half standing, hands on the bars, bounced by the waves, written for the engine.
+loop
+pose st: hips up=-0.38 bend=26; foot_l at=0.12,0,-0.24; foot_r at=0.12,0,0.24; hand_l at=0.55,0.98,-0.32; hand_r at=0.55,0.98,0.32; neck bend=-18
+at 0 st
+at 0.35 st: hips up=-0.28
+at 0.7 st: hips up=-0.42 lean=5
+at 1.2 st: hips up=-0.3
+at 1.6 st: hips up=-0.4 lean=-5
+at 2.1 st
+lag 0.03
+life 1

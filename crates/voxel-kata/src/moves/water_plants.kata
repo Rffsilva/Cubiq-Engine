@@ -1,0 +1,13 @@
+// Watering plants: holds out the can, tips it, moves along the row, written for the engine.
+base cmu/79_90 to=6
+pose p: hand_r at=0.46,0.96,0.2; elbow_r roll=30; arm_l swing=4 spread=10; elbow_l bend=16; neck bend=10; head bend=14
+at 0 p
+at 0.8 p: hand_r at=0.52,1.04,0.16; elbow_r roll=70; hips bend=8
+at 1.8 p: hand_r at=0.52,1.04,-0.06; elbow_r roll=70; hips bend=8
+at 2.6 p: hand_r at=0.52,1.04,0.24; elbow_r roll=70; hips bend=8
+at 3.4 p
+at 4.2 p: hand_r at=0.50,1.06,0.4; elbow_r roll=70; chest twist=12; hips bend=8
+at 5.2 p: hand_r at=0.50,1.04,0.2; elbow_r roll=70; hips bend=8
+at 6 p
+lag 0.03
+life 1

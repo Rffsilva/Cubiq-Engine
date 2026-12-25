@@ -1,0 +1,11 @@
+// Curling, the sport: lunges low from the hack and slides with the stone, lets it go, written for the engine.
+pose crouch: hips up=-0.52 bend=34; foot_r at=-0.05,0,0.12 point=36; foot_l at=0.2,0,-0.12; hand_r at=0.5,0.16,0.2; hand_l at=0.4,0.4,-0.34; neck bend=-24
+pose slide: hips up=-0.58 bend=48; foot_l at=0.16,0,-0.02; leg_r swing=-46 spread=6; knee_r bend=12; foot_r point=50; hand_r at=0.68,0.16,0.14; hand_l at=0.4,0.3,-0.42; neck bend=-40
+at 0 crouch
+at 0.7 crouch: hips fwd=-0.12 up=-0.42; hand_r at=0.4,0.16,0.2
+at 1.4 slide: hips fwd=0.5
+at 2.2 slide: hips fwd=1.4
+at 3.0 slide: hips fwd=2.0; hand_r at=0.7,0.24,0.14
+at 3.8 slide: hips fwd=2.3; hand_r at=0.7,0.4,0.16
+life 0.4
+lag 0.03

@@ -1,0 +1,10 @@
+// Riding a kick scooter: one foot on the board, the other pushes off the ground again and again, written for the engine.
+loop
+pose p: hips bend=16 up=-0.08; foot_l at=0.06,0,-0.04; hand_l at=0.42,0.98,-0.18; hand_r at=0.42,0.98,0.18; foot_r at=0.28,0.06,0.12; neck bend=-8
+at 0 p
+at 0.2 p: foot_r at=0.10,0,0.12; hips up=-0.14
+at 0.45 p: foot_r at=-0.46,0.02,0.12 point=40; hips up=-0.12
+at 0.75 p: foot_r at=-0.30,0.24,0.12 point=40
+at 1.1 p
+lag 0.03
+life 1

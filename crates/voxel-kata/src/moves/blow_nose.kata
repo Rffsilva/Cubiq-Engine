@@ -1,0 +1,15 @@
+// Blowing the nose: brings a handkerchief up with both hands, blows, wipes, puts it away, written for the engine.
+base cmu/77_02 to=4
+pose r: hand_l at=0.24,1.08,-0.10; hand_r at=0.24,1.08,0.10
+pose n: hand_l at=0.16,1.50,-0.05; hand_r at=0.16,1.50,0.05; arms spread=20; chest bend=8; head bend=14
+at 0 r
+at 0.6 n
+at 0.9 n: chest bend=13; head bend=18
+at 1.2 n
+at 1.5 n: chest bend=13; head bend=18
+at 1.9 n: hand_l at=0.16,1.48,-0.08; hand_r at=0.16,1.48,0.02; head twist=6
+at 2.2 n: hand_l at=0.16,1.48,-0.02; hand_r at=0.16,1.48,0.08; head twist=-6
+at 3.0 r
+at 4 r
+lag 0.03
+life 1

@@ -1,0 +1,12 @@
+// Playing the flute: held out to the right side of the mouth, both elbows up, swaying, written for the engine.
+base cmu/141_20 to=6
+pose p: hand_l at=0.20,1.46,0.18; hand_r at=0.14,1.44,0.44; elbow_r roll=40; head twist=-24; head lean=10
+at 0 p
+at 1.2 p: chest twist=8; chest bend=-4
+at 2.4 p: chest twist=-6; chest bend=6; hand_r at=0.14,1.40,0.44
+at 3.6 p: chest twist=9; chest bend=-5
+at 4.8 p: chest twist=-4; chest bend=5
+at 6 p
+wave hands bend=5 every=0.35
+lag 0.03
+life 1

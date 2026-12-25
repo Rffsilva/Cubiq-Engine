@@ -1,0 +1,13 @@
+// Metal detecting: walks slowly, sweeps the detector from side to side over the ground, written for the engine.
+loop
+pose r: hips bend=8 turn=5; foot_r at=0.22,0,0.10; foot_l at=-0.18,0,-0.10 point=18; hand_r at=0.44,0.76,0.36; elbow_r roll=50; arm_l swing=4 spread=10; elbow_l bend=20; neck bend=14; head bend=14 twist=16
+pose m: hips bend=8; foot_r at=0.02,0,0.10; foot_l at=0.02,0.06,-0.10; hand_r at=0.5,0.76,0.12; elbow_r roll=50; arm_l swing=0 spread=10; elbow_l bend=20; neck bend=14; head bend=14
+pose l: hips bend=8 turn=-5; foot_l at=0.22,0,-0.10; foot_r at=-0.18,0,0.10 point=18; hand_r at=0.44,0.76,-0.16; elbow_r roll=50; arm_l swing=-6 spread=12; elbow_l bend=20; neck bend=14; head bend=14 twist=-16
+pose n: hips bend=8; foot_l at=0.02,0,-0.10; foot_r at=0.02,0.06,0.10; hand_r at=0.5,0.76,0.12; elbow_r roll=50; arm_l swing=0 spread=10; elbow_l bend=20; neck bend=14; head bend=14
+at 0 r: hips fwd=0
+at 0.6 m: hips fwd=0.2
+at 1.2 l: hips fwd=0.4
+at 1.8 n: hips fwd=0.6
+at 2.4 r: hips fwd=0.8
+lag 0.03
+life 1

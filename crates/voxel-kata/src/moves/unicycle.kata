@@ -1,0 +1,13 @@
+// Riding a unicycle: upright on one wheel, pedalling, arms out wide, the hips swaying for balance, written for the engine.
+loop
+pose a: hips up=0.2 bend=2 lean=4; leg_l swing=52 spread=4; knee_l bend=62; leg_r swing=18 spread=4; knee_r bend=22; arms swing=14; arm_l spread=78; arm_r spread=62; elbows bend=24
+pose b: hips up=0.2 bend=4 lean=0; leg_l swing=30 spread=4; knee_l bend=70; leg_r swing=44 spread=4; knee_r bend=40; arms swing=20 spread=70; elbows bend=28
+pose c = mirror a
+pose e = mirror b
+at 0 a: hips fwd=0
+at 0.25 b: hips fwd=0.35
+at 0.5 c: hips fwd=0.7
+at 0.75 e: hips fwd=1.05
+at 1.0 a: hips fwd=1.4
+lag 0.03
+life 1

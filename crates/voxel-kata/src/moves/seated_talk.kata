@@ -1,0 +1,14 @@
+// Sits in a chair and talks: leans in, one hand explains, nods, listens, written for the engine.
+loop
+pose s: hips up=-0.46 fwd=-0.2 bend=4; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=6; hand_l at=0.18,0.70,-0.14; hand_r at=0.20,0.72,0.12
+at 0 s
+at 0.7 s: hand_r at=0.34,1.02,0.22; spine bend=10; head bend=6
+at 1.1 s: hand_r at=0.30,0.92,0.14; spine bend=10; head bend=-2
+at 1.6 s: hand_r at=0.36,1.04,0.28; hand_l at=0.34,0.90,-0.22; head twist=14
+at 2.2 s: hand_r at=0.24,0.86,0.10; hand_l at=0.26,0.80,-0.14; head twist=14
+at 3.0 s: head bend=8
+at 3.4 s: head bend=-2
+at 3.8 s: head bend=8; head twist=-12
+at 5.0 s
+lag 0.03
+life 1

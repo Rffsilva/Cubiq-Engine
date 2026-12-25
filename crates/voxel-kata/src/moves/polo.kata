@@ -1,0 +1,14 @@
+// Playing polo: on a horse, reins in the left hand, swings a long mallet down past the horse, written for the engine.
+loop
+pose sit: hips up=0.30 bend=3; legs swing=48 spread=26; knees bend=74; feet point=-12; hand_l at=0.36,1.38,-0.05; arm_r swing=150 spread=40; elbow_r bend=40
+pose hit = sit: hips up=0.36 bend=12; arm_r swing=-6 spread=34; elbow_r bend=4; spine lean=14; chest twist=8; head bend=14
+pose past = sit: hips up=0.36 bend=12; arm_r swing=70 spread=20; elbow_r bend=10; spine lean=10; chest twist=-14
+at 0 sit
+at 0.35 sit: hips up=0.4
+at 0.7 sit: arm_r swing=-60 spread=60; elbow_r bend=10
+at 0.95 hit
+at 1.2 past
+at 1.7 sit: hips up=0.4
+at 2.1 sit
+lag 0.03
+life 1

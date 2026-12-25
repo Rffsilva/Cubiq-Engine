@@ -1,0 +1,11 @@
+// Water skiing behind a boat: leans back on the rope, arms straight, knees bent over the waves, written for the engine.
+loop
+pose st: hips bend=-16 up=-0.24 fwd=-0.1 right=0; foot_l at=0.42,0,-0.10; foot_r at=0.42,0,0.10; hand_l at=0.48,1.04,-0.08; hand_r at=0.48,1.04,0.08; spine bend=8
+at 0 st
+at 0.6 st: hips up=-0.34
+at 1.1 st: hips up=-0.2 lean=8 right=0.12
+at 1.7 st: hips up=-0.33
+at 2.3 st: hips up=-0.2 lean=-8 right=-0.12
+at 3.0 st
+lag 0.03
+life 1

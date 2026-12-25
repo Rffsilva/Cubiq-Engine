@@ -1,0 +1,14 @@
+// Tying a necktie: both hands at the throat, crosses the ends, loops round and pulls the knot up, written for the engine.
+base cmu/141_20 to=5
+pose t: hand_l at=0.20,1.28,-0.05; hand_r at=0.22,1.26,0.06; arms spread=18; neck bend=8; head bend=8
+at 0 t
+at 0.6 t: hand_r at=0.24,1.28,-0.14
+at 1.1 t: hand_r at=0.17,1.38,-0.02
+at 1.6 t: hand_r at=0.26,1.22,0.12
+at 2.1 t: hand_r at=0.24,1.28,-0.12
+at 2.6 t: hand_r at=0.18,1.38,0.02
+at 3.2 t: hand_r at=0.22,1.12,0.03; hand_l at=0.18,1.32,-0.03
+at 3.9 t: hand_r at=0.18,1.34,0.02; hand_l at=0.22,1.08,-0.02; head bend=-10
+at 5 t
+lag 0.03
+life 1

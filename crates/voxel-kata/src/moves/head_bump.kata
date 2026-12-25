@@ -1,0 +1,10 @@
+// Headbutting: draws the head and chest back, whips the forehead forward into the other, written for the engine.
+pose st: foot_l at=0.18,0,-0.14; foot_r at=-0.16,0,0.14; hand_l at=0.4,1.3,-0.2; hand_r at=0.4,1.3,0.2
+at 0 st
+at 0.5 st: hips bend=-8; chest bend=-14; neck bend=-16; head bend=-12
+at 0.72 st snap: hips bend=16 fwd=0.1; chest bend=16; neck bend=18; head bend=14; hand_l at=0.24,1.28,-0.2; hand_r at=0.24,1.28,0.2
+at 0.95 st: hips bend=10 fwd=0.08; chest bend=8; neck bend=6
+at 1.8 st
+event 0.72 hit
+lag 0.03
+life 1

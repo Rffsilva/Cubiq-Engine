@@ -1,0 +1,9 @@
+// Exercising the arms: curls dumbbells, one arm after the other, written for the engine.
+loop
+pose a: arms swing=2 spread=8; elbow_l bend=128; elbow_r bend=12
+pose b: arms swing=2 spread=8; elbow_l bend=12; elbow_r bend=128
+at 0 a
+at 1.0 b
+at 2.0 a
+lag 0.03
+life 1

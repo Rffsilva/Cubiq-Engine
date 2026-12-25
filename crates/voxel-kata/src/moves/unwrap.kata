@@ -1,0 +1,14 @@
+// Opening a present: sits with it on the lap, tears the paper off with quick pulls, lifts it out, written for the engine.
+pose s: hips up=-0.46 fwd=-0.2 bend=8; foot_l at=0.16,0,-0.13; foot_r at=0.2,0,0.12; spine bend=10; hand_l at=0.28,0.74,-0.14; hand_r at=0.28,0.76,0.10; neck bend=12; head bend=14
+at 0 s
+at 0.4 s: hand_r at=0.24,0.98,0.40
+at 0.8 s: hand_r at=0.30,0.76,0.02
+at 1.15 s: hand_r at=0.24,0.98,0.40
+at 1.6 s: hand_l at=0.30,0.76,0.0
+at 1.95 s: hand_l at=0.24,0.98,-0.42
+at 2.4 s
+at 3.0 s: hand_l at=0.32,0.96,-0.13; hand_r at=0.32,0.96,0.13; spine bend=4
+at 4.0 s: hand_l at=0.34,1.06,-0.13; hand_r at=0.34,1.06,0.13; spine bend=0; head bend=4
+at 5.0 s
+lag 0.03
+life 1

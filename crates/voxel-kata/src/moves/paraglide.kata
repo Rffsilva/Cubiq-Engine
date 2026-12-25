@@ -1,0 +1,10 @@
+// Paragliding: hangs sitting in the harness, hands up on the lines, legs dangling, written for the engine.
+loop
+pose st: hips up=0.3 bend=-10; legs swing=62 spread=10; knees bend=48; hand_l by=0.18,0.92,-0.32; hand_r by=0.18,0.92,0.32
+at 0 st
+at 1.2 st: hips lean=8; hand_r by=0.18,0.7,0.32; legs swing=56
+at 2.4 st: legs swing=68
+at 3.6 st: hips lean=-8; hand_l by=0.18,0.7,-0.32; legs swing=56
+at 4.8 st
+lag 0.03
+life 1

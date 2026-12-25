@@ -1,0 +1,11 @@
+// Longboarding: rides a long board sideways downhill, crouched, leaning into turns, written for the engine.
+loop
+pose st: hips turn=70 up=-0.26 bend=16; foot_l on=0.34,0,0; foot_r on=-0.34,0,0; arm_l swing=20 spread=60; arm_r swing=-10 spread=55; elbows bend=30; head twist=-62
+at 0 st
+at 0.9 st: hips up=-0.4 lean=-6 bend=30; arm_l spread=80; arm_r spread=30
+at 1.8 st: hips up=-0.2 bend=4; arm_r spread=80; arm_l spread=40
+at 2.7 st: hips up=-0.42 lean=4 bend=32
+at 3.6 st
+wave spine lean=4 every=1.2
+lag 0.03
+life 1

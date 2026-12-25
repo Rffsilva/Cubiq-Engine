@@ -1,0 +1,11 @@
+// Golf chipping: a short soft swing with a wedge from a narrow stance, written for the engine.
+pose set: hips turn=88 bend=30 up=-0.05; foot_l at=0.10,0,-0.02; foot_r at=-0.10,0,-0.02; hand_l at=0.02,0.74,-0.42; hand_r at=-0.02,0.68,-0.42; spine bend=10; neck bend=14; head bend=20
+at 0 set
+at 0.8 set
+at 1.4 set: hand_l at=-0.34,0.86,-0.34; hand_r at=-0.38,0.82,-0.32; chest twist=26
+at 1.8 set: hand_l at=0.08,0.74,-0.42; hand_r at=0.04,0.68,-0.42; chest twist=-4
+at 2.1 set: hand_l at=0.40,0.92,-0.34; hand_r at=0.36,0.88,-0.34; chest twist=-30; head bend=6
+at 2.8 set: hand_l at=0.38,0.95,-0.32; hand_r at=0.34,0.9,-0.32; chest twist=-30; head bend=-6; head twist=-40
+event 1.8 hit
+lag 0.03
+life 1
