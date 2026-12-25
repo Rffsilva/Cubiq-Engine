@@ -48,9 +48,9 @@ fn alarms_clocks_clicks_and_tills_have_their_own_recipes() {
 
 #[test]
 fn neighbours_keep_their_recipes() {
-    assert_eq!(recipe("mouse squeak"), "animal");
+    assert_eq!(recipe("mouse squeak"), "squeaking");
     assert_eq!(recipe("fire crackling"), "fire");
-    assert_eq!(recipe("keyboard typing"), "device");
+    assert_eq!(recipe("keyboard typing"), "typing");
     assert_eq!(recipe("camera shutter"), "camera");
     assert_eq!(recipe("car horn"), "horn");
 }
