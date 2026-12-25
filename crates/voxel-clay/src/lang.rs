@@ -1644,6 +1644,7 @@ impl Reader {
                 r.map_err(|e| if e.line == 0 && !l.kit { Fault { line: l.n, ..e } } else { e })?;
                 *here = h;
             }
+            "animal" => self.animal(l, env, scope, here)?,
             "person" => self.person(l, env, scope, here)?,
             // A `skin` with corners is the faces of a traced model.
             "skin" | "eyes" | "hair" | "wear" if !l.words.iter().any(|w| w.starts_with("v=")) => self.dress(l, env)?,
@@ -1837,7 +1838,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style output color let part to use body person skin eyes hair wear hand_r hold pose meant for if def path cut keep paint inlay raise dent branches figure, or a shape: {}",
+                        "lines start with: model style output color let part to use body person animal skin eyes hair wear hand_r hold pose meant for if def path cut keep paint inlay raise dent branches figure, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -3573,6 +3574,9 @@ fn skin(a: &Args) -> Res<Shape> {
 }
 
 /// Works a text out into a model. `style` replaces the text's own style.
+#[path = "lang/animal.rs"]
+pub mod animal;
+
 pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
     if text.len() > 12_000_000 {
         return Err(Fault {

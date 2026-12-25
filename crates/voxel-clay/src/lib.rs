@@ -73,6 +73,11 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("wizard", include_str!("examples/wizard.clay")),
 ];
 
+/// Every animal, pose and setting of the `animal` line.
+pub fn animal_words() -> String {
+    lang::animal::words()
+}
+
 /// Every word of a `person` line, with a small example.
 pub fn person_words() -> String {
     let short: Vec<String> = voxel_human::person::SHORT.iter().map(|k| format!("`{}`", k.0)).collect();

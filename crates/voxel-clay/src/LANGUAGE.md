@@ -272,6 +272,15 @@ words, `ranger` is a whole text). Its joints are parts to put clothes,
 armour and horns on. Use it for every realistic human; build other bodies,
 creatures and stylised figures from shapes and the kit.
 
+    animal tiger height=0.95 pose=walk
+    animal horse leg=0.6 head=1.4 eye=3 collar=#8e2420
+
+`animal` does the same for animals: a real body of a cat, dog, horse, cow,
+deer, bear, bird, reptile or fish with its coat, proportions you change by
+numbers, and poses (stand walk run sit lie upright ...). Its joints are parts.
+Use it for every animal, a toy or a statue too; `{"example": "animal"}`
+lists kinds, poses and settings.
+
 `output` says how the model is shown; without it the game's look decides
 (tool `project_look`; voxels unless it was changed). `voxels`: cubes like the
 world's. `smooth`: one skin with fine pictures on it that bends at
