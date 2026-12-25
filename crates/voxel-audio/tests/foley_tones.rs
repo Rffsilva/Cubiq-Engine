@@ -25,7 +25,7 @@ fn whose_siren_it_is_does_not_pick_the_vehicle_or_the_fire() {
     ] {
         assert_eq!(recipe(w), "siren", "{w}");
     }
-    assert_eq!(recipe("truck driving past"), "vehicle");
+    assert_eq!(recipe("truck driving past"), "road");
 }
 
 #[test]
@@ -50,9 +50,9 @@ fn alarms_clocks_clicks_and_tills_have_their_own_recipes() {
 fn neighbours_keep_their_recipes() {
     assert_eq!(recipe("mouse squeak"), "animal");
     assert_eq!(recipe("fire crackling"), "fire");
-    assert_eq!(recipe("keyboard typing"), "machine");
-    assert_eq!(recipe("camera shutter"), "machine");
-    assert_eq!(recipe("car horn"), "vehicle");
+    assert_eq!(recipe("keyboard typing"), "device");
+    assert_eq!(recipe("camera shutter"), "camera");
+    assert_eq!(recipe("car horn"), "horn");
 }
 
 #[test]

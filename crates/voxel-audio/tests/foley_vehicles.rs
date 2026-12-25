@@ -24,7 +24,6 @@ fn each_kind_of_vehicle_and_machine_has_its_own_recipe() {
         ("traffic noise", "road:"),
         ("tires screeching", "skid:"),
         ("car horn", "horn:"),
-        ("police siren", "siren:"),
         ("truck air brake", "air brake:"),
         ("reversing truck beeps", "reversing:"),
         ("ice cream truck jingle", "ice cream van:"),
@@ -42,7 +41,7 @@ fn each_kind_of_vehicle_and_machine_has_its_own_recipe() {
         ("sewing machine", "running mechanism:"),
         ("gears grinding", "running mechanism:"),
         ("camera shutter", "camera:"),
-        ("clock ticking", "device:"),
+        ("typewriter", "device:"),
     ] {
         let got = recipe(words);
         assert!(got.starts_with(want), "'{words}' picked '{got}', not '{want}'");

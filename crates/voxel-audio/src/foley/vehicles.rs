@@ -110,20 +110,6 @@ pub(super) const RECIPES: &[Recipe] = &[
     )
     .rank(6040),
     generic(
-        "siren: a police car, ambulance or fire engine",
-        &[("siren", 1.5), ("sirens", 1.5), ("ambulance", 1.3), ("police", 0.8)],
-        &[
-            "Siren",
-            "Emergency vehicle",
-            "Police car (siren)",
-            "Ambulance (siren)",
-            "Fire engine, fire truck (siren)",
-        ],
-        None,
-        ONE_BED,
-    )
-    .rank(6050),
-    generic(
         "air brake: a truck's or bus's brakes letting air out",
         &[
             ("brake", 1.4),
