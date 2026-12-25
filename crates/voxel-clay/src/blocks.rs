@@ -267,7 +267,7 @@ fn thin_out(m: &mut Model, sizes: &mut [Size], gone: &mut [bool], cell: f32) {
     let mut order = Vec::new();
     for (k, i) in m.items.iter().enumerate() {
         let op = match i.op {
-            _ if i.lay != Lay::No || matches!(i.shape, Shape::Text(_) | Shape::Skin(_)) => continue,
+            _ if i.lay != Lay::No || matches!(i.shape, Shape::Text(_) | Shape::Skin(_) | Shape::Wrap(_)) => continue,
             Op::Add if i.blend > 0.0 => continue,
             Op::Add => 0,
             Op::Cut => 1,
@@ -483,6 +483,22 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
         }
         let (i, z) = (&mut m.items[k], sizes[k]);
         let e = z.sorted();
+        if let Shape::Wrap(w) = &mut i.shape {
+            // The axis stays; only letters are drawn anew on the sheet.
+            let big = w.stretch * i.stretch;
+            if let Shape::Text(t) = &w.what {
+                let high = t.height * big / cell;
+                if high < 0.6 {
+                    gone[k] = true;
+                } else if high < 6.6 {
+                    let unit = cell / big;
+                    let (new, _) = t.squares(unit, if high >= 3.3 { 1.35 } else { 0.0 }, t.deep.max(unit * 0.5));
+                    w.what = Shape::Text(std::sync::Arc::new(new));
+                }
+            }
+            small[k] = true;
+            continue;
+        }
         if let Shape::Text(t) = &i.shape {
             let axes = square(&i.frame.matrix3, 0.01);
             let high = t.height * i.stretch / cell;

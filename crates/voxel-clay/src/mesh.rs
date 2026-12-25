@@ -424,7 +424,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     // Letters need faces as fine as their strokes.
     for i in &g.items {
         // Painted ones are cut into the faces afterwards.
-        if let (Shape::Text(t), true) = (&m.items[*i].shape, m.items[*i].op != Op::Paint) {
+        if let (Some(t), true) = (m.items[*i].shape.letters(), m.items[*i].op != Op::Paint) {
             cell = cell.min(t.half * m.items[*i].stretch * 0.45);
         }
     }

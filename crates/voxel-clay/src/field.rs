@@ -211,6 +211,8 @@ pub struct Field<'a> {
     coat: crate::coat::Coat,
     /// Strokes laid onto the skin they press, by item.
     laid: Vec<Option<Item>>,
+    /// How thin each shape is, as it lies there.
+    slim: Vec<f32>,
     /// Lines and paint are at least this wide, so that they never break up:
     /// a little more than a voxel, a dot of a picture or a thousandth of
     /// the model.
@@ -229,6 +231,33 @@ pub struct Field<'a> {
 
 /// Lines and inlays find a skin this far off, as a share of the model.
 const LINE_REACH: f32 = 0.15;
+
+/// Takes out stops that lie between their neighbours anyway: each one costs
+/// time wherever the line is felt.
+fn few_stops(stops: &mut Vec<crate::shape::Stop>, off: f32) {
+    let old = std::mem::take(stops);
+    let mut from = 0;
+    stops.push(old[0]);
+    while from + 1 < old.len() {
+        let fits = |to: usize| {
+            let (a, b) = (old[from], old[to]);
+            let way = b.at - a.at;
+            old[from + 1..to].iter().all(|s| {
+                let t = (s.at - a.at).dot(way) / way.length_squared().max(1e-12);
+                (0.0..=1.0).contains(&t)
+                    && (a.at + way * t).distance(s.at) < off
+                    && (a.thin + (b.thin - a.thin) * t - s.thin).abs() < s.thin * 0.1
+                    && s.side.dot(a.side) > 0.995
+            }) && b.side.dot(a.side) > 0.995
+        };
+        let mut to = from + 1;
+        while to + 1 < old.len() && fits(to + 1) {
+            to += 1;
+        }
+        stops.push(old[to]);
+        from = to;
+    }
+}
 
 /// Four feelers in a corner-wise star tell a slope.
 const STAR: [Vec3; 4] = [
@@ -363,6 +392,7 @@ impl<'a> Field<'a> {
             lie,
             coat,
             laid: vec![None; model.items.len()],
+            slim: model.items.iter().map(|i| i.shape.thinnest()).collect(),
             least,
             soft,
             calm: 0.0,
@@ -666,6 +696,7 @@ impl<'a> Field<'a> {
         }
         for (i, new) in done {
             self.boxes[i] = new.bounds();
+            self.slim[i] = new.shape.thinnest();
             self.laid[i] = Some(new);
         }
     }
@@ -748,12 +779,17 @@ impl<'a> Field<'a> {
                 }
             })
             .collect();
+        few_stops(stops, e * 0.3 * k);
         new
     }
 
     /// An inlay moved straight in or out until its middle is on the skin.
     fn sink(&self, bare: &Group, it: &Item) -> Item {
         let mut new = it.clone();
+        if matches!(it.shape, Shape::Wrap(_)) {
+            // It goes through the skin all around already.
+            return new;
+        }
         let (lo, hi) = it.shape.bounds();
         let mid = it.frame.transform_point3((lo + hi) * 0.5);
         let e = self.size * 2e-4;
@@ -795,7 +831,7 @@ impl<'a> Field<'a> {
     /// How wide a stroke or a painted shape is at its thinnest, as shown.
     pub fn width(&self, i: usize) -> f32 {
         let it = self.lies(i);
-        (it.shape.thinnest() * it.stretch).max(self.least)
+        (self.slim[i] * it.stretch).max(self.least)
     }
 
     /// The distance to the edge of a painted shape, as wide as it is shown.
@@ -803,7 +839,7 @@ impl<'a> Field<'a> {
         let it = self.lies(i);
         let d = it.distance(p);
         // Letters that grow into each other cannot be read.
-        if self.least <= 0.0 || it.lay == Lay::Line || matches!(it.shape, Shape::Text(_)) {
+        if self.least <= 0.0 || it.lay == Lay::Line || it.shape.letters().is_some() {
             return d;
         }
         let own = match it.shape {
@@ -815,7 +851,7 @@ impl<'a> Field<'a> {
                 // Whole voxels need no more.
                 ((hi - lo) * long).min_element() * 1.2
             }
-            _ => it.shape.thinnest() * it.stretch,
+            _ => self.slim[i] * it.stretch,
         };
         d - ((self.least - own) * 0.5).max(0.0)
     }
@@ -895,7 +931,7 @@ impl<'a> Field<'a> {
                 it.shape.thickness(it.back.transform_point3(p)) * it.stretch,
                 stops.iter().map(|s| s.wide.min(s.thin)).fold(0.0, f32::max) * it.stretch,
             ),
-            s => (s.thinnest() * 0.5 * it.stretch, 0.0),
+            _ => (self.slim[i] * 0.5 * it.stretch, 0.0),
         };
         let t = (-it.distance(p) / half.max(1e-6)).clamp(0.0, 1.0);
         // Thin ends press less.

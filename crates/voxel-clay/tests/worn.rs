@@ -132,6 +132,41 @@ fn no_two_stones_are_alike_and_each_fills_its_size() {
 }
 
 #[test]
+fn a_label_follows_the_round_of_a_bottle() {
+    let can = "color tin #808080\ncyl r=0.1 height=0.4 base color=tin\n";
+    let on = |line: &str, turn: f32, y: f32| {
+        let m = parse(&format!("{can}{line}")).unwrap();
+        let f = voxel_clay::field::Field::new(&m);
+        let (s, c) = turn.to_radians().sin_cos();
+        f.paint(&f.groups[0], Vec3::new(0.1 * c, y, 0.1 * s)).0.rgb
+    };
+    // 0.3 m around a radius of 0.1 is 172 degrees: 86 to each side.
+    let label = "paint plate rect=0.3,0.1 plane=front thick=0.002 at=0,0.2,0 wrap=0.1 color=#ff0000";
+    for (turn, y, red) in [
+        (0.0, 0.2, true),
+        (80.0, 0.2, true),
+        (-80.0, 0.24, true),
+        (92.0, 0.2, false),
+        (180.0, 0.2, false),
+        (0.0, 0.27, false),
+    ] {
+        assert_eq!(on(label, turn, y).x > 0.9, red, "{turn} degrees, {y} up");
+    }
+    // A piece bends as a whole, its lines too; one that goes all around closes.
+    let piece = "def ring\n  line 0,0,-0.32 0,0,0.32 width=0.02 color=#ff0000\nend\nuse ring at=0,0.3,0 wrap=0.1";
+    for turn in [0.0, 90.0, 175.0, -100.0] {
+        assert!(on(piece, turn, 0.3).x > 0.9, "{turn}");
+        assert!(on(piece, turn, 0.33).x < 0.6, "{turn}");
+    }
+    // Raised letters stand out all along the round.
+    let m = made(&format!("{can}text \"IIIII\" height=0.05 thick=0.02 at=0,0.2,0 wrap=0.1 color=#ff0000"));
+    let far = m.at.iter().filter(|p| p.y > 0.18 && p.y < 0.22).map(|p| p.x.hypot(p.z)).fold(0.0, f32::max);
+    assert!((far - 0.11).abs() < 0.002, "{far}");
+    wrong(&format!("{can}paint ball size=0.1 wrap=0 color=tin"), 3, "radius");
+    wrong("def a\n  ball size=1 wrap=1\nend\nuse a wrap=1", 2, "wrapped already");
+}
+
+#[test]
 fn mistakes_in_wear_name_the_line() {
     let w = |s: &str, says: &str| wrong(&format!("ball size=1\nweather {s}"), 2, says);
     w("", "needs a kind");

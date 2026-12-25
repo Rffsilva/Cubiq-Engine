@@ -109,3 +109,15 @@ def house "a small house; joint house_door opens" wide=4 deep=5 wall=2.4 roof=1.
     box size=0.1,1.9,0.95 base at=0,0,0.475 round=0.02 color=beams
     ball at=0.08,0.95,0.82 size=0.08 color=glass
 end
+
+// Print for labels: flat, front out. Bend it around a bottle with wrap=.
+def barcode "a bar code to print on a pack; bend it with wrap=" wide=0.03 height=0.018 bars=16 seed=1 ink=ink
+  color ink #20201f
+  paint plate rect=wide/bars*(0.25+0.6*rnd(seed*9+i)),height plane=front thick=height*0.4 at=0,0,wide*((i+0.5)/bars-0.5) copies=bars color=ink
+end
+
+def small_print "rows of words too small to read; bend it with wrap=" wide=0.05 height=0.02 rows=5 seed=1 ink=ink
+  color ink #3a352c
+  let h = height/rows
+  paint plate rect=wide*(0.1+0.13*rnd(seed*7+i)),h*0.42 plane=front thick=height*0.4 at=0,height/2-h*(floor(i/4)+0.5),wide*((i%4)*0.23-0.38+0.05*rnd(seed*3+i)+0.08*rnd(seed+floor(i/4))) copies=rows*4-1 color=ink
+end

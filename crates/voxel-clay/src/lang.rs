@@ -98,6 +98,9 @@ struct Reader {
     /// The kit pieces being carried out right now, numbered.
     within: Vec<u32>,
     pieces: u32,
+    /// Around what the piece being carried out is bent: the frame whose up
+    /// is the axis, and how far from it.
+    wrap: Option<(Affine3A, f32)>,
     /// The line of the text that called the piece being carried out.
     at: usize,
     /// The thin ends of the newest `branches`, in the model's frame.
@@ -823,7 +826,7 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
 
 const PLACE_KEYS: &[&str] = &[
     "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail", "care", "over", "vary", "wild",
-    "seed", "land", "along", "up",
+    "seed", "land", "along", "up", "wrap",
 ];
 
 pub const SHAPES: &[&str] = &[
@@ -1796,7 +1799,7 @@ impl Reader {
                 };
                 for h in here.clone() {
                     let e = with_here(env, &h);
-                    let (mut places, of) = placing_each(&place, 1, &e, &[], &self.twigs_in(h.frame))?;
+                    let (mut places, of) = placing_each(&place, 1, &e, &["wrap"], &self.twigs_in(h.frame))?;
                     if let Some(on) = self.landing(&Args::new(&place, 1, &e))? {
                         self.land(h.frame, &mut places, &on);
                     }
@@ -1813,7 +1816,12 @@ impl Reader {
                         }
                         e.entry("i".into()).or_insert(Val::Num(0.0));
                         let p = self.params(l, &call, name, &e)?;
-                        self.call(l, name, p, h.part, h.frame * c.frame, self.model.parts[h.part].stem.clone())?;
+                        let bend = wrap_of(&Args::new(&place, 1, &e), self.wrap)?;
+                        let was = self.wrap;
+                        self.wrap = bend.map(|r| (h.frame, r)).or(was);
+                        let done = self.call(l, name, p, h.part, h.frame * c.frame, self.model.parts[h.part].stem.clone());
+                        self.wrap = was;
+                        done?;
                     }
                 }
             }
@@ -2215,6 +2223,7 @@ impl Reader {
                 depth: 1,
                 within: vec![],
                 pieces: 0,
+                wrap: None,
                 at: 0,
                 twigs: vec![],
                 limbs: Default::default(),
@@ -2470,6 +2479,7 @@ impl Reader {
         let land = self.landing(&n)?;
         let mut new: Vec<Item> = Vec::new();
         let mut spots: Vec<(Copy, Affine3A)> = Vec::new();
+        let mut bends: Vec<Option<(Affine3A, f32)>> = Vec::new();
         for i in 0..count.max(1) {
             let mut ei = e.clone();
             if count > 1 {
@@ -2545,6 +2555,7 @@ impl Reader {
                 }
                 Some(name) => Some(self.only(l, &name, h.part)?),
             };
+            let bend = wrap_of(&a, self.wrap)?;
             a.done(true)?;
             for (c, op) in places
                 .into_iter()
@@ -2570,17 +2581,24 @@ impl Reader {
                     line: if l.kit { self.at } else { l.n },
                 });
                 spots.push((c, own));
+                bends.push(bend.map(|r| (h.frame, r)).or(self.wrap));
             }
         }
         let (mut places, own): (Vec<Copy>, Vec<Affine3A>) = spots.into_iter().unzip();
         if let Some(on) = land {
             self.land(h.frame, &mut places, &on);
         }
-        for ((mut item, c), own) in new.into_iter().zip(places).zip(own) {
+        for (((mut item, c), own), bend) in new.into_iter().zip(places).zip(own).zip(bends) {
             let mut frame = h.frame * c.frame * own;
             // Words are never mirror writing, on the left side neither.
             if word == "text" && frame.matrix3.determinant() < 0.0 {
                 frame *= Affine3A::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+            }
+            if let Some((axis, r)) = bend {
+                wrapped(&mut item, axis.inverse() * frame, r);
+                item.place(axis);
+                self.model.items.push(item);
+                continue;
             }
             item.place(frame);
             if item.op != Op::Add && lay == Lay::No {
@@ -3301,6 +3319,40 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
     }
 }
 
+/// `wrap=0.04`: how far from the axis a flat thing is bent around it.
+fn wrap_of(a: &Args, outer: Option<(Affine3A, f32)>) -> Res<Option<f32>> {
+    if a.raw("wrap").is_none() {
+        return Ok(None);
+    }
+    let r = a.num("wrap", 0.0)?;
+    if r <= 0.0 || !r.is_finite() {
+        return a.bad("wrap", "the radius it goes around, in metres: wrap=0.04".into());
+    }
+    if outer.is_some() {
+        return a.bad("wrap", "this is in a piece that is wrapped already".into());
+    }
+    Ok(Some(r))
+}
+
+/// Bends a shape around the up axis: `own` lays it on the flat sheet.
+fn wrapped(item: &mut Item, own: Affine3A, r: f32) {
+    if let Shape::Tube { stops, flat } = &item.shape {
+        item.shape = Shape::Tube {
+            stops: crate::shape::tube_around(stops, own, r),
+            flat: *flat,
+        };
+        return;
+    }
+    let m = &own.matrix3;
+    item.shape = Shape::Wrap(Box::new(crate::shape::Wrap {
+        what: item.shape.clone(),
+        back: own.inverse(),
+        stretch: m.x_axis.length().min(m.y_axis.length()).min(m.z_axis.length()),
+        r,
+        deep: item.op == Op::Paint || matches!(item.op, Op::Press(_)),
+    }));
+}
+
 /// `path NAME 0,0,0 0.5,0.2,0 ...` or `path NAME helix r=0.2 height=1
 /// turns=3`: places by one name.
 fn path(l: &Line, env: &Env) -> Res<(String, Vec<String>)> {
@@ -3742,6 +3794,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         depth: 0,
         within: vec![],
         pieces: 0,
+        wrap: None,
         at: 0,
         twigs: vec![],
         limbs: Default::default(),

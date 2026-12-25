@@ -534,6 +534,28 @@ stands out, below 0 it eats in), `pits` (how ragged), `soft` (its rim),
 What draws it: `hollows edges up patches grain`, each about -1 to 2. So
 `weather rust hollows=0 up=1.5` rusts from the top. People stay clean.
 
+### Labels: things bent around a bottle
+
+    def label
+      paint plate rect=0.09,0.05 plane=front thick=0.002 color=cream
+      paint text "TOMATO" height=0.014 at=0,0.01,0 color=red
+      use barcode at=0,-0.012,-0.03 wide=0.02 height=0.012
+    end
+    part can
+      cyl r=0.035 height=0.1 base color=tin
+      use label at=0,0.05,0 wrap=0.035
+    part box at=0,0,0.2
+      box size=0.06,0.12,0.1 base color=white
+      use label at=0.03,0.06,0
+
+`wrap=0.035` bends a shape or a whole piece around the up axis of its part,
+at that radius. Draw it flat, looking to the front: up stays up, right is the
+way around, forward 0 is the skin. Without `wrap` the same piece prints a
+flat side of a carton (`turn=0,0,90` for the right side). Paint goes through
+to the skin, so a bottle may swell or narrow. It works for lines, text and
+raised shapes too: grip ribs, embossed words, a picture made of plates. From
+the kit: `barcode` and `small_print` (rows of words too small to read).
+
 ## Styles
 
 `style NAME` makes the whole model in that manner, and may be changed:

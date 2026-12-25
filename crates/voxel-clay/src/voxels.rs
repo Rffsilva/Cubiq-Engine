@@ -9,7 +9,6 @@ use crate::blocks::{Fit, Mark};
 use crate::field::{Field, Group, Paint};
 use crate::mesh::Mesh;
 use crate::model::{Model, Op, Surface};
-use crate::shape::Shape;
 use crate::tidy::{self, Grid, Look, Told};
 
 /// Filled cells of a model (or of one part of it).
@@ -882,7 +881,7 @@ fn march<'m>(
             && d >= 0.0
             && d < cell * 0.5
             && !matches!(mark(item), Mark::Rod)
-            && !matches!(f.model.items[item].shape, Shape::Text(_))
+            && f.model.items[item].shape.letters().is_none()
         {
             // How thick it is just here: felt from half a cell inside it.
             let e = (d * 0.5).clamp(cell * 0.03, cell * 0.25);
