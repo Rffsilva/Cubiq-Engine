@@ -12,3 +12,4 @@ at 3.4 aim: chest twist=-14; spine bend=6
 at 4.1 rest
 at 5 rest: head bend=20
 lag 0.03
+life 0.5

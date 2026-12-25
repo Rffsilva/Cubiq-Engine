@@ -10,3 +10,4 @@ at 5 play: chest bend=-10; head bend=-9; hand_l at=0.33,1.54,-0.06; hand_r at=0.
 at 6 play
 wave hand_r bend=5 every=0.31
 lag 0.03
+life 1

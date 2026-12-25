@@ -17,3 +17,4 @@ at 2.4 tl: hips up=-0.14 right=-0.04
 at 2.8 mirror tw: hips up=-0.09 right=-0.02; foot_l at=0.015,0,-0.059; foot_r at=-0.117,0,0.189
 at 3.2 tw: hips up=-0.08 right=0
 wave chest bend=2 every=0.4
+life 1

@@ -895,6 +895,7 @@ impl Streamer {
             let pad = voxel_core::coords::voxel_size(l);
             let c0 = ((lo - DVec3::splat(pad)) / size).floor().as_ivec3();
             let c1 = ((hi + DVec3::splat(pad)) / size).floor().as_ivec3();
+            let ceiling = ((hi.y / pad).ceil() as i32).saturating_add(1);
             for z in c0.z..=c1.z {
                 for y in c0.y..=c1.y {
                     for x in c0.x..=c1.x {
@@ -908,7 +909,11 @@ impl Streamer {
                         // Old data stays visible until the new arrives.
                         e.state = State::Queued;
                         hist_del(&mut self.tops[level], e.top);
-                        e.top = (c.y + 1) * CHUNK_VOXELS;
+                        // Only the box changes, so nothing gets higher than
+                        // it. The whole chunk's top would open the sky above
+                        // the world to rays, at far levels for kilometres,
+                        // each time something changes near the ground.
+                        e.top = e.top.max(ceiling.min((c.y + 1) * CHUNK_VOXELS));
                         hist_add(&mut self.tops[level], e.top);
                         jobs.push(Job {
                             level: l,
@@ -1421,6 +1426,26 @@ mod tests {
                 .flat_map(|m| m.values())
                 .all(|e| e.shown >= e.base || e.shown == 0)
         );
+    }
+
+    /// Rays above everything stop there, also while a change near the
+    /// ground is worked out.
+    #[test]
+    fn a_change_does_not_raise_the_world() {
+        let (mut st, mut sink) = setup(0, 0.6);
+        let p = WorldPos::from_metres(st.source().spawn_point());
+        st.update(p, Vec3::ZERO, Vec3::X, 0.016, &mut sink);
+        let (before, c) = (st.level_tops(), p.to_metres());
+        // Well under the top of every level.
+        let top = |t: &[i32], l: usize| t[l] as f64 * voxel_core::coords::voxel_size(l as LevelIndex);
+        let y = (0..before.len()).map(|l| top(&before, l)).fold(c.y, f64::min) - 4.0;
+        let low = DVec3::new(c.x, y, c.z);
+        st.invalidate(low - DVec3::splat(1.0), low + DVec3::splat(1.0), &mut sink);
+        assert_eq!(st.level_tops(), before);
+        // Something higher may come.
+        let high = top(&before, 0) + 1.0;
+        st.invalidate(low, DVec3::new(c.x, high, c.z), &mut sink);
+        assert!(top(&st.level_tops(), 0) > top(&before, 0) && top(&st.level_tops(), 0) < high + 0.5);
     }
 
     #[test]

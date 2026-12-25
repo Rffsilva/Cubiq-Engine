@@ -15,3 +15,4 @@ event 1.08 throw hand_r
 lag 0.03
 plant foot_r 0.3-0.45
 plant foot_l 0-0.14
+life 0.5

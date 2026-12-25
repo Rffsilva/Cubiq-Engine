@@ -798,6 +798,11 @@ a dog's gaits, a bird, a snake, an insect...).
   recordings, under 10 something looks off, and `stretches` says when
   (limbs that do not bend, arms out of step, even glides between poses,
   jumps). Drawn fights are exaggerated on purpose and score low.
+- Write only the poses that matter and add the line `life 1`: a net that
+  learned from recorded people adds what they do between and beside the
+  poses, and keeps hands and standing feet where you put them. Real
+  movements written as key poses fall from 60 to 5 of 100 in `seen.real`;
+  this brings most of it back. `life 0.5` adds half.
 - Anime fights: write `style anime` and read "Drawn fights" in
   `motion_language`. Poses held long and snapped between, `freeze` for the
   stop on a hit, `tempo` for slow motion; the eyes then check that every
@@ -966,7 +971,9 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   `assets/people/ronin.json`: `body` (words as
   after `person` in Clay: `model_language {"example": "person"}`), `skin`, `eyes`,
   `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
-  clothes from the skin outward. `person_file` shows the saved ones.
+  clothes from the skin outward (also `plate` with `on`, `helmet`, `gloves`,
+  and a `print`), `hand_l` and `hand_r` (`"fist"`, `"point thumb=0"`).
+  `person_file` shows the saved ones.
   Muscles show from `athletic` (or `muscle=0.6`) up and most on `strong`
   men with little fat; `hair` `bob` and `long` are parted in the middle and
   hang, the others are short or tied. Look at a face with
@@ -1022,13 +1029,21 @@ exactly that, and the engine counts whether it is so.
   `model_language {"example": "person"}` lists its words (about 190 changes
   such as `nose_width`, `lips`, `hand_size`), `ranger` is a whole text. A
   body real adults do not have is refused, with the measure that is off.
+  Armour that fits (`wear plate chest`), printed cloth, fists and things
+  held in them (`part staff in hand_r`), `pose sit`, smiles and busts are
+  words too: see "Real people" in the language.
 - More people in one model, such as a statue group or two who hold hands,
   stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
   clothes, parts and a pose. They stand still; people who move are models
   of their own.
 - Also in the language: `text "FIRST AID"` for letters, `loft` for blades and
-  hulls, `surface=wood`, `planks`, `marble` and `knit`, and a colour with
-  `clear=0.7` for glass, water and wings (see-through voxels in the game).
+  hulls, `surface=wood`, `planks`, `marble`, `knit` and `feathers`, and a
+  colour with `clear=0.7` for glass, water and wings (see-through voxels in
+  the game). `line` and `seam` lay thin trim and panel gaps on the skin,
+  `inlay` sets panes, lamps and badges into it, `along=` stands copies on a
+  curve and `path NAME helix` winds one (stairs, springs). Chrome is
+  `metal=1 rough=0.05`, car paint `rough=0.1`. The report names shapes that
+  are `buried` and strokes that touch nothing (`misses`).
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,
@@ -1546,6 +1561,8 @@ itself, so it is sharp at any size and costs the server one message.
   look at the picture, change the text, send it back with `flare_write`.
   Nature is lifelike and fights are drawn unless the words (`anime`,
   `realistic`) or `look` say otherwise. Give one look to a whole game.
+  Large lifelike clouds, fires and falls cost the most: on weak machines
+  the engine draws them a little softer to hold the frame rate.
 - `flare_language` has the whole language and the ready effects and sets.
   Read it before writing one; `flare_source` shows how a ready one is
   written, and is the best start for your own.
@@ -2536,9 +2553,50 @@ digging have power 10.
   rules with `game.set_breaking` and hear `"broken"`; `game.shoot` with
   `explode` strikes with power 10. See "Breaking things" in the script
   reference.
+- Whole buildings, a street or a city: `game.collapse{min, max}` takes a
+  building down for the price of its hole; see "Taking a city apart".
 - To see it: start a game with `play_start`, strike from a script or as a
   player, and look with `play_view`. `play_observe` says which things near
   you can break, how far they are cracked, and "you broke the barrel".
+
+## Taking a city apart
+
+Many buildings within a few seconds: use `game.collapse` for all of them,
+not explosions. Blows and loose pieces are simulated one by one, which
+is right for a few and far too slow for fifty houses.
+- Keep a list of boxes, one for each building, from the ground up with a
+  little room around it. `collapse_test {"min": [0,0,0], "max": [7,10,8]}`
+  says what of it falls, what stays, how long it takes and how high the
+  rubble lies. If it lists grass or dirt, raise `min` y. Towers over
+  16,384 cubic metres take several boxes side by side.
+- Start all in one tick (up to 64, the rest in the next), each with its own `delay`, growing with the
+  distance from the blast, and `toward` pointing away from it: a wave runs
+  through the town.
+  ```lua
+  local function blast(at, houses)
+    for _, h in ipairs(houses) do
+      local dx = (h.min[1] + h.max[1]) / 2 - at[1]
+      local dz = (h.min[3] + h.max[3]) / 2 - at[3]
+      local d = math.sqrt(dx * dx + dz * dz)
+      game.collapse{name = h.name, min = h.min, max = h.max,
+        delay = d / 25, toward = {dx, 0, dz}}
+    end
+  end
+  ```
+- The game's part happens in `"collapse"`: `down` false is the moment it
+  gives way (shake the view, clear out the furniture and the lamps
+  inside), `down` true the landing (damage who is near, score, loot).
+- Far away needs nothing from you: each player's machine draws fewer
+  and coarser pieces the further a building is.
+- `rubble` 0.35 is a heap one can climb; 0 leaves an empty plot. Rubble
+  is ordinary voxels: it can be dug, and is saved with the world. A
+  save made while buildings wait for their `delay` does not know that
+  they were to fall.
+- For the one house next to the player add a `game.strike` or two before
+  it goes: a few real pieces to bump into beside the many that are only
+  drawn.
+- Look at it with `play_step` to the middle of the fall and `play_view`;
+  `cubiq bench-collapse --houses 50 --seconds 5` times it on a machine.
 
 ## Time travel: rewind a game and find when something happened
 

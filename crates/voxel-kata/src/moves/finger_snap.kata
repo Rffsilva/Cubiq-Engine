@@ -13,3 +13,4 @@ at 1.92 b: hand_l at=0.33,1.20,-0.28
 at 2.4 a
 wave head bend=5 every=0.6
 lag 0.03
+life 0.5

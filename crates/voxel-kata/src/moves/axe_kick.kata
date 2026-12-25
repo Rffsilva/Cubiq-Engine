@@ -15,3 +15,4 @@ at 1.06 drop snap: hips fwd=0.30
 at 1.24 mirror guard: hips turn=-20 fwd=0.42 up=-0.10
 at 1.75 mirror guard stop: hips turn=-25 fwd=0.44 up=-0.05
 event 1.04 hit
+life 1

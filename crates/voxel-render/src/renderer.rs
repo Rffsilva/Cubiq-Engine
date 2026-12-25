@@ -350,7 +350,8 @@ impl Renderer {
             bloom.set_sources(&ctx, passes.images.output, [&h[0].view, &h[1].view]);
             present.set_sources(&ctx, &[&h[0].view, &h[1].view], &PresentExtra { bloom: bloom.result() });
         }
-        let flares = crate::flare::FlarePass::new(&ctx, output_format);
+        let mut flares = crate::flare::FlarePass::new(&ctx, output_format);
+        flares.lifelike_work = settings.effects_work;
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
         let pick_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pick readback"),

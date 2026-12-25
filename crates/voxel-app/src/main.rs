@@ -19,6 +19,7 @@ mod app;
 mod bench;
 mod camera;
 mod check_cli;
+mod collapse_bench;
 mod cpuframes;
 mod dist;
 mod editor;
@@ -41,6 +42,7 @@ mod platform;
 mod player;
 mod results;
 mod review_cli;
+mod ruins;
 mod sign;
 mod speed;
 mod stats;
@@ -126,6 +128,10 @@ pub struct Common {
     /// denser (m4). Default: the preset's.
     #[arg(long, global = true)]
     pub strands: Option<u32>,
+    /// What lifelike effects may cost a frame before they are drawn
+    /// coarser: 4 on m1, 12 on m4. Default: the preset's.
+    #[arg(long, global = true)]
+    pub effects_work: Option<f32>,
 }
 
 #[derive(Args, Debug)]
@@ -338,6 +344,9 @@ enum Command {
     /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
     /// spinning objects in view.
     BenchObjects(objects_bench::ObjectsBenchArgs),
+    /// How fast this machine draws a town whose houses all fall within a
+    /// few seconds (`game.collapse`). No window.
+    BenchCollapse(collapse_bench::CollapseBenchArgs),
     /// Dedicated game server: players join with `cubiq play --join`, or
     /// from the game's own menu. Serves a project or a packaged game.
     Serve(game_cli::ServeArgs),
@@ -463,6 +472,7 @@ fn main() {
         Command::Run => app::run(cli.common, None),
         Command::Edit(a) => editor::run(cli.common, a),
         Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
+        Command::BenchCollapse(a) => collapse_bench::run(&cli.common, &a),
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
@@ -816,6 +826,9 @@ impl Common {
         }
         if let Some(q) = self.strands {
             s.strand_quality = q.min(2);
+        }
+        if let Some(w) = self.effects_work {
+            s.effects_work = w.clamp(0.5, 100.0);
         }
         s
     }

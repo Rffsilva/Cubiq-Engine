@@ -107,9 +107,12 @@ jobs:
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
-          ./after speed --scenes terrain --scales 1 --no-calibration --out effects.json \
-            --effects campfire:0,campfire,campfire:4,smoke_plume,smoke_plume:4,steam,blast,splash,waterfall,fountain,snowfall,fog_bank,blizzard,lava_flow,tornado,explosion \
-            | tee effects.txt
+          for v in before after; do
+            [ -x "$v" ] && "./$v" speed --help | grep -q -- --effects || continue
+            { echo "$v"; "./$v" speed --scenes terrain --scales 1 --no-calibration --out "effects-$v.json" \
+              --effects campfire:0,campfire,campfire:4,smoke_plume,smoke_plume:4,steam,blast,splash,waterfall,fountain,snowfall,fog_bank,blizzard,lava_flow,tornado,explosion; } \
+              | tee -a effects.txt
+          done
           { echo '```'; cat effects.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Crowds of voxel bodies
         shell: bash
@@ -122,6 +125,17 @@ jobs:
               --counts 0,256,1700,3400 --out crowd || true; } | tee -a crowd.txt
           done
           { echo '```'; cat crowd.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fifty houses falling
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          for s in 1 0.8; do ./after bench-collapse --scale $s | tee -a collapse.txt; done
+          for a in --steps --passes "--hold 4 --passes" "--hold 4 --passes --dust 0" "--hold 4 --passes --pieces 6"; do
+            ./after bench-collapse $a | tee -a collapse.txt
+          done
+          echo "without any pieces" | tee -a collapse.txt
+          VOXEL_WGSL_CONSTS=OPT_OBJECTS=false ./after bench-collapse --hold 4 --passes | tee -a collapse.txt
+          { echo '```'; cat collapse.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

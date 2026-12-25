@@ -156,6 +156,7 @@ next beat.
 ## What makes it look alive
 
     lag 0.03                 // each joint a little later than the one before
+    life 1                   // add what real people do between the poses (0 to 1)
     plant foot_l 0-0.5       // the foot stays exactly where it stands at 0
     air 0.72-1.30            // off the floor, falling as things fall
     grip hand_l hand_r 0.2-1.1   // the left hand keeps its hold on what the right one swings
@@ -173,6 +174,15 @@ A foot that two beats in a row put on the same spot stays there in
 between by itself, and so does a hand put `on` one place; `plant` is for
 feet moved by angles. A planted foot rolls up onto its ball when the body
 moves on over it.
+
+`life` is what a writer leaves out. A small net learned from twelve hours
+of recorded people, each put down as a few key poses, what they really did
+between those poses and with the rest of the body: the shoulders and the
+free arm that answer, the head that settles, weight that shifts, limbs
+that do not all arrive at once. Write the poses that matter, then
+`life 1`. Hands a beat puts somewhere are still there on that beat, and
+standing feet stay. A move written in every detail needs less of it
+(`life 0.5`); a recording has its own. People only.
 
 A `wave` without `on=` swings a whole number of times through a loop, so
 that the loop closes: `every` is taken as the nearest that fits.
@@ -295,7 +305,7 @@ down: elbows and knees that stay as they are while the limb swings, poses
 joined by even glides, arms that do not answer the legs, a chest and hips
 that turn as one, everything starting and stopping on the same picture.
 Start from a recording (`motion_design`) when there is one, and change it
-with `base`. A movement drawn on purpose (`style anime`) need not score.
+with `base`; give one written from nothing `life 1`. A movement drawn on purpose (`style anime`) need not score.
 
 ## Comparing two movements
 

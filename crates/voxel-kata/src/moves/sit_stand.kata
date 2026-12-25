@@ -21,3 +21,4 @@ at 4.6 up0 stop: hips fwd=0 up=-0.01; foot_l at=0,0,-0.11; foot_r at=0.02,0,0.11
 plant foot_l 0-4.6
 plant foot_r 0-4.6
 wave chest bend=1.5 every=3
+life 1

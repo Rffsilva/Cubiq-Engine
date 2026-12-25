@@ -22,3 +22,4 @@ at 1.7 low: hips fwd=0.02 up=-0.10; foot_l at=0.12,0,-0.2; foot_r at=-0.06,0,0.2
 plant foot_l 0-1.7
 plant foot_r 0-1.7
 event 1.39 hit
+life 1

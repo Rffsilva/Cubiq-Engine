@@ -399,6 +399,8 @@ pub struct CoreAccess<'a> {
     pub limits: &'a mut Limits,
     /// What can break (see [`ServerCore::breaking`]).
     pub breaking: &'a mut crate::breaking::Rules,
+    /// Buildings coming down (`game.collapse`).
+    pub collapses: &'a mut crate::collapses::Collapses,
     /// The world stands still (see [`ServerCore::paused`]).
     pub paused: &'a mut bool,
     /// Lets others in (see [`ServerCore::host`]).
@@ -750,7 +752,7 @@ pub struct ServerCore {
     /// Set when the world's `save_world` setting is on: the changes made
     /// since the game started are kept in the game folder.
     world_save: Option<WorldSave>,
-    world: SimWorld,
+    pub(crate) world: SimWorld,
     /// The game folder (player files are kept under it).
     dir: PathBuf,
     events: Receiver<Event>,
@@ -759,6 +761,7 @@ pub struct ServerCore {
     out: Vec<Outgoing>,
     looks: Looks,
     falling: Falling,
+    pub(crate) collapses: crate::collapses::Collapses,
     /// Quest files read so far (the game's copy does not change).
     quest_defs: crate::quests::QuestCache,
     /// The name of the player on this computer, who reads models and
@@ -881,6 +884,7 @@ impl ServerCore {
             out: Vec::new(),
             looks: Looks::default(),
             falling: Falling::default(),
+            collapses: Default::default(),
             quest_defs: Default::default(),
             at_home: None,
         })
@@ -1543,6 +1547,7 @@ impl ServerCore {
             flares: &mut self.flares,
             limits: &mut self.limits,
             breaking: &mut self.breaking,
+            collapses: &mut self.collapses,
             paused: &mut self.paused,
             host: &mut self.host,
         };
@@ -1566,7 +1571,17 @@ impl ServerCore {
                 _ => {}
             }
         }
+        // Nothing hangs where a building stood, only beside it.
+        let mut cuts = Vec::new();
+        let fallen = self.tend_collapses(&mut cuts);
+        for e in self.events.try_iter() {
+            if let Event::WorldChanged { min, max, .. } = e {
+                boxes.push((DVec3::from_array(min), DVec3::from_array(max), true));
+            }
+        }
+        boxes.extend(cuts.into_iter().map(|(lo, hi)| (lo, hi, false)));
         let mut events = std::mem::take(&mut self.pending_events);
+        events.extend(fallen);
         events.extend(self.break_loose(&mut boxes, true));
         for (lo, hi, _) in &boxes {
             self.world.forget(*lo, *hi);
@@ -1799,7 +1814,9 @@ impl ServerCore {
         let mut before = slot.known.iter().peekable();
         for s in shown {
             let now = s.known;
-            if now.id != slot.entity.0 && s.pos.distance(me) > AREA_RADIUS {
+            // A building that comes down is seen from anywhere: the world is
+            // drawn that far too.
+            if now.id != slot.entity.0 && s.view.collapse.is_none() && s.pos.distance(me) > AREA_RADIUS {
                 continue;
             }
             if let Some(step) = s.step {

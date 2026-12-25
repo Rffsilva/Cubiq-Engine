@@ -8,6 +8,8 @@
 //! out and lay it over any photo.
 //! `--film` keeps the eye still and takes that many pictures a second, three
 //! seconds of a loop or the whole of what ends: for measuring how it moves.
+//! `--work 4` draws large lifelike effects as coarse as an M1 would
+//! (`Settings::effects_work`); most to see with a large `--size`.
 //! Without files: every ready effect. `--at`: shares of each effect's length.
 //! Writes OUT_DIR/NAME-K.png and prints name, picture, seconds, shapes.
 
@@ -205,6 +207,7 @@ fn save(path: &Path, size: u32, rgba: &[u8]) {
 fn main() {
     let (mut files, mut size, mut place) = (Vec::new(), 448u32, String::new());
     let mut film = None;
+    let mut work = None;
     let mut open_air = false;
     let mut at = vec![0.08, 0.2, 0.4, 0.65];
     let mut args = std::env::args().skip(1);
@@ -216,6 +219,7 @@ fn main() {
                 at = list.split(',').map(|v| v.parse().expect("a share")).collect();
             }
             "--outdoors" => open_air = true,
+            "--work" => work = args.next().and_then(|v| v.parse::<f32>().ok()),
             "--film" => film = args.next().and_then(|v| v.parse::<f64>().ok()),
             "--floor" | "--night" | "--day" | "--black" | "--white" => place = a,
             _ => files.push(PathBuf::from(a)),
@@ -242,6 +246,9 @@ fn main() {
     let v = if place == "--white" { 255 } else { 0 };
     let plain: Vec<u8> = (0..size * size).flat_map(|_| [v, v, v, 255]).collect();
     let mut pass = FlarePass::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    if let Some(w) = work {
+        pass.lifelike_work = w;
+    }
     for (name, text) in &texts {
         let flare = match voxel_flare::parse_with(text, &find) {
             Ok(f) => f,

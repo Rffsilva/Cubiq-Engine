@@ -25,3 +25,4 @@ at 2.75 hold: hips fwd=-0.08 right=-0.04 lean=-4 up=-0.05; foot_r point=15; spin
 at 2.95 hold: hips fwd=-0.02 right=-0.05 lean=-2 up=-0.04; spine lean=2 twist=-3; arm_r swing=22; arm_l swing=4; foot_l at=0.02,0,-0.05; foot_r at=-0.05,0.08,0.16
 at 3.12 hold: hips fwd=0 right=0 up=-0.05; spine twist=-5; arm_r swing=24; arm_l swing=2; foot_l at=0,0.02,-0.10; foot_r at=0,0,0.10
 at 3.5 hold: hips fwd=0 right=0.06 lean=5 up=-0.05; foot_l point=10; spine lean=-6 twist=-4; arm_r swing=20; arm_l swing=6; foot_l at=0,0.06,-0.16; foot_r at=0,0,0.04
+life 1

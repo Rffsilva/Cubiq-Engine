@@ -7,6 +7,9 @@ use std::sync::OnceLock;
 use glam::{Vec2, Vec3, Vec4};
 use voxel_human::Figure;
 
+use super::shape::{Corner, Shell};
+use super::{Person, colour};
+
 /// RGBA, 8 bits, rows from the top.
 #[derive(Clone, Debug)]
 pub struct Picture {
@@ -79,6 +82,93 @@ fn mask(uv: Vec2) -> Vec3 {
     g(0, 0).lerp(g(1, 0), f.x).lerp(g(0, 1).lerp(g(1, 1), f.x), f.y)
 }
 
+/// The colour of the skin at each corner, for pictures without a texture:
+/// lips, nails, warmer cheeks and nose, a shaved beard.
+pub fn complexion(f: &Figure, all: &[Corner], skin: Vec3, p: &Person) -> Result<Vec<Vec3>, String> {
+    let lips = match &p.lips {
+        Some(l) => colour(l)?,
+        None => skin * Vec3::new(0.80, 0.46, 0.46),
+    };
+    let hair = colour(&p.hair_colour)?;
+    let find = |n: &str| f.find(n).map(|i| f.joints[i].bound).unwrap_or(Vec3::ZERO);
+    let (eye, jaw) = ((find("eye_l") + find("eye_r")) * 0.5, find("jaw"));
+    let nose = f.part("skin").map_or(eye, |s| {
+        let at = s.levels[0].iter().flatten().map(|i| f.at[*i as usize]);
+        at.filter(|p| p.y < eye.y && p.y > jaw.y && (p.z - eye.z).abs() < 0.015)
+            .fold(eye, |a, b| if b.x > a.x { b } else { a })
+    });
+    let warm = Vec3::new(1.03, 0.82, 0.82);
+    let line = brow_line(f);
+    let brow = brow_shape(&line, p.brows);
+    // Behind the lips it is dark.
+    let inside = ["teeth", "tongue"]
+        .iter()
+        .flat_map(|n| f.part(n))
+        .flat_map(|p| p.levels[0].iter().flatten());
+    let (lo, hi) = inside.fold((Vec3::MAX, Vec3::MIN), |(l, h), i| {
+        (l.min(f.at[*i as usize]), h.max(f.at[*i as usize]))
+    });
+    let open = super::who(p)?.0.open > 0.0;
+    let (mouth, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5 + 0.012);
+    Ok(all
+        .iter()
+        .map(|c| {
+            let q = Vec3::new(c.at.x, c.at.y, c.at.z.abs());
+            let m = mask(c.uv);
+            let mut v = skin;
+            let red = 0.7 * near(q, Vec3::new(nose.x - 0.028, nose.y + 0.004, 0.043), 0.024) + 0.5 * near(q, nose, 0.014);
+            v *= Vec3::ONE.lerp(warm, red.min(1.0));
+            if p.stubble > 0.0 && q.y < nose.y - 0.008 {
+                let line = nose.y - 0.022 + (eye.x - 0.055 - q.x).max(0.0) * 0.25;
+                let on = ((line - q.y) / 0.012).clamp(0.0, 1.0) * ((q.y - jaw.y + 0.075) / 0.035).clamp(0.0, 1.0);
+                let front = ((q.x - find("head").x + 0.005) / 0.025).clamp(0.0, 1.0);
+                v = v.lerp(hair * 0.5 + skin * 0.24, p.stubble * on * front * 0.45);
+            }
+            if p.brows > 0.0 {
+                v = v.lerp(hair * 0.7 + skin * 0.15, (brow(q) / 0.002 + 1.0).clamp(0.0, 1.0) * 0.8);
+            }
+            let to = c.at - mouth;
+            if open && to.abs().cmple(half).all() && to.normalize_or_zero().dot(c.normal) < -0.1 && m.x < 0.3 {
+                return Vec3::new(0.10, 0.02, 0.02);
+            }
+            v = v.lerp(lips, ((m.x - 0.12) * 1.35).clamp(0.0, 1.0) * 0.85);
+            v.lerp(skin * Vec3::new(1.10, 0.92, 0.88) + 0.02, m.y * 0.75)
+        })
+        .collect())
+}
+
+/// Brows and lashes as shapes, for pictures without a texture.
+pub fn features(f: &Figure, all: &[Corner], p: &Person) -> Result<Vec<(Shell, Vec3)>, String> {
+    let hair = colour(&p.hair_colour)?;
+    let mut out = Vec::new();
+    let line = brow_line(f);
+    if p.brows > 0.0 {
+        let mut s = super::shell(f, all, "skin");
+        let far = brow_shape(&line, p.brows);
+        s.cut(|c| far(c.at) + 0.008);
+        s.finer();
+        s.finer();
+        s.cut(|c| far(c.at));
+        s.normals();
+        for c in &mut s.corners {
+            c.at += c.normal * 0.0007;
+        }
+        out.push((s, hair * 0.7 + Vec3::splat(0.004)));
+    }
+    let mut own = all.to_vec();
+    super::lashes(f, &mut own);
+    let mut s = Shell {
+        corners: own,
+        faces: f.part("lashes").map(|p| p.levels[0].clone()).unwrap_or_default(),
+    };
+    s.tidy();
+    let eye = f.find("eye_r").map_or(0.0, |j| f.joints[j].bound.y);
+    // Only their roots, or they stand as a black sheet round the eye.
+    s.cut(|c| if c.at.y > eye { 0.45 - c.uv.y } else { 0.10 - c.uv.y });
+    out.push((s, hair * 0.4 + Vec3::splat(0.003)));
+    Ok(out)
+}
+
 pub struct Tone {
     pub skin: Vec3,
     pub lips: Vec3,
@@ -111,6 +201,38 @@ fn brow_line(f: &Figure) -> Vec<(Vec3, f32)> {
     let thin = |i: usize| 0.0052 - 0.0026 * (i % N) as f32 / N as f32;
     let list = sum.iter().enumerate().filter(|(_, s)| s.1 > 0.0);
     list.map(|(i, s)| (s.0 / s.1, thin(i))).collect()
+}
+
+/// Metres inside the brows at a place on the face: one soft bow each, full
+/// at the nose and thin at its end.
+fn brow_shape(line: &[(Vec3, f32)], full: f32) -> impl Fn(Vec3) -> f32 {
+    // The height by the distance from the middle: the best parabola.
+    let list: Vec<(f32, f32)> = line.iter().map(|(p, _)| (p.z.abs(), p.y)).collect();
+    let (lo, hi) = list.iter().fold((f32::MAX, 0.0f32), |(l, h), p| (l.min(p.0), h.max(p.0)));
+    let wide = (hi - lo).max(1e-4);
+    let mut m = glam::Mat3::ZERO;
+    let mut v = Vec3::ZERO;
+    for (z, y) in &list {
+        let t = (z - lo) / wide;
+        let q = Vec3::new(1.0, t, t * t);
+        m += glam::Mat3::from_cols(q * q.x, q * q.y, q * q.z);
+        v += q * *y;
+    }
+    let fits = list.len() > 3 && m.determinant().abs() > 1e-9;
+    let bow = if fits { m.inverse() * v } else { Vec3::ZERO };
+    let front = line.iter().map(|p| p.0.x).fold(f32::MAX, f32::min) - 0.02;
+    move |p: Vec3| {
+        let t = (p.z.abs() - lo) / wide;
+        if !fits || p.x < front {
+            return -1.0;
+        }
+        let k = t.clamp(0.0, 1.0);
+        // A soft arch: a low straight inner end looks angry.
+        let up = 0.0065 * (1.0 - k) + 0.010 * k * (1.0 - k);
+        let off = Vec2::new((t - k) * wide, p.y - up - bow.dot(Vec3::new(1.0, k, k * k)));
+        let half = (0.0024 + 0.0030 * k - 0.0044 * k * k) * (0.45 + full);
+        half - off.length()
+    }
 }
 
 pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {

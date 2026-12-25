@@ -234,7 +234,14 @@ fn open(f: &Field, at: &[Vec3], tri: Vec<[u32; 3]>) -> Vec<usize> {
 pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
     let model = &model.flat();
     let f = Field::new(model);
-    let full = mesh(model, Fine { finish: false, ..fine });
+    let full = mesh(
+        model,
+        Fine {
+            finish: false,
+            lines: false,
+            ..fine
+        },
+    );
     let (at, tri) = weld(&full);
     let care = |f: usize| model.parts.get(full.part[f] as usize).map_or(1.0, |p| p.care);
     let whole: Vec<usize> = (0..tri.len())
@@ -278,6 +285,8 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
     pack(&mut all, &order, size, lo);
     let k = lo.max(1e-6);
     let dot = 1.0 / k;
+    // From here on it is felt as this picture can show it.
+    let f = Field::shown(model, |_| (dot * 2.0, dot));
 
     let mut low = Mesh {
         at: at.clone(),
