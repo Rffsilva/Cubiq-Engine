@@ -315,7 +315,7 @@ fn march(
     // Thin things may slip between the middles of cells.
     let more = if g.thin < cell * 1.2 {
         // Very thin ones are made about a cell thick, or they have holes.
-        ((cell - g.thin) * 0.5).max(cell * 0.35)
+        (cell * 0.52 - g.thin * 0.2).max(cell * 0.35)
     } else {
         0.0
     };

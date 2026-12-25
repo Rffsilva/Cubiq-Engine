@@ -51,7 +51,11 @@ fn curve(pts: &[Vec3], straight: bool) -> Vec<Vec3> {
     if pts.len() < 2 {
         return pts.to_vec();
     }
-    let fine: Vec<Vec3> = if straight { pts.to_vec() } else { smooth_line(pts, 16, false).into_iter().map(|p| p.0).collect() };
+    let fine: Vec<Vec3> = if straight {
+        pts.to_vec()
+    } else {
+        smooth_line(pts, 16, false).into_iter().map(|p| p.0).collect()
+    };
     let mut run = vec![0.0f32];
     for w in fine.windows(2) {
         run.push(run[run.len() - 1] + w[0].distance(w[1]));
@@ -75,7 +79,11 @@ impl Fin {
     /// Places on the skin by share along the root and share out to the edge.
     fn sheet(&self) -> impl Fn(f32, f32) -> Vec3 + '_ {
         let root = curve(&self.root, self.straight);
-        let edge = if self.tips { self.edge.clone() } else { curve(&self.edge, self.straight) };
+        let edge = if self.tips {
+            self.edge.clone()
+        } else {
+            curve(&self.edge, self.straight)
+        };
         // The root of a ray to a named tip lies as far along as the tip does.
         let gaps = self.gaps();
         let (r0, r1) = (on(&root, 0.5), on(&edge, 0.5));
@@ -111,11 +119,19 @@ impl Fin {
     pub fn skin(&self) -> Option<Form> {
         let at = self.sheet();
         let gaps = self.gaps();
-        let columns = if gaps > 0 { gaps * (if self.torn > 0.0 { 24 } else { (40 / gaps).clamp(6, 12) }) } else { 36 };
+        let columns = if gaps > 0 {
+            gaps * (if self.torn > 0.0 { 24 } else { (40 / gaps).clamp(6, 12) })
+        } else {
+            36
+        };
         let rows = 14usize;
         let reach = 1.0 - self.spines;
         let grid: Vec<Vec<Vec3>> = (0..=columns)
-            .map(|i| (0..=rows).map(|j| at(i as f32 / columns as f32, reach * j as f32 / rows as f32)).collect())
+            .map(|i| {
+                (0..=rows)
+                    .map(|j| at(i as f32 / columns as f32, reach * j as f32 / rows as f32))
+                    .collect()
+            })
             .collect();
         let normal = |i: usize, j: usize| {
             let (a, b) = (grid[i.saturating_sub(1)][j], grid[(i + 1).min(columns)][j]);
@@ -147,13 +163,21 @@ impl Fin {
             }
             for (j, turned) in [(0, false), (rows, true)] {
                 let (a, b) = (id(i, j), id(i + 1, j));
-                if turned { quad(b, b + back, a + back, a) } else { quad(a, a + back, b + back, b) }
+                if turned {
+                    quad(b, b + back, a + back, a)
+                } else {
+                    quad(a, a + back, b + back, b)
+                }
             }
         }
         for j in 0..rows {
             for (i, turned) in [(0, true), (columns, false)] {
                 let (a, b) = (id(i, j), id(i, j + 1));
-                if turned { quad(b, b + back, a + back, a) } else { quad(a, a + back, b + back, b) }
+                if turned {
+                    quad(b, b + back, a + back, a)
+                } else {
+                    quad(a, a + back, b + back, b)
+                }
             }
         }
         close(points, faces, self.thick.0.max(self.thick.1))

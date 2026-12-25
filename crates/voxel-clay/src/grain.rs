@@ -67,12 +67,20 @@ impl Lie {
             Shape::Cyl { .. } | Shape::Lathe { .. } | Shape::Ball { .. } => (half, axes[0] == 1),
             _ => (half, false),
         };
+        // A tube counts from its start on, others along their axis.
+        let on = match &i.shape {
+            Shape::Tube { stops, .. } => {
+                let k = stops.len() / 2;
+                way.dot(stops[k].at - stops[k.saturating_sub(1)].at)
+            }
+            _ => way[axes[0]],
+        };
         Lie {
             axes,
             mid: (lo + hi) * 0.5,
             half: half.max(Vec3::splat(1e-6)),
             round,
-            tip: if way[axes[0]] < 0.0 { -1.0 } else { 1.0 },
+            tip: if on < 0.0 { -1.0 } else { 1.0 },
             ball: matches!(i.shape, Shape::Ball { .. }),
         }
     }
@@ -129,10 +137,10 @@ impl Lie {
     /// little against the thickness of the piece.
     pub fn depth(&self, c: &Colour) -> f32 {
         if c.deep {
-            c.depth
-        } else {
-            (self.size(c) * 0.12).min(self.half.z * 0.12)
+            return c.depth;
         }
+        let share = if c.surface == Surface::Cloth { 0.04 } else { 0.12 };
+        (self.size(c) * share).min(self.half.z * 0.12)
     }
 
     /// Height (-1 to 1), tint, and how much of the colour of lines there is.

@@ -95,6 +95,10 @@ impl Model {
             m.items.extend(s.items.into_iter().map(|i| Item {
                 part: f.part,
                 colour: i.colour + n,
+                only: match i.only {
+                    Some(Only::Colour(c)) => Some(Only::Colour(c + n)),
+                    _ => None,
+                },
                 // Pieces cut and paint only what is their own.
                 within: std::iter::once(u32::MAX - k as u32).chain(i.within).collect(),
                 ..i
@@ -102,6 +106,15 @@ impl Model {
         }
         m.figures.clear();
         m
+    }
+
+    /// The part whose shapes a part's own are worked out with: it melts
+    /// into that one, or it is that one.
+    pub fn melted(&self, mut part: usize) -> usize {
+        while let (Some(p), true) = (self.parts[part].parent, self.parts[part].melt > 0.0) {
+            part = p;
+        }
+        part
     }
 
     /// A person or a creature, not a thing: it has a head and joints.
@@ -189,6 +202,13 @@ pub enum Lay {
     Inlay,
 }
 
+/// What paint keeps to: one colour, or some parts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Only {
+    Colour(usize),
+    Parts(Vec<usize>),
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     pub part: usize,
@@ -208,6 +228,8 @@ pub struct Item {
     /// The kit pieces it came out of, outermost first: what one cuts
     /// away or paints is only its own.
     pub within: Vec<u32>,
+    /// Paint that colours only this.
+    pub only: Option<Only>,
     pub line: usize,
 }
 

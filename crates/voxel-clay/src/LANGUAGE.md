@@ -42,6 +42,7 @@ round odd rnd`). `let h = 1.8` names a number.
 | `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` leaves a part of it, half to each side of the front (`turn=0,0,90` brings its middle to the right); two sizes make an oval: `r=0.3,0.2` is forward,right |
 | `hull` | the tightest solid around 4 or more places: blades, roofs, rocks, anything with flat sides; `round=` |
 | `loft` | a form through a row of outlines, see below: propeller blades, boat hulls, gun stocks, caps |
+| `fin` | a thin skin with rays between two edges, see below: fins, sails, bats' wings, fans, awnings |
 | `line` `seam` | a thin line on the skin through places, see below |
 | `text` | letters: `text "FIRST AID" height=0.1`, see below |
 
@@ -62,6 +63,9 @@ How shapes meet in a part:
 - `cut ball ...` takes away, `keep box ...` leaves only what is inside.
 - `paint ball ... color=red` colours without changing the form: eyes'
   irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
+  `only=NAME` keeps it to one colour or to one part (with what melts into
+  it): `paint box ... color=white only=fur` leaves the nose as it is. It goes
+  with `line` and `inlay` too.
   On a `plate` with `curve=`, a `paint plate` (or `cut plate`) with the same
   `plane=` and `curve=` lies along the bend.
 - `raise tube ...` and `dent tube ...` work the skin that is there, like a
@@ -106,6 +110,28 @@ around that place; then the next place with its points, and so on:
 - `follow` turns each outline to stand square to the way through the
   places, for horns, spouts and trunks. Keep it narrower than the bend.
 - An open boat is a loft with a smaller `cut loft` in it.
+
+### Fins, sails and wings: thin skins
+
+    fin 0.1,0,0 0,0.01,0 -0.1,0,0 to 0.08,0.05,0 0,0.07,0 -0.13,0.02,0 \
+      rays=12 ray=0.003,0.001 spines=0.12 wave=0.002 color=skin ray_color=bone
+    fin 0,0,0 to 0,0.3,0.1 0,0.2,0.3 0,-0.1,0.3 rays=tips notch=0.25 sag=-0.02,0,0
+    fin 0,2,-1 0,2,1 to 0,0,-1.1 0,0,1.1 belly=0.4,0,0 color=canvas
+
+- Before `to`: the places it is held at (one, as a fish's tail or a bat's
+  wrist, or a line of them, as a yard or a back). After it: the free edge,
+  beginning on the same side. Both run softly through their places
+  (`straight`: with corners).
+- `rays=9` spreads that many evenly, `rays=tips` runs one to each place of
+  the edge. `ray=` how thick (root, tip), `ray_color=`; without `rays=` it
+  is a plain sheet. `thick=0.004,0.002` is the skin at the root and the edge.
+- `notch=0.2` draws the edge in between two rays, `spines=0.1` lets the rays
+  stand out beyond the skin, `torn=0.5` tears the edge: shares of a ray.
+- `belly=0.4,0,0` is how far and which way the middle of it all bellies,
+  `sag=` the same between each two rays, `arch=` the middle of each ray;
+  `bow=0.05` bends rays sideways in the skin (below 0: the other way), and
+  `wave=0.003` ripples the edge, in metres.
+- The kit's `wing_bat` and `wing_real` are made of it.
 
 ### Lines, seams and inlays: thin things on the skin
 
@@ -199,7 +225,8 @@ there. Lines after `part` belong to it, in its own frame (its `at`, `turn`
 and `aim` are already done). `pair` makes `_r` and `_l`; `copies=3` makes
 `wing1 wing2 wing3`; a part put `on wing` goes on every one of them. So
 three pairs is six wings: wing1_r wing1_l ... wing3_l. `n` is a part's
-number, `side` is 1 right, -1 left.
+number, `side` is 1 right, -1 left. A line that makes copies refuses a
+`let` of your own named `n`, `i` or `side`: call it something else.
 
 Good to know: without `on` a part stands on the model itself, whatever is
 indented under it (indenting is only for the eye; the body made by `body`
@@ -388,7 +415,25 @@ people who walk about by themselves make a model of each. At most 24;
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock scales fur bark planks bricks hammered cloth wood
 marble knit feathers, with `size` of one bump and `depth`. `size` is in
-metres on the finished model: `scale=` does not change it.
+metres on the finished model: `scale=` does not change it. Leave `size` and
+`depth` out and they suit the piece: a small foot gets a finer grain than a
+floor. A pattern too fine for faces or voxels fades out there.
+
+- `fur`: a short coat of fine locks that lie along the body, away from the
+  nose and down the legs (that needs a part named `head`; else it hangs down,
+  or `run=front`: to the back). Where two colours of fur meet the hairs
+  mingle. `size` is the width of a lock, `length=0.03` how long, `lie=0.95`
+  how flat (0 upright). For a ruff, a bushy tail or cheeks paint a colour of
+  longer hair there:
+
+      color coat #ad6c38 surface=fur
+      color ruff #f5ecdf surface=fur length=0.05 lie=0.8
+      paint ball at=0.1,0,0 size=0.2 blend=0.02 color=ruff
+
+  Styles with little `detail`, voxels and the game's smooth pictures show
+  the coat without single locks.
+- `scales`: rows of round scales, each over the next, that point away from
+  the head: fish, snakes, dragons. `size` is the width of one.
 
 - `wood`: grain that runs along the piece, with rings on its ends. For
   furniture, handles, stocks.
@@ -474,8 +519,10 @@ the top of the head is `head_size` up, the eyes at half.
 Your own pieces: `def NAME a=1 b=0.5` ... `end`, used like a kit piece.
 `for i 1..6` ... `end` and `if a>1` ... `else` ... `end` work in a piece and
 anywhere else. A piece may
-`cut`, `keep`, `paint`, `raise` and `dent` too: that works on the piece's own
-shapes and never on what is around it.
+`cut`, `keep`, `paint`, `raise`, `dent`, `line` and `inlay` too. In a piece
+with shapes that works on those above it and never on what is around the
+piece. What stands before its first shape, or in a piece without any, works
+on the part that uses it: a badge, a row of stitches, a scar.
 
 For clothes and armour: put them in a part of their own on the joint they
 move with, and size them from `head_size`, `body_unit` and `arm_thick`, not

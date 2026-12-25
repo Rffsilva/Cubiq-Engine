@@ -356,16 +356,20 @@ pub fn finest(f: &Field, g: &Group) -> f32 {
     ((g.hi - g.lo).max_element() / (Fine::default().most * g.detail)).max(f.size / 1400.0)
 }
 
-/// Whether a group has a colour with a pattern that lives on its faces.
-fn busy(f: &Field, g: &Group) -> bool {
-    g.items.iter().any(|&i| {
+/// How long faces may be for the finest pattern a group's colours show on
+/// them, if any does.
+fn busy(f: &Field, g: &Group) -> Option<f32> {
+    let grain = f.model.style.get("detail") > 0.0;
+    let of = |&i: &usize| {
         let c = &f.model.colours[f.model.items[i].colour];
+        let marks = c.marks.map(|(_, _, every, _)| every / 25.0);
         // Things thinner than one bump of the pattern do not show it.
-        c.marks.is_some()
-            || c.surface != crate::model::Surface::Smooth
-                && f.model.style.get("detail") > 0.0
-                && g.thin > c.size * if c.surface.is_deep() { 8.0 } else { 0.7 }
-    })
+        let seen =
+            c.surface != crate::model::Surface::Smooth && grain && g.thin > f.pattern(i) * if c.surface.is_deep() { 8.0 } else { 0.7 };
+        let bumps = seen.then(|| f.pattern(i) / 8.0);
+        marks.into_iter().chain(bumps).reduce(f32::min)
+    };
+    g.items.iter().filter_map(of).reduce(f32::min)
 }
 
 fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
@@ -393,7 +397,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         * share.powf(0.35)
         * g.detail
         * if scaly {
-            2.2
+            1.8
         } else if grainy {
             1.5
         } else {
@@ -469,7 +473,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     // Short enough to show light and colours change along it.
     let long = if g.thin < f.size / 80.0 { f.size / 18.0 } else { f.size / 45.0 };
     let busy = busy(f, g);
-    let known = crate::exact::of(f, g, cell, if busy { long.min(cell) } else { long });
+    let known = crate::exact::of(f, g, cell, busy.map_or(long, |b| long.min(cell.max(b))));
     let exact = known.is_some();
     let mut mesh = match known {
         Some((at, faces)) => Mesh {
@@ -511,7 +515,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         return o;
     }
     // Flat and gently bent stretches need few faces.
-    if !busy && (!exact || mesh.faces.len() > 3000) {
+    if busy.is_none() && (!exact || mesh.faces.len() > 3000) {
         let tint = if g.items.len() > 1 {
             tints(f, g, &mesh)
         } else {

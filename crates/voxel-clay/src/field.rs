@@ -333,8 +333,11 @@ impl<'a> Field<'a> {
         let lie = (0..model.items.len())
             .map(|k| {
                 let i = &model.items[k];
-                let mid = i.shape.bounds();
-                let mid = i.frame.transform_point3((mid.0 + mid.1) * 0.5);
+                let mid = match &i.shape {
+                    Shape::Tube { stops, .. } => stops[stops.len() / 2].at,
+                    s => (s.bounds().0 + s.bounds().1) * 0.5,
+                };
+                let mid = i.frame.transform_point3(mid);
                 let way = coat.way(model, k, mid);
                 crate::grain::Lie::new(i, &model.colours[i.colour], i.back.transform_vector3(way))
             })
@@ -1291,6 +1294,11 @@ impl<'a> Field<'a> {
         Vec3::new(size, c.length.unwrap_or(size * 4.5), c.lie)
     }
 
+    /// How large the pattern of an item's colour is on it.
+    pub fn pattern(&self, i: usize) -> f32 {
+        self.lie[i].size(&self.model.colours[self.model.items[i].colour])
+    }
+
     /// Which way fur lies at a place on an item.
     pub fn lies_along(&self, i: usize, p: Vec3) -> Vec3 {
         self.coat.way(self.model, i, p)
@@ -1443,7 +1451,9 @@ impl<'a> Field<'a> {
         let mut own = 1e9f32;
         let mut out = Paint::default();
         let mut item = g.items[0];
-        let mut outer: Vec<(f32, f32, Paint, usize)> = Vec::new();
+        // The colour that lies on top, for paint that keeps to one.
+        let mut top = m.items[item].colour;
+        let mut outer: Vec<(f32, f32, Paint, usize, usize)> = Vec::new();
         let mut walk = g.near(p);
         while let Some(step) = walk.step() {
             let i = match step {
@@ -1452,12 +1462,12 @@ impl<'a> Field<'a> {
                     if (*lo - p).max(p - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
                         walk.past(*end);
                     } else {
-                        outer.push((std::mem::replace(&mut d, 1e9), std::mem::replace(&mut own, 1e9), out, item));
+                        outer.push((std::mem::replace(&mut d, 1e9), std::mem::replace(&mut own, 1e9), out, item, top));
                     }
                     continue;
                 }
                 Step::Out(k) => {
-                    if let Some((e, mine, was, wi)) = outer.pop() {
+                    if let Some((e, mine, was, wi, wt)) = outer.pop() {
                         let kc = (k * 0.1).max(1e-6);
                         let t = if e > 1e8 {
                             0.0
@@ -1468,7 +1478,7 @@ impl<'a> Field<'a> {
                         };
                         out = out.mix(was, t);
                         if mine < own {
-                            (own, item) = (mine, wi);
+                            (own, item, top) = (mine, wi, wt);
                         }
                         d = d.min(e);
                     }
@@ -1497,12 +1507,20 @@ impl<'a> Field<'a> {
                         };
                     }
                     if e < own {
-                        (own, item) = (e, i);
+                        (own, item, top) = (e, i, it.colour);
                     }
                     let h = (k - (d - e).abs()).max(0.0) / k.max(1e-9);
                     d = d.min(e) - h * h * k * 0.25;
                 }
                 Op::Paint => {
+                    let here = match &it.only {
+                        None => true,
+                        Some(Only::Colour(c)) => *c == top,
+                        Some(Only::Parts(p)) => p.contains(&m.items[item].part),
+                    };
+                    if !here {
+                        continue;
+                    }
                     // Hairs of one colour lie over the next.
                     let mut hair = self.hairs(i);
                     hair.y = hair.y.min(it.shape.thinnest() * it.stretch * 0.6);
@@ -1523,6 +1541,9 @@ impl<'a> Field<'a> {
                     if t > 0.0 {
                         out = out.mix(self.item_paint(i, p, g.least), t);
                     }
+                    if t > 0.5 {
+                        top = it.colour;
+                    }
                 }
                 Op::Cut => {
                     if far > self.size * 0.01 {
@@ -1531,6 +1552,7 @@ impl<'a> Field<'a> {
                     let e = -it.distance(p);
                     if e > -self.size * 0.002 && it.colour != m.items[item].colour {
                         out = self.item_paint(i, p, g.least);
+                        top = it.colour;
                     }
                     d = d.max(e);
                     own = own.max(e);
@@ -1563,7 +1585,11 @@ impl<'a> Field<'a> {
             let (lo, hi) = self.boxes[i];
             match it.op {
                 Op::Press(by) => up += by * self.felt(i, p),
-                Op::Paint if it.part == on && (lo - p).max(p - hi).max(Vec3::ZERO).length() <= it.blend * 0.5 => {
+                Op::Paint
+                    if it.part == on
+                        && !matches!(&it.only, Some(Only::Parts(p)) if !p.contains(&on))
+                        && (lo - p).max(p - hi).max(Vec3::ZERO).length() <= it.blend * 0.5 =>
+                {
                     let e = self.edge(i, p);
                     let t = if it.blend > 0.0 {
                         (0.5 - e / it.blend).clamp(0.0, 1.0)
