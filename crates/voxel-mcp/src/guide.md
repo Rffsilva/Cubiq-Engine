@@ -792,7 +792,10 @@ a dog's gaits, a bird, a snake, an insect...).
   `100style/...` must be named in the credits. Say what the body does. `found` lists the
   others with how well each fits; take one with `"take": "cmu/139_32"`,
   a part of it with `from` and `to`. If nothing fits it says so and names
-  the nearest: write that one with `motion_write`.
+  the nearest: write that one with `motion_write`. Of movements that fit
+  the words alike, the first is the one a judge that watched people in
+  hundreds of thousands of real film clips takes for it by the movement
+  alone.
 - Does it move like a person? `seen.real` in every report compares the
   movement with real people in videos: `score` 50 is the middle of real
   recordings, under 10 something looks off, and `stretches` says when
