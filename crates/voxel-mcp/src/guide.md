@@ -1069,7 +1069,12 @@ exactly that, and the engine counts whether it is so.
   colour with `clear=0.7` for glass, water and wings (see-through voxels in
   the game). `line` and `seam` lay thin trim and panel gaps on the skin,
   `inlay` sets panes, lamps and badges into it, `along=` stands copies on a
-  curve and `path NAME helix` winds one (stairs, springs). Chrome is
+  curve and `path NAME helix` winds one (stairs, springs).
+  `part car1 is=car kind=saloon paint=red` is a whole car (sports saloon
+  wagon van offroad, every measure can be changed), `scroll` and `vine` are
+  ironwork and gold ornament, `inlay use NAME` lays a drawing of yours onto a
+  bent skin, `line ... taper=0.05 forks=5` draws cracks and lightning,
+  `open=0.004` makes a tube a pipe and `surface=corrugated` sheet metal. Chrome is
   `metal=1 rough=0.05`, car paint `rough=0.1`. The report names shapes that
   are `buried` and strokes that touch nothing (`misses`).
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
