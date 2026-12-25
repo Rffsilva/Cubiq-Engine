@@ -517,7 +517,8 @@ floor. A pattern too fine for faces or voxels fades out there.
   nose and down the legs (that needs a part named `head`; else it hangs down,
   or `run=front`: to the back). Where two colours of fur meet the hairs
   mingle. `size` is the width of a lock, `length=0.03` how long, `lie=0.95`
-  how flat (0 upright). For a ruff, a bushy tail or cheeks paint a colour of
+  how flat (0 upright), `sheen=0.5` how much light runs over it (0 to 1; left
+  out, dark coats get some, so that their form shows). For a ruff, a bushy tail or cheeks paint a colour of
   longer hair there:
 
       color coat #ad6c38 surface=fur

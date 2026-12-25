@@ -17,7 +17,8 @@ One animal in a model; more stand in blocks of their own:
   forelegs, `tall=` to the top of all of it as it is posed, `long=` from tail
   to nose. Left out, that of a real one.
 - `pose=stand walk run sit ...`, `at=` `turn=` as for a part.
-- `coat=NAME` takes a `color` of yours for its fur, `marks=0` leaves out the
+- `coat=NAME` takes a `color` of yours for its fur, or without one a tone:
+  black brown chestnut golden cream white grey blue. `marks=0` leaves out the
   stripes and patches, `collar=NAME` puts on a collar (the part `collar`).
 - The proportions below: 1 is as this kind has it. So `horse leg=0.6
   head=1.4 eye=3` is a toy, `turtle neck=4 bulk=1,0.5` has a long neck and a
@@ -35,7 +36,7 @@ A kind of your own, with colours and marks:
     def hyena like=wolf leg=1.05 neck=1.15 bulk=1.05,0.95
       color coat #a08a62 surface=fur length=0.01 lie=0.97 spots=#3a2c20 every=0.05 amount=0.3
       on tail3
-        paint ball at=0.03,0.19,0 size=0.1 color=dark
+        paint ball at=0.05,0.08,0 size=0.12 color=dark
     end
     animal hyena
 
@@ -48,7 +49,9 @@ at 0; of a leg, the right one's. After a line `marks` come those that
 
 ALL_POSES
 
-`pose head bend=-20` and the like turn single joints further.
+`pose head bend=-20` and the like turn single joints further; a tail is
+posed with `pose tail bend=-50` and `pose tail2 bend=-20` (up when below 0),
+`pose tail turn=30` to the side.
 
 ## Proportions
 
@@ -58,8 +61,9 @@ ALL_SETTINGS
 
 Trunk `hips spine chest neck` (`neck2` on long ones) `head nose eye ear`,
 `tail tail2 tail3`; forelegs `arm elbow hand fingers`, hind legs `leg knee
-foot toe`, both `_r` and `_l`; `jaw` on a wolf and a crocodile only, the
-mouths of the others are closed and cannot open. Put things on them
+foot toe`, both `_r` and `_l`; `jaw` on dogs, wolves and crocodiles only, the
+mouths of the others are closed and cannot open. Fins are parts named
+`fins`; their skin and rays have the colours `fin` and `ray`. Put things on them
 (`part saddle on spine at=0,0.2,0`), or paint them after `to head` in metres.
 
 A `color` of yours with one of these names replaces the kind's: `coat light

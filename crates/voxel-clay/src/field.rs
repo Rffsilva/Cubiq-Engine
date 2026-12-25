@@ -1872,9 +1872,24 @@ impl<'a> Field<'a> {
         (c.rgb, self.eaten(item, p, n, &round))
     }
 
+    /// Light that runs over fur: without it a black coat is one dark patch.
+    fn sheen(&self, o: &mut Paint, n: Vec3) {
+        if o.coat.x <= 0.0 {
+            return;
+        }
+        let Some(it) = self.model.items.get(o.item as usize) else { return };
+        let light = o.rgb.dot(Vec3::new(0.3, 0.59, 0.11));
+        let usual = 0.6 * (1.0 - light / 0.3).clamp(0.0, 1.0);
+        let much = self.model.colours[it.colour].sheen.unwrap_or(usual);
+        let up = n.y.max(0.0).powf(1.6) + 0.18 * (1.0 - n.y.abs());
+        o.rgb = (o.rgb + (o.rgb * 0.5 + Vec3::new(0.27, 0.28, 0.31)) * much * up).min(Vec3::ONE);
+        o.rough += (o.rough.min(0.42) - o.rough) * much;
+    }
+
     fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around) -> Paint {
         let s = &self.model.style;
         let mut o = paint;
+        self.sheen(&mut o, n);
         self.worn(&mut o, p, n, &round);
         o.item = u32::MAX;
         let k = self.size;

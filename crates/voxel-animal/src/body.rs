@@ -212,7 +212,7 @@ fn skeleton(b: &Base, f: &Form, p: &Pose) -> Skeleton {
             let g = |i: usize| v.get(i).copied().unwrap_or(0.0).to_radians();
             s.turn[j] = up * Quat::from_rotation_y(-g(1)) * Quat::from_rotation_z(g(0)) * Quat::from_rotation_x(g(2));
         }
-        if ground && name.starts_with("tail") {
+        if (ground || still) && name.starts_with("tail") {
             for _ in 0..60 {
                 if s.put(b, j, k.end).y > 0.03 * f.brush {
                     break;

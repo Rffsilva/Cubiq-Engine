@@ -970,9 +970,12 @@ impl Reader {
         c.size = a.num("size", c.surface.usual())?.max(2e-4);
         c.deep = a.raw("depth").is_some();
         c.depth = a.num("depth", c.size * 0.12)?.max(0.0);
-        for key in ["length", "lie"] {
+        for key in ["length", "lie", "sheen"] {
             if a.raw(key).is_some() && c.surface != Surface::Fur {
-                return a.bad(key, "goes with surface=fur: how long its hairs are, and how flat they lie".into());
+                return a.bad(
+                    key,
+                    "goes with surface=fur: how long its hairs are, how flat they lie, and how much they shine".into(),
+                );
             }
         }
         if a.raw("length").is_some() {
@@ -984,6 +987,12 @@ impl Reader {
         c.lie = a.num("lie", c.lie)?;
         if !(0.0..=1.0).contains(&c.lie) {
             return a.bad("lie", "from 0, upright, to 1, flat on the skin".into());
+        }
+        if a.raw("sheen").is_some() {
+            c.sheen = Some(a.num("sheen", 0.0)?);
+            if !c.sheen.is_some_and(|s| (0.0..=1.0).contains(&s)) {
+                return a.bad("sheen", "from 0, dull, to 1, a glossy coat".into());
+            }
         }
         for (word, kind) in [("spots", Marks::Spots), ("stripes", Marks::Stripes), ("patches", Marks::Patches)] {
             if let Some(m) = a.word(word) {

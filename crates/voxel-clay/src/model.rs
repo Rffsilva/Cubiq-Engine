@@ -461,6 +461,8 @@ pub struct Colour {
     /// lie: 1 on the skin, 0 upright.
     pub length: Option<f32>,
     pub lie: f32,
+    /// How much light runs over fur, 0 to 1; left out, more on dark fur.
+    pub sheen: Option<f32>,
     /// Colour of veins, grain lines and the gaps between stitches.
     pub lines: Option<Vec3>,
     /// The axis of a shape that boards and grain follow, else its longest.
@@ -492,6 +494,7 @@ impl Colour {
             deep: false,
             length: None,
             lie: 0.95,
+            sheen: None,
             lines: None,
             run: None,
             marks: None,
