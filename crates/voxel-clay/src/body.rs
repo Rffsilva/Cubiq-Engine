@@ -42,6 +42,10 @@ pub struct Outfit {
     pub weight: Vec<[f32; 4]>,
     pub paint: Vec<Paint>,
     pub faces: Vec<[u32; 3]>,
+    /// By face: which piece it is of, from the skin outward.
+    pub layer: Vec<u32>,
+    /// By corner of the figure: under cloth, not seen.
+    pub hides: Vec<bool>,
 }
 
 impl Outfit {
@@ -337,6 +341,14 @@ impl Body {
         })
     }
 
+    /// The layer of each face of [`Self::worn`].
+    pub fn layers(&self, m: &Model) -> Vec<u32> {
+        let Some(o) = &self.outfit else { return Vec::new() };
+        let shown = self.shown(m);
+        let on = o.faces.iter().enumerate().filter(|(_, t)| shown[self.with[o.joint_of(t)]]);
+        on.map(|(i, _)| o.layer.get(i).copied().unwrap_or(0)).collect()
+    }
+
     /// Which joints still have their piece of the body.
     pub fn shown(&self, m: &Model) -> Vec<bool> {
         let mut has = vec![false; m.parts.len()];
@@ -568,6 +580,10 @@ impl Body {
         let shown = self.shown(m);
         for name in ["bare", "tights", "eye", "lashes"] {
             for t in self.faces(&shown, name, 0) {
+                let hidden = |i: &u32| self.outfit.as_ref().is_some_and(|o| o.hides.get(*i as usize) == Some(&true));
+                if t.iter().all(hidden) {
+                    continue;
+                }
                 o.faces.push(t);
                 o.part.push(self.part_of(joint_of(&self.figure, &t)) as u32);
                 o.crease.push(180.0);
