@@ -219,10 +219,7 @@ pub fn smooth_glb(m: &Model, middle: Option<glam::Vec3>) -> ApiResult<(Vec<u8>, 
     let own: usize = s.pieces.iter().map(|p| p.levels[0].len()).sum();
     let body = m.body.as_ref().map_or(0, |b| {
         let shown = b.shown(m);
-        ["bare", "tights", "eye", "lashes"]
-            .iter()
-            .map(|n| b.faces(&shown, n, 0).len())
-            .sum()
+        b.drawn().map(|n| b.faces(&shown, n, 0).len()).sum()
     });
     Ok((voxel_clay::smooth::glb(m, &s, true, middle), own + body))
 }

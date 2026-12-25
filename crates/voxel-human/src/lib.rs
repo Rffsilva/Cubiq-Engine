@@ -3,9 +3,11 @@
 //! the same corners, texture places, joints and coarser copies.
 
 pub mod base;
+pub mod bust;
 pub mod check;
 pub mod figure;
 pub mod glb;
+pub mod hand;
 pub mod person;
 
 pub use check::{Check, check};

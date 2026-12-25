@@ -275,7 +275,7 @@ fn refit(f: &mut Figure, rig: &Rig, grip: Option<Vec3>) {
 impl Rigged {
     /// `worn`: a Clay model on the same joints.
     pub fn new(p: &Person, worn: Option<&Mould>, rig: &Rig) -> Result<Rigged, String> {
-        let mut plain = Figure::new(&voxel_human::parse(&p.body)?);
+        let mut plain = Figure::new(&super::who(p)?.0);
         let handle = rig
             .parts
             .iter()

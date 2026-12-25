@@ -852,7 +852,18 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
         let c = list(&mut paint.iter().flat_map(|p| p.rgb.to_array()).map(lin));
         attributes["COLOR_0"] = o.put(c, paint.len(), "VEC3", 5126, Some(34962)).into();
         let shown = b.shown(m);
-        for (name, rough) in [("bare", 0.55), ("tights", 0.85), ("eye", 0.1), ("lashes", 0.6)] {
+        for (name, rough) in [
+            ("skin", 0.55),
+            ("bare", 0.55),
+            ("tights", 0.85),
+            ("eye", 0.1),
+            ("lashes", 0.6),
+            ("teeth", 0.25),
+            ("tongue", 0.4),
+        ] {
+            if !b.drawn().any(|n| n == name) {
+                continue;
+            }
             materials.push(json!({"name": name, "doubleSided": name == "lashes",
                 "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": rough}}));
             let levels = [0, 1, 2, 3].map(|l| b.faces(&shown, name, l));
