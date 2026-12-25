@@ -5,8 +5,10 @@
 use glam::Vec3;
 use voxel_human::Figure;
 
+use super::armour::Face;
+use super::gear;
 use super::shape::{Corner, Shell};
-use super::wear::{Front, Kind, LAPEL, Map, Neck, Wear, sew};
+use super::wear::{Stuff, ARMHOLE, Front, Kind, LAPEL, Map, Neck, Wear, sew};
 
 /// What colour a detail has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +19,14 @@ pub enum Dye {
     Laces,
     Seam,
     Panel,
+    /// Straps and bands: darker than the cloth.
+    Web,
+    /// Dark and hard: buckles, holes for laces.
+    Lock,
+    /// Leather of the same shoe, a little darker; its tongue darker still.
+    Leather,
+    Tongue,
+    Roll,
 }
 
 /// A piece of clothing and what it was cut from.
@@ -61,8 +71,77 @@ pub fn details(s: &Sewn, raw: &[Shell; 4]) -> Vec<(Dye, [Shell; 4])> {
         }
     };
     let (m, w) = (s.map, s.w);
-    if w.kind == Kind::Trainers {
-        add(Dye::Laces, &|r, _| laces(m, r));
+    if matches!(w.kind, Kind::Trainers | Kind::Boots | Kind::Shoes) {
+        use gear::Part;
+        let up = |what: Part, by: f32| move |r: &Shell, _: usize| lifted(r, |c| gear::part(m, w, what, c), |_| by);
+        if w.stuff() != Stuff::Metal {
+            add(Dye::Tongue, &up(Part::Tongue, 0.0006));
+            add(Dye::Leather, &up(Part::Edges, 0.0024));
+            if w.kind != Kind::Shoes {
+                add(Dye::Leather, &up(Part::Cap, 0.0018));
+                add(Dye::Leather, &up(Part::Heel, 0.0018));
+            }
+            if w.kind == Kind::Boots {
+                add(Dye::Leather, &up(Part::Rim, 0.0040));
+            }
+            add(Dye::Laces, &|r, l| if l < 2 { gear::laces(m, w, r).0 } else { Shell::default() });
+            add(Dye::Lock, &|r, l| if l < 1 { gear::laces(m, w, r).1 } else { Shell::default() });
+        }
+    }
+    if w.kind == Kind::Vest {
+        add(Dye::Web, &|r, l| {
+            if l < 2 {
+                lifted(r, |c| gear::webbing(m, c), |_| 0.0022)
+            } else {
+                Shell::default()
+            }
+        });
+    }
+    if w.kind == Kind::Vest && w.pouches > 0 {
+        let k = m.tall / 1.75;
+        let row = |r: &Shell, l: usize, i: usize| {
+            if l < 3 {
+                gear::pouches(m, r, w.pouches, m.waist + 0.085 * k, 0.135 * k)[i].clone()
+            } else {
+                Shell::default()
+            }
+        };
+        add(Dye::Cloth, &|r, l| row(r, l, 0));
+        add(Dye::Web, &|r, l| row(r, l, 1));
+        add(Dye::Lock, &|r, l| row(r, l, 2));
+    }
+    if w.kind == Kind::Belt && w.hangs() {
+        let y = m.waist + 0.012 * m.tall;
+        let row = |r: &Shell, l: usize, i: usize| {
+            if l < 3 && w.pouches > 0 {
+                gear::pouches(m, r, w.pouches, y - 0.018, 0.085 * m.tall / 1.75)[i].clone()
+            } else {
+                Shell::default()
+            }
+        };
+        add(Dye::Cloth, &|r, l| row(r, l, 0));
+        add(Dye::Web, &|r, l| row(r, l, 1));
+        add(Dye::Lock, &|r, l| row(r, l, 2));
+    }
+    if w.kind == Kind::Backpack {
+        let pack = gear::backpack(s.f, s.all, m, w);
+        add(Dye::Cloth, &|_, _| pack.flaps.clone());
+        add(Dye::Web, &|_, _| pack.webs.clone());
+        add(Dye::Lock, &|_, _| pack.locks.clone());
+        add(Dye::Roll, &|_, _| pack.roll.clone());
+        add(Dye::Web, &|_, l| gear::straps(s.f, s.all, m, w, l));
+    }
+    if w.kind == Kind::Helmet && w.face == Some(Face::Combat) {
+        add(Dye::Web, &|_, l| if l < 3 { gear::chin_strap(s.f, w) } else { Shell::default() });
+    }
+    if w.kind == Kind::Cape && !raw[0].corners.is_empty() {
+        // Of the finest cloth, before anything was added to it.
+        let rows = gear::cape_rows(0);
+        let parts = gear::clasp(&raw[0], rows);
+        if let Some((line, pins)) = parts {
+            add(Dye::Lock, &|_, l| if l < 3 { line.clone() } else { Shell::default() });
+            add(Dye::Button, &|_, l| if l < 3 { pins.clone() } else { Shell::default() });
+        }
     }
     if matches!(w.kind, Kind::Plate | Kind::Helmet) && w.trim.is_some() {
         add(Dye::Cloth, &|r, _| lifted(r, |c| 0.011 - c.uv.x, |_| 0.002));
@@ -178,9 +257,6 @@ pub fn details(s: &Sewn, raw: &[Shell; 4]) -> Vec<(Dye, [Shell; 4])> {
 }
 
 type Add<'a> = dyn FnMut(Dye, &dyn Fn(&Shell, usize) -> Shell) + 'a;
-
-/// Metres down an arm where a sleeve is set in.
-const ARMHOLE: f32 = 0.012;
 
 /// Metres inside the panels of a suit: down the sides of the trunk and the
 /// legs, and along the arms.
@@ -399,25 +475,6 @@ fn hood(s: &Sewn, level: usize) -> Shell {
     raw
 }
 
-/// Bars over the instep.
-fn laces(m: &Map, raw: &Shell) -> Shell {
-    let (ankle, mid) = (m.ankle(), m.foot);
-    lifted(
-        raw,
-        |c| {
-            let x = c.at.x - ankle.x;
-            let wide = 0.017 - (c.at.z.abs() - ankle.z - 0.004).abs();
-            let bar = 0.0032 - ((x - 0.035).rem_euclid(0.016) - 0.008).abs();
-            wide.min(bar)
-                .min(x - 0.035)
-                .min(0.115 - x)
-                .min(c.at.y - mid * 0.45)
-                .min(c.normal.y - 0.25)
-        },
-        |_| 0.0028,
-    )
-}
-
 /// The foremost place of the cloth at a height, with the cloth's weights.
 fn on_front(m: &Map, s: &Shell, y: f32, z: f32) -> Option<Corner> {
     let mut best: Option<Corner> = None;
@@ -446,7 +503,7 @@ fn on_front(m: &Map, s: &Shell, y: f32, z: f32) -> Option<Corner> {
 }
 
 /// A small dome on the cloth.
-fn button(c: &Corner, r: f32, up: f32) -> Shell {
+pub fn button(c: &Corner, r: f32, up: f32) -> Shell {
     const N: usize = 10;
     let n = c.normal;
     let x = n.cross(Vec3::Y).normalize_or(Vec3::Z);

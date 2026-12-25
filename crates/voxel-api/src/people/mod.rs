@@ -3,6 +3,8 @@
 //! body of rods that goes with it is what the rest of the engine uses.
 
 pub mod armour;
+pub mod folds;
+pub mod gear;
 pub mod hair;
 pub mod locks;
 pub mod mould;
@@ -452,6 +454,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
             }
         };
         let main = colour(&w.colour)?;
+        let bulky = w.kind.top() || matches!(w.kind, Kind::Vest | Kind::Plate | Kind::Overalls);
         let trim = match &w.trim {
             Some(t) => colour(t)?,
             None => main * 0.8,
@@ -467,6 +470,9 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
             }
             s
         });
+        if bulky && w.on.is_none_or(|on| on == armour::Place::Chest) {
+            map.bulk.set(map.bulk.get().max(w.loose().max(gap) + 0.004));
+        }
         if p.wear.iter().any(|w| w.kind == Kind::Plate) {
             laid.push(raw.clone());
         }
@@ -490,46 +496,50 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 fine: false,
             });
         }
-        match &w.print {
-            Some(q) => {
-                let of = colour(&q.colour)?;
-                let mut parts: [[Shell; 4]; 3] = Default::default();
-                for (l, s) in shell.into_iter().enumerate() {
-                    // From far away the lines run together.
-                    if l > 1 {
-                        parts[0][l] = s;
-                        continue;
-                    }
-                    for (part, s) in parts.iter_mut().zip(print::split(map, w, q, &s)) {
-                        part[l] = s;
-                    }
-                }
-                let colours = match q.pattern {
-                    print::Pattern::Check => [main, main * 0.5 + of * 0.5, of],
-                    _ => [main, of, of],
-                };
-                for (k, (shell, c)) in parts.into_iter().zip(colours).enumerate() {
-                    if !shell[0].faces.is_empty() {
-                        pieces.push(Piece {
-                            shell,
-                            look: look(c, w.stuff()),
-                            same: k > 0,
-                            plate: None,
-                            trim: false,
-                            fine: false,
-                        });
-                    }
-                }
-            }
-            None => pieces.push(Piece {
+        // Cloth in its print, or in one colour; `dark`: a pocket, a collar.
+        let printed = |shell: [Shell; 4], dark: f32, plate: Option<usize>, out: &mut Vec<Piece>| -> Result<(), String> {
+            let piece = |shell: [Shell; 4], c: Vec3, same: bool| Piece {
                 shell,
-                look: look(main, w.stuff()),
-                same: false,
-                plate: (w.kind == Kind::Plate).then_some(i),
+                look: look(c * dark, w.stuff()),
+                same,
+                plate,
                 trim: false,
                 fine: false,
-            }),
-        }
+            };
+            let Some(q) = &w.print else {
+                out.push(piece(shell, main, false));
+                return Ok(());
+            };
+            let of = colour(&q.colour)?;
+            let mut colours = match q.pattern {
+                print::Pattern::Check => vec![main, main * 0.5 + of * 0.5, of],
+                print::Pattern::Flowers => vec![main, of, of.lerp(Vec3::new(0.9, 0.75, 0.3), 0.7)],
+                _ => vec![main, of],
+            };
+            for c in &q.more {
+                colours.push(colour(c)?);
+            }
+            let mut parts: Vec<[Shell; 4]> = colours.iter().map(|_| Default::default()).collect();
+            for (l, s) in shell.into_iter().enumerate() {
+                // From far away lines run together; large patches do not.
+                if l > if q.pattern == print::Pattern::Camo { 2 } else { 1 } {
+                    parts[0][l] = s;
+                    continue;
+                }
+                for (part, s) in parts.iter_mut().zip(print::split(map, w, q, &s)) {
+                    part[l] = s;
+                }
+            }
+            let mut first = true;
+            for (shell, c) in parts.into_iter().zip(colours) {
+                if !shell[0].faces.is_empty() {
+                    out.push(piece(shell, c, !first));
+                    first = false;
+                }
+            }
+            Ok(())
+        };
+        printed(shell, 1.0, (w.kind == Kind::Plate).then_some(i), &mut pieces)?;
         if w.kind.top() && matches!(w.neck(), Neck::Vee | Neck::Crossed | Neck::High) {
             pieces.push(Piece {
                 shell: [0, 1, 2, 3].map(|l| {
@@ -548,7 +558,16 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
         }
         let sewn = tailor::Sewn { f, all, map, w, over, gap };
         for (dye, shell) in tailor::details(&sewn, &raw) {
+            if dye == Dye::Cloth && w.print.is_some() && w.trim.is_none() {
+                printed(shell, 0.90, None, &mut pieces)?;
+                continue;
+            }
             let look = match dye {
+                Dye::Web => look(if w.trim.is_some() { trim } else { main * 0.62 }, w.stuff()),
+                Dye::Lock => look(Vec3::splat(0.035), Stuff::Leather),
+                Dye::Leather => look(main * 0.82, w.stuff()),
+                Dye::Tongue => look(main * 0.50, w.stuff()),
+                Dye::Roll => look(w.roll.as_deref().map_or(Ok(main), colour)?, Stuff::Cloth),
                 Dye::Cloth => look(if w.trim.is_some() { trim } else { main * 0.86 }, w.stuff()),
                 Dye::Seam => look(w.seams.as_deref().map_or(Ok(main), colour)?, w.stuff()),
                 Dye::Panel => look(w.panels.as_deref().map_or(Ok(main), colour)?, w.stuff()),
@@ -556,12 +575,17 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                     let of = w.buttons.as_deref().map(colour).transpose()?;
                     // Seen on any cloth: pale on dark, dark on pale.
                     let light = main.dot(Vec3::new(0.3, 0.6, 0.1)) > 0.30;
-                    look(of.unwrap_or(Vec3::splat(if light { 0.10 } else { 0.55 })), Stuff::Leather)
+                    let usual = if light { main * 0.25 } else { main * 2.2 + 0.06 };
+                    look(of.unwrap_or(usual), Stuff::Leather)
                 }
                 Dye::Laces => {
-                    let light = main.dot(Vec3::new(0.3, 0.6, 0.1)) > 0.30;
-                    let usual = Vec3::splat(if light { 0.25 } else { 0.75 });
-                    look(if w.trim.is_some() { trim } else { usual }, Stuff::Cloth)
+                    let light = main.dot(Vec3::new(0.3, 0.6, 0.1));
+                    let usual = match w.kind {
+                        Kind::Trainers => Vec3::splat(if light > 0.30 { 0.25 } else { 0.75 }),
+                        _ if light < 0.05 => main * 2.5 + 0.03,
+                        _ => main * 0.28,
+                    };
+                    look(if w.buttons.is_some() { colour(w.buttons.as_deref().unwrap_or(""))? } else { usual }, Stuff::Cloth)
                 }
             };
             pieces.push(Piece {
@@ -570,7 +594,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 same: false,
                 plate: None,
                 trim: matches!(w.kind, Kind::Plate | Kind::Helmet),
-                fine: dye == tailor::Dye::Seam,
+                fine: matches!(dye, Dye::Seam | Dye::Laces) || dye == Dye::Lock && w.kind.shoe(),
             });
         }
     }

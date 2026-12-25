@@ -1978,6 +1978,7 @@ impl Reader {
             said.values.push((k.into(), value));
         }
         // A colour with a pattern, or of metal, gives it to the cloth.
+        const PRINTS: [&str; 6] = ["stripes", "chevron", "check", "spots", "flowers", "camo"];
         if what == "wear" {
             let named = |w: &String| {
                 let w = match env.get(w) {
@@ -1990,15 +1991,16 @@ impl Reader {
                 let has = |k: &str| said.values.iter().any(|v| v.0 == k);
                 let mut more = Vec::new();
                 match &c.marks {
-                    Some((Marks::Stripes, rgb, every, amount)) if !["stripes", "chevron", "check"].iter().any(|k| has(k)) => {
-                        more.push(("stripes", Value::Words(vec![crate::model::to_hex(*rgb)])));
-                        more.push(("every", Value::Numbers(vec![every.clamp(0.015, 1.0)])));
+                    Some((kind, rgb, every, amount)) if !PRINTS.iter().any(|k| has(k)) => {
+                        let (word, from) = match kind {
+                            Marks::Stripes => ("stripes", 0.015),
+                            Marks::Spots => ("spots", 0.015),
+                            _ => ("camo", 0.05),
+                        };
+                        more.push((word, Value::Words(vec![crate::model::to_hex(*rgb)])));
+                        more.push(("every", Value::Numbers(vec![every.clamp(from, 1.0)])));
                         more.push(("amount", Value::Numbers(vec![amount.clamp(0.05, 0.95)])));
                     }
-                    Some((Marks::Spots | Marks::Patches, ..)) => self.model.notes.push(format!(
-                        "line {}: cloth shows no spots or patches: `wear` takes stripes=, chevron= or check= and a colour",
-                        l.n
-                    )),
                     _ => {}
                 }
                 if c.metal > 0.0 {

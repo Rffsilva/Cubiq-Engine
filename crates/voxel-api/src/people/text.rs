@@ -11,19 +11,25 @@ use voxel_human::Figure;
 use voxel_human::bust::Bust;
 
 use super::hair::{self, Hair, Skull};
+use super::print::CAMO;
 use super::shape::Shell;
 use super::wear::{Kind, Map};
 use super::{Person, bulk, colour, corners, pieces, under_helmet};
 
 const STYLES: &str = "none crop swept bob long ponytail bun topknot curly afro braids dreads";
 const BEARDS: &str = "none moustache goatee full";
-const KINDS: &str = "top jacket coat dress skirt trousers jumpsuit overalls belt socks shoes boots trainers heels flats sandals sleeves gloves hood helmet plate";
+const KINDS: &str = "top jacket coat dress skirt trousers jumpsuit overalls belt socks shoes boots trainers heels flats sandals sleeves gloves hood helmet plate vest backpack cape";
 const PLACES: &str = "chest shoulders forearms thighs shins";
-const PRINTS: [&str; 3] = ["stripes", "chevron", "check"];
+const PRINTS: [&str; 6] = ["stripes", "chevron", "check", "spots", "flowers", "camo"];
+/// `wear` keys about a pattern.
+const PRINTED: [&str; 10] = [
+    "stripes", "chevron", "check", "spots", "flowers", "camo", "every", "amount", "run", "pixels",
+];
 /// `wear` keys of the piece itself, and of how it hangs.
-const PIECE: [&str; 30] = [
+const PIECE: [&str; 37] = [
     "loose", "arms", "legs", "low", "cut", "neck", "front", "gap", "pockets", "cuffs", "buttons", "creases", "trim", "stuff", "stripes",
     "chevron", "check", "every", "amount", "run", "rough", "metal", "edge", "face", "flare", "folds", "high", "ragged", "seams", "panels",
+    "spots", "flowers", "camo", "pixels", "pouches", "roll", "size",
 ];
 /// Words for where a dress or a skirt ends, from the floor (0) to the hips.
 const ENDS: [(&str, f32); 4] = [("short", 0.66), ("knee", 0.50), ("calf", 0.30), ("ankle", 0.09)];
@@ -37,6 +43,9 @@ fn few(kind: Kind) -> Option<&'static [&'static str]> {
         Kind::Heels | Kind::Sandals => Some(&["high", "loose", "trim", "stuff", "rough", "metal"]),
         Kind::Flats => Some(&["loose", "trim", "stuff", "rough", "metal"]),
         Kind::Gloves => Some(&["loose", "cuffs", "stuff", "rough", "metal"]),
+        Kind::Vest => Some(&["loose", "pouches", "trim", "stuff", "rough", "metal"]),
+        Kind::Backpack => Some(&["size", "roll", "trim", "stuff", "rough", "metal"]),
+        Kind::Cape => Some(&["length", "folds", "flare", "buttons", "stuff", "rough", "metal"]),
         _ => None,
     }
 }
@@ -197,12 +206,13 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
         colour(c).or_else(|e| no(s, e))?;
     }
     for (i, w) in p.wear.iter().enumerate() {
-        let print = w.print.iter().map(|p| &p.colour);
+        let print = w.print.iter().flat_map(|p| std::iter::once(&p.colour).chain(&p.more));
         for c in std::iter::once(&w.colour)
             .chain(&w.trim)
             .chain(&w.buttons)
             .chain(&w.seams)
             .chain(&w.panels)
+            .chain(&w.roll)
             .chain(print)
         {
             colour(c).map_err(|e| match lines.get(i) {
@@ -249,7 +259,12 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
             );
         }
     }
-    let Some(c) = painted(s, rest)? else {
+    // A camouflage with a name brings the colour of the cloth.
+    let camo = s.values.iter().find(|v| v.0 == "camo").and_then(|v| match &v.1 {
+        Value::Words(w) if w.len() == 1 => CAMO.iter().find(|c| c.0 == w[0] || w[0] == "digital").map(|c| c.1[0].to_string()),
+        _ => None,
+    });
+    let Some(c) = painted(s, rest)?.or(camo) else {
         return no(s, format!("the {kind} needs a colour, {example}"));
     };
     let mut out = json!({"kind": kind, "colour": c});
@@ -258,6 +273,9 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
     // A skirt is cut on the body, unless the text gives its shape itself.
     let own = s.values.iter().any(|(k, _)| HANG.contains(&k.as_str()) && k != "length");
     let round = kind == "dress" || kind == "skirt" && !own;
+    if kind == "cape" {
+        out["ends"] = json!(ENDS[2].1);
+    }
     if round {
         out["flare"] = json!(0.10);
         out["ends"] = json!(ENDS[1].1);
@@ -273,7 +291,9 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
     }
     for (k, v) in &s.values {
         let key = k.as_str();
-        if let Some(of) = few(sort).filter(|of| !of.contains(&key)) {
+        // A plate and a shoe are not printed on; all other pieces are.
+        let print = PRINTED.contains(&key) && sort != Kind::Plate && !sort.shoe();
+        if let Some(of) = few(sort).filter(|of| !of.contains(&key) && !print) {
             return no(s, format!("{kind} has no '{k}': {}", of.join(" ")));
         }
         if PIECE.contains(&key) {
@@ -282,10 +302,13 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                 "cuffs" => sort.top() || sort == Kind::Gloves,
                 "neck" | "front" | "gap" | "buttons" => sort.top(),
                 "edge" | "face" => few(sort).is_some(),
+                "flare" | "folds" if sort == Kind::Cape => true,
                 "flare" | "folds" | "ragged" => round,
+                "pouches" => matches!(sort, Kind::Vest | Kind::Belt),
+                "roll" | "size" => sort == Kind::Backpack,
                 "high" => matches!(sort, Kind::Heels | Kind::Boots | Kind::Sandals),
                 "seams" | "panels" => matches!(sort, Kind::Top | Kind::Trousers | Kind::Jumpsuit),
-                "stripes" | "chevron" | "check" | "every" | "amount" | "run" => !sort.shoe(),
+                k if PRINTED.contains(&k) => print,
                 "cut" => sort.top() || sort.legs(),
                 _ => true,
             };
@@ -302,17 +325,56 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                             "flare" | "folds" | "ragged" => "a dress, or a skirt without up= top= hem= arc= pleats= joints=",
                             "high" => "heels, boots and sandals",
                             "seams" | "panels" => "a top, trousers or a jumpsuit",
-                            _ if PRINTS.contains(&key) || ["every", "amount", "run"].contains(&key) => "cloth",
+                            "pouches" => "a vest or a belt",
+                            "roll" | "size" => "a backpack",
+                            _ if PRINTED.contains(&key) => "cloth",
                             _ => "a top, jacket, coat or jumpsuit",
                         }
                     ),
                 );
             }
-            if ["every", "amount", "run"].contains(&key) && printed.is_empty() {
-                return no(s, format!("{k} is about a pattern: stripes=, chevron= or check= and a colour"));
+            if ["every", "amount", "run", "pixels"].contains(&key) && printed.is_empty() {
+                return no(
+                    s,
+                    format!("{k} is about a pattern: stripes= chevron= check= spots= flowers= and a colour, or camo=woodland"),
+                );
             }
             match key {
-                "stripes" | "chevron" | "check" => {
+                "camo" => {
+                    let names = CAMO.map(|c| c.0).join(" ");
+                    let says = || format!("camo is one of {names} digital, or 1 to 4 colours: camo=#4f5c36,#5c432b,#22231e");
+                    let Value::Words(all) = v else { return no(s, says()) };
+                    out["print"]["pattern"] = key.into();
+                    let more: Vec<String> = match &all[..] {
+                        [one] if one == "digital" => {
+                            if out["print"].get("pixels").is_none() {
+                                out["print"]["pixels"] = json!(0.018);
+                            }
+                            CAMO[0].1[1..].iter().map(|c| c.to_string()).collect()
+                        }
+                        [one] if !one.starts_with('#') => match CAMO.iter().find(|c| c.0 == one) {
+                            Some(c) => c.1[1..].iter().map(|c| c.to_string()).collect(),
+                            None => return no(s, format!("there is no camo '{one}': {}", says())),
+                        },
+                        all if (1..=4).contains(&all.len()) && all.iter().all(|c| c.starts_with('#')) => all.to_vec(),
+                        _ => return no(s, says()),
+                    };
+                    out["print"]["colour"] = more[0].as_str().into();
+                    out["print"]["more"] = more[1..].into();
+                    if out["print"].get("every").is_none() {
+                        out["print"]["every"] = json!(0.16);
+                    }
+                    continue;
+                }
+                "pixels" => {
+                    let n = number(s, k, v)?;
+                    if printed != ["camo"] || !(0.008..=0.1).contains(&n) {
+                        return no(s, "pixels is how large the squares of a camo are, 0.008 to 0.1 metres");
+                    }
+                    out["print"][key] = json!(n);
+                    continue;
+                }
+                "stripes" | "chevron" | "check" | "spots" | "flowers" => {
                     out["print"]["pattern"] = key.into();
                     out["print"]["colour"] = word(s, k, v)?.into();
                     continue;
@@ -363,6 +425,14 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                     n if (0.0..=1.0).contains(&n) => json!(n),
                     _ => return no(s, "ragged is how far the hem is torn, 0 to 1"),
                 },
+                "pouches" => match number(s, k, v)? {
+                    n if (0.0..=8.0).contains(&n) => json!(n.round() as u32),
+                    _ => return no(s, "pouches is how many are side by side in front, 0 to 8"),
+                },
+                "size" => match number(s, k, v)? {
+                    n if (0.4..=1.6).contains(&n) => json!(n),
+                    _ => return no(s, "size of a backpack is 0.4 to 1.6; 1 is 42 cm high"),
+                },
                 "high" => match number(s, k, v)? {
                     n if (0.0..=0.12).contains(&n) => json!(n),
                     _ => return no(s, "high is how high the heels are, 0 to 0.12 metres"),
@@ -380,13 +450,13 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                     n if n == 0.0 || n == 1.0 || n == 2.0 || n == 4.0 => json!(n as u32),
                     _ => return no(s, "pockets is 0, 1, 2 (on the chest) or 4 (two more at the hips)"),
                 },
-                "neck" | "trim" | "stuff" | "front" | "buttons" | "face" | "seams" | "panels" => {
+                "neck" | "trim" | "stuff" | "front" | "buttons" | "face" | "seams" | "panels" | "roll" => {
                     let w = word(s, k, v)?;
                     let of = match key {
                         "neck" => "round vee crossed high collar lapels hood",
                         "front" => "plain buttons zip open",
                         "stuff" => "cloth silk leather metal",
-                        "face" => "open nasal cheeks closed",
+                        "face" => "open nasal cheeks closed combat",
                         _ => "",
                     };
                     if !of.is_empty() && !of.split(' ').any(|o| o == w) {
@@ -396,18 +466,18 @@ fn piece(s: &Said) -> Result<Vec<Json>, String> {
                 }
                 _ => json!(number(s, k, v)?),
             };
-        } else if key == "length" && round {
+        } else if key == "length" && (round || sort == Kind::Cape) {
             match v {
                 Value::Words(w) => match w.first().and_then(|w| ENDS.iter().find(|e| e.0 == w)) {
                     Some(e) => out["ends"] = json!(e.1),
-                    None => return no(s, "length is short, knee, calf, ankle, or metres from the waist down"),
+                    None => return no(s, "length is short, knee, calf, ankle, or metres from the waist (of a cape: the neck) down"),
                 },
                 _ => match number(s, k, v)? {
                     n if (0.3..=1.4).contains(&n) => {
                         out["ends"] = Json::Null;
                         out["long"] = json!(n);
                     }
-                    _ => return no(s, "length is 0.3 to 1.4 metres from the waist down, or short, knee, calf, ankle"),
+                    _ => return no(s, "length is 0.3 to 1.4 metres from the waist (of a cape: the neck) down, or short, knee, calf, ankle"),
                 },
             }
         } else if HANG.contains(&key) && hangs {
@@ -484,16 +554,15 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
     }
     let all = corners(&f);
     let mut out = Outfit::default();
-    let add = |out: &mut Outfit, s: &Shell, c: Vec3, (rough, metal): (f32, f32), strands: bool, same: bool| {
+    let add = |out: &mut Outfit, s: &Shell, c: Vec3, (rough, metal): (f32, f32), same: bool| {
         let n = out.at.len() as u32;
         for v in &s.corners {
             out.at.push(v.at);
             out.normal.push(v.normal);
             out.joint.push(v.joint);
             out.weight.push(v.weight);
-            let tint = if strands { v.tint } else { Vec3::ONE };
             out.paint.push(Paint {
-                rgb: srgb(c * tint),
+                rgb: srgb(c * v.tint),
                 rough,
                 metal,
                 ..Paint::default()
@@ -504,6 +573,7 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
         out.faces.extend(s.faces.iter().map(|t| t.map(|i| i + n)));
     };
     let mut map = Map::new(&f);
+    map.fine = true;
     if stand.is_none() {
         let posed = m.posed();
         map.stands = posed.body.as_ref().filter(|_| !m.poses.is_empty()).map(|b| b.moves(&posed));
@@ -517,7 +587,6 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
             &q.shell[0],
             q.look.colour.into(),
             (q.look.rough, q.look.metal),
-            false,
             q.same,
         );
         if q.fine {
@@ -536,7 +605,7 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
     }
     out.cloth = out.layer.iter().filter(|l| **l != FINE).max().map_or(0, |l| l + 1);
     for (c, shell) in bulk(&p, &f, &all)? {
-        add(&mut out, &shell[0], c, (0.8, 0.0), true, false);
+        add(&mut out, &shell[0], c, (0.8, 0.0), false);
     }
     if p.hair != Hair::None {
         // Here no strands are painted on the skin under them.
@@ -546,18 +615,17 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
             &under_helmet(&p, &skull, hair::scalp(&f, &skull)),
             colour(&p.hair_colour)?,
             (0.8, 0.0),
-            true,
             false,
         );
         let long = p.hair_length.unwrap_or(p.hair.length());
         if !super::locks::made_of(p.hair) {
             let s = under_helmet(&p, &skull, hair::grow(&f, &skull, p.hair, long, 1));
-            add(&mut out, &s, colour(&p.hair_colour)?, (0.5, 0.0), true, false);
+            add(&mut out, &s, colour(&p.hair_colour)?, (0.5, 0.0), false);
         }
     }
     for (shell, c) in super::paint::features(&f, &all, &p)? {
         let n = out.layer.len();
-        add(&mut out, &shell, c, (0.8, 0.0), true, false);
+        add(&mut out, &shell, c, (0.8, 0.0), false);
         out.layer[n..].fill(FINE);
     }
     let mut seen = corners(&mine);
