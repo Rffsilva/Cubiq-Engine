@@ -280,7 +280,7 @@ fn draw(in: VsOut) -> Inked {
     let slope = normalize(cross(dpdx(in.at), dpdy(in.at)) + vec3<f32>(1.0e-20));
 
     var a = ink.a * ink.c.a * clamp(in.seen, 0.0, 1.0);
-    if (q.flags & ON_TOP) == 0u {
+    if ((q.flags & ON_TOP) == 0u && a > 0.0) {
         var melt = 0.0;
         if (q.shape == GLOW || q.shape == SMOKE || q.shape == FLAME || q.shape == ORB || q.shape == SPRAY) {
             melt = clamp(in.breadth * 0.18, 0.02, 1.2);

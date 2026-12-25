@@ -157,6 +157,13 @@ pass (each pass submitted alone, less the cost of a submission). Times are
 the fast end of the samples (10th percentile), because other work on a
 shared machine can only make a frame slower.
 
+Lifelike effects (smoke, fire, water with `look real`) have a cost limit per
+frame, `Settings::effects_work`: 4 on m1, 12 on m4, about a millisecond on an
+M1 for each 1. Beyond it they are drawn coarser; only when a third of the
+resolution is still too much are the farthest shapes left out. Drawn effects
+keep their sharp edges. `--effects-work N` sets it for any command
+(`cubiq speed --effects ... --effects-work 12` shows what it saves).
+
 The workflow "Speed on an M1" (`.github/workflows/speed.yml`) runs it on
 every pull request that touches the renderer, against the commit the branch
 started from, in turns on the same machine, and puts the table in the run's
