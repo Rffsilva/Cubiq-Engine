@@ -34,6 +34,9 @@ pub struct Person {
     pub open: f32,
     /// Only head, neck and shoulders, with a flat end this high.
     pub bust: Option<f32>,
+    /// How high the heels are off the floor, metres: the foot stands on its
+    /// ball and the whole body is higher.
+    pub heels: f32,
     /// Named changes from [`changes`], -1 to 1.
     pub changes: BTreeMap<String, f32>,
 }
@@ -105,6 +108,7 @@ impl Person {
             smile: CALM,
             open: 0.0,
             bust: None,
+            heels: 0.0,
             changes: BTreeMap::new(),
         }
     }
@@ -262,6 +266,7 @@ pub fn parse(text: &str) -> Result<Person, String> {
             "smile" => p.smile = within(-1.0, 1.0)?,
             "mouth_open" => p.open = within(0.0, 1.0)?,
             "bust" => p.bust = Some(within(0.0, 20.0)?),
+            "heels" => p.heels = within(0.0, 0.12)?,
             "african" | "asian" | "european" => {
                 let m = mix.get_or_insert([0.0f32; 3]);
                 m[["african", "asian", "european"].iter().position(|k| *k == key).unwrap_or(0)] = within(0.0, 1.0)?;

@@ -11,7 +11,8 @@ use voxel_human::bust::mix;
 
 use super::hair::{Skull, dir};
 use super::shape::{Corner, Shell};
-use super::wear::Wear;
+use super::paint::rough;
+use super::wear::{Map, Wear};
 
 /// Where a plate is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -273,6 +274,99 @@ pub fn helmet(f: &Figure, w: &Wear, level: usize) -> Shell {
         let d = dir(0.0, edge(face, 0.0));
         out.join(nasal(f, &s, s.mid + d * (far(d) + loose), head));
     }
+    out.normals();
+    out
+}
+
+/// Degrees a place is outside the opening of a hood.
+pub fn hooded(s: &Skull, p: Vec3) -> f32 {
+    let d = (p - s.mid).normalize_or(Vec3::Y);
+    let turn = d.z.atan2(d.x).to_degrees().abs();
+    let up = d.y.clamp(-1.0, 1.0).asin().to_degrees();
+    // An egg: higher over the brow than it is wide, down to under the chin.
+    let v = (up + 12.0) / if up > -12.0 { 58.0 } else { 62.0 };
+    (Vec2::new(turn / 56.0, v).length() - 1.0) * 56.0
+}
+
+/// Cloth over the head, open round the face, down over the neck to the
+/// shoulders.
+pub fn hood(f: &Figure, m: &Map, w: &Wear, level: usize) -> Shell {
+    let s = Skull::new(f);
+    let find = |n: &str| f.find(n).unwrap_or(0);
+    let (head, neck, chest) = (find("head"), find("neck"), find("chest"));
+    let t = m.tall;
+    let used: std::collections::BTreeSet<u32> = f
+        .part("skin")
+        .map(|p| p.levels[1].iter().flatten().copied().collect())
+        .unwrap_or_default();
+    let on_head = |i: &usize| (0..4).any(|k| f.weight[*i][k] > 0.5 && f.joint[*i][k] as usize == head);
+    let loose = w.loose();
+    let mut points: Vec<Vec3> = used
+        .into_iter()
+        .map(|i| i as usize)
+        .filter(on_head)
+        .map(|i| f.at[i] - s.mid)
+        .map(|p| p + p.normalize_or(Vec3::Y) * loose)
+        .collect();
+    // It hangs from the back of the head and lies round the neck.
+    points.push(Vec3::new(-0.150, 0.050, 0.0) * (t / 1.7));
+    let low = m.neck.y - 0.034 * t;
+    for i in 0..24 {
+        let d = Vec2::from_angle(i as f32 / 24.0 * std::f32::consts::TAU);
+        let at = Vec3::new(m.neck.x + 0.012 * t + d.x * 0.058 * t, low - 0.02 * t, d.y * 0.074 * t);
+        points.push(at - s.mid);
+    }
+    let mut ways = Vec::new();
+    for u in -9..=9 {
+        let n = ((40.0 * (u as f32 * 10.0).to_radians().cos()) as usize).max(1);
+        for k in 0..n {
+            let d = dir(k as f32 * 360.0 / n as f32, u as f32 * 10.0);
+            ways.push((d, points.iter().map(|p| p.dot(d)).fold(0.02, f32::max)));
+        }
+    }
+    let far = |d: Vec3| {
+        ways.iter()
+            .filter(|(e, _)| e.dot(d) > 0.25)
+            .map(|(e, h)| h / e.dot(d))
+            .fold(0.5, f32::min)
+    };
+    let fine = [1, 2, 3, 5][level.min(3)];
+    let (cols, rows) = (150 / fine, 100 / fine);
+    let mut out = Shell::default();
+    for r in 0..=rows {
+        for c in 0..cols {
+            let d = dir(c as f32 * 360.0 / cols as f32, -80.0 + 169.9 * r as f32 / rows as f32);
+            let mut at = s.mid + d * far(d);
+            // Folds from the crown down the sides, deeper round the neck.
+            let below = soft((s.mid.y - 0.03 - at.y) / 0.12);
+            let q = Vec3::new(d.x * 5.0, at.y * 5.0, d.z * 5.0);
+            at += d * ((rough(q, 23) - 0.5) * (0.006 + 0.022 * below) * w.creases * 2.0);
+            let y = at.y;
+            let (a, b) = (f.joints[neck].bound.y, f.joints[head].bound.y);
+            let on_head = soft((y - (a + b) * 0.5) / (b - a).max(0.03) + 0.4);
+            let on_neck = (1.0 - on_head) * soft((y - a + 0.03) / 0.05);
+            out.corners.push(Corner {
+                at,
+                normal: d,
+                tangent: d.any_orthonormal_vector().extend(1.0),
+                uv: Vec2::new(at.z + at.x, at.y),
+                joint: [head as u8, neck as u8, chest as u8, 0],
+                weight: [on_head, on_neck, 1.0 - on_head - on_neck, 0.0],
+                tint: Vec3::splat(1.0 - 0.25 * below * (1.0 - rough(q, 23))),
+                open: 1.0,
+            });
+        }
+    }
+    for r in 0..rows {
+        for c in 0..cols {
+            let id = |c: usize, r: usize| (r * cols + c % cols) as u32;
+            let q = [id(c, r), id(c, r + 1), id(c + 1, r + 1), id(c + 1, r)];
+            out.faces.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]]);
+        }
+    }
+    out.weld();
+    out.cut(|c| (hooded(&s, c.at) * 0.002).min(c.at.y - low));
+    out.even(3, 0.4);
     out.normals();
     out
 }

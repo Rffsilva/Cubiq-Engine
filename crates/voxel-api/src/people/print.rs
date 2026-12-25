@@ -50,7 +50,7 @@ fn line(x: f32, every: f32, amount: f32) -> f32 {
 /// How far round and how far down the cloth a place is, and how far it is
 /// all the way round.
 fn place(m: &Map, w: &Wear, c: &Corner) -> (f32, f32, f32) {
-    if matches!(w.kind, Kind::Skirt | Kind::Sleeves) {
+    if w.hung() {
         return (c.uv.x, c.uv.y, 0.25 * std::f32::consts::TAU);
     }
     let round = |v: Vec3, r: f32| (v.z.atan2(v.x) * r, r * std::f32::consts::TAU);

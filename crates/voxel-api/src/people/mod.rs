@@ -334,7 +334,7 @@ impl Person {
         let body = voxel_human::parse(&self.body).ok();
         let woman = body.as_ref().is_some_and(|b| b.female > 0.5);
         // A bust ends above the hips.
-        let legs = body.is_some_and(|b| b.bust.is_some()) || self.wear.iter().any(|w| w.kind.legs()) || on(&[Kind::Skirt]);
+        let legs = body.is_some_and(|b| b.bust.is_some()) || self.wear.iter().any(|w| w.kind.legs()) || on(&[Kind::Skirt, Kind::Dress]);
         // An open front leaves the chest to what is under it.
         let chest = |w: &Wear| w.kind.top() && w.front() != wear::Front::Open;
         legs && (!woman || self.wear.iter().any(chest))
@@ -351,6 +351,7 @@ pub fn make(p: &Person) -> Result<Made, String> {
 pub fn who(p: &Person) -> Result<(voxel_human::Person, Option<f32>), String> {
     let mut who = voxel_human::parse(&p.body)?;
     let stand = who.bust.take();
+    who.heels = p.wear.iter().map(Wear::high).fold(who.heels, f32::max);
     Ok((who, stand))
 }
 
@@ -419,10 +420,11 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
     let mut pieces: Vec<Piece> = Vec::new();
     // What is worn already, for the plates over it.
     let mut laid: Vec<[Shell; 4]> = Vec::new();
-    for (i, w) in p.wear.iter().enumerate() {
+    let wear: Vec<Wear> = p.wear.iter().map(|w| map.settled(w)).collect();
+    for (i, w) in wear.iter().enumerate() {
         // Plates lie side by side, not each over the last.
         let gap = 0.002 + 0.0036 * p.wear[..i].iter().filter(|w| w.kind != Kind::Plate).count() as f32;
-        let over = &p.wear[i + 1..];
+        let over = &wear[i + 1..];
         let look = |c: Vec3, stuff: Stuff| {
             let (surface, rough, depth) = match stuff {
                 Stuff::Cloth => (Surface::Cloth, 0.85, 0.5),
@@ -530,6 +532,8 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
         for (dye, shell) in tailor::details(&sewn, &raw) {
             let look = match dye {
                 Dye::Cloth => look(if w.trim.is_some() { trim } else { main * 0.86 }, w.stuff()),
+                Dye::Seam => look(w.seams.as_deref().map_or(Ok(main), colour)?, w.stuff()),
+                Dye::Panel => look(w.panels.as_deref().map_or(Ok(main), colour)?, w.stuff()),
                 Dye::Button => {
                     let of = w.buttons.as_deref().map(colour).transpose()?;
                     // Seen on any cloth: pale on dark, dark on pale.
@@ -550,8 +554,12 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
 
 /// Hair where a helmet is does not show through it.
 fn under_helmet(p: &Person, s: &Skull, mut hair: Shell) -> Shell {
-    for w in p.wear.iter().filter(|w| w.kind == Kind::Helmet) {
-        hair.cut(|c| 2.0 - armour::within(s, w, c.at));
+    for w in &p.wear {
+        match w.kind {
+            Kind::Helmet => hair.cut(|c| 2.0 - armour::within(s, w, c.at)),
+            Kind::Hood => hair.cut(|c| 3.0 - armour::hooded(s, c.at)),
+            _ => {}
+        }
     }
     hair
 }

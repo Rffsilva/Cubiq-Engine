@@ -15,6 +15,8 @@ pub enum Dye {
     Cloth,
     Button,
     Laces,
+    Seam,
+    Panel,
 }
 
 /// A piece of clothing and what it was cut from.
@@ -67,6 +69,12 @@ pub fn details(s: &Sewn, raw: &[Shell; 4]) -> Vec<(Dye, [Shell; 4])> {
     }
     if w.kind == Kind::Trousers && w.pockets > 0 {
         trouser_pockets(s, &mut add);
+    }
+    if w.panels.is_some() {
+        add(Dye::Panel, &|r, l| if l < 3 { lifted(r, |c| panel(s, c), |_| 0.0008) } else { Shell::default() });
+    }
+    if w.seams.is_some() {
+        add(Dye::Seam, &|r, l| if l < 2 { seams(s, r) } else { Shell::default() });
     }
     if !w.kind.top() {
         return out;
@@ -164,6 +172,61 @@ pub fn details(s: &Sewn, raw: &[Shell; 4]) -> Vec<(Dye, [Shell; 4])> {
 }
 
 type Add<'a> = dyn FnMut(Dye, &dyn Fn(&Shell, usize) -> Shell) + 'a;
+
+/// Metres down an arm where a sleeve is set in.
+const ARMHOLE: f32 = 0.012;
+
+/// Metres inside the panels of a suit: down the sides of the trunk and the
+/// legs, and along the arms.
+fn panel(s: &Sewn, c: &Corner) -> f32 {
+    let (m, t, p) = (s.map, s.map.tall, c.at);
+    let v = m.off_arm(p);
+    if m.arm_share(c) > 0.5 && m.along_arm(p) > ARMHOLE {
+        return v.y - 0.004 * t;
+    }
+    // How far from the middle the line runs, by height: down the outside
+    // of the legs, in to the waist and out to the shoulders.
+    let leg = m.middle(Vec3::new(p.x, p.y.min(m.crotch - 0.001), 1.0), true).0.z + 0.010 * t;
+    let line = [(m.crotch, 0.0), (m.hip, 0.066 * t), (m.waist, 0.042 * t), (m.chest.y, 0.056 * t), (m.neck.y, 0.080 * t)];
+    let k = line.windows(2).find(|w| p.y < w[1].0).unwrap_or(&line[line.len() - 2..]);
+    let u = soft((p.y - k[0].0) / (k[1].0 - k[0].0));
+    let from = if k[0].0 == m.crotch { leg } else { k[0].1 };
+    p.z.abs() - (from + (k[1].1 - from) * u)
+}
+
+/// Raised lines along the seams, from finer triangles than the cloth has.
+fn seams(s: &Sewn, raw: &Shell) -> Shell {
+    let mut r = raw.clone();
+    for near in [0.030, 0.012] {
+        r.faces
+            .retain(|f| f.iter().any(|i| seam(s, &r.corners[*i as usize]) > -near));
+        r.finer();
+    }
+    r.tidy();
+    lifted(&r, |c| seam(s, c), |_| 0.0018)
+}
+
+/// Metres inside the seams of a suit.
+fn seam(s: &Sewn, c: &Corner) -> f32 {
+    let (m, t, p) = (s.map, s.map.tall, c.at);
+    let half = 0.0022;
+    let shown = 0.006 - s.over.iter().map(|o| m.inside(o, c)).fold(-1.0, f32::max);
+    let on = |d: f32| half - d.abs();
+    let edge = on(panel(s, c) * 0.9);
+    let arm = m.arm_share(c) > 0.5;
+    let most = if arm {
+        edge.max(on(m.along_arm(p) - ARMHOLE))
+    } else {
+        let knee = (m.crotch + m.foot) * 0.52;
+        // Over the chest, round the waist, and two at each knee in front.
+        let yoke = on(p.y - m.neck.y + 0.070 * t + 0.35 * p.z.abs());
+        let waist = on(p.y - m.waist - 0.004 * t);
+        let front = p.x - m.middle(p, true).0.x;
+        let round = |y: f32| on(p.y - y - 0.12 * front).min(front);
+        edge.max(yoke).max(waist).max(round(knee + 0.036 * t)).max(round(knee - 0.030 * t))
+    };
+    most.min(shown)
+}
 
 /// Slanted openings in front, patches behind and on the thighs.
 fn trouser_pockets(s: &Sewn, add: &mut Add) {

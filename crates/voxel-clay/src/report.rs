@@ -214,6 +214,7 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
         buried(&mut r, model, big);
         thin(&mut r, model, big);
         clashes(&mut r, m, model, big);
+        under_cloth(&mut r, model);
         contrast(&mut r, model);
         proportions(&mut r, model);
         stands(&mut r, m, model);
@@ -833,6 +834,81 @@ fn loose(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
 }
 
 /// Parts that run through others they do not hang on.
+/// Things made from shapes on somebody's body that the clothes hide or cut
+/// through: plates over a thigh or a shoulder, badges.
+fn under_cloth(r: &mut Report, model: &Model) {
+    let posed = model.posed();
+    let m = &posed;
+    let Some(body) = &m.body else { return };
+    let Some(cloth) = body.cloth(m) else { return };
+    let real: Vec<bool> = (0..m.parts.len())
+        .map(|p| m.items.iter().any(|i| i.part == p && i.word == crate::body::WORD))
+        .collect();
+    // What is held stands clear or not as the hand does.
+    let on_body = |mut p: usize| loop {
+        if m.parts[p].cling || m.parts[p].stem == "hand" {
+            return false;
+        }
+        if real[p] {
+            return true;
+        }
+        match m.parts[p].parent {
+            Some(up) => p = up,
+            None => return false,
+        }
+    };
+    // By part: places on the outside of its shapes, how many are under the
+    // cloth, how deep, and the first line.
+    let mut found: BTreeMap<usize, (usize, usize, f32, usize)> = BTreeMap::new();
+    let list: Vec<&Item> = m
+        .items
+        .iter()
+        .filter(|i| i.op == Op::Add && i.word != crate::body::WORD && on_body(i.part))
+        .collect();
+    let all = spread(list, |i| {
+        let k = crate::body::limb(m, i.part);
+        let mut out = (0, 0, 0.0f32);
+        for p in skin_of(i) {
+            let Some((up, way)) = cloth.over(k, p, 0.05) else { continue };
+            // Only the side that looks away from the body.
+            if i.distance(p + way * 0.004) <= 0.0 {
+                continue;
+            }
+            out.0 += 1;
+            if up < -0.002 {
+                out.1 += 1;
+                out.2 = out.2.max(-up);
+            }
+        }
+        (i.part, i.line, out)
+    });
+    for (part, line, (n, under, deep)) in all {
+        let e = found.entry(part).or_insert((0, 0, 0.0, line));
+        (e.0, e.1, e.2) = (e.0 + n, e.1 + under, e.2.max(deep));
+    }
+    for (part, (n, under, deep, line)) in found {
+        let share = under as f32 / n.max(1) as f32;
+        if under < 2 || share < 0.12 {
+            continue;
+        }
+        let name = &m.parts[part].name;
+        let how = if share > 0.85 {
+            format!("'{name}' is almost all under the clothes")
+        } else {
+            format!("cloth cuts through '{name}': {:.0}% of its outside is under it", share * 100.0)
+        };
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "under cloth",
+            text: format!(
+                "{how}, up to {:.3} m deep. Move it out by that much, write `cling` after its part to lay it on the cloth, or make the cloth closer (loose=, cut=tight).",
+                deep
+            ),
+            line,
+        });
+    }
+}
+
 fn clashes(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
     let by = shapes_of(m);
     let n = m.parts.len();

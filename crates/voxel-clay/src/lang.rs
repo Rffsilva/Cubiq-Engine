@@ -858,6 +858,26 @@ fn pick(text: &str, env: &Env) -> Result<Option<String>, String> {
     }))
 }
 
+/// How high the shoes are that somebody wears: of the last such line.
+fn heels(nodes: &[Node], env: &Env) -> Option<f32> {
+    let mut high = None;
+    for n in nodes {
+        let Node::Line(l) = n else { continue };
+        let kind = l.words.get(1).map(String::as_str);
+        if l.words[0] != "wear" || !matches!(kind, Some("heels" | "boots" | "sandals")) {
+            continue;
+        }
+        let said = l.words.iter().find_map(|w| w.strip_prefix("high="));
+        // What is wrong with the number is said at its own line.
+        let said = said.and_then(|v| number(v, env).ok()).map(|v| v.clamp(0.0, 0.12));
+        high = said.or((kind == Some("heels")).then_some(HEELS)).or(high);
+    }
+    high.filter(|h| *h > 0.0)
+}
+
+/// Metres, of `wear heels`.
+pub const HEELS: f32 = 0.07;
+
 impl Reader {
     fn colour(&mut self, line: &Line, name: &str, env: &Env) -> Res<usize> {
         let picked = pick(name, env).or_else(|e| fault(line, e, "for example: color=pick(i,red,white,blue)"))?;
@@ -1450,6 +1470,15 @@ impl Reader {
                     self.run(if ok { yes } else { no }, env, scope, here)?;
                 }
                 Node::Figure(l, body) => self.figure(l, body, env, scope, here)?,
+                // A body on heels stands higher, which the parts need to know.
+                Node::Line(l) if l.words[0] == "person" => match heels(nodes, env) {
+                    Some(h) if !l.words.iter().any(|w| w.starts_with("heels=")) => {
+                        let mut l = l.clone();
+                        l.words.push(format!("heels={h}"));
+                        self.line(&l, env, scope, here)?;
+                    }
+                    _ => self.line(l, env, scope, here)?,
+                },
                 Node::Line(l) => self.line(l, env, scope, here)?,
             }
         }
@@ -2189,10 +2218,12 @@ impl Reader {
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         let person = voxel_human::parse(&words).or_else(|e| fault(l, e, "model_language {\"example\": \"person\"} lists every word"))?;
         let figure = voxel_human::Figure::new(&person);
-        // A bust is measured as the whole person it is of.
-        let whole = person.bust.map(|_| {
+        // A bust is measured as the whole person it is of, and everybody
+        // without heels.
+        let whole = (person.bust.is_some() || person.heels > 0.0).then(|| {
             voxel_human::Figure::new(&voxel_human::Person {
                 bust: None,
+                heels: 0.0,
                 ..person.clone()
             })
         });

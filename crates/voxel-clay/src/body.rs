@@ -69,6 +69,28 @@ pub struct Outfit {
     pub tint: Vec<Vec3>,
     /// By corner of the figure: under cloth, not seen.
     pub hides: Vec<bool>,
+    /// The layers under this one are clothes, the others hair.
+    pub cloth: u32,
+}
+
+/// The clothes as somebody stands, by limbs as [`Body::skins`].
+pub struct Cloth {
+    at: Vec<Vec3>,
+    normal: Vec<Vec3>,
+    skins: Vec<(Vec<[u32; 3]>, Skin)>,
+}
+
+impl Cloth {
+    /// How far a place is over the outside of the cloth on a limb (below 0
+    /// under it), and the way out there. Nothing farther off than `most`.
+    pub fn over(&self, limb: usize, p: Vec3, most: f32) -> Option<(f32, Vec3)> {
+        let (faces, skin) = &self.skins[limb];
+        let (_, f, w) = skin.nearest_within(p, most)?;
+        let v = faces[f].map(|i| i as usize);
+        let mix = |a: &[Vec3]| a[v[0]] * w.x + a[v[1]] * w.y + a[v[2]] * w.z;
+        let way = mix(&self.normal).normalize_or(Vec3::Y);
+        Some(((p - mix(&self.at)).dot(way), way))
+    }
 }
 
 impl voxel_human::bust::Cut for Outfit {
@@ -370,9 +392,51 @@ pub fn with(f: &Figure, solid: &[usize]) -> Vec<usize> {
         .collect()
 }
 
+/// Gives the cloth finer triangles where the text paints on it, or letters
+/// and badges would blur.
+fn finer_paint(m: &Model, o: &mut Outfit) {
+    const FINEST: f32 = 0.0026;
+    const MOST: usize = 60_000;
+    let m = &m.posed();
+    let Some(body) = &m.body else { return };
+    let paints = m.items.iter().filter(|i| i.op == Op::Paint && i.word != WORD);
+    let near = Vec3::splat(0.03);
+    let works: Vec<(Vec3, Vec3)> = paints.map(Item::bounds).map(|(a, b)| (a - near, b + near)).collect();
+    if works.is_empty() || o.cloth == 0 {
+        return;
+    }
+    let by = body.moves(m);
+    let mut more = 0;
+    for _ in 0..3 {
+        let at = o.posed(&by).0;
+        let mut mid: HashMap<(u32, u32), u32> = HashMap::new();
+        let (faces, layers) = (std::mem::take(&mut o.faces), std::mem::take(&mut o.layer));
+        for (t, l) in faces.into_iter().zip(layers) {
+            let p = t.map(|i| at[i as usize]);
+            let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+            let long = p[0].distance(p[1]).max(p[1].distance(p[2])).max(p[2].distance(p[0]));
+            let hit = || works.iter().any(|(a, b)| lo.cmple(*b).all() && hi.cmpge(*a).all());
+            if l >= o.cloth || long < FINEST || more > MOST || !hit() {
+                o.faces.push(t);
+                o.layer.push(l);
+                continue;
+            }
+            more += 3;
+            let [a, b, c] = [0, 1, 2].map(|k| {
+                let (i, j) = (t[k], t[(k + 1) % 3]);
+                *mid.entry((i.min(j), i.max(j)))
+                    .or_insert_with(|| voxel_human::bust::Cut::between(o, i, j, 0.5))
+            });
+            o.faces.extend([[t[0], a, c], [a, t[1], b], [c, b, t[2]], [a, b, c]]);
+            o.layer.extend([l; 4]);
+        }
+    }
+}
+
 /// Puts an outfit on the model's person. `bare`: the skin shows where
 /// nothing covers it; otherwise a plain suit does.
-pub fn put_on(m: &mut Model, outfit: Outfit, bare: bool) {
+pub fn put_on(m: &mut Model, mut outfit: Outfit, bare: bool) {
+    finer_paint(m, &mut outfit);
     let Some(body) = &mut m.body else { return };
     body.outfit = Some(Arc::new(outfit));
     if bare {
@@ -440,6 +504,7 @@ impl Body {
         let o = self.outfit.as_ref()?;
         let (at, normal) = o.posed(&self.moves(m));
         let mut paint = o.paint.clone();
+        self.paint_cloth(m, o, &at, &normal, &mut paint);
         if finish && m.style.values != crate::style::Style::default().values {
             let field = Field::new(m);
             let todo: Vec<usize> = (0..at.len()).collect();
@@ -458,6 +523,68 @@ impl Body {
             paint,
             faces,
         })
+    }
+
+    /// The clothes alone, to lay things on them.
+    pub fn cloth(&self, m: &Model) -> Option<Cloth> {
+        let o = self.outfit.as_ref().filter(|o| o.cloth > 0)?;
+        let (at, normal) = o.posed(&self.moves(m));
+        let all: Vec<[u32; 3]> = o.faces.iter().zip(&o.layer).filter(|f| *f.1 < o.cloth).map(|f| *f.0).collect();
+        let skins = (0..3)
+            .map(|k| {
+                let upper = ["", "arm_l", "arm_r"][k];
+                let on = |t: &&[u32; 3]| {
+                    let j = o.joint_of(t);
+                    limb(m, self.part_of(j)) == k || self.figure.joints[j].name == upper
+                };
+                let faces: Vec<[u32; 3]> = all.iter().filter(on).copied().collect();
+                let index = faces.iter().map(|t| t.map(|i| (i, 0))).collect();
+                (faces, Skin::new(at.clone(), index, vec![[0; 3]], 0.0, 180.0))
+            })
+            .collect();
+        Some(Cloth { at, normal, skins })
+    }
+
+    /// What the text paints on a part colours the cloth over it too, but not
+    /// what is on a head: a hat is not a face.
+    fn paint_cloth(&self, m: &Model, o: &Outfit, at: &[Vec3], normal: &[Vec3], paint: &mut [Paint]) {
+        let mut own = m.clone();
+        own.body = None;
+        own.items.retain(|i| i.word != WORD && i.op == Op::Paint);
+        if own.items.is_empty() || o.cloth == 0 {
+            return;
+        }
+        let works: Vec<(Vec3, Vec3)> = own.items.iter().map(Item::bounds).collect();
+        let field = Field::new(&own);
+        let mut on: HashMap<usize, usize> = HashMap::new();
+        for (t, _) in o.faces.iter().zip(&o.layer).filter(|f| *f.1 < o.cloth) {
+            let part = self.limb_of(m, o.joint_of(t));
+            if m.parts[part].stem != "head" {
+                t.iter().for_each(|i| {
+                    on.entry(*i as usize).or_insert(part);
+                });
+            }
+        }
+        // Cloth stands off the skin that the text means.
+        const DEEP: [f32; 3] = [0.0, 0.012, 0.024];
+        let todo: Vec<(usize, usize)> = on
+            .into_iter()
+            .filter(|(i, _)| works.iter().any(|(a, b)| (*a - at[*i]).max(at[*i] - *b).max_element() < 0.03))
+            .collect();
+        let old = &*paint;
+        let new = spread(todo.chunks(200).collect(), |t| {
+            t.iter()
+                .filter_map(|&(i, part)| {
+                    DEEP.iter().find_map(|d| {
+                        let c = field.worked(at[i] - normal[i] * *d, old[i], part).1;
+                        (c != old[i]).then_some((i, c))
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        for (i, c) in new.into_iter().flatten() {
+            paint[i] = c;
+        }
     }
 
     /// The layer of each face of [`Self::worn`].
@@ -712,6 +839,7 @@ impl Body {
         }
         let (at, normal) = self.figure.posed(&self.moves(m));
         let skins = self.skins(m, &at);
+        let cloth = self.cloth(m);
         let mut todo: HashMap<u32, (usize, bool)> = HashMap::new();
         for (t, v) in mesh.faces.iter().enumerate() {
             let part = mesh.part[t] as usize;
@@ -739,7 +867,15 @@ impl Body {
                     let (on, way) = (mix(&at), mix(&normal).normalize_or(Vec3::Y));
                     let up = (p - on).dot(way);
                     let want = layer[*part]? + if *outer { 0.003 } else { 0.0 };
-                    (up < want && far < 0.08).then(|| (*i, p + way * (want - up)))
+                    let mut to = if up < want && far < 0.08 { p + way * (want - up) } else { p };
+                    // Over what is worn there, by as much as things lie
+                    // over each other.
+                    let over = cloth.as_ref().and_then(|c| c.over(limb(m, *part), to, 0.06));
+                    if let Some((up, out)) = over.filter(|o| o.1.dot(way) > 0.3) {
+                        let want = want - 0.005;
+                        to += out * (want - up).max(0.0);
+                    }
+                    (to != p).then_some((*i, to))
                 })
                 .collect::<Vec<_>>()
         });
