@@ -146,6 +146,7 @@ virtual display adapter ("Apple Paravirtual device") that has no GPU timers.
 ```sh
 cubiq speed                                # all scenes, m1 preset, about 5 minutes
 cubiq speed --scenes city --variants       # also with one feature off at a time
+cubiq speed --scenes terrain --effects campfire,smoke_plume:4   # also with effects before the camera
 cubiq speed --out new.json                 # keep the numbers
 cubiq speed-compare --before a.json,b.json --after c.json,d.json
 ```
