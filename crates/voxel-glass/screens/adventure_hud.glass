@@ -1,30 +1,58 @@
-glass adventure_hud "An action adventure HUD: health, stamina, quest, compass, abilities, gold."
+glass adventure_hud "An action adventure HUD: health, mana, stamina, the foe you fight, map, quest, abilities, gold."
 look plain
 hud
-preview health=72 max_health=100 stamina=55 mana=80 level=12 xp=640 xp_next=1000 gold=1284 potions=3 time="17:42"
-preview quest="The Drowned Bell" step="Find the diver's lantern in the flooded crypt" done=2 total=5
+preview health=72 max_health=100 stamina=55 mana=80 level=12 xp=640 xp_next=1000 gold=1284 potions=3 place="Flooded crypt"
+preview quest="The Drowned Bell" step="Find the diver's lantern" done=2 total=5 far=140
+preview foe={"name":"Bog knight","level":14,"hp":45} prompt="Light the brazier"
 preview skills=[{"icon":"sword","on":true},{"icon":"fire","cooldown":0.6},{"icon":"shield"},{"icon":"lightning","cooldown":0.25}]
+preview near=[{"icon":"skull","x":-46,"y":-30,"color":"#ff6a5a"},{"icon":"skull","x":-18,"y":-58,"color":"#ff6a5a"},{"icon":"star","x":52,"y":-34,"color":"#ffd35a"},{"icon":"campfire","x":34,"y":50,"color":"#ffb060"}]
 
-row vitals at=top_left gap=18 across=middle
+row vitals at=top_left gap=16 across=middle
   stack
-    ring value=xp max=xp_next .xp w=104 h=104 thick=7 full=xp2>xp
-    number "{level}" size=46
-  col w=420 gap=8
-    bar health value=health max=max_health .health h=26 react=health,flash
-    bar stamina value=stamina .stamina h=14 w=78%
-    bar mana value=mana .mana h=14 w=62%
+    shape w=112 h=112 corner=ellipse fill=deep/75
+    ring value=xp max=xp_next .xp w=120 h=120 thick=9
+    number "{level}" size=52
+  col w=460 gap=8
+    stack w=full
+      bar health value=health max=max_health .health h=36 w=460 react=health,flash
+      row at=left x=14 gap=8
+        icon heart icon_size=22 icon_color=white
+        text "{health} / {max_health}" size=23 color=white readable=no outline=4,black/80
+    bar mana value=mana .mana h=22 w=390
+    bar stamina value=stamina .stamina h=14 w=320
 
-col quest at=top_right w=400 gap=6 across=end
-  label "{quest}" .accent text=right
-  text "{step}" size=24 text=right drop=0,2,6,black/80
-  small "{done} of {total} found" text=right drop=0,2,6,black/80
+col foe at=top y=170 w=560 gap=6 across=fill if=foe enter=fade,0.2
+  row gap=10 along=middle
+    icon skull icon_size=28 .bad
+    text "{foe.name}" size=30
+    small "Level {foe.level}"
+  bar value=foe.hp full=bad h=18 react=foe.hp,flash
+
+col quest at=top_right gap=14 across=end
+  stack map w=230 h=230
+    shape w=full h=full corner=ellipse fill=deep/75 line=4,edge/70 pattern=grid,38,ink/12
+    icon "{it.icon}" each=near at=center x={it.x} y={it.y} icon_size=28 icon_color={it.color}
+    icon navigation-arrow at=center icon_size=32 icon_color=white
+  small "{place}" text=right
+  plate pad=20,12
+    col gap=4 w=330 across=fill
+      row gap=8
+        icon star .gold icon_size=24
+        text "{quest}" .gold size=27 grow=1
+        small "{far} m"
+      text "{step}" size=24
+      bar value=done max=total pieces=5 h=8 full=gold
+
+plate prompt at=bottom y=-180 gap=12 if=prompt enter=rise,0.15
+  key "E"
+  text "{prompt}" size=28
 
 row abilities at=bottom gap=10
-  slot skill each=skills value=it key="{i}" w=84 h=84
+  slot skill each=skills value=it key="{i}" w=100 h=100
 
-plate purse at=bottom_right
-  icon coins .gold
-  number "{gold:,}" size=34 count
-  space w=8
+plate purse at=bottom_right gap=10
   icon flask .bad
-  number "{potions}" size=34
+  number "{potions}" size=36
+  space w=10
+  icon coins .gold
+  number "{gold:,}" size=36 count

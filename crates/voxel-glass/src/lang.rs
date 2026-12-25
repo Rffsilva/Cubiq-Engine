@@ -762,6 +762,7 @@ fn check(k: &str, v: &str) -> Result<(), String> {
     };
     match k {
         "at" if !PLACES.contains(&v) => Err(format!("no place '{v}'{}", near(v, PLACES.iter().copied()))),
+        "x" | "y" if v.starts_with('{') && v.ends_with('}') && v.len() > 2 => Ok(()),
         "x" | "y" | "delay" | "stagger" | "start" | "sweep" | "cols" | "step" | "letters" => num(),
         "enter" | "leave" => named(ENTERS),
         "loop" => named(LOOPS),
