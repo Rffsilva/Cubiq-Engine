@@ -14,8 +14,9 @@ Places are `forward,up,right` in metres: `0.2,1.5,0` is 0.2 in front of
 the middle, 1.5 up. A model faces forward and stands on height 0. Sizes
 are full sizes in the same order: `size=0.3,0.5,0.4` is 0.3 deep, 0.5
 tall, 0.4 wide. Any number may be a sum: `at=0,h*0.5,w/2` (no spaces;
-`+ - * / % ^ ( )`, `sin cos tan` in degrees, `sqrt abs min max mix floor
-round odd rnd`). `let h = 1.8` names a number.
+`+ - * / % ^ ( )`, `sin cos tan` and back `asin acos atan atan(rise,run)` in
+degrees, `sqrt abs min max mix floor round odd rnd`, and `pick(i,0.1,0.3,0.2)`
+takes one of a list by number, from 0). `let h = 1.8` names a number.
 
 ## A small example
 
@@ -41,6 +42,7 @@ round odd rnd`). `let h = 1.8` names a number.
 | `plate` | a flat outline (points, `ellipse=` or `rect=`, see `loft`) with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
 | `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` leaves a part of it, half to each side of the front (`turn=0,0,90` brings its middle to the right); two sizes make an oval: `r=0.3,0.2` is forward,right |
 | `hull` | the tightest solid around 4 or more places: blades, roofs, rocks, anything with flat sides; `round=` |
+| `stone` | a broken rock that fills its `size=`; every `seed=` and every copy is another one: `stone size=1,0.8,1.2 seed=3 base`; `blocky=0.6` (1 nearly a box, 0 broken any way), `chips=7` corners knocked off, `steps=2` lower blocks that hang on it, `round=` |
 | `loft` | a form through a row of outlines, see below: propeller blades, boat hulls, gun stocks, caps |
 | `fin` | a thin skin with rays between two edges, see below: fins, sails, bats' wings, fans, awnings |
 | `line` `seam` | a thin line on the skin through places, see below |
@@ -170,6 +172,8 @@ around that place; then the next place with its points, and so on:
   count from the place on the curve. Spikes, belly plates, links, rivets.
 - `path NAME` and places names a curve; the name stands for those places in
   `along`, `tube`, `line`, `seam` and `loft`. Also `straight`, `closed`.
+- `path NAME spiral r=0.02,0.3 turns=4` lies flat, from the middle out: a rope,
+  a snail, a hot plate.
 - `path NAME helix r=0.3 height=2 turns=4` winds up from `at=`: stairs,
   springs, cables. `r=0.3,0.1` narrows, `from=90` starts on the right (0 is
   the front), `left` winds the other way.
@@ -189,7 +193,8 @@ letter needs 4 of them to be read (about `height=0.065`), 7 to look its best
 Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
 `pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy
-(0 when there is one): `r=0.05-0.01*i`.
+(0 when there is one): `r=0.05-0.01*i`. `n` is the same counted from 1, on
+parts and pieces with copies; so `pick(i,...)` starts with the first.
 
 Strewn about, for leaves, petals, grass, stones, rivets, crowds (up to 5000
 copies of a shape, a kit piece or a part):
@@ -259,7 +264,8 @@ at which height, too. Ask first what real ones measure: the tool
 least 150 real models). Leave it out for things that are meant to be odd.
 
 `pose arm swing=30 spread=20` shows it posed, in Kata's words (`bend lean
-twist swing spread`), without changing the model at rest.
+twist swing spread`), without changing the model at rest. A `person` also
+stands in whole poses and reaches for places: see "How somebody stands".
 
 ## Real people, and smooth or voxels
 
@@ -271,6 +277,15 @@ twist swing spread`), without changing the model at rest.
 words, `ranger` is a whole text). Its joints are parts to put clothes,
 armour and horns on. Use it for every realistic human; build other bodies,
 creatures and stylised figures from shapes and the kit.
+
+    animal tiger height=0.95 pose=walk
+    animal horse leg=0.6 head=1.4 eye=3 collar=#8e2420
+
+`animal` does the same for animals: a real body of a cat, dog, horse, cow,
+deer, bear, bird, reptile or fish with its coat, proportions you change by
+numbers, and poses (stand walk run sit lie upright ...). Its joints are parts.
+Use it for every animal, a toy or a statue too; `{"example": "animal"}`
+lists kinds, poses and settings.
 
 `output` says how the model is shown; without it the game's look decides
 (tool `project_look`; voxels unless it was changed). `voxels`: cubes like the
@@ -303,26 +318,34 @@ step down needs a quarter of the memory: a picture of 2048 costs about
 
 ### Skin, eyes, hair and clothes of a person
 
-    skin #c99474 lips=#a8505a brows=0.6 stubble=0 freckles=0.5
+    skin #c99474 lips=#a8505a brows=0.6 freckles=0.5 blush=0.3 liner=0.5
     eyes #4f6b3c
-    hair ponytail #5a2f1a length=0.3
+    hair ponytail #5a2f1a length=0.3 fringe=0.4
     wear shoes #3b2819 legs=0.8 stuff=leather
     wear trousers #4a4438 legs=0.95
     wear top #35503a arms=0.9 neck=high loose=0.012
-    wear skirt #35503a up=0.09 length=0.42 top=0.135,0.165 hem=0.23,0.23 pleats=14
+    wear skirt #35503a length=knee flare=0.15 folds=12
     wear belt #5a3b26 low=0.05 loose=0.03 stuff=leather
 
 They are cut and grown on the real body, bend with it, and need a `person`
 line. Colours are `#rrggbb` or the name of a `color` above.
 
+- `skin`: a colour, then `lips= shadow= brow_color=` (colours; `shadow` is
+  on the upper lids) and from 0 to 1 `brows` (how strong), `lashes`, `liner`
+  (a dark line round the eyes), `blush`, `stubble`, `freckles`. Nothing of it
+  must be said: lips, brows and lashes suit the face as it is. How soft the
+  face itself is, chin, jaw, nose and brow, is a word of `person`: `soft=0`
+  to 1; a woman has 1 and a man 0 when nothing is said.
 - `hair`: none crop swept bob long ponytail bun topknot curly afro braids
-  dreads;
-  `length` in metres of what hangs, or of an afro how far it stands out.
+  dreads, made of locks that part and fall as real ones;
+  `length` in metres of what hangs, or of an afro how far it stands out;
+  `parting` left middle right; `fringe` 0 none to 1 down to the brows; `wave`
+  0 straight to 1 big waves.
   `beard=` moustache goatee full, with `beard_length` (metres at the chin)
   and `beard_color`: `hair afro #1c1410 beard=goatee`.
 - `wear` one line for each piece, in the order they are put on, each over
-  the last: top jacket coat trousers jumpsuit overalls belt socks shoes
-  boots trainers skirt sleeves gloves plate helmet. All take `stuff`
+  the last: top jacket coat dress skirt trousers jumpsuit overalls belt socks
+  shoes boots trainers heels flats sandals sleeves gloves hood plate helmet. All take `stuff`
   (cloth silk leather metal), `trim` (a second colour), `loose` (metres off the
   skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints
   (0.1 the hips, 0.45 the knees), or how high a belt is. A top listed before
@@ -347,11 +370,34 @@ line. Colours are `#rrggbb` or the name of a `color` above.
       wear top #f0ece0 neck=collar front=buttons pockets=2
       wear coat #6a4a30 front=open gap=0.15
       wear jumpsuit #e8701a front=zip
-- `skirt` and `sleeves` hang: `up` (metres of the waist over the hips),
-  `length`, `top` and `hem` (half its depth, half its width), `arc=from,to`
-  (degrees it goes round, 0 = front), `pleats`, `pleat_depth`, `joints`
-  (starts of the names of rig parts that swing it). Of sleeves `top` is how
-  thick and `hem` how far under the arm they are at the elbow and the wrist.
+- `dress` (a top with a skirt in one) and `skirt` lie on the body down to the
+  hips and hang from there, clear of the legs in every pose. `length` is short
+  knee calf ankle, or metres from the waist down; `flare` how many metres
+  further the hem stands out than the hips (0 to 0.6, 0.1 when nothing is
+  said); `folds` how many go round it (0 to 40); `ragged` how far the hem is
+  torn (0 to 1). A dress has no sleeves unless you say `arms`, and any `neck`.
+- `heels`, `flats` and `sandals` (a sole and straps) leave the foot free.
+  `high` is how high the heel is, in metres up to 0.12, for heels (0.07 when
+  nothing is said), sandals and boots. The person stands on it: the foot is
+  bent and everything above is higher.
+- A tight suit gets drawn seams with `seams=#colour` and panels down its
+  sides with `panels=#colour`: a top, trousers or a jumpsuit. Seams are too
+  fine for voxels, panels are not.
+- `wear hood #colour` is over the head, open round the face and down to the
+  shoulders; hair under it is hidden. (`neck=hood` is a hood that lies on the
+  back.)
+
+      wear dress #7a2438 neck=vee arms=0.5 length=calf flare=0.2 folds=12
+      wear heels #201418 high=0.08
+      wear jumpsuit #1d1f24 cut=tight neck=high front=plain loose=0.004 stuff=leather seams=#9aa2ad panels=#3a3f4a
+      wear hood #2f3a40
+- `sleeves` hang under the arms: `length` (metres past the wrist), `top` (how
+  thick) and `hem` (how far under the arm), both at the elbow and the wrist,
+  `joints` (starts of the names of rig parts that swing them). A skirt that
+  is given such a shape itself is a stiff bell: `up` (metres of the waist over
+  the hips), `length`, `top` and `hem` (half its depth, half its width),
+  `arc=from,to` (degrees it goes round, 0 = front), `pleats`, `pleat_depth`,
+  `joints`.
 - Armour is cut from the body as clothes are, but stiff, and lies over all
   that is worn before it: `wear plate PLACES #colour`, with any of chest
   shoulders forearms thighs shins, and `loose` (metres off the skin),
@@ -366,10 +412,17 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   woman's chest, are never bare.
 - Other armour, hats and capes are shapes like any other, in a part on
   the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
+  `cling` after such a part lays it on the cloth, whatever is worn: badges,
+  buckles, pads. `paint` and `inlay` on a joint that has cloth over it colour
+  the cloth (`to chest`, then `paint text "7" ...`); on a head they colour the
+  skin, never a hat.
+
+      part badge on chest cling at=0.16,0.08,-0.09
+        cyl r=0.03 height=0.01 turn=90,0,0 color=gold
 
 With `output smooth` the game draws skin, cloth and strands of hair; the
-voxel version wears the same in cubes. Paint and `dent` lines on the body
-show only on a person without these lines.
+voxel version wears the same in cubes. `raise` and `dent` lines on the body
+shape the skin, not the cloth over it.
 
 ### Hands, held things, sitting, faces and busts
 
@@ -386,8 +439,8 @@ show only on a person without these lines.
   close round it as far as it is thick there (to 12 cm); it goes with the
   arm in every pose. Build it round its own 0,0,0, standing up: up is the
   thumb's side. `at` and `turn` move it in the hand. `hold NAME in hand_r`
-  does so with a part made above it. One thing for each hand; a second hand
-  on the same thing you pose yourself.
+  does so with a part made above it. One thing for each hand; for the second
+  hand on the same thing see `grab` below.
 - `pose sit seat=0.45`: thighs on a seat that high (metres), feet on the
   floor, hands on the thighs unless the arms have a pose. Put the seat's
   shape under the person at 0,0,0.
@@ -397,6 +450,33 @@ show only on a person without these lines.
   stands on 0,0,0, dressed by the same lines. `bust=1.1` puts the end that
   high. In a `figure` it stands on a plinth: `figure b at=0,1.1,0`; `style
   stone` makes a statue of it.
+
+### How somebody stands
+
+    pose ready
+    reach hand_r at=0.36,1.12,0.06 up=0.5,1,0 elbow=down+right
+    grab sword with hand_l at=0,-0.16,0
+    pose head twist=12
+
+- `pose WORD`: relaxed (weight on one leg), walk (in the middle of a step),
+  ready (to fight), lunge (a long step, low), folded (arms folded), on_hip (a
+  hand on the hip; both without `side`). `side=left` or `right` is the leg
+  that bears the weight or is in front, or the hand. Feet stay on the floor.
+  Words may be combined: `pose relaxed`, then `pose on_hip side=left`.
+- They only turn joints. A line of your own for a joint (`pose head
+  twist=12`) wins over the word, wherever it stands; one for the hips or a
+  leg turns off what the word does to both legs.
+- `reach hand_r at=forward,up,right`: the palm comes to that place in the
+  model. `up=` is where the thumb's side points, and with it a held blade
+  (`up=front+up`, or three numbers).
+- `aim hand_r at=...`: what the hand holds points at that place, with its
+  top (a sword) or, `with=front`, with its front (a gun).
+- `grab NAME with hand_l at=0,-0.16,0`: the hand closes round a part, at a
+  place counted from that part: the second hand on a sword, a gun or a cup.
+  `down` turns the thumb's side down.
+- All three take `elbow=` (where the elbow points: `down+left`), one of them
+  for each hand, and are worked out after the pose. When an arm is too short
+  the report says by how much.
 
 ### More than one person
 
@@ -427,8 +507,8 @@ people who walk about by themselves make a model of each. At most 24;
     color cat #d9893b stripes=#5a3216 every=0.12 amount=0.35
 
 `to` and `along` (up down front back out tip) fade over the part.
-`surface`: rough rock scales fur bark planks bricks hammered cloth wood
-marble knit feathers, with `size` of one bump and `depth`. `size` is in
+`surface`: rough rock layers scales fur bark driftwood husk rings planks
+bricks hammered cloth wood marble knit feathers, with `size` of one bump and `depth`. `size` is in
 metres on the finished model: `scale=` does not change it. Leave `size` and
 `depth` out and they suit the piece: a small foot gets a finer grain than a
 floor. A pattern too fine for faces or voxels fades out there.
@@ -450,7 +530,14 @@ floor. A pattern too fine for faces or voxels fades out there.
   the head: fish, snakes, dragons. `size` is the width of one.
 
 - `wood`: grain that runs along the piece, with rings on its ends. For
-  furniture, handles, stocks.
+  furniture, handles, stocks. It is flat until `depth=0.002` lets the grain
+  stand out, as on old boards.
+- Grown and broken things, in shape and colour: `bark` (plates with deep
+  cracks along the piece), `driftwood` (dead grey wood, split, with knots),
+  `rock` (broken faces that meet in edges), `layers` (stone in beds),
+  `husk` (dry plant skin: fibres and wrinkles) and `rings` (creases and
+  pale scars across a root, such as a carrot). `size` is one plate, crack
+  or bed, `depth` how deep, `lines=` the colour in the cracks.
 - `planks`: boards side by side along the piece, whole ones that fit its
   width; staves around a cyl. Their ends meet only on something much longer
   than a board is wide. For one board use `wood`.
@@ -477,8 +564,9 @@ A mirror shows the sky and the ground around it, so give chrome a light
 colour (`#e8eaee`) and round forms; a flat side shows one plain tone.
 
 `color=red,white` on `copies` goes through the list copy by copy.
-`color=pick(n,red,white,blue)` takes one by number: 0 is the first, and
-after the last it starts again.
+`color=pick(i,red,white,blue)` takes one by number: 0 is the first, and
+after the last it starts again. (`i` counts copies from 0, `n` from 1: with
+`n` it would start at white.)
 
 `clear=0.7` lets that much light through: 0 is solid, glass is 0.7, a wing
 0.5, water 0.5. It shows in pictures, in the files `clay glb` and
@@ -490,12 +578,63 @@ In a game, bark, fur, hammered, cloth and the six below also give the
 voxels a matching surface texture.
 Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
 (a beast's: thick, creased, blotched),
-`leather` (a net of veins, for wings too), `horn` (growth rings), `hair`
+`leather` (a net of veins, for wings too; its folds show without pictures), `horn` (growth rings), `hair`
 (strands, down the part) and `worn` (scratched, dented, rusty metal). Seen
 from afar and in voxels they give a natural mottle; `model_look` with
 `"fine": true` shows them up close. `spots stripes patches` with `every` and
 `amount`. Pick 3 to 5 main colours: one large and quiet, one second, one
 small and strong.
+
+### Wear: rust, dirt, scratches, moss
+
+    weather old amount=0.4
+    weather rust amount=0.6 only=steel
+    weather edges amount=0.5 color=#8a8d90 only=paint
+    weather drips amount=0.5 not=glass
+
+Real things are never clean. A `weather` line lays wear over the finished
+colours of the whole model. It feels the real form: where it is hollow,
+where edges are, what looks up, what hangs under a ledge. `amount` goes from
+0 (new) to 1 (ruined); 0.3 is used, 0.6 is old. Lines lie over each other in
+their order. `only=` and `not=` name colours or parts, with commas.
+
+- `rust`: gathers in corners and low places, ragged, and pits the metal.
+- `dirt`: grime in hollows. `stains`: blotches anywhere.
+- `edges`: paint worn off along sharp edges; `color=` is what is under it.
+- `scratches`: thin bright lines. `fade`: bleached by the sun from above.
+- `drips`: streaks down from ledges, holes and rims.
+- `moss`: green cushions on top and in hollows. `dust`: a film on what looks
+  up; `color=#ffffff strength=1` makes it snow.
+- `old`: fade, dirt, edges and scratches together.
+
+All of it can change: `color` and `to` (the thin rim and the thick middle),
+`size` of its grain and `reach` out of corners in metres, `depth` (metres it
+stands out, below 0 it eats in), `pits` (how ragged), `soft` (its rim),
+`strength` (how much it covers), `rough`, `metal`, `seed` (another chance).
+What draws it: `hollows edges up patches grain`, each about -1 to 2. So
+`weather rust hollows=0 up=1.5` rusts from the top. People stay clean.
+
+### Labels: things bent around a bottle
+
+    def label
+      paint plate rect=0.09,0.05 plane=front thick=0.002 color=cream
+      paint text "TOMATO" height=0.014 at=0,0.01,0 color=red
+      use barcode at=0,-0.012,-0.03 wide=0.02 height=0.012
+    end
+    part can
+      cyl r=0.035 height=0.1 base color=tin
+      use label at=0,0.05,0 wrap=0.035
+    part box at=0,0,0.2
+      box size=0.06,0.12,0.1 base color=white
+      use label at=0.03,0.06,0
+
+`wrap=0.035` bends a shape or a whole piece around the up axis of its part,
+at that radius. Draw it flat, looking to the front: up stays up, right is the
+way around, forward 0 is the skin. Without `wrap` the same piece prints a
+flat side of a carton (`turn=0,0,90` for the right side). Paint goes through
+to the skin, so a bottle may swell or narrow. It works for lines, text and
+raised shapes too: grip ribs, embossed words, a picture made of plates. From
+the kit: `barcode` and `small_print` (rows of words too small to read).
 
 ## Styles
 
@@ -554,6 +693,9 @@ note says which lines are only too fine for voxels.
 `buried`: a shape lies wholly inside others and cannot be seen (eyes, lamps
 sunk too deep): move it out or make it an `inlay`. `misses`: a `cut`, `dent`,
 `raise`, `paint`, `line` or `inlay` touches nothing.
+`under cloth`: clothes cut through a plate, a pad or a badge on somebody's
+body, or hide it; it says how deep. Write a skirt or coat after the plates
+it should hang over.
 `clash`: it runs through a part it does not hang on. `flat colours`: all
 colours are as light as each other. `balance`: it would fall over. The
 letter pictures show which part is where.

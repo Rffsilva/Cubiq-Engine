@@ -1,0 +1,12 @@
+[package]
+name = "voxel-animal"
+description = "Real animals from words: a few animal bodies (CC0) with joints, skin weights, proportions and poses. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true

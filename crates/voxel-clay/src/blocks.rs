@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use glam::{Affine3A, Mat3A, Vec2, Vec3};
 
 use crate::model::{Colour, Item, Lay, Marks, Model, Op};
-use crate::shape::Shape;
+use crate::shape::{Plane, Shape};
 
 /// What becomes of a shape that is too fine to be filled as it is.
 #[derive(Clone, Debug)]
@@ -267,7 +267,7 @@ fn thin_out(m: &mut Model, sizes: &mut [Size], gone: &mut [bool], cell: f32) {
     let mut order = Vec::new();
     for (k, i) in m.items.iter().enumerate() {
         let op = match i.op {
-            _ if i.lay != Lay::No || matches!(i.shape, Shape::Text(_) | Shape::Skin(_)) => continue,
+            _ if i.lay != Lay::No || matches!(i.shape, Shape::Text(_) | Shape::Skin(_) | Shape::Wrap(_)) => continue,
             Op::Add if i.blend > 0.0 => continue,
             Op::Add => 0,
             Op::Cut => 1,
@@ -449,6 +449,170 @@ fn necks(i: &Item, cell: f32) -> Vec<Vec<Vec3>> {
     out
 }
 
+/// A change of width smaller than this, in voxels, is no taper but a step.
+const TAPER: f32 = 1.6;
+/// Wider things may keep their steps: they look round or slanted.
+const BROAD: f32 = 6.5;
+
+/// How many whole voxels something `wide` gets: an even number if it stands
+/// in the middle of the model, so that both sides are alike.
+fn whole(wide: f32, mid: f32, axis: usize) -> f32 {
+    if axis == 2 && mid.abs() < 0.05 {
+        ((wide * 0.5).round() * 2.0).max(2.0)
+    } else {
+        wide.round().max(1.0)
+    }
+}
+
+/// Slim things that taper a little become equally wide all along, by whole
+/// voxels, and lie on the grid: barrels, grips, handles, legs.
+fn even_out(i: &mut Item, cell: f32) {
+    let k = i.stretch / cell;
+    match &mut i.shape {
+        Shape::Box { h, top, .. } => {
+            // As the slants of a box go, both ends count half.
+            let slant = Vec2::new(h.x, h.z) * (Vec2::ONE - *top).abs() * 2.0 * k;
+            let wide = Vec2::new(h.x, h.z) * 2.0 * k;
+            if slant == Vec2::ZERO || slant.max_element() > TAPER || wide.max_element() > BROAD {
+                return;
+            }
+            h.x *= (1.0 + top.x) * 0.5;
+            h.z *= (1.0 + top.y) * 0.5;
+            *top = Vec2::ONE;
+        }
+        Shape::Cyl { r0, r1, h, .. } => {
+            let wide = (*r0 + *r1) * k;
+            if (*r0 - *r1).abs() * 2.0 * k > TAPER || !(ONE..BROAD).contains(&wide) || *h * k < wide || r0.min(*r1) * k < 0.3 {
+                return;
+            }
+            let Some(axes) = square(&i.frame.matrix3, 0.002) else { return };
+            let mean = (*r0 + *r1) * 0.5;
+            (*r0, *r1) = (mean, mean);
+            let mid = i.frame.transform_point3(Vec3::ZERO) / cell;
+            let mut want = [None; 3];
+            for own in [0, 2] {
+                want[axes[own]] = Some(whole(wide, mid[axes[own]], axes[own]));
+            }
+            snap(i, axes, want, cell);
+        }
+        Shape::Tube { stops, .. } => {
+            let (lo, hi) = stops
+                .iter()
+                .flat_map(|s| [s.wide, s.thin])
+                .fold((f32::MAX, f32::MIN), |a, b| (a.0.min(b), a.1.max(b)));
+            let mean = stops.iter().map(|s| s.wide + s.thin).sum::<f32>() / (2 * stops.len()) as f32;
+            if (hi - lo) * 2.0 * k > TAPER || lo == hi || !(ONE..BROAD).contains(&(mean * 2.0 * k)) || lo * k < 0.3 {
+                return;
+            }
+            let mean = (mean * 2.0 * k).round().max(1.0) * 0.5 / k;
+            for s in stops.iter_mut() {
+                (s.wide, s.thin) = (mean, mean);
+            }
+        }
+        Shape::Loft { form, .. } => {
+            let Some(made) = &form.made else { return };
+            let Some(axes) = square(&i.frame.matrix3, 0.002) else { return };
+            let [u, v] = match made.plane {
+                Plane::Side => [0, 1],
+                Plane::Front => [2, 1],
+                Plane::Top => [0, 2],
+            };
+            let ends = |s: &crate::loft::Stop| s.line.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+            let wide: Vec<Vec2> = made.stops.iter().map(|s| (ends(s).1 - ends(s).0) * k).collect();
+            let (lo, hi) = wide.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+            if (hi - lo).max_element() > TAPER || hi.max_element() > BROAD || lo.min_element() < 0.6 {
+                return;
+            }
+            let mean = wide.iter().sum::<Vec2>() / wide.len() as f32;
+            let mut stops = made.stops.clone();
+            for (axis, own) in [(0, u), (1, v)] {
+                let mids: Vec<f32> = stops.iter().map(|s| s.at[own] + (ends(s).0 + ends(s).1)[axis] * 0.5).collect();
+                let mid = mids.iter().sum::<f32>() / mids.len() as f32;
+                let (a, b) = mids.iter().fold((f32::MAX, f32::MIN), |m, x| (m.0.min(*x), m.1.max(*x)));
+                let mut p = Vec3::ZERO;
+                p[own] = mid;
+                let there = i.frame.transform_point3(p)[axes[own]] / cell;
+                let n = whole(mean[axis], there, axes[own]);
+                // What does not lean stands on the grid.
+                let side = i.frame.matrix3.col(own)[axes[own]].signum();
+                let by = if (b - a) * k < 0.3 {
+                    (on_grid(there, n) - there) * side / k
+                } else {
+                    0.0
+                };
+                for (s, w) in stops.iter_mut().zip(&wide) {
+                    let mid = (ends(s).0 + ends(s).1)[axis] * 0.5;
+                    s.line.iter_mut().for_each(|p| p[axis] = mid + (p[axis] - mid) * n / w[axis]);
+                    s.at[own] += by;
+                }
+            }
+            // So slim, a round one is a square one.
+            if mean.max_element() < 3.5 {
+                for s in &mut stops {
+                    let (a, b) = ends(s);
+                    s.line = vec![a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)];
+                }
+            }
+            let smooth = made.smooth && mean.max_element() >= 3.5;
+            if let Some(new) = crate::loft::loft(&stops, made.plane, smooth, made.straight) {
+                *form = std::sync::Arc::new(new);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Moves something round by a quarter of a voxel at most, so that its middle
+/// lies between voxels or in one: else its two sides differ.
+fn centre(i: &mut Item, cell: f32) {
+    // Of something flat, a screw's head, one sees the round side: it is too
+    // small to be more than a square.
+    let (lo, hi) = i.shape.bounds();
+    if !matches!(i.shape, Shape::Lathe { .. } | Shape::Cyl { .. }) || (hi.y - lo.y) < (hi.x - lo.x) * 1.5 {
+        return;
+    }
+    let Some(axes) = square(&i.frame.matrix3, 0.002) else { return };
+    let mut by = Vec3::ZERO;
+    for own in [0, 2] {
+        let k = axes[own];
+        let at = i.frame.translation[k] / cell * 2.0;
+        by[k] = (at.round() - at) * 0.5 * cell;
+    }
+    moved(i, by);
+}
+
+/// Bright bits of metal much smaller than a voxel, bolts and pins, take on
+/// some of the colour around them: a whole voxel of theirs would be a speck.
+fn quiet(m: &mut Model, sizes: &[Size]) {
+    let light = |c: Vec3| c.dot(Vec3::new(0.3, 0.59, 0.11));
+    for k in 0..m.items.len() {
+        let (i, e) = (&m.items[k], sizes[k].sorted());
+        let seen = e[1] * e[2];
+        if i.op != Op::Add || seen > 0.9 || e[2] > 1.6 || m.colours[i.colour].metal < 0.3 {
+            continue;
+        }
+        let near = (0..m.items.len())
+            .filter(|j| m.items[*j].op == Op::Add && m.items[*j].part == i.part && sizes[*j].sorted()[1] > 1.6)
+            .min_by(|a, b| {
+                let far = |j: &usize| {
+                    let (lo, hi) = m.items[*j].bounds();
+                    (lo - sizes[k].mid).max(sizes[k].mid - hi).max(Vec3::ZERO).length()
+                };
+                far(a).total_cmp(&far(b))
+            });
+        let Some(near) = near else { continue };
+        let (own, on) = (&m.colours[i.colour], &m.colours[m.items[near].colour]);
+        if light(own.rgb) < light(on.rgb) + 0.08 {
+            continue;
+        }
+        let mut c = own.clone();
+        c.rgb = on.rgb.lerp(own.rgb, (seen / 0.9).clamp(0.25, 1.0));
+        c.name = String::new();
+        m.colours.push(c);
+        m.items[k].colour = m.colours.len() - 1;
+    }
+}
+
 /// Redraws a model for voxels of `cell` metres.
 pub fn fit(model: &Model, cell: f32) -> Fit {
     let mut m = model.clone();
@@ -462,7 +626,14 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
             untwist(i);
         }
     }
+    for i in &mut m.items {
+        if i.op == Op::Add && i.lay == Lay::No && i.hollow == 0.0 {
+            even_out(i, cell);
+            centre(i, cell);
+        }
+    }
     let mut sizes: Vec<Size> = m.items.iter().map(|i| size_of(i, cell)).collect();
+    quiet(&mut m, &sizes);
     let mut gone = vec![false; m.items.len()];
     thin_out(&mut m, &mut sizes, &mut gone, cell);
     let mut many: HashMap<(usize, &'static str), usize> = HashMap::new();
@@ -483,6 +654,22 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
         }
         let (i, z) = (&mut m.items[k], sizes[k]);
         let e = z.sorted();
+        if let Shape::Wrap(w) = &mut i.shape {
+            // The axis stays; only letters are drawn anew on the sheet.
+            let big = w.stretch * i.stretch;
+            if let Shape::Text(t) = &w.what {
+                let high = t.height * big / cell;
+                if high < 0.6 {
+                    gone[k] = true;
+                } else if high < 6.6 {
+                    let unit = cell / big;
+                    let (new, _) = t.squares(unit, if high >= 3.3 { 1.35 } else { 0.0 }, t.deep.max(unit * 0.5));
+                    w.what = Shape::Text(std::sync::Arc::new(new));
+                }
+            }
+            small[k] = true;
+            continue;
+        }
         if let Shape::Text(t) = &i.shape {
             let axes = square(&i.frame.matrix3, 0.01);
             let high = t.height * i.stretch / cell;

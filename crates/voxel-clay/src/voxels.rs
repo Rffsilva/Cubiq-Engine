@@ -9,7 +9,6 @@ use crate::blocks::{Fit, Mark};
 use crate::field::{Field, Group, Paint};
 use crate::mesh::Mesh;
 use crate::model::{Model, Op, Surface};
-use crate::shape::Shape;
 use crate::tidy::{self, Grid, Look, Told};
 
 /// Filled cells of a model (or of one part of it).
@@ -112,6 +111,7 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
     let model = fitted.as_ref().map_or(model, |f| &f.model);
     let line = |item: usize| fitted.as_ref().map_or(&Mark::Plain, |f| &f.marks[item]);
     let mut f = Field::shown(model, |_| (cell * if tidy { 1.15 } else { 1.3 }, 0.0));
+    f.grid = cell;
     if tidy {
         f.calm = cell * 0.55;
     }
@@ -618,6 +618,7 @@ fn thin(
             clear: c.clear,
             surface: Surface::Smooth,
             coat: Vec3::ZERO,
+            item: u32::MAX,
         };
         if finish {
             paint = f.finish_open(paint, p + n * (cell * 0.3), n);
@@ -875,12 +876,7 @@ fn march<'m>(
             x += 1;
             continue;
         }
-        if tidy
-            && slips
-            && d >= 0.0
-            && d < cell * 0.5
-            && !matches!(mark(item), Mark::Rod)
-            && !matches!(f.model.items[item].shape, Shape::Text(_))
+        if tidy && slips && d >= 0.0 && d < cell * 0.5 && !matches!(mark(item), Mark::Rod) && f.model.items[item].shape.letters().is_none()
         {
             // How thick it is just here: felt from half a cell inside it.
             let e = (d * 0.5).clamp(cell * 0.03, cell * 0.25);
