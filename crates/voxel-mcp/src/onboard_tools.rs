@@ -160,7 +160,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "review",
         "People judge it",
-        "Put sounds and animations up for a person to play, rate and comment, and read their answers and taste.",
+        "Put sounds and animations up for a person to rate, and read their answers and taste.",
         &["review_"],
     ),
     (
@@ -184,13 +184,13 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "pins",
         "Pins",
-        "Notes stuck to places, between the owner (editor Pins tab) and agents: list, see, add with a picture, reply, resolve, show all on one picture.",
+        "Notes stuck to places, between the owner (editor Pins tab) and agents: list, see, add, reply, resolve.",
         &["pin_"],
     ),
     (
         "team",
         "Several agents on one game",
-        "Agents sharing one server: join with a name, a shared task board, region and script claims that keep agents out of each other's work, messages.",
+        "Agents sharing one server: join with a name, a shared task board, region and script claims, messages.",
         &["team_", "task_", "region_claim", "region_release"],
     ),
     (
