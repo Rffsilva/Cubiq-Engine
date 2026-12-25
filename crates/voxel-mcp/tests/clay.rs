@@ -191,15 +191,18 @@ async fn a_real_person_is_saved_both_ways() {
 async fn drafts_leave_nothing_behind() {
     let tmp = tempfile::tempdir().unwrap();
     let mut c = start(tmp.path()).await;
-    let count = || {
-        let t = std::fs::read_to_string(tmp.path().join("game/materials.toml")).unwrap();
+    let count = |root: &std::path::Path| {
+        let t = std::fs::read_to_string(root.join("game/materials.toml")).unwrap();
         t.matches("[[material]]").count()
     };
-    let mut first = None;
     for colour in ["#c03030", "#30a040", "#3040c0"] {
         let text = format!("model ball\nball size=0.8 color={colour}");
-        ok(&mut c, "model_write", json!({"name": "ball", "source": text, "overwrite": true})).await;
-        assert!(count() <= *first.get_or_insert(count()), "{colour}: {} of {first:?}", count());
+        let a = json!({"name": "ball", "source": text, "overwrite": true});
+        ok(&mut c, "model_write", a.clone()).await;
+        // As many colours as in a game that never had another one.
+        let fresh = tempfile::tempdir().unwrap();
+        ok(&mut start(fresh.path()).await, "model_write", a).await;
+        assert_eq!(count(tmp.path()), count(fresh.path()), "{colour}");
     }
     ok(&mut c, "material_define", json!({"name": "later", "color": "#112233"})).await;
     let look = ok(&mut c, "project_clean", json!({})).await;

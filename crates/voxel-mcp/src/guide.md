@@ -1034,6 +1034,12 @@ exactly that, and the engine counts whether it is so.
   `"smooth_characters"` (people and creatures smooth, things voxels) or
   `"smooth"` (things too). The world is always voxels. It also changes the
   models there are. A line in one model's text goes before it.
+- Voxels are tidied: paint, holes and copies too close together lose some,
+  small paint and strings get whole voxels, shades run together, lone specks
+  go, eyes and brows stay. So let what matters be a voxel wide or more and
+  stand two apart; letters need `height` of 4 voxels to be read, 7 to look
+  good. `output voxels clean=0.5` tidies less, `clean=0` not at all, and
+  `colours=12` allows only so many colours.
 - `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
   `output voxels` keeps to voxels. The text is the same for
