@@ -156,7 +156,16 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
         cells.extend(a);
         covered.extend(b);
     }
-    sheets(&worn, cell, lo, within, &mut cells);
+    let layers = model.body.as_ref().map_or(Vec::new(), |b| b.layers(model));
+    // Parts of the body with nothing else on them, beside each other.
+    let bare = |k: u32| {
+        let own = |i: &crate::model::Item| i.part == k as usize && i.word != crate::body::WORD && matches!(i.op, crate::model::Op::Add);
+        let trunk = ["hips", "spine", "chest", "neck", "collar", "arm", "arm_twist", "leg", "knee"];
+        trunk.contains(&model.parts[k as usize].stem.as_str()) && !model.items.iter().any(own)
+    };
+    let up = |k: u32| model.parts[k as usize].parent;
+    let body = |a: u32, b: u32| (a == b || up(a) == Some(b as usize) || up(b) == Some(a as usize)) && bare(a);
+    sheets(body, (&worn, &layers), cell, lo, within, &mut cells);
     Voxels {
         cell,
         origin: lo.as_vec3() * cell,
@@ -169,13 +178,21 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
 /// Fills every cell that clothes and hair go through: over what is there,
 /// for they are outside. Cloth is two cells thick where there is room, so
 /// that a slope is closed from every side, from far away too.
-fn sheets(worn: &Mesh, cell: f32, lo: IVec3, within: &[(Vec3, Vec3)], cells: &mut Vec<(IVec3, Paint, u32)>) {
+fn sheets(
+    body: impl Fn(u32, u32) -> bool,
+    (worn, layers): (&Mesh, &[u32]),
+    cell: f32,
+    lo: IVec3,
+    within: &[(Vec3, Vec3)],
+    cells: &mut Vec<(IVec3, Paint, u32)>,
+) {
     if worn.faces.is_empty() {
         return;
     }
-    // By cell: how far out the cloth in it is, and which corner and face.
-    let mut own: HashMap<IVec3, (f32, usize, usize)> = HashMap::new();
-    let mut lining: HashMap<IVec3, (usize, usize)> = HashMap::new();
+    // By cell: the outermost piece in it, how far out it is there, and which
+    // corner and face.
+    let mut own: HashMap<IVec3, ((u32, f32), usize, usize)> = HashMap::new();
+    let mut lining: HashMap<IVec3, (usize, usize, IVec3)> = HashMap::new();
     let wanted = |c: IVec3| {
         let mid = (c.as_vec3() + 0.5) * cell;
         within.is_empty() || within.iter().any(|(l, h)| l.cmple(mid).all() && mid.cmple(*h).all())
@@ -191,8 +208,9 @@ fn sheets(worn: &Mesh, cell: f32, lo: IVec3, within: &[(Vec3, Vec3)], cells: &mu
                 let p = at[0] * w.x + at[1] * w.y + at[2] * w.z;
                 let near = w.max_position();
                 let c = (p / cell).floor().as_ivec3();
+                let from = c;
                 if wanted(c) {
-                    let far = (p - (c.as_vec3() + 0.5) * cell).dot(out);
+                    let far = (layers.get(t).copied().unwrap_or(0), (p - (c.as_vec3() + 0.5) * cell).dot(out));
                     let seen = own.entry(c).or_insert((far, near, t));
                     if far > seen.0 {
                         *seen = (far, near, t);
@@ -200,13 +218,41 @@ fn sheets(worn: &Mesh, cell: f32, lo: IVec3, within: &[(Vec3, Vec3)], cells: &mu
                 }
                 let c = ((p - out * cell) / cell).floor().as_ivec3();
                 if wanted(c) {
-                    lining.entry(c).or_insert((near, t));
+                    lining.entry(c).or_insert((near, t, from));
                 }
             }
         }
     }
+    // The inner side of a turned hem has its lining outside: not that one.
+    let way = |t: usize| {
+        let at = worn.corners(t);
+        (at[1] - at[0]).cross(at[2] - at[0]).normalize_or_zero()
+    };
+    lining.retain(|_, (_, t, from)| own.get(from).is_none_or(|o| o.2 == *t || way(o.2).dot(way(*t)) > 0.0));
     let mut full: HashMap<IVec3, usize> = cells.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
     let new = |c: IVec3, near: usize, t: usize| (c - lo, worn.paint[worn.faces[t][near] as usize], worn.part[t]);
+    // The solid body bends in stiff pieces and may stand out through cloth
+    // that bends softly: what is just outside a cell of cloth becomes cloth.
+    // So does what a piece lies over.
+    let mut list: Vec<_> = own.iter().map(|(c, o)| (*c, *o)).collect();
+    list.sort_unstable_by_key(|o| o.0.to_array());
+    for (c, (rank, near, t)) in list {
+        for far in [1.1, 1.8] {
+            let q = (c.as_vec3() + 0.5 + way(t) * far).floor().as_ivec3();
+            let Some(i) = full.get(&(q - lo)).copied().filter(|_| q != c && !own.contains_key(&q)) else {
+                if let Some(o) = own
+                    .get_mut(&q)
+                    .filter(|o| far < 1.5 && o.0.0 < rank.0 && way(o.2).dot(way(t)) > 0.8 && body(worn.part[o.2], worn.part[t]))
+                {
+                    *o = (rank, near, t);
+                }
+                continue;
+            };
+            if body(cells[i].2, worn.part[t]) {
+                cells[i] = new(q, near, t);
+            }
+        }
+    }
     let mut own: Vec<_> = own.into_iter().collect();
     own.sort_unstable_by_key(|o| o.0.to_array());
     for (c, (_, near, t)) in own {
@@ -220,7 +266,7 @@ fn sheets(worn: &Mesh, cell: f32, lo: IVec3, within: &[(Vec3, Vec3)], cells: &mu
     }
     let mut lining: Vec<_> = lining.into_iter().filter(|(c, _)| !full.contains_key(&(*c - lo))).collect();
     lining.sort_unstable_by_key(|o| o.0.to_array());
-    cells.extend(lining.into_iter().map(|(c, (near, t))| new(c, near, t)));
+    cells.extend(lining.into_iter().map(|(c, (near, t, _))| new(c, near, t)));
 }
 
 /// A cell of a row that a group fills.

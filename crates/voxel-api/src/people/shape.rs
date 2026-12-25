@@ -229,6 +229,38 @@ impl Shell {
         }
     }
 
+    /// Each corner goes with its neighbours' joints a little more, `rounds`
+    /// times.
+    pub fn share(&mut self, rounds: usize) {
+        let near = self.beside();
+        for _ in 0..rounds {
+            let old: Vec<([u8; 4], [f32; 4])> = self.corners.iter().map(|c| (c.joint, c.weight)).collect();
+            for (c, l) in self.corners.iter_mut().zip(&near) {
+                if l.is_empty() {
+                    continue;
+                }
+                let mut sum: Vec<(u8, f32)> = Vec::with_capacity(8);
+                let mut add = |(joint, weight): ([u8; 4], [f32; 4]), k: f32| {
+                    for (j, w) in joint.into_iter().zip(weight).filter(|o| o.1 > 0.0) {
+                        match sum.iter_mut().find(|o| o.0 == j) {
+                            Some(o) => o.1 += w * k,
+                            None => sum.push((j, w * k)),
+                        }
+                    }
+                };
+                add((c.joint, c.weight), 0.5);
+                l.iter().for_each(|i| add(old[*i as usize], 0.5 / l.len() as f32));
+                sum.sort_by(|a, b| b.1.total_cmp(&a.1));
+                sum.truncate(4);
+                let all: f32 = sum.iter().map(|o| o.1).sum();
+                (c.joint, c.weight) = ([0; 4], [0.0; 4]);
+                for (i, (j, w)) in sum.into_iter().enumerate() {
+                    (c.joint[i], c.weight[i]) = (j, w / all.max(1e-6));
+                }
+            }
+        }
+    }
+
     pub fn normals(&mut self) {
         let mut n = vec![Vec3::ZERO; self.corners.len()];
         for f in &self.faces {
