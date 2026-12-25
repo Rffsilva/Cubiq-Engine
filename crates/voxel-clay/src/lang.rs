@@ -1545,6 +1545,34 @@ impl Reader {
                     }
                 };
             }
+            "reach" => self.reach(l, env, scope)?,
+            "aim" => self.aim(l, env)?,
+            "grab" => self.grab(l, env, scope)?,
+            "pose" if l.words.get(1).is_some_and(|w| crate::stance::WORDS.iter().any(|k| k.0 == w)) => {
+                if self.model.body.is_none() {
+                    return fault(
+                        l,
+                        format!("`pose {}` is for a person", l.words[1]),
+                        "write it below a line like: person woman age=30",
+                    );
+                }
+                let a = Args::new(l, 2, env);
+                let side = match a.word("side").as_deref() {
+                    None => None,
+                    Some("left") => Some(0),
+                    Some("right") => Some(1),
+                    Some(w) => return fault(l, format!("side={w}: it is left or right"), "for example: pose relaxed side=left"),
+                };
+                a.done(false)?;
+                self.limbs.stance.words.push((l.words[1].clone(), side, l.n));
+            }
+            "pose" if l.words.len() == 2 && self.find(&l.words[1], scope).is_empty() => {
+                return fault(
+                    l,
+                    format!("a person cannot stand '{}'", l.words[1]),
+                    format!("pose sit, or one of: {}; or a joint and its turn: pose arm_r swing=30", crate::stance::words()),
+                );
+            }
             "pose" => {
                 if l.words.len() < 3 {
                     return fault(l, "a pose needs a part and a turn", "for example: pose arm turn=-30,20,0");
@@ -2043,6 +2071,81 @@ impl Reader {
         crate::limbs::shift(&mut self.model, part, by);
         self.model.parts[part].parent = Some(h);
         self.held(l, part, hand)
+    }
+
+    fn one_hand(&self, l: &Line, word: Option<&String>, example: &str) -> Res<usize> {
+        let Some(w) = word else {
+            return fault(l, "which hand?", example);
+        };
+        match self.which(l, w)?[..] {
+            [k] if self.limbs.stance.reach.iter().any(|r| r.hand == k) => {
+                fault(l, "this hand goes somewhere already", "one reach, aim or grab for each hand")
+            }
+            [k] => Ok(k),
+            _ => fault(l, "one hand at a time", example),
+        }
+    }
+
+    /// `reach hand_r at=0.4,1.2,0.1 up=front+up`.
+    fn reach(&mut self, l: &Line, env: &Env, _: &Scope) -> Res<()> {
+        let example = "for example: reach hand_r at=0.4,1.2,0.1 up=front+up";
+        let hand = self.one_hand(l, l.words.get(1), example)?;
+        let a = Args::new(l, 2, env);
+        let Some(at) = a.vec("at", false)? else {
+            return fault(l, "reach where?", example);
+        };
+        let up = direction(&a, "up")?.unwrap_or(Vec3::Y);
+        let elbow = direction(&a, "elbow")?;
+        a.done(false)?;
+        let to = crate::stance::To::At { at, up };
+        self.limbs.stance.reach.push(crate::stance::Reach { hand, to, elbow, line: l.n });
+        Ok(())
+    }
+
+    /// `aim hand_r at=5,1.4,0`: what it holds points there.
+    fn aim(&mut self, l: &Line, env: &Env) -> Res<()> {
+        let example = "for example: aim hand_r at=5,1.4,0";
+        let hand = self.one_hand(l, l.words.get(1), example)?;
+        let a = Args::new(l, 2, env);
+        let Some(at) = a.vec("at", false)? else {
+            return fault(l, "aim at what place?", example);
+        };
+        let front = match a.word("with").as_deref() {
+            None => None,
+            Some("top") => Some(false),
+            Some("front") => Some(true),
+            Some(w) => return fault(l, format!("with={w}: the top of the thing points there, or its front"), "with=top or with=front"),
+        };
+        let elbow = direction(&a, "elbow")?;
+        a.done(false)?;
+        let to = crate::stance::To::Aim { at, front };
+        self.limbs.stance.reach.push(crate::stance::Reach { hand, to, elbow, line: l.n });
+        Ok(())
+    }
+
+    /// `grab staff with hand_l at=0,0.4,0`: a second hand on a thing.
+    fn grab(&mut self, l: &Line, env: &Env, scope: &Scope) -> Res<()> {
+        let example = "for example: grab staff with hand_l at=0,0.4,0";
+        let (Some(name), Some("with")) = (l.words.get(1), l.words.get(2).map(String::as_str)) else {
+            return fault(l, "grab what, with which hand?", example);
+        };
+        let hand = self.one_hand(l, l.words.get(3), example)?;
+        let part = match self.find(name, scope)[..] {
+            [p] => p,
+            [] => return fault(l, format!("there is no part '{name}' to grab"), "write its `part` lines above this one"),
+            _ => return fault(l, format!("there are several parts '{name}'"), "name one of them, such as staff1"),
+        };
+        if self.limbs.held.iter().any(|h| h.0 == part && h.1 == hand) {
+            return fault(l, format!("this hand holds '{name}' already"), "grab it with the other hand");
+        }
+        let a = Args::new(l, 4, env);
+        let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
+        let down = a.flag("down");
+        let elbow = direction(&a, "elbow")?;
+        a.done(false)?;
+        let to = crate::stance::To::Grab { part, at, down };
+        self.limbs.stance.reach.push(crate::stance::Reach { hand, to, elbow, line: l.n });
+        Ok(())
     }
 
     fn held(&mut self, l: &Line, part: usize, hand: usize) -> Res<()> {

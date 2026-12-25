@@ -27,6 +27,7 @@ pub mod grain;
 pub mod lang;
 pub mod letters;
 mod limbs;
+mod stance;
 pub mod loft;
 pub mod matcher;
 pub mod mesh;
