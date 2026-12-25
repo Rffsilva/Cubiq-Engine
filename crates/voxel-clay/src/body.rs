@@ -502,7 +502,7 @@ impl Body {
             let near: Vec<(Vec3, Paint)> = brows
                 .iter()
                 .map(|(p, c)| (*p - mid, *c))
-                .filter(|(p, _)| (0.009..0.05).contains(&p.dot(up)) && p.dot(out_way).abs() < 0.04)
+                .filter(|(p, _)| (0.014..0.05).contains(&p.dot(up)) && p.dot(out_way).abs() < 0.04)
                 .map(|(p, c)| (Vec3::new(p.dot(front), p.dot(up), p.dot(out_way)), c))
                 .collect();
             let brow = (near.len() > 3).then(|| {
@@ -514,7 +514,11 @@ impl Body {
                     let q = s / n;
                     mid + front * q.x + up * q.y + out_way * z
                 });
-                let rgb = near.iter().map(|p| p.1.rgb).sum::<Vec3>() / near.len() as f32;
+                // Skin shows between the hairs: the darkest are the brow.
+                let mut inks: Vec<Vec3> = near.iter().map(|p| p.1.rgb).collect();
+                inks.sort_by(|a, b| a.element_sum().total_cmp(&b.element_sum()));
+                inks.truncate(near.len().div_ceil(10));
+                let rgb = inks.iter().sum::<Vec3>() / inks.len() as f32;
                 (bins, Paint { rgb, ..near[0].1 })
             });
             out.push(Eye {
@@ -592,6 +596,8 @@ impl Body {
                     "tights" => c[1],
                     _ => c[2],
                 };
+                // Who is dressed has the ring of the eyes as a shape of its own.
+                let rgb = if p.name == "eye" && self.outfit.is_some() { WHITE * 0.94 } else { rgb };
                 let own = self.outfit.as_ref().and_then(|o| o.tint.get(i));
                 let rgb = own.filter(|_| p.name == "skin").copied().unwrap_or(rgb);
                 used[i] = true;

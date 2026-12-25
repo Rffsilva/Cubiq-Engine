@@ -4,6 +4,7 @@
 
 pub mod armour;
 pub mod hair;
+pub mod locks;
 pub mod mould;
 pub mod paint;
 pub mod print;
@@ -47,9 +48,24 @@ pub struct Person {
     pub hair_colour: String,
     #[serde(default)]
     pub lips: Option<String>,
-    /// 0 to 1.
+    /// How full the brows are, 0 to 1. A soft face has thinner ones.
     #[serde(default = "half")]
     pub brows: f32,
+    /// Without it a little lighter than the hair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brow_colour: Option<String>,
+    /// How long the lashes are, 0 to 1. Without it by how soft the face is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lashes: Option<f32>,
+    /// A dark line along the lids, 0 to 1.
+    #[serde(default)]
+    pub liner: f32,
+    /// Colour on the upper lids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<String>,
+    /// Red on the cheeks, 0 to 1.
+    #[serde(default)]
+    pub blush: f32,
     #[serde(default)]
     pub stubble: f32,
     #[serde(default)]
@@ -59,6 +75,15 @@ pub struct Person {
     /// Length of the hair that hangs, metres.
     #[serde(default)]
     pub hair_length: Option<f32>,
+    /// Where it parts: -1 on the left, 0 in the middle, 1 on the right.
+    #[serde(default)]
+    pub parting: f32,
+    /// Hair over the forehead, 0 none to 1 down to the brows.
+    #[serde(default)]
+    pub fringe: f32,
+    /// 0 straight to 1 big waves.
+    #[serde(default)]
+    pub wave: f32,
     /// On the face, in the hair's colour unless `beard_colour` says more.
     #[serde(default)]
     pub beard: Beard,
@@ -290,6 +315,19 @@ pub fn corners(f: &Figure) -> Vec<Corner> {
 }
 
 impl Person {
+    /// How long the lashes are when the face is that soft.
+    pub fn lashes(&self, soft: f32) -> f32 {
+        self.lashes.unwrap_or(0.15 + 0.30 * soft).clamp(0.0, 1.0)
+    }
+
+    /// The brows' colour: the hair's, with some skin between.
+    pub fn brow_colour(&self, skin: Vec3) -> Result<Vec3, String> {
+        match &self.brow_colour {
+            Some(c) => colour(c),
+            None => Ok(colour(&self.hair_colour)?.lerp(skin, 0.10)),
+        }
+    }
+
     /// Enough is worn for the skin to show everywhere else.
     pub fn covered(&self) -> bool {
         let on = |k: &[Kind]| self.wear.iter().any(|w| k.contains(&w.kind));
@@ -524,11 +562,23 @@ fn bulk(p: &Person, f: &Figure, all: &[Corner]) -> Result<Vec<(Vec3, [Shell; 4])
     let skull = Skull::new(f);
     let of = colour(&p.hair_colour)?;
     let mut out = Vec::new();
-    if matches!(p.hair, Hair::Afro | Hair::Curly | Hair::Braids | Hair::Dreads) {
+    if matches!(p.hair, Hair::Afro | Hair::Braids | Hair::Dreads) {
         let long = p.hair_length.unwrap_or(p.hair.length());
         out.push((
             of,
             [0, 1, 2, 3].map(|l| under_helmet(p, &skull, hair::solid(f, &skull, p.hair, long, l))),
+        ));
+    }
+    if locks::made_of(p.hair) {
+        let way = locks::Way {
+            long: p.hair_length.unwrap_or(p.hair.length()),
+            parting: p.parting,
+            fringe: p.fringe,
+            wave: p.wave,
+        };
+        out.push((
+            of,
+            [0, 1, 2, 3].map(|l| under_helmet(p, &skull, locks::grow(f, &skull, p.hair, way, l))),
         ));
     }
     if p.beard != Beard::None {
@@ -561,6 +611,8 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
         Some(l) => colour(l)?,
         None => skin * Vec3::new(0.80, 0.46, 0.46),
     };
+    let soft = who(p)?.0.soft();
+    let brow = p.brow_colour(skin)?;
     let lengths: Vec<Vec3> = f.joints.iter().map(|j| j.at).collect();
     let id = format!("{}{extras:?}{lengths:?}", serde_json::to_string(p).unwrap_or_default());
     let named = |what: &str, is: Picture| Named {
@@ -573,7 +625,10 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
         hair,
         stubble: p.stubble,
         freckles: p.freckles,
-        brows: p.brows,
+        brows: p.brows * (1.0 - 0.30 * soft),
+        shadow: p.shadow.as_deref().map(colour).transpose()?,
+        blush: p.blush,
+        liner: p.liner,
         scalp: Box::new({
             let s = Skull::new(&f);
             let on = p.hair != Hair::None;
@@ -590,8 +645,8 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
     let pictures = vec![
         named("skin", paint::skin(&f, 2048, &tone)),
         named("eye", paint::eye(iris)),
-        named("brow", paint::brow(hair, p.brows)),
-        named("lash", paint::lash(hair)),
+        named("brow", paint::brow(brow, p.brows * (1.0 - 0.30 * soft))),
+        named("lash", paint::lash(hair, p.lashes(soft))),
         named("strands", paint::strands(hair)),
         Named {
             key: key("pores"),
@@ -753,7 +808,7 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
             levels: shell.map(|s| add(&mut all, s)),
         });
     }
-    if p.hair != Hair::None {
+    if p.hair != Hair::None && !locks::made_of(p.hair) {
         let skull = Skull::new(&f);
         let long = p.hair_length.unwrap_or(p.hair.length());
         parts.push(SmoothPart {

@@ -88,12 +88,22 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
         }
         for (k, v) in &s.values {
             p[k.as_str()] = match k.as_str() {
-                "lips" => word(s, k, v)?.into(),
-                "brows" | "stubble" | "freckles" => json!(number(s, k, v)?),
+                "lips" | "shadow" => word(s, k, v)?.into(),
+                "brow_color" => {
+                    p["brow_colour"] = word(s, k, v)?.into();
+                    continue;
+                }
+                "brows" | "stubble" | "freckles" | "lashes" | "liner" | "blush" => {
+                    let n = number(s, k, v)?;
+                    if !(0.0..=1.0).contains(&n) {
+                        return no(s, format!("{k} is 0 to 1"));
+                    }
+                    json!(n)
+                }
                 _ => {
                     return no(
                         s,
-                        format!("skin has no '{k}': a colour, lips=#colour brows= stubble= freckles= (0 to 1)"),
+                        format!("skin has no '{k}': a colour, lips= shadow= brow_color= (#colours), brows= lashes= liner= blush= stubble= freckles= (0 to 1)"),
                     );
                 }
             };
@@ -123,6 +133,21 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
         for (k, v) in &s.values {
             match k.as_str() {
                 "length" => p["hair_length"] = json!(number(s, k, v)?.clamp(0.0, 1.2)),
+                "wave" | "fringe" => {
+                    let n = number(s, k, v)?;
+                    if !(0.0..=1.0).contains(&n) {
+                        return no(s, format!("{k} is 0 to 1"));
+                    }
+                    p[k.as_str()] = json!(n);
+                }
+                "parting" => {
+                    p["parting"] = json!(match v {
+                        Value::Words(w) if w == &["left"] => -1.0,
+                        Value::Words(w) if w == &["middle"] => 0.0,
+                        Value::Words(w) if w == &["right"] => 1.0,
+                        _ => return no(s, "parting is left, middle or right"),
+                    });
+                }
                 "beard" => {
                     let w = word(s, k, v)?;
                     if !BEARDS.split(' ').any(|b| b == w) {
@@ -133,7 +158,7 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
                 "beard_length" => p["beard_length"] = json!(number(s, k, v)?.clamp(0.0, 0.5)),
                 "beard_color" => p["beard_colour"] = word(s, k, v)?.into(),
                 _ => {
-                    let keys = "a style, a colour, length= (metres, what hangs), beard= beard_length= beard_color=";
+                    let keys = "a style, a colour, length= (metres, what hangs), wave= fringe= (0 to 1), parting= (left middle right), beard= beard_length= beard_color=";
                     return no(s, format!("hair has no '{k}': {keys}"));
                 }
             }
@@ -156,6 +181,11 @@ pub fn person(m: &Model) -> Result<Option<Person>, String> {
         }
     }
     let p: Person = serde_json::from_value(p).map_err(|e| e.to_string())?;
+    if let Some(s) = &dress.skin {
+        for c in p.lips.iter().chain(&p.shadow).chain(&p.brow_colour) {
+            colour(c).or_else(|e| no(s, e))?;
+        }
+    }
     if let (Some(c), Some(s)) = (&p.beard_colour, &dress.hair) {
         colour(c).or_else(|e| no(s, e))?;
     }
@@ -433,12 +463,14 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
             false,
         );
         let long = p.hair_length.unwrap_or(p.hair.length());
+        if !super::locks::made_of(p.hair) {
         let s = under_helmet(&p, &skull, hair::grow(&f, &skull, p.hair, long, 1));
         add(&mut out, &s, colour(&p.hair_colour)?, (0.5, 0.0), true, false);
+        }
     }
     for (shell, c) in super::paint::features(&f, &all, &p)? {
         let n = out.layer.len();
-        add(&mut out, &shell, c, (0.8, 0.0), false, false);
+        add(&mut out, &shell, c, (0.8, 0.0), true, false);
         out.layer[n..].fill(FINE);
     }
     let mut seen = corners(&mine);

@@ -98,8 +98,8 @@ pub fn complexion(f: &Figure, all: &[Corner], skin: Vec3, p: &Person) -> Result<
             .fold(eye, |a, b| if b.x > a.x { b } else { a })
     });
     let warm = Vec3::new(1.03, 0.82, 0.82);
-    let line = brow_line(f);
-    let brow = brow_shape(&line, p.brows);
+    let shadow = p.shadow.as_deref().map(colour).transpose()?;
+    let eyes = lids(f);
     // Behind the lips it is dark.
     let inside = ["teeth", "tongue"]
         .iter()
@@ -124,9 +124,7 @@ pub fn complexion(f: &Figure, all: &[Corner], skin: Vec3, p: &Person) -> Result<
                 let front = ((q.x - find("head").x + 0.005) / 0.025).clamp(0.0, 1.0);
                 v = v.lerp(hair * 0.5 + skin * 0.24, p.stubble * on * front * 0.45);
             }
-            if p.brows > 0.0 {
-                v = v.lerp(hair * 0.7 + skin * 0.15, (brow(q) / 0.002 + 1.0).clamp(0.0, 1.0) * 0.8);
-            }
+            v = made_up(v, q, shadow, p.blush, nose, &eyes);
             let to = c.at - mouth;
             if open && to.abs().cmple(half).all() && to.normalize_or_zero().dot(c.normal) < -0.1 && m.x < 0.3 {
                 return Vec3::new(0.10, 0.02, 0.02);
@@ -137,36 +135,250 @@ pub fn complexion(f: &Figure, all: &[Corner], skin: Vec3, p: &Person) -> Result<
         .collect())
 }
 
-/// Brows and lashes as shapes, for pictures without a texture.
+/// The middle of the right eye and how far its lid is from there.
+fn lids(f: &Figure) -> (Vec3, f32) {
+    let c = f.find("eye_r").map_or(Vec3::ZERO, |j| f.joints[j].bound);
+    let ball = f.part("eye").map_or(0.012, |e| {
+        let far = |i: &u32| (f.at[*i as usize] - c).length();
+        e.levels[0].iter().flatten().map(far).filter(|d| *d < 0.03).fold(0.0, f32::max)
+    });
+    (c, ball)
+}
+
+/// Colour on lids and cheeks. `q`: the place, on the right half.
+fn made_up(v: Vec3, q: Vec3, shadow: Option<Vec3>, blush: f32, nose: Vec3, (eye, ball): &(Vec3, f32)) -> Vec3 {
+    let mut v = v;
+    if blush > 0.0 {
+        let on = near(q, Vec3::new(nose.x - 0.042, nose.y + 0.010, 0.050), 0.020);
+        v *= Vec3::ONE.lerp(Vec3::new(1.05, 0.55, 0.62), on * blush);
+    }
+    if let Some(s) = shadow {
+        let d = q - *eye;
+        // From the lashes to the fold of the lid, longer on the outer side.
+        let up = (d.y - 0.002) / 0.004;
+        let end = 1.0 - (d.y - 0.45 * ball - 0.15 * d.z.max(0.0)) / (0.55 * ball);
+        let side = 1.5 - (d.z.abs() - 0.8 * ball).max(0.0) / (0.35 * ball);
+        let on = up.min(end).min(side).clamp(0.0, 1.0) * (d.x / 0.004).clamp(0.0, 1.0);
+        v = v.lerp(s, on * 0.75);
+    }
+    v
+}
+
+/// Brows, lashes and the coloured ring of the eyes as shapes, for pictures
+/// without a texture. The colour of each is times its corners' tints.
 pub fn features(f: &Figure, all: &[Corner], p: &Person) -> Result<Vec<(Shell, Vec3)>, String> {
-    let hair = colour(&p.hair_colour)?;
+    let (hair, skin) = (colour(&p.hair_colour)?, colour(&p.skin)?);
+    let soft = super::who(p)?.0.soft();
     let mut out = Vec::new();
     let line = brow_line(f);
     if p.brows > 0.0 {
         let mut s = super::shell(f, all, "skin");
-        let far = brow_shape(&line, p.brows);
-        s.cut(|c| far(c.at) + 0.008);
-        s.finer();
-        s.finer();
-        s.cut(|c| far(c.at));
-        s.normals();
-        for c in &mut s.corners {
-            c.at += c.normal * 0.0007;
+        let far = brow_shape(&line, p.brows * (1.0 - 0.30 * soft), soft);
+        s.cut(|c| far(c.at).0 + 0.008);
+        for _ in 0..3 {
+            s.finer();
         }
-        out.push((s, hair * 0.7 + Vec3::splat(0.004)));
+        s.cut(|c| far(c.at).0);
+        s.normals();
+        let of = p.brow_colour(skin)?;
+        for c in &mut s.corners {
+            c.at += c.normal * 0.0005;
+            // Single hairs, lying outward, over the skin.
+            let (deep, t) = far(c.at);
+            let z = c.at.z.abs();
+            let hairs = noise(Vec3::new(z * 900.0 - c.at.y * 900.0 * (1.0 - t), z * 90.0, 1.0), 17);
+            let thick = (deep / 0.0022).clamp(0.0, 1.0) * (t / 0.18).clamp(0.12, 1.0);
+            c.tint = skin.lerp(of, (0.45 + 0.85 * thick - 0.30 * hairs).clamp(0.22, 0.97));
+        }
+        out.push((s, Vec3::ONE));
     }
-    let mut own = all.to_vec();
-    super::lashes(f, &mut own);
-    let mut s = Shell {
-        corners: own,
-        faces: f.part("lashes").map(|p| p.levels[0].clone()).unwrap_or_default(),
-    };
-    s.tidy();
-    let eye = f.find("eye_r").map_or(0.0, |j| f.joints[j].bound.y);
-    // Only their roots, or they stand as a black sheet round the eye.
-    s.cut(|c| if c.at.y > eye { 0.45 - c.uv.y } else { 0.10 - c.uv.y });
-    out.push((s, hair * 0.4 + Vec3::splat(0.003)));
+    out.push((lash_shape(f, all, p.lashes(soft), p.liner), hair * 0.25 + Vec3::splat(0.004)));
+    out.push((iris(f, all, colour(&p.eyes)?), Vec3::ONE));
     Ok(out)
+}
+
+/// The dark line of the lid's edge, and single lashes on it.
+fn lash_shape(f: &Figure, all: &[Corner], long: f32, liner: f32) -> Shell {
+    let mut out = Shell::default();
+    let (Some(skin), Some(balls)) = (f.part("skin"), f.part("eye")) else { return out };
+    let rays = |p: &voxel_human::figure::Part| super::shape::Rays::new(p.levels[0].iter().map(|t| t.map(|i| f.at[i as usize])).collect());
+    for side in [-1.0f32, 1.0] {
+        let Some(j) = f.find(if side < 0.0 { "eye_l" } else { "eye_r" }) else { continue };
+        let eye = f.joints[j].bound;
+        let near = |t: &&[u32; 3]| (f.at[t[0] as usize] - eye).length() < 0.045;
+        let own: Vec<[u32; 3]> = skin.levels[0].iter().filter(near).copied().collect();
+        let lid = super::shape::Rays::new(own.iter().map(|t| t.map(|i| f.at[i as usize])).collect());
+        let ball = rays(balls);
+        let from = |y: f32, z: f32| Vec3::new(eye.x + 0.04, eye.y + y, eye.z + z * side);
+        let skin_at = |y: f32, z: f32| lid.first(from(y, z), Vec3::NEG_X, 0.08);
+        // The ball is seen there, between the lids.
+        let open = |y: f32, z: f32| match (ball.first(from(y, z), Vec3::NEG_X, 0.08), skin_at(y, z)) {
+            (Some(b), Some(s)) => b < s,
+            (b, _) => b.is_some(),
+        };
+        // By the way from the nose outward: the lids' edges there.
+        let mut gap: Vec<(f32, [f32; 2])> = Vec::new();
+        for k in -44i32..=44 {
+            let z = k as f32 * 0.0005 + 0.00013;
+            let seen: Vec<f32> = (-28i32..=28).map(|i| i as f32 * 0.0004 + 0.00011).filter(|y| open(*y, z)).collect();
+            if let (Some(lo), Some(hi)) = (seen.first(), seen.last()) {
+                let edge = |mut a: f32, way: f32| {
+                    let mut step = 0.0004;
+                    for _ in 0..6 {
+                        step *= 0.5;
+                        a += if open(a + way * step, z) { way * step } else { 0.0 };
+                    }
+                    a
+                };
+                gap.push((z, [edge(*hi, 1.0), edge(*lo, -1.0)]));
+            }
+        }
+        if gap.len() < 8 {
+            continue;
+        }
+        for upper in [true, false] {
+            let u = !upper as usize;
+            const N: usize = 17;
+            let mut rows: Vec<Corner> = (0..N)
+                .filter_map(|k| {
+                    let g = &gap[k * (gap.len() - 1) / (N - 1)];
+                    let y = g.1[u] + if upper { 0.0002 } else { -0.0002 };
+                    let at = from(y, g.0) - Vec3::X * skin_at(y, g.0)?;
+                    let far = |i: &&u32| (f.at[**i as usize] - at).length_squared();
+                    let like = own.iter().flatten().min_by(|a, b| far(a).total_cmp(&far(b)))?;
+                    Some(Corner { at, ..all[*like as usize] })
+                })
+                .collect();
+            if rows.len() < 4 {
+                continue;
+            }
+            for _ in 0..2 {
+                let old: Vec<Vec3> = rows.iter().map(|r| r.at).collect();
+                for i in 1..rows.len() - 1 {
+                    rows[i].at = old[i] * 0.5 + (old[i - 1] + old[i + 1]) * 0.25;
+                }
+            }
+            let last = rows.len() - 1;
+            let up = if upper { 1.0 } else { -1.0 };
+            // Away from the ball, along the lid's skin.
+            let way = |i: usize| {
+                let t = i as f32 / last as f32;
+                Vec3::new(0.75, 0.75 * up, side * (t - 0.35) * 0.9).normalize()
+            };
+            let wide = |t: f32| {
+                let much = if upper { 0.0008 + 0.0016 * liner + 0.0004 * long } else { 0.0002 + 0.0008 * liner };
+                much * (0.45 + 0.55 * (t * 1.6).min(1.0))
+            };
+            let first = out.corners.len() as u32;
+            for (i, r) in rows.iter().enumerate() {
+                let t = i as f32 / last as f32;
+                let at = r.at + Vec3::new(0.0006, -0.0002 * up, 0.0);
+                for (k, p) in [at, at + Vec3::new(0.3, up, side * 0.25 * t) * wide(t)].into_iter().enumerate() {
+                    let light = if upper { 1.0 } else { 2.5 };
+                    out.corners.push(Corner {
+                        at: p + (p - eye).normalize_or(Vec3::X) * (0.0002 * k as f32),
+                        normal: Vec3::X,
+                        tint: Vec3::splat(light),
+                        ..*r
+                    });
+                }
+            }
+            for i in 0..last as u32 {
+                let a = first + 2 * i;
+                out.faces.extend([[a, a + 1, a + 2], [a + 1, a + 3, a + 2]]);
+            }
+            let many = if upper { 26 } else { 14 };
+            let far = long * if upper { 0.0095 } else { 0.0018 };
+            for k in 0..many {
+                let t = (k as f32 + 0.2 + 0.6 * hash(k, upper as i32, 1, 7)) / many as f32;
+                let u = t * last as f32 * 0.999;
+                let (i, g) = (u as usize, u.fract());
+                let c = Corner::between(&rows[i], &rows[i + 1], g);
+                let d = way(i).lerp(way(i + 1), g);
+                let len = far * (0.45 + 0.55 * t.sqrt()) * (0.8 + 0.4 * hash(k, 2, upper as i32, 7));
+                let at = c.at + Vec3::X * 0.0006;
+                let z = Vec3::Z * 0.00035;
+                let mid = at + d * len * 0.55;
+                let tip = mid + (d + Vec3::Y * 0.7 * up).normalize() * len * 0.45;
+                let n = out.corners.len() as u32;
+                for q in [at - z, at + z, mid + z * 0.7, mid - z * 0.7, tip] {
+                    out.corners.push(Corner { at: q, normal: Vec3::X, tint: Vec3::ONE, ..c });
+                }
+                out.faces.extend([[n, n + 1, n + 2], [n, n + 2, n + 3], [n + 3, n + 2, n + 4]]);
+            }
+        }
+    }
+    out
+}
+
+/// The coloured ring, the pupil and a glint, lying on the eyeballs.
+fn iris(f: &Figure, all: &[Corner], colour: Vec3) -> Shell {
+    let mut out = Shell::default();
+    let Some(part) = f.part("eye") else { return out };
+    const N: usize = 40;
+    // Share of the ring's width, and how light it is.
+    const RINGS: [f32; 9] = [0.001, 0.30, 0.38, 0.42, 0.55, 0.70, 0.84, 0.94, 1.02];
+    let rays = super::shape::Rays::new(part.levels[0].iter().map(|t| t.map(|i| f.at[i as usize])).collect());
+    for name in ["eye_l", "eye_r"] {
+        let Some(j) = f.find(name) else { continue };
+        let eye = f.joints[j].bound;
+        let Some(front) = rays.first(eye, Vec3::new(1.0, 0.003, 0.002).normalize(), 0.05) else { continue };
+        let near = part.levels[0].iter().flatten().min_by(|a, b| {
+            let far = |i: &u32| (f.at[*i as usize] - eye - Vec3::X * front).length();
+            far(a).total_cmp(&far(b))
+        });
+        let Some(like) = near.map(|i| all[*i as usize]) else { continue };
+        let place = |y: f32, z: f32, off: f32| {
+            let d = Vec3::new((1.0 - y * y - z * z).max(0.0).sqrt(), y, z);
+            eye + d * (rays.first(eye, d, 0.05).unwrap_or(front) + off)
+        };
+        let mut push = |at: Vec3, tint: Vec3| {
+            out.corners.push(Corner {
+                at,
+                normal: (at - eye).normalize_or(Vec3::X),
+                tint,
+                ..like
+            });
+            out.corners.len() as u32 - 1
+        };
+        let mut faces = Vec::new();
+        let first = push(place(0.001, 0.001, 0.00015), Vec3::splat(0.004));
+        for (r, q) in RINGS.iter().enumerate().skip(1) {
+            for k in 0..N {
+                let a = k as f32 / N as f32 * std::f32::consts::TAU;
+                let (y, z) = (a.sin() * q * 0.50, a.cos() * q * 0.50);
+                let fibre = 0.75 + 0.5 * hash(k as i32, 0, 0, 5);
+                // Light falls in from above and gathers below.
+                let glow = 1.10 - 0.55 * a.sin();
+                let c = match r {
+                    0..=2 => Vec3::splat(0.004),
+                    3 => colour * 0.7,
+                    8 => Vec3::splat(0.30),
+                    7 => colour * 0.22,
+                    6 => colour * 0.65 * fibre,
+                    _ => colour * 1.25 * fibre * glow,
+                };
+                push(place(y, z, 0.00015), c);
+            }
+        }
+        let id = |r: u32, k: u32| first + 1 + (r - 1) * N as u32 + k % N as u32;
+        for k in 0..N as u32 {
+            faces.push([first, id(1, k), id(1, k + 1)]);
+            for r in 1..RINGS.len() as u32 - 1 {
+                faces.extend([[id(r, k), id(r + 1, k), id(r + 1, k + 1)], [id(r, k), id(r + 1, k + 1), id(r, k + 1)]]);
+            }
+        }
+        // The same light in both eyes.
+        let (y, z) = (0.17, 0.15);
+        let mid = push(place(y, z, 0.0004), Vec3::splat(0.95));
+        for k in 0..10 {
+            let a = k as f32 * 0.1 * std::f32::consts::TAU;
+            push(place(y + a.sin() * 0.075, z + a.cos() * 0.065, 0.0004), Vec3::splat(0.95));
+            faces.push([mid, mid + 1 + k, mid + 1 + (k + 1) % 10]);
+        }
+        out.faces.extend(faces);
+    }
+    out
 }
 
 pub struct Tone {
@@ -178,6 +390,9 @@ pub struct Tone {
     pub freckles: f32,
     /// 0 to 1: how full the brows are.
     pub brows: f32,
+    pub shadow: Option<Vec3>,
+    pub blush: f32,
+    pub liner: f32,
     /// Where hair grows: 1 on the scalp.
     pub scalp: Box<dyn Fn(Vec3) -> f32 + Sync>,
 }
@@ -205,7 +420,8 @@ fn brow_line(f: &Figure) -> Vec<(Vec3, f32)> {
 
 /// Metres inside the brows at a place on the face: one soft bow each, full
 /// at the nose and thin at its end.
-fn brow_shape(line: &[(Vec3, f32)], full: f32) -> impl Fn(Vec3) -> f32 {
+/// Also how far along, 0 to 1.
+fn brow_shape(line: &[(Vec3, f32)], full: f32, soft: f32) -> impl Fn(Vec3) -> (f32, f32) {
     // The height by the distance from the middle: the best parabola.
     let list: Vec<(f32, f32)> = line.iter().map(|(p, _)| (p.z.abs(), p.y)).collect();
     let (lo, hi) = list.iter().fold((f32::MAX, 0.0f32), |(l, h), p| (l.min(p.0), h.max(p.0)));
@@ -224,14 +440,14 @@ fn brow_shape(line: &[(Vec3, f32)], full: f32) -> impl Fn(Vec3) -> f32 {
     move |p: Vec3| {
         let t = (p.z.abs() - lo) / wide;
         if !fits || p.x < front {
-            return -1.0;
+            return (-1.0, 0.0);
         }
         let k = t.clamp(0.0, 1.0);
         // A soft arch: a low straight inner end looks angry.
-        let up = 0.0065 * (1.0 - k) + 0.010 * k * (1.0 - k);
+        let up = 0.0065 * (1.0 - k) + (0.010 + 0.008 * soft * k) * k * (1.0 - k);
         let off = Vec2::new((t - k) * wide, p.y - up - bow.dot(Vec3::new(1.0, k, k * k)));
         let half = (0.0024 + 0.0030 * k - 0.0044 * k * k) * (0.45 + full);
-        half - off.length()
+        (half - off.length(), k)
     }
 }
 
@@ -252,6 +468,7 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
         let far = |i: &u32| (f.at[*i as usize] - el).length();
         e.levels[0].iter().flatten().map(far).filter(|d| *d < 0.02).fold(0.0, f32::max)
     });
+    let rim = lids(f);
     let brows = brow_line(f);
     let mut joints: Vec<(Vec3, f32, f32)> = Vec::new();
     for j in &f.joints {
@@ -309,8 +526,14 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
             let up = ((p.y - e.y) / 0.002).clamp(0.0, 1.0);
             c *= Vec3::ONE.lerp(Vec3::new(0.86, 0.66, 0.64), edge * (1.0 - up));
             c = c.lerp(tone.hair * 0.5 + tone.skin * Vec3::new(0.16, 0.09, 0.08), edge * up * 0.75);
+            if tone.liner > 0.0 {
+                let line = (1.0 - ((p - e).length() - ball) / (0.0016 + 0.0024 * up * tone.liner)).clamp(0.0, 1.0);
+                let line = line * ((p.x - e.x) / 0.004).clamp(0.0, 1.0) * (0.35 + 0.65 * up);
+                c = c.lerp(Vec3::splat(0.006), (line * 2.0).min(1.0) * tone.liner);
+            }
             dull -= edge * 0.4;
         }
+        c = made_up(c, Vec3::new(p.x, p.y, (p.z - eye.z).abs()), tone.shadow, tone.blush, nose, &rim);
         red += 0.65 * near(p, nose, 0.014) + 0.8 * m.z;
         // The middle of the brow, the nose and the chin shine.
         let above = Vec3::new(nose.x - 0.02, eye.y + 0.045, eye.z);
@@ -567,14 +790,14 @@ pub fn brow(colour: Vec3, thick: f32) -> Picture {
 }
 
 /// Lashes: u along the lid, v from the root (0) to the tips.
-pub fn lash(colour: Vec3) -> Picture {
+pub fn lash(colour: Vec3, long: f32) -> Picture {
     let (w, h) = (512.0f32, 128.0f32);
     let list: Vec<_> = (0..92)
         .map(|i| {
             let r = |k| hash(i, k, 3, 44);
             let u = (i as f32 + r(0)) / 92.0;
             let from = Vec2::new(u * w, -2.0);
-            let to = Vec2::new((u + (u - 0.4) * 0.09 + (r(1) - 0.5) * 0.03) * w, h * (0.45 + 0.5 * r(2)));
+            let to = Vec2::new((u + (u - 0.4) * 0.09 + (r(1) - 0.5) * 0.03) * w, h * (0.25 + 0.5 * long + 0.25 * r(2)));
             (from, to, Vec2::new((r(3) - 0.5) * 8.0, 0.0), 1.7, 0.9)
         })
         .collect();
