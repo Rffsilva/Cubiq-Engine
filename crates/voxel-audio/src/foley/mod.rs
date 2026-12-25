@@ -63,6 +63,11 @@ struct Layer {
     onset: bool,
     /// The person's own words join this layer's search.
     own_words: bool,
+    /// Only recordings named, tagged or filed as one of these words (any
+    /// when empty, or when the library has none that are). What a
+    /// recording was heard as is not enough for some things: a struck
+    /// pipe is heard as "Whack, thwack" like a punch.
+    must: &'static str,
 }
 
 const fn l(name: &'static str, find: &'static str, gain: f32, speed: f32, cut: f32) -> Layer {
@@ -78,6 +83,7 @@ const fn l(name: &'static str, find: &'static str, gain: f32, speed: f32, cut: f
         lp: 0.0,
         onset: true,
         own_words: false,
+        must: "",
     }
 }
 
@@ -96,6 +102,10 @@ impl Layer {
     }
     const fn own(mut self) -> Self {
         self.own_words = true;
+        self
+    }
+    const fn must(mut self, words: &'static str) -> Self {
+        self.must = words;
         self
     }
     const fn long(mut self, s: f32) -> Self {
@@ -1202,6 +1212,21 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
                 }
             }
         }
+        if !ly.must.is_empty() {
+            let named: Vec<Found> = shelf
+                .find(ly.must, usize::MAX, Some(max))
+                .into_iter()
+                .filter(|f| !f.hits.is_empty())
+                .collect();
+            if !named.is_empty() {
+                found.retain(|f| named.iter().any(|n| n.id == f.id));
+                for f in named {
+                    if !found.iter().any(|g| g.id == f.id) {
+                        found.push(Found { score: 0.0, ..f });
+                    }
+                }
+            }
+        }
         // Best first: the words, what it was heard as, and a recording
         // over a designed sound. For the layer that carries the words,
         // when the library says what its recordings were heard as, being
@@ -1512,7 +1537,7 @@ mod tests {
         assert_eq!(pick("knocking on a wooden door"), Some("door"));
         assert_eq!(pick("church bell"), Some("bell"));
         assert_eq!(pick("body falls on dirt"), Some("landing"));
-        assert_eq!(pick("knocked down onto gravel"), Some("landing"));
+        assert_eq!(pick("knocked down onto gravel"), Some("fall on gravel"));
         assert_eq!(pick("heavy punch to the stomach"), Some("punch"));
         assert_eq!(pick("dog bark"), Some("animal"));
         assert_eq!(pick("splashing footsteps in puddles"), Some("footstep"));
@@ -1520,7 +1545,7 @@ mod tests {
         assert_eq!(pick("stomach rumbling"), Some("body"));
         assert_eq!(pick("slurping soup"), Some("food and drink"));
         assert_eq!(pick("bow string release"), Some("string"));
-        assert_eq!(pick("bowling strike"), Some("ball games"));
+        assert_eq!(pick("bowling strike"), Some("bowling"));
         // A lone broad word picks nothing.
         assert_eq!(pick("a blow"), None);
     }

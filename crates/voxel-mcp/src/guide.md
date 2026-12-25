@@ -653,8 +653,8 @@ each other and with synthesized voices; see "Real recordings: takes" in
   real recordings when the game has a library (`made_from:
   "recordings"`), the way foley is made: a sword clash is a short steel
   impact, a slower steel under it and a little body (cut short: real
-  clashes fall away in 0.07-0.22 s); a punch is a body, a crack and a
-  low thump; also metal hits, explosions, guns, whooshes, landings,
+  clashes fall away in 0.07-0.22 s); a punch is a body and a low thump;
+  also slaps, stabs, stones dropped, falls in mud or on gravel, metal hits, explosions, guns, whooshes, landings,
   footsteps (the surface from your words), runs, bone and other breaks,
   zaps and fire. Generic recipes cover doors (knock, slam, creak),
   glass, bells, water (splash, pour, drip, waves), weather (rain,
@@ -662,7 +662,7 @@ each other and with synthesized voices; see "Real recordings: takes" in
   cloth and paper, scrapes, small things (coins, keys, chains), pops,
   food and drink (eating, slurping, sizzling, fizzing), hisses and
   whistles (steam, air, a kettle), the body (a heartbeat), ball games
-  (bouncing, bowling), writing and scratching (a pencil, a record) and
+  (bouncing, bowling, tennis, golf, baseball), writing and scratching (a pencil, a record) and
   strings (a bow string released):
   they take the 1-3 recordings whose names, tags or folders match your
   words, or that a listening model heard as what the words name, and
@@ -683,7 +683,9 @@ each other and with synthesized voices; see "Real recordings: takes" in
   genres never count). Each word counts: a recording heard as both
   "glass" and "breaking" beats a glass clink. For the layer that carries
   your words, being heard as what they name weighs more than the file's
-  name. A sound that goes on (rain, fire, a crowd, an engine, typing, or
+  name. Some layers only play recordings named, tagged or filed as the
+  thing (a punch, a slap, mud, gravel, bone, a tennis ball), when the
+  library has one, so name your own recordings for what they are. A sound that goes on (rain, fire, a crowd, an engine, typing, or
   steps in the plural: "footsteps", "walking") takes about 4 s of a
   longer recording; a single hit stays short. Up to 12 versions are
   rendered and judged: each of the best recordings (by what it was heard

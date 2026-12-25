@@ -8,6 +8,10 @@
 #[allow(unused_imports)]
 use super::{Layer, ONE, ONE_BED, ONE_HIT, Recipe, fight, generic, l};
 
+/// One recording from its first moment: cloth, paper, wings and zips come up
+/// slowly, and starting on the loudest moment would cut their beginning.
+const SOFT: &[Layer] = &[l("take", "", 0.0, 1.0, 0.0).own().long(8.0).swell()];
+
 /// This family's recipes.
 pub(super) const RECIPES: &[Recipe] = &[
     fight(
@@ -47,10 +51,10 @@ pub(super) const RECIPES: &[Recipe] = &[
             ("heels", 0.9),
             ("staircase", 0.6),
         ],
-        classes: &["Walk, footsteps"],
+        classes: &["Walk, footsteps", "Run"],
         meant: Some("footstep"),
         real: Some("footstep"),
-        layers: &[l("step", "footstep shoe walk", 0.0, 1.0, 0.22).own().long(1.5)],
+        layers: &[l("step", "footstep shoe walk", 0.0, 1.0, 0.0).own().long(5.0)],
         generic: false,
         rank: 0,
     }
@@ -60,18 +64,14 @@ pub(super) const RECIPES: &[Recipe] = &[
         &[("run", 1.0), ("running", 1.0), ("sprint", 1.0), ("sprinting", 1.0), ("dash", 0.8)],
         &["Run", "Walk, footsteps"],
         Some("footstep"),
-        &[l("step", "shoe run step", 0.0, 1.0, 0.25).own().long(1.5)],
+        &[l("step", "shoe run step", 0.0, 1.0, 0.0).own().long(5.0)],
     )
     .rank(90),
     generic(
-        "cloth and paper: rustling, tearing, flapping",
+        "cloth and paper: rustling, tearing, crumpling",
         &[
             ("cloth", 1.2),
             ("fabric", 1.2),
-            ("cape", 1.0),
-            ("flag", 1.0),
-            ("flapping", 0.9),
-            ("flap", 0.9),
             ("rustle", 1.1),
             ("rustling", 1.1),
             ("tear", 1.0),
@@ -83,27 +83,72 @@ pub(super) const RECIPES: &[Recipe] = &[
             ("paper", 1.2),
             ("bag", 0.7),
             ("plastic", 0.7),
+            ("crumple", 1.1),
             ("crumpling", 1.1),
-            ("leaves", 0.9),
             ("page", 1.0),
             ("envelope", 1.0),
-            ("zipper", 1.2),
-            ("scissors", 1.0),
-            ("wings", 0.8),
-            ("cards", 0.8),
         ],
-        &[
-            "Rustle",
-            "Tearing",
-            "Crumpling, crinkling",
-            "Flap",
-            "Zipper (clothing)",
-            "Rustling leaves",
-        ],
+        &["Rustle", "Tearing", "Crumpling, crinkling"],
         None,
-        ONE,
+        SOFT,
     )
     .rank(240),
+    generic(
+        "scissors: snipping",
+        &[("scissors", 1.6), ("snip", 1.2), ("snipping", 1.2), ("cut", 0.8), ("cutting", 0.8)],
+        &["Scissors"],
+        None,
+        SOFT,
+    )
+    .rank(4050),
+    generic(
+        "flapping: capes, flags, wings",
+        &[
+            ("flap", 1.0),
+            ("flapping", 1.0),
+            ("flutter", 1.0),
+            ("fluttering", 1.0),
+            ("cape", 1.0),
+            ("flag", 1.0),
+            ("banner", 1.0),
+            ("wing", 0.8),
+        ],
+        &["Flap", "Bird flight, flapping wings"],
+        None,
+        SOFT,
+    )
+    .rank(4010),
+    generic(
+        "zipper: zipping up or down",
+        &[("zipper", 1.2), ("zip", 1.1), ("unzip", 1.2)],
+        &["Zipper (clothing)"],
+        None,
+        SOFT,
+    )
+    .rank(4020),
+    generic(
+        "cards: shuffling, dealing",
+        &[("card", 0.9), ("shuffling", 0.8), ("shuffle", 0.8), ("riffle", 0.9)],
+        &["Shuffling cards"],
+        None,
+        SOFT,
+    )
+    .rank(4030),
+    generic(
+        "leaves: rustling foliage",
+        &[
+            ("leaves", 0.9),
+            ("leaf", 0.9),
+            ("bush", 0.9),
+            ("foliage", 1.2),
+            ("rustle", 0.7),
+            ("rustling", 0.7),
+        ],
+        &["Rustling leaves", "Rustle"],
+        None,
+        SOFT,
+    )
+    .rank(4040),
 ];
 
 /// This family's everyday words and the AudioSet classes (what a listening
@@ -115,9 +160,14 @@ pub(super) const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("run", &["Run", "Walk, footsteps"]),
     ("whoosh", &["Whoosh, swoosh, swish"]),
     ("swing", &["Whoosh, swoosh, swish"]),
-    ("rustle", &["Rustle", "Crumpling, crinkling"]),
-    ("cloth", &["Rustle", "Tearing"]),
+    ("rustle", &["Rustle", "Rustling leaves"]),
+    ("cloth", &["Tearing", "Rustle"]),
+    ("cut", &["Tearing", "Scissors"]),
+    ("rip", &["Tearing"]),
+    ("fabric", &["Tearing", "Rustle"]),
+    ("bush", &["Rustling leaves", "Rustle"]),
     ("flap", &["Flap", "Bird flight, flapping wings"]),
+    ("flapping", &["Bird flight, flapping wings", "Flap"]),
     ("zipper", &["Zipper (clothing)"]),
     ("mud", &["Squish", "Splash, splatter"]),
     ("gravel", &["Crunch", "Walk, footsteps"]),
