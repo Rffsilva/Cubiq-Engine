@@ -75,7 +75,7 @@ fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], u
             under: vec![],
         };
     }
-    let mut f = Field::new(model);
+    let mut f = Field::shown(model, |_| (cell * 1.3, 0.0));
     for g in &mut f.groups {
         g.least = cell;
     }

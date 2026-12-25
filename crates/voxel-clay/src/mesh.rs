@@ -64,7 +64,8 @@ impl Mesh {
                     let mut n = Vec3::ZERO;
                     for &g in &around[&key(i)] {
                         if unit[g as usize].dot(unit[f]) >= lim {
-                            // Weighted by the corner's angle.
+                            // Weighted by the corner's angle and the size: a wide
+                            // flat side stays flat beside small faces.
                             let c = self.corners(g as usize);
                             let at = self.at[i as usize];
                             let k = (0..3)
@@ -74,7 +75,7 @@ impl Mesh {
                                 (c[(k + 1) % 3] - c[k]).normalize_or_zero(),
                                 (c[(k + 2) % 3] - c[k]).normalize_or_zero(),
                             );
-                            n += unit[g as usize] * u.dot(v).clamp(-1.0, 1.0).acos();
+                            n += flat[g as usize] * u.dot(v).clamp(-1.0, 1.0).acos();
                         }
                     }
                     n.normalize_or(unit[f])
@@ -319,6 +320,9 @@ pub struct Fine {
     pub most: f32,
     /// Lay the style's colours on (off for measuring).
     pub finish: bool,
+    /// Cut faces along lines and paint, and press thin strokes into them.
+    /// Off where pictures with that detail are laid on the faces.
+    pub lines: bool,
 }
 
 impl Default for Fine {
@@ -327,6 +331,7 @@ impl Default for Fine {
             cells: 88.0,
             most: 360.0,
             finish: true,
+            lines: true,
         }
     }
 }
@@ -357,11 +362,20 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     let mut cell = ext / cells;
     // Letters need faces as fine as their strokes.
     for i in &g.items {
-        if let Shape::Text(t) = &m.items[*i].shape {
+        // Painted ones are cut into the faces afterwards.
+        if let (Shape::Text(t), true) = (&m.items[*i].shape, m.items[*i].op != Op::Paint) {
             cell = cell.min(t.half * m.items[*i].stretch * 0.45);
         }
     }
-    cell = cell.min(g.thin / 1.7).max(ext / (fine.most * g.detail)).max(f.size / 1400.0);
+    // What mirrors shows every flat bit of it.
+    let polished = g.items.iter().any(|&i| {
+        let c = &m.colours[m.items[i].colour];
+        c.rough < 0.45 && c.metal > 0.5 || c.rough < 0.2
+    });
+    cell = cell
+        .min(g.thin / if polished { 4.0 } else { 1.7 })
+        .max(ext / (fine.most * g.detail))
+        .max(f.size / 1400.0);
     let facets = st.get("facets") * f.size;
     // The grid lies along the first shape, so its flat sides stay flat.
     let first = &m.items[g.items[0]];
@@ -398,6 +412,19 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     } else {
         g
     };
+    // Thin strokes are left out here and pressed into the faces later.
+    let skip = crate::score::fine(f, g, cell, fine.lines);
+    let pressed;
+    let g = if skip.is_empty() {
+        g
+    } else {
+        pressed = {
+            let mut own = g.clone();
+            own.skip = skip;
+            own
+        };
+        &pressed
+    };
     let mut mesh = contour(f, g, cells3, turn);
     if mesh.faces.is_empty() {
         return mesh;
@@ -409,12 +436,17 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         let want = (area / (side * side * 0.43)).max(16.0) as usize;
         let tint: Vec<Vec3> = tints(f, g, &mesh);
         let few = fewer(&mesh.at, &mesh.faces, &|a, b| line(tint[a], tint[b]), want, f32::MAX);
+        let mut few = few;
+        if fine.lines {
+            crate::score::score(f, g, &mut few.0, &mut few.1, false);
+        }
+        let lift = crate::score::lift(f, g, &few.0, fine.lines);
         let mut o = Mesh::default();
         for t in &few.1 {
-            let c = t.map(|i| few.0[i as usize]);
+            let c = t.map(|i| few.0[i as usize] + lift[i as usize]);
             let n = (c[1] - c[0]).cross(c[2] - c[0]).normalize_or(Vec3::Y);
             let mid = (c[0] + c[1] + c[2]) / 3.0;
-            let (p, item) = f.paint(g, mid);
+            let (p, item) = f.paint(g, t.iter().map(|i| few.0[*i as usize]).sum::<Vec3>() / 3.0);
             let p = if fine.finish { f.finish(p, mid, n) } else { p };
             let k = o.at.len() as u32;
             o.at.extend(c);
@@ -446,11 +478,14 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             &mesh.faces,
             &|a, b| line(tint[a], tint[b]),
             12,
-            f.size * 0.00025,
+            f.size * if polished { 0.00006 } else { 0.00025 },
             // Short enough to show light and colours change along it.
             if g.thin < f.size / 80.0 { f.size / 18.0 } else { f.size / 45.0 },
         );
         (mesh.at, mesh.faces) = (p, t);
+    }
+    if fine.lines {
+        crate::score::score(f, g, &mut mesh.at, &mut mesh.faces, true);
     }
     let mut normal = vec![Vec3::ZERO; mesh.at.len()];
     for t in 0..mesh.faces.len() {
@@ -466,16 +501,21 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     if g.items.len() > 1 {
         apart(f, g, &mut mesh, &mut raw, &mut normal);
     }
+    // How far the thin strokes move each corner, out or in.
+    let lift = crate::score::lift(f, g, &mesh.at, fine.lines);
     let done = |p: Paint, at: Vec3, n: Vec3| if fine.finish { f.finish(p, at, n.normalize_or(Vec3::Y)) } else { p };
     let each: Vec<usize> = (0..raw.len()).collect();
     mesh.paint = spread(each.chunks(2000).collect(), |c| {
-        c.iter().map(|i| done(raw[*i].0, mesh.at[*i], normal[*i])).collect::<Vec<_>>()
+        c.iter()
+            .map(|i| done(raw[*i].0, mesh.at[*i] + lift[*i], normal[*i]))
+            .collect::<Vec<_>>()
     })
     .concat();
     // Where two colours meet inside a face, the face is cut along the line.
     let faces = std::mem::take(&mut mesh.faces);
     let mut cuts: HashMap<(u32, u32), Option<(Vec3, u32, u32)>> = HashMap::new();
     let mut out = Vec::with_capacity(faces.len());
+    let mut more: Vec<Vec3> = Vec::new();
     for t in &faces {
         let c = t.map(|i| raw[i as usize].0.rgb);
         let sharp = |a: usize, b: usize| line(c[a], c[b]) > 0.0;
@@ -509,6 +549,10 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
                 let n = normal[e.0 as usize].normalize_or_zero() + normal[e.1 as usize].normalize_or_zero();
                 let i = mesh.at.len() as u32;
                 mesh.at.extend([mid; 2]);
+                // The face beside it may stay whole, so its side stays straight.
+                let (from, to) = (mesh.at[e.0 as usize], mesh.at[e.1 as usize]);
+                let far = (mid.distance(from) / from.distance(to).max(1e-12)).min(1.0);
+                more.extend([lift[e.0 as usize].lerp(lift[e.1 as usize], far); 2]);
                 let mut one = raw[e.0 as usize].0;
                 one.rgb = lp;
                 let mut two = raw[e.1 as usize].0;
@@ -528,6 +572,16 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     mesh.part = out.iter().map(|t| t.iter().find_map(|i| item(*i)).unwrap_or(first)).collect();
     mesh.crease = vec![42.0; out.len()];
     mesh.faces = out;
+    if !g.skip.is_empty() {
+        for t in 0..mesh.faces.len() {
+            if crate::score::on_line(f, g, mesh.corners(t)) {
+                mesh.crease[t] = 24.0;
+            }
+        }
+        for (p, l) in mesh.at.iter_mut().zip(lift.iter().chain(&more)) {
+            *p += *l;
+        }
+    }
     mesh
 }
 
@@ -771,7 +825,7 @@ fn without_figures(model: &Model, fine: Fine) -> Mesh {
         }
         return out;
     }
-    let f = Field::new(model);
+    let f = Field::shown(model, |size| (size * crate::score::THIN, 0.0));
     // Big ones first, so no core is left with one at the end.
     let mut order: Vec<usize> = (0..f.groups.len()).collect();
     let weight = |g: &Group| g.items.len() as f32 * (g.hi - g.lo).max_element();

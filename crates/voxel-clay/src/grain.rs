@@ -37,7 +37,7 @@ struct Spot {
 
 impl Lie {
     pub fn new(i: &Item, c: &Colour) -> Lie {
-        let knit = c.surface == Surface::Knit;
+        let knit = matches!(c.surface, Surface::Knit | Surface::Feathers);
         let (lo, hi) = i.shape.bounds();
         let e = hi - lo;
         let mut axes = [0usize, 1, 2];
@@ -46,7 +46,8 @@ impl Lie {
             let k = plane.across();
             axes.sort_by_key(|x| *x != k);
         }
-        // Stitches run up a hat, a sleeve or a jumper, however wide it is.
+        // Stitches run up a hat, a sleeve or a jumper, however wide it is,
+        // and feathers hang down a body.
         let run = c.run.or(knit.then_some(1));
         if let Some(k) = run {
             axes.sort_by_key(|x| *x != k);
@@ -130,6 +131,7 @@ impl Lie {
                 let (t, l) = marble(q, least / c.size);
                 (0.0, t, l)
             }
+            Surface::Feathers => self.feathers(&self.spot(i, p), c.size.max(least * 4.0)),
             _ => self.knit(&self.spot(i, p), c.size.max(least * 2.5)),
         }
     }
@@ -175,6 +177,51 @@ impl Lie {
         let grain = Vec3::new(s.along / size * 0.35, v * 5.0, row * 3.1);
         let shade = hash1(row * 3.7 + nth * 1.3 + if self.round { 0.0 } else { self.side(s).1 }) - 0.5;
         (h, h * 0.55 + shade * 0.3 + smooth(grain, 41) * 0.12)
+    }
+
+    /// Tips that lie over the next row: each row covers the roots of the one
+    /// below it, half a feather further round.
+    fn feathers(&self, s: &Spot, size: f32) -> (f32, f32, f32) {
+        // Around a body; straight across a flat wing.
+        let (wide, thin) = (self.half.y.max(self.half.z), self.half.y.min(self.half.z));
+        let round = wide < thin * 2.0;
+        let n = (TAU * (self.half.y + self.half.z) * 0.5 / size).round().max(4.0);
+        let u = if round {
+            s.b.atan2(s.a) / TAU * n
+        } else if self.half.y >= self.half.z {
+            s.a / size
+        } else {
+            s.b / size
+        };
+        let v = -s.along / size * 1.15;
+        // The topmost feather here: of the rows above it, the one whose
+        // round tip still reaches this place.
+        let row = v.floor();
+        let (mut best, mut id, mut f, mut t) = (row, 0.0, 0.0, 1.0);
+        for k in 0..3 {
+            let r = row - 1.0 + k as f32 - 1.0;
+            let q = u + r.rem_euclid(2.0) * 0.5;
+            let mid = q.floor() + 0.5;
+            let wild = hash3(mid as i32, r as i32, 5, 907) - 0.5;
+            let x = (q - mid) * 2.0;
+            // Its tip hangs lowest in its middle.
+            let long = 1.55 + wild * 0.25 - x.abs().powf(2.4) * 0.75;
+            if v - r < long {
+                (best, id, f, t) = (r, mid, x, (v - r) / long);
+                break;
+            }
+        }
+        let wild = hash3(id as i32, best as i32, 9, 911) - 0.5;
+        let shaft = 1.0 - ramp(0.03, 0.12, f.abs());
+        let rim = ramp(0.72, 1.0, t);
+        // Fine barbs run out from the shaft to the tip.
+        let barbs = smooth(Vec3::new(f.abs() * 4.0 - t * 9.0, f.signum() + id * 3.1, best * 1.7) * 2.0, 913);
+        let h = (t * 1.3 - 0.75 + shaft * 0.15 - f * f * 0.25).clamp(-1.0, 1.0);
+        (
+            h,
+            wild * 0.22 + barbs * 0.07 - (1.0 - ramp(0.0, 0.45, t)) * 0.3,
+            rim * 0.45 + shaft * 0.12,
+        )
     }
 
     fn knit(&self, s: &Spot, size: f32) -> (f32, f32, f32) {

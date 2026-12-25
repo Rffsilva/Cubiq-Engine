@@ -173,6 +173,19 @@ pub enum Op {
     Press(f32),
 }
 
+/// Whether a shape is laid onto the skin that is there, and how.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Lay {
+    /// It stays where it was put; only strokes that press slide a little.
+    #[default]
+    No,
+    /// A thin line that runs along the skin.
+    Line,
+    /// Its outline is pressed or painted through onto the skin, with a
+    /// sharp rim.
+    Inlay,
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     pub part: usize,
@@ -188,6 +201,7 @@ pub struct Item {
     pub blend: f32,
     pub hollow: f32,
     pub colour: usize,
+    pub lay: Lay,
     /// The kit pieces it came out of, outermost first: what one cuts
     /// away or paints is only its own.
     pub within: Vec<u32>,
@@ -288,6 +302,8 @@ pub enum Surface {
     Marble,
     /// Rows of stitches.
     Knit,
+    /// Rows of feathers that lie over each other.
+    Feathers,
 }
 
 impl Surface {
@@ -301,7 +317,10 @@ impl Surface {
 
     /// Drawn as large as faces and voxels can show it, see `crate::grain`.
     pub fn is_grain(self) -> bool {
-        matches!(self, Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks)
+        matches!(
+            self,
+            Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers
+        )
     }
 
     /// Only colour, no relief.
@@ -319,6 +338,7 @@ impl Surface {
             Surface::Wood => 0.018,
             Surface::Marble => 0.15,
             Surface::Knit => 0.012,
+            Surface::Feathers => 0.05,
             _ => 0.08,
         }
     }
@@ -344,6 +364,7 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("wood", Surface::Wood),
     ("marble", Surface::Marble),
     ("knit", Surface::Knit),
+    ("feathers", Surface::Feathers),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

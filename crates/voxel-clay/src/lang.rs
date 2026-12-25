@@ -98,6 +98,8 @@ struct Reader {
     /// The kit pieces being carried out right now, numbered.
     within: Vec<u32>,
     pieces: u32,
+    /// The line of the text that called the piece being carried out.
+    at: usize,
     /// The thin ends of the newest `branches`, in the model's frame.
     twigs: Vec<(Vec3, Vec3)>,
 }
@@ -271,6 +273,8 @@ struct Args<'a> {
     flags: Vec<&'a str>,
     points: Vec<&'a str>,
     keys: Vec<(&'a str, &'a str)>,
+    /// The places right after `along=`.
+    along: Vec<&'a str>,
     used: std::cell::RefCell<Vec<String>>,
 }
 
@@ -282,8 +286,10 @@ impl<'a> Args<'a> {
             flags: vec![],
             points: vec![],
             keys: vec![],
+            along: vec![],
             used: Default::default(),
         };
+        let mut along = false;
         for w in line.words.iter().skip(from) {
             if let Some((k, v)) = w.split_once('=')
                 && !w.starts_with(['(', '"'])
@@ -291,10 +297,22 @@ impl<'a> Args<'a> {
                 && !v.starts_with('=')
                 && !k.ends_with(['<', '>', '!'])
             {
-                a.keys.push((k, v));
+                along = k == "along" && v.contains(',');
+                if along {
+                    a.along.push(v);
+                }
+                if matches!(k, "ellipse" | "rect") {
+                    // An outline by its name stands among the points.
+                    a.points.push(w);
+                } else {
+                    a.keys.push((k, v));
+                }
             } else if w.contains(',') && !w.starts_with('"') {
-                a.points.push(w);
+                if along { a.along.push(w) } else { a.points.push(w) }
+            } else if let Some(Val::Path(p)) = env.get(w) {
+                a.points.extend(p.iter().map(String::as_str));
             } else {
+                along = false;
                 a.flags.push(w);
             }
         }
@@ -357,14 +375,57 @@ impl<'a> Args<'a> {
     }
 
     fn flat_points(&self) -> Res<Vec<Vec2>> {
-        self.points
-            .iter()
-            .map(|p| match numbers(p, self.env) {
-                Ok(v) if v.len() == 2 => Ok(Vec2::new(v[0], v[1])),
-                Ok(_) => self.bad(p, "a point of an outline is two numbers".into()),
-                Err(e) => self.bad(p, e),
-            })
-            .collect()
+        let mut out = Vec::new();
+        for p in &self.points {
+            if let Some(named) = self.outline(p)? {
+                out.extend(named);
+                continue;
+            }
+            match numbers(p, self.env) {
+                Ok(v) if v.len() == 2 => out.push(Vec2::new(v[0], v[1])),
+                Ok(_) => return self.bad(p, "a point of an outline is two numbers".into()),
+                Err(e) => return self.bad(p, e),
+            }
+        }
+        Ok(out)
+    }
+
+    /// `ellipse=0.2,0.3` or `rect=0.2,0.3,0.05`: an outline by its name, with
+    /// its two full sizes and how round its corners are. Both have the same
+    /// number of points from the same place on, so one may turn into the
+    /// other.
+    fn outline(&self, word: &str) -> Res<Option<Vec<Vec2>>> {
+        let Some((name @ ("ellipse" | "rect"), v)) = word.split_once('=') else {
+            return Ok(None);
+        };
+        let v = numbers(v, self.env).or_else(|e| self.bad(name, e))?;
+        let (a, b, round) = match v[..] {
+            [a] => (a, a, 0.0),
+            [a, b] => (a, b, 0.0),
+            [a, b, r] if name == "rect" => (a, b, r),
+            _ if name == "rect" => return self.bad(name, "two sizes, and how round its corners are: rect=0.3,0.2,0.04".into()),
+            _ => return self.bad(name, "one size for a circle or two: ellipse=0.3,0.2".into()),
+        };
+        if a < 0.0 || b < 0.0 || round < 0.0 {
+            return self.bad(name, "sizes cannot be below 0".into());
+        }
+        let half = Vec2::new(a, b) * 0.5;
+        // A little of a corner is always left, so that no two points are one.
+        let r = round.clamp(half.min_element() * 0.01, half.min_element());
+        let each = 8;
+        Ok(Some(
+            (0..each * 4)
+                .map(|k| {
+                    let (q, j) = (k / each, k % each);
+                    if name == "ellipse" {
+                        return Vec2::from_angle((k as f32 + 0.5) / (each * 4) as f32 * std::f32::consts::TAU) * half;
+                    }
+                    let way = Vec2::from_angle((q as f32 + j as f32 / (each - 1) as f32) * std::f32::consts::FRAC_PI_2);
+                    let side = [Vec2::ONE, Vec2::new(-1.0, 1.0), -Vec2::ONE, Vec2::new(1.0, -1.0)][q];
+                    side * (half - Vec2::splat(r)) + way * r
+                })
+                .collect(),
+        ))
     }
 
     /// Nothing may be left over: a typo must not pass silently.
@@ -518,6 +579,101 @@ fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat
     Ok(Some((way * half * u.z.cbrt(), spin, size)))
 }
 
+/// A curve through places, close enough together to walk along; one that ends
+/// where it starts is closed.
+fn walk(pts: &[Vec3]) -> (Vec<Vec3>, bool) {
+    let last = pts.len() - 1;
+    let closed = last > 2 && pts[0].distance(pts[last]) < 1e-4;
+    let n = (480 / pts.len()).clamp(3, 24);
+    let mut line: Vec<Vec3> = smooth_line(&pts[..if closed { last } else { last + 1 }], n, closed)
+        .into_iter()
+        .map(|p| p.0)
+        .collect();
+    if closed {
+        line.push(pts[0]);
+    }
+    line.dedup_by(|a, b| a.distance_squared(*b) < 1e-14);
+    (line, closed)
+}
+
+/// The frame at a share `t` of the way along a curve: front looks along it,
+/// up stays as near to `up` as it can.
+fn follow(line: &[Vec3], closed: bool, t: f32, up: Vec3, level: bool) -> Affine3A {
+    let n = line.len();
+    let way = |i: usize| {
+        let (a, b) = match i {
+            0 if closed => (n - 2, 1),
+            i if i == n - 1 && closed => (n - 2, 1),
+            _ => (i.saturating_sub(1), (i + 1).min(n - 1)),
+        };
+        (line[b] - line[a]).normalize_or(Vec3::X)
+    };
+    let all: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let (mut run, mut at) = (0.0, (n - 2, 1.0));
+    for i in 0..n - 1 {
+        let l = line[i].distance(line[i + 1]);
+        if run + l >= t * all {
+            at = (i, ((t * all - run) / l.max(1e-12)).clamp(0.0, 1.0));
+            break;
+        }
+        run += l;
+    }
+    let (i, k) = at;
+    let front = way(i).lerp(way(i + 1), k).normalize_or(way(i));
+    // Where the curve never goes straight up, up is up all along it. Else
+    // it is carried on from the start without a jump.
+    let steep = (0..n).any(|i| way(i).dot(up).abs() > 0.92);
+    let mut top = up;
+    if steep && !level {
+        let first = way(0);
+        if first.dot(up).abs() > 0.92 {
+            top = if first.dot(up) > 0.0 { -Vec3::X } else { Vec3::X };
+            if first.dot(top).abs() > 0.92 {
+                top = Vec3::Y;
+            }
+        }
+        let mut was = first;
+        for i in 1..=i {
+            top = Quat::from_rotation_arc(was, way(i)) * top;
+            was = way(i);
+        }
+        top = Quat::from_rotation_arc(was, front) * top;
+    }
+    let (x, y) = if level {
+        let flat = front - up * front.dot(up);
+        (flat.try_normalize().unwrap_or(up.any_orthonormal_vector()), up)
+    } else {
+        (front, (top - front * top.dot(front)).normalize_or(front.any_orthonormal_vector()))
+    };
+    let frame = glam::Mat3::from_cols(x, y, x.cross(y));
+    Affine3A::from_mat3_translation(frame, line[i].lerp(line[i + 1], k))
+}
+
+/// The curve of `along=`: places, or the name of a `path`.
+fn along_path(a: &Args) -> Res<Option<(Vec<Vec3>, bool)>> {
+    let Some(v) = a.raw("along") else { return Ok(None) };
+    let list: Vec<&str> = match a.env.get(v) {
+        Some(Val::Path(p)) => p.iter().map(String::as_str).collect(),
+        _ if !a.along.is_empty() => a.along.clone(),
+        _ => {
+            return fault(
+                a.line,
+                format!("along: there is no path '{v}'"),
+                format!("write a line before it: path {v} 0,0,0 0.5,0.2,0 1,0,0, or give the places: along=0,0,0 1,0,0"),
+            );
+        }
+    };
+    if list.len() < 2 {
+        return a.bad("along", "a way has two or more places".into());
+    }
+    let pts = list.iter().map(|p| a.point(p)).collect::<Res<Vec<_>>>()?;
+    let (line, closed) = walk(&pts);
+    if line.len() < 2 {
+        return a.bad("along", "its places are all the same".into());
+    }
+    Ok(Some((line, closed)))
+}
+
 /// `at turn aim scale pair copies step grow ring axis over`: where a shape,
 /// a part or a kit piece goes, as many times as it says, or only copy `one`.
 fn placing(a: &Args, twigs: &Twigs, one: Option<usize>) -> Res<(Vec<Copy>, usize)> {
@@ -546,12 +702,32 @@ fn placing(a: &Args, twigs: &Twigs, one: Option<usize>) -> Res<(Vec<Copy>, usize
     let axis = direction(a, "axis")?.unwrap_or(Vec3::Y).normalize_or(Vec3::Y);
     a.flag("land");
     a.raw("land");
+    let along = along_path(a)?;
+    let up = direction(a, "up")?;
+    let level = a.flag("level");
+    if along.is_none() && (up.is_some() || level) {
+        return a.bad(if level { "level" } else { "up" }, "goes with along=".into());
+    }
+    if along.is_some()
+        && let Some(k) = a.keys.iter().find(|k| matches!(k.0, "ring" | "step" | "over"))
+    {
+        return a.bad(k.0, "along= says already where the copies go: leave one of the two out".into());
+    }
     let count = if ring >= 1.0 { ring } else { copies }.round() as usize;
     let mut out = Vec::new();
     for i in one.map_or(0..count, |i| i..(i + 1).min(count)) {
         let k = i as f32;
         let f = if let Some((off, way, size)) = strewn(a, twigs, i, count)? {
             Affine3A::from_scale_rotation_translation(scale * size, way * q, at + off)
+        } else if let Some((line, closed)) = &along {
+            // From end to end; around a closed way there is no last one.
+            let t = match (count, closed) {
+                (n, true) => k / n as f32,
+                (1, _) => 0.5,
+                (n, _) => k / (n - 1) as f32,
+            };
+            follow(line, *closed, t, up.unwrap_or(Vec3::Y).normalize_or(Vec3::Y), level)
+                * Affine3A::from_scale_rotation_translation(scale * grow.max(0.01).powf(k), turn(twist * k) * q, at)
         } else if ring >= 1.0 {
             // Around the middle of the part: `at` is the first one.
             Affine3A::from_quat(Quat::from_axis_angle(axis, k * std::f32::consts::TAU / ring))
@@ -609,15 +785,45 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
 
 const PLACE_KEYS: &[&str] = &[
     "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail", "care", "over", "vary", "wild",
-    "seed", "land",
+    "seed", "land", "along", "up",
 ];
 
 pub const SHAPES: &[&str] = &[
-    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "text", "skin",
+    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "text", "skin", "line", "seam",
 ];
+
+/// `pick(2,red,white,blue)` is blue: a name by its number from a list, from
+/// 0 and around again. `red,white,blue` goes by the number of the copy.
+fn pick(text: &str, env: &Env) -> Result<Option<String>, String> {
+    let (nth, list) = match text.strip_prefix("pick(").and_then(|t| t.strip_suffix(')')) {
+        Some(inner) => {
+            let mut all = split(inner, ',');
+            let nth = number(all.remove(0), env)?;
+            if all.is_empty() {
+                return Err("pick() has nothing to pick from".into());
+            }
+            (nth, all)
+        }
+        None if text.contains(',') => (
+            match env.get("i") {
+                Some(Val::Num(i)) => *i,
+                _ => 0.0,
+            },
+            split(text, ','),
+        ),
+        None => return Ok(None),
+    };
+    let name = list[(nth.round() as i64).rem_euclid(list.len() as i64) as usize];
+    Ok(Some(match env.get(name) {
+        Some(Val::Word(w)) => w.clone(),
+        _ => name.to_string(),
+    }))
+}
 
 impl Reader {
     fn colour(&mut self, line: &Line, name: &str, env: &Env) -> Res<usize> {
+        let picked = pick(name, env).or_else(|e| fault(line, e, "for example: color=pick(i,red,white,blue)"))?;
+        let name = picked.as_deref().unwrap_or(name);
         let name = match env.get(name) {
             Some(Val::Word(w)) => w.clone(),
             _ => name.to_string(),
@@ -895,6 +1101,7 @@ impl Reader {
                 flags: a.flags.clone(),
                 points: a.points.clone(),
                 keys: a.keys.clone(),
+                along: a.along.clone(),
                 used: a.used.clone(),
             };
             let melt = a.num("melt", 0.0)?;
@@ -1006,6 +1213,11 @@ impl Reader {
             );
         }
         let value = |v: &str, env: &Env| -> Val {
+            if v.starts_with("pick(")
+                && let Ok(Some(w)) = pick(v, env)
+            {
+                return number(&w, env).map_or(Val::Word(w), Val::Num);
+            }
             match number(v, env) {
                 Ok(n) => Val::Num(n),
                 Err(_) => match env.get(v) {
@@ -1066,7 +1278,12 @@ impl Reader {
         }
         self.pieces += 1;
         self.within.push(self.pieces);
+        let was = self.at;
+        if !line.kit {
+            self.at = line.n;
+        }
         let r = self.run(&def.body, &mut env, &scope, &mut here);
+        self.at = was;
         self.within.pop();
         self.depth -= 1;
         // Say where in the text it was called, not where in the kit.
@@ -1144,6 +1361,12 @@ impl Reader {
                 let Some((k, v)) = joined.split_once('=') else {
                     return fault(l, "a let needs a name and a value", "for example: let h = 1.8");
                 };
+                let picked = if v.starts_with("pick(") {
+                    pick(v, env).or_else(|e| fault(l, e, "for example: let c = pick(i,red,white,blue)"))?
+                } else {
+                    None
+                };
+                let v = picked.as_deref().unwrap_or(v);
                 let v = match number(v, env) {
                     Ok(n) => Val::Num(n),
                     Err(_) if v.starts_with('#') || self.model.colours.iter().any(|c| c.name == v) => Val::Word(v.into()),
@@ -1156,6 +1379,13 @@ impl Reader {
                 }
                 if !l.kit && scope.base.is_none() {
                     self.globals.insert(k.into(), v);
+                }
+            }
+            "path" => {
+                let (name, places) = path(l, env)?;
+                env.insert(name.clone(), Val::Path(places.clone()));
+                if !l.kit && scope.base.is_none() {
+                    self.globals.insert(name, Val::Path(places));
                 }
             }
             "give" => {
@@ -1405,6 +1635,7 @@ impl Reader {
                     "paint" => (Op::Paint, 1),
                     "raise" => (Op::Press(1.0), 1),
                     "dent" => (Op::Press(-1.0), 1),
+                    "inlay" => (Op::Paint, 1),
                     _ => (Op::Add, 0),
                 };
                 let Some(kind) = l.words.get(k) else {
@@ -1412,7 +1643,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style output color let part to use body person skin eyes hair wear pose meant for if def cut paint raise dent branches figure, or a shape: {}",
+                        "lines start with: model style output color let part to use body person skin eyes hair wear pose meant for if def path cut keep paint inlay raise dent branches figure, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -1577,6 +1808,7 @@ impl Reader {
                 blend: 0.0,
                 hollow: 0.0,
                 colour: colours[colour],
+                lay: Lay::No,
                 within: self.within.clone(),
                 line: l.n,
             };
@@ -1633,6 +1865,7 @@ impl Reader {
                 depth: 1,
                 within: vec![],
                 pieces: 0,
+                at: 0,
                 twigs: vec![],
             };
             let mut e = with_here(env, &h);
@@ -1747,6 +1980,18 @@ impl Reader {
         if count == 0 {
             return Ok(());
         }
+        let lay = match (l.words[0].as_str(), word) {
+            ("cut" | "keep" | "paint" | "raise" | "dent" | "inlay", "line" | "seam") => {
+                return fault(
+                    l,
+                    format!("a {word} already lies on the skin: leave '{}' out", l.words[0]),
+                    "for example: line 0,1,0.2 0,1.1,0 width=0.004 color=black, with by=-0.002 to press it in",
+                );
+            }
+            (_, "line" | "seam") => Lay::Line,
+            ("inlay", _) => Lay::Inlay,
+            _ => Lay::No,
+        };
         let twigs = self.twigs_in(h.frame);
         let land = self.landing(&n)?;
         let mut new: Vec<Item> = Vec::new();
@@ -1775,6 +2020,15 @@ impl Reader {
             let blend = a.num("blend", 0.0)?.max(0.0);
             let hollow = a.num("hollow", 0.0)?.max(0.0);
             let (mut shape, own) = build(&a, word)?;
+            if lay == Lay::Inlay
+                && let Shape::Plate { line, half, bevel, .. } = &mut shape
+                && !a.keys.iter().any(|k| k.0 == "thick")
+            {
+                // Deep enough to meet a bent skin all over.
+                let (lo, hi) = line.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                *half = (hi - lo).min_element() * 0.4;
+                *bevel = 0.0;
+            }
             let sides = a.num("sides", 0.0)?;
             if sides >= 1.0 {
                 shape = match shape.with_sides(sides as usize) {
@@ -1788,8 +2042,32 @@ impl Reader {
                 let by = if by > 0.0 { by } else { shape.thinnest() * 0.22 };
                 op = Op::Press(by * way * h.frame.matrix3.x_axis.length());
             }
+            // Lines and inlays may both press and paint.
+            let mut ops = vec![op];
+            if lay != Lay::No {
+                let usual = if word == "seam" { -a.num("width", 0.0)? * 0.45 } else { 0.0 };
+                let by = a.num("by", usual)?;
+                let painted = a.keys.iter().any(|k| k.0 == "color" || k.0 == "colour");
+                if by == 0.0 && !painted {
+                    return fault(
+                        l,
+                        format!("nothing would show of this {}", l.words[0]),
+                        "give it a color=, or by=0.002 to raise it, by=-0.002 to press it in, or both",
+                    );
+                }
+                ops.clear();
+                if by != 0.0 {
+                    ops.push(Op::Press(by * h.frame.matrix3.x_axis.length()));
+                }
+                if painted {
+                    ops.push(Op::Paint);
+                }
+            }
             a.done(true)?;
-            for c in places {
+            for (c, op) in places
+                .into_iter()
+                .flat_map(|c| ops.iter().map(move |o| (c.clone(), *o)).collect::<Vec<_>>())
+            {
                 if self.model.items.len() + new.len() >= MAX_ITEMS {
                     return fault(l, format!("more than {MAX_ITEMS} shapes"), "use fewer copies");
                 }
@@ -1804,8 +2082,9 @@ impl Reader {
                     blend,
                     hollow,
                     colour,
+                    lay,
                     within: self.within.clone(),
-                    line: if l.kit { 0 } else { l.n },
+                    line: if l.kit { self.at } else { l.n },
                 });
                 spots.push((c, own));
             }
@@ -1821,7 +2100,7 @@ impl Reader {
                 frame *= Affine3A::from_scale(Vec3::new(-1.0, 1.0, 1.0));
             }
             item.place(frame);
-            if item.op != Op::Add {
+            if item.op != Op::Add && lay == Lay::No {
                 self.bend_along(&mut item);
             }
             self.model.items.push(item);
@@ -2012,8 +2291,9 @@ impl Reader {
                     blend: if thick { b.r[0] * 0.8 } else { 0.0 },
                     hollow: 0.0,
                     colour,
+                    lay: Lay::No,
                     within: self.within.clone(),
-                    line: if l.kit { 0 } else { l.n },
+                    line: if l.kit { self.at } else { l.n },
                 };
                 item.place(frame);
                 self.model.items.push(item);
@@ -2059,7 +2339,7 @@ fn condition(text: &str, env: &Env) -> Result<bool, String> {
         if let Some((a, b)) = text.split_once(op) {
             let word = |t: &str| match env.get(t) {
                 Some(Val::Word(w)) => Some(w.clone()),
-                Some(Val::Num(_)) => None,
+                Some(_) => None,
                 None => t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_').then(|| t.to_string()),
             };
             if matches!(env.get(a), Some(Val::Word(_))) || matches!(env.get(b), Some(Val::Word(_))) {
@@ -2158,7 +2438,11 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
         }
         "tube" => {
             if a.points.len() < 2 {
-                return need("two or more places", "for example: tube 0,0,0 0,0.5,0.1 0,1,0 r=0.1,0.02").map(|_| unreachable());
+                return need(
+                    "two or more places, or the name of a path written above it",
+                    "for example: tube 0,0,0 0,0.5,0.1 0,1,0 r=0.1,0.02",
+                )
+                .map(|_| unreachable());
             }
             let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<_>>>()?;
             let Some(r) = a.raw("r") else {
@@ -2189,7 +2473,13 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             let closed = a.flag("closed");
             // With few sides every place is a corner.
             let straight = a.flag("straight") || a.num("sides", 0.0)? >= 1.0;
-            let line = if straight {
+            let round = a.num("round", 0.0)?;
+            if round < 0.0 {
+                return a.bad("round", "how round the corners are, in metres".into());
+            }
+            let line = if round > 0.0 {
+                round_corners(&pts, round, closed)
+            } else if straight {
                 let mut v: Vec<(Vec3, f32)> = pts.iter().enumerate().map(|(i, p)| (*p, i as f32)).collect();
                 if closed {
                     v.push((pts[0], pts.len() as f32));
@@ -2258,6 +2548,10 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
         }
         "plate" => {
             let mut line = a.flat_points()?;
+            if a.flag("mirror") {
+                let front = a.word("plane").as_deref() == Some("front");
+                mirrored(&mut line, !front as usize);
+            }
             if line.len() < 3 {
                 return need("three or more points", "for example: plate 0,0 1,0 0.5,1 thick=0.02 plane=front").map(|_| unreachable());
             }
@@ -2335,6 +2629,51 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 none,
             ))
         }
+        "line" | "seam" => {
+            let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<_>>>()?;
+            if pts.len() < 2 {
+                return need(
+                    "two or more places, or the name of a path written above it",
+                    "for example: line 0,1,0.2 0.1,1.1,0 width=0.004 color=black",
+                )
+                .map(|_| unreachable());
+            }
+            if a.raw("width").is_none() {
+                return need("width", "in metres, for example: width=0.004").map(|_| unreachable());
+            }
+            let half = positive("width", a.num("width", 0.0)?)? * 0.5;
+            let closed = a.flag("closed") && pts.len() > 2;
+            // Close together, so that each bit of it finds the skin.
+            let spans = pts.len() - 1 + closed as usize;
+            let n = 120usize.div_ceil(spans).clamp(3, 40);
+            let mut line: Vec<Vec3> = if a.flag("straight") || pts.len() == 2 {
+                (0..spans)
+                    .flat_map(|i| {
+                        let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+                        (0..n).map(move |k| p.lerp(q, k as f32 / n as f32))
+                    })
+                    .chain((!closed).then(|| pts[pts.len() - 1]))
+                    .collect()
+            } else {
+                smooth_line(&pts, n, closed).into_iter().map(|p| p.0).collect()
+            };
+            if closed {
+                line.push(pts[0]);
+            }
+            let stop = |at: Vec3| Stop {
+                at,
+                wide: half,
+                thin: half,
+                side: Vec3::Z,
+            };
+            Ok((
+                Shape::Tube {
+                    stops: line.into_iter().map(stop).collect(),
+                    flat: false,
+                },
+                none,
+            ))
+        }
         "loft" => loft_shape(a).map(|s| (s, none)),
         "text" => {
             let said = a.flags.iter().find_map(|f| match a.env.get(*f) {
@@ -2400,12 +2739,147 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
     }
 }
 
+/// `path NAME 0,0,0 0.5,0.2,0 ...` or `path NAME helix r=0.2 height=1
+/// turns=3`: places by one name.
+fn path(l: &Line, env: &Env) -> Res<(String, Vec<String>)> {
+    let example = "for example: path spine 0,1,0 0.5,1.2,0 1,1,0, or: path coil helix r=0.1 height=0.5 turns=6";
+    let Some(name) = l.words.get(1).filter(|w| !w.contains([',', '='])) else {
+        return fault(l, "a path needs a name", example);
+    };
+    let taken = [
+        "helix", "smooth", "straight", "closed", "flat", "base", "pair", "round", "shell", "land", "level", "cling", "follow", "mirror",
+        "up", "down", "front", "back", "left", "right", "in", "out", "tip", "twigs",
+    ];
+    if taken.contains(&name.as_str()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return fault(
+            l,
+            format!("a path cannot be called '{name}'"),
+            "take a word that means nothing else, for example: spine",
+        );
+    }
+    let a = Args::new(l, 2, env);
+    let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
+    let mut pts: Vec<Vec3>;
+    if a.flag("helix") {
+        let r = match a.nums("r")?.as_deref() {
+            Some([r]) => (*r, *r),
+            Some([p, q]) => (*p, *q),
+            _ => {
+                return fault(
+                    l,
+                    "a helix needs r",
+                    "how far from its middle, at the start and the end: r=0.2 or r=0.2,0.1",
+                );
+            }
+        };
+        let turns = a.num("turns", 1.0)?;
+        if r.0 < 0.0 || r.1 < 0.0 || r.0.max(r.1) <= 0.0 || !(0.05..=60.0).contains(&turns) {
+            return fault(l, "a helix has r more than 0, and 0.05 to 60 turns", example);
+        }
+        let height = a.num("height", 0.0)?;
+        let from = a.num("from", 0.0)?;
+        let way = if a.flag("left") { -360.0 } else { 360.0 };
+        let n = (turns * 12.0).ceil().max(4.0) as usize;
+        pts = (0..=n)
+            .map(|k| {
+                let t = k as f32 / n as f32;
+                let (s, c) = (from + way * turns * t).to_radians().sin_cos();
+                let r = r.0 + (r.1 - r.0) * t;
+                at + Vec3::new(c * r, height * t, s * r)
+            })
+            .collect();
+    } else {
+        pts = a.points.iter().map(|p| a.point(p).map(|p| p + at)).collect::<Res<Vec<_>>>()?;
+        if pts.len() < 2 {
+            return fault(l, "a path needs two or more places", example);
+        }
+        if a.flag("closed") {
+            pts.push(pts[0]);
+        }
+        if a.flag("straight") {
+            // Places close together leave a smooth line no room to swing out.
+            let ends = pts.clone();
+            pts = ends
+                .windows(2)
+                .flat_map(|w| (0..10).map(|k| w[0].lerp(w[1], k as f32 / 10.0)))
+                .collect();
+            pts.push(ends[ends.len() - 1]);
+        }
+    }
+    a.done(true)?;
+    Ok((
+        name.clone(),
+        pts.iter().map(|p| format!("{:.6},{:.6},{:.6}", p.x, p.y, p.z)).collect(),
+    ))
+}
+
+/// A line that goes straight, with a bow of radius `r` at each corner, as a
+/// bent pipe has. The second number counts the places.
+fn round_corners(pts: &[Vec3], r: f32, closed: bool) -> Vec<(Vec3, f32)> {
+    let n = pts.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let t = i as f32;
+        if !closed && (i == 0 || i == n - 1) {
+            out.push((pts[i], t));
+            continue;
+        }
+        let (a, p, b) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+        let (la, lb) = (a.distance(p).max(1e-9), b.distance(p).max(1e-9));
+        let (u, v) = ((a - p) / la, (b - p) / lb);
+        let half = u.angle_between(v) * 0.5;
+        if half > 1.55 || half < 0.02 {
+            out.push((p, t));
+            continue;
+        }
+        // Not more than half of a side goes into a bow.
+        let cut = (r / half.tan()).min(la.min(lb) * 0.499);
+        let r = cut * half.tan();
+        let mid = p + (u + v).normalize_or(Vec3::Y) * (r / half.sin());
+        let (from, to) = (p + u * cut - mid, p + v * cut - mid);
+        let open = from.angle_between(to);
+        let steps = 8;
+        for k in 0..=steps {
+            let s = k as f32 / steps as f32;
+            // Turned from one end of the bow to the other.
+            let way = (from * ((1.0 - s) * open).sin() + to * (s * open).sin()) / open.sin().max(1e-6);
+            let along = if s < 0.5 {
+                -cut / la * (1.0 - 2.0 * s)
+            } else {
+                cut / lb * (2.0 * s - 1.0)
+            };
+            out.push((mid + way, (t + along).max(0.0)));
+        }
+    }
+    out
+}
+
+/// The other half of an outline, mirrored left to right; points on the
+/// middle line stay one.
+fn mirrored(line: &mut Vec<Vec2>, side: usize) {
+    let other: Vec<Vec2> = line
+        .iter()
+        .rev()
+        .filter(|p| p[side].abs() > 1e-6)
+        .map(|p| if side == 0 { Vec2::new(-p.x, p.y) } else { Vec2::new(p.x, -p.y) })
+        .collect();
+    line.extend(other);
+}
+
 /// `loft 0,0,0 -1,0 0,0.2 1,0 0,-0.2 0,1,0 ...`: a place of three numbers,
-/// then the points of the outline there, two numbers each. A place without
-/// points has the outline before it.
+/// then the points of the outline there, two numbers each, or its name with
+/// sizes. A place without points has the outline before it.
 fn loft_shape(a: &Args) -> Res<Shape> {
     let mut stops: Vec<loft::Stop> = Vec::new();
     for p in &a.points {
+        let named = a.outline(p)?;
+        if let Some(line) = named {
+            match stops.last_mut() {
+                Some(s) => s.line.extend(line),
+                None => return a.bad(p, "the place of an outline comes first: three numbers".into()),
+            }
+            continue;
+        }
         match numbers(p, a.env).or_else(|e| a.bad(p, e))?[..] {
             [f, u, r] => stops.push(loft::Stop {
                 at: Vec3::new(f, u, r),
@@ -2422,21 +2896,21 @@ fn loft_shape(a: &Args) -> Res<Shape> {
     if stops.len() < 2 {
         return fault(a.line, "a loft needs two or more places with their outlines", example);
     }
-    for i in 0..stops.len() {
-        match stops[i].line.len() {
-            0 if i > 0 => stops[i].line = stops[i - 1].line.clone(),
-            0..3 => {
-                return fault(
-                    a.line,
-                    format!("outline {} of this loft needs three or more points", i + 1),
-                    example,
-                );
-            }
-            _ => {}
-        }
+    // One outline may stand after the last place, as behind a path's name.
+    if stops[0].line.is_empty()
+        && let Some(s) = stops.iter().find(|s| !s.line.is_empty())
+    {
+        stops[0].line = s.line.clone();
     }
-    // The way from the first to the last place says how the outlines lie.
-    let way = (stops[stops.len() - 1].at - stops[0].at).abs();
+    // The way from the first to the last place says how the outlines lie,
+    // or the way it sets out, when they turn with it.
+    let follow = a.flag("follow");
+    let way = if follow {
+        stops[1].at - stops[0].at
+    } else {
+        stops[stops.len() - 1].at - stops[0].at
+    }
+    .abs();
     let plane = match a.word("plane").as_deref() {
         Some("side") => Plane::Side,
         Some("front") => Plane::Front,
@@ -2449,8 +2923,31 @@ fn loft_shape(a: &Args) -> Res<Shape> {
         }
         None => [Plane::Front, Plane::Top, Plane::Side][way.max_position()],
     };
-    if way[plane.across()] < 1e-5 {
-        return a.bad("loft", "its places all lie in the plane of the outlines: say another plane=".into());
+    let mirror = a.flag("mirror");
+    for i in 0..stops.len() {
+        match stops[i].line.len() {
+            0 if i > 0 => {
+                stops[i].line = stops[i - 1].line.clone();
+                continue;
+            }
+            0..3 if !mirror || stops[i].line.len() < 2 => {
+                return fault(
+                    a.line,
+                    format!("outline {} of this loft needs three or more points", i + 1),
+                    example,
+                );
+            }
+            _ => {}
+        }
+        if mirror {
+            mirrored(&mut stops[i].line, (plane != Plane::Front) as usize);
+        }
+    }
+    if !follow && way[plane.across()] < 1e-5 {
+        return a.bad(
+            "loft",
+            "its places all lie in the plane of the outlines: say another plane=, or `follow` to turn the outlines along the way".into(),
+        );
     }
     // Lists run from the first place to the last.
     let list =
@@ -2460,15 +2957,26 @@ fn loft_shape(a: &Args) -> Res<Shape> {
         return a.bad("size", "one number for each place, 0 for a point at the end".into());
     }
     let end = (stops.len() - 1) as f32;
-    for (i, s) in stops.iter_mut().enumerate() {
-        let t = i as f32 / end;
+    let straight = a.flag("straight");
+    let form = |line: &mut [Vec2], t: f32| {
         let k = spread_radius(&sizes, t).0;
         let turn = Vec2::from_angle(spread_radius(&twists, t).0.to_radians());
-        for p in &mut s.line {
+        for p in line {
             *p = turn.rotate(*p * k);
         }
-    }
-    match loft::loft(&stops, plane, a.flag("smooth"), a.flag("straight")) {
+    };
+    let made = if follow {
+        if stops.windows(2).any(|w| w[0].at.distance(w[1].at) < 1e-6) {
+            return a.bad("loft", "two places of the way are the same".into());
+        }
+        loft::follow(&stops, plane, a.flag("smooth"), straight, form)
+    } else {
+        for (i, s) in stops.iter_mut().enumerate() {
+            form(&mut s.line, i as f32 / end);
+        }
+        loft::loft(&stops, plane, a.flag("smooth"), straight)
+    };
+    match made {
         Some(f) => Ok(Shape::Loft {
             form: std::sync::Arc::new(f),
             plane,
@@ -2561,6 +3069,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         depth: 0,
         within: vec![],
         pieces: 0,
+        at: 0,
         twigs: vec![],
     };
     r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
