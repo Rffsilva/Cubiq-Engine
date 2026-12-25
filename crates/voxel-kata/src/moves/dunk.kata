@@ -1,0 +1,19 @@
+// Runs up, leaps and dunks a basketball with one hand, written for the engine.
+pose run: hips fwd=0; foot_l at=0.36,0,-0.08; foot_r at=-0.4,0.06,0.1 point=40; hand_r at=0.34,0.98,0.18; hand_l at=0.34,1.0,-0.06; spine bend=14
+pose plant: hips fwd=0.9; foot_l on=1.18,0,-0.08; foot_r on=0.4,0.06,0.12 point=50; knee_l bend=52; hand_r at=0.30,0.90,0.24; hand_l at=0.34,0.92,0.02; spine bend=16
+pose off: hips fwd=1.24; foot_l on=1.18,0,-0.08 point=48; leg_r swing=88; knee_r bend=98; hand_r at=0.3,1.72,0.2; hand_l at=0.34,1.66,0.0; head bend=-14
+pose top: hips fwd=1.75; leg_r swing=64; knee_r bend=92; leg_l swing=-8; knee_l bend=58; arm_r swing=162 spread=16; elbow_r bend=34; arm_l swing=60 spread=40; elbow_l bend=50; chest bend=-8; head bend=-16; feet point=30
+pose slam: hips fwd=1.98; leg_r swing=40; knee_r bend=58; leg_l swing=12; knee_l bend=48; arm_r swing=128 spread=8; elbow_r bend=8; arm_l swing=30 spread=40; elbow_l bend=60; spine bend=16; chest bend=8; feet point=30
+pose land: hips fwd=2.35; foot_l at=0.06,0,-0.2; foot_r at=0.04,0,0.2; knees bend=70; spine bend=22; arms swing=40 spread=30; elbows bend=50
+at 0 run
+at 0.3 plant
+at 0.5 off
+at 0.84 top
+at 1.0 slam snap
+at 1.28 land
+at 1.8 land stop: knees bend=12; spine bend=4; arms swing=10 spread=10
+air 0.5-1.28
+event 1.0 hit hand_r
+lag 0.03
+plant foot_l 0.3-0.5
+plant foot_l 0-0.12

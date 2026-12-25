@@ -24,3 +24,4 @@ at 2.1 end stop: hips fwd=1.05 right=0.22 turn=-34
 plant foot_l 0-0.30
 air 0.60-1.06
 event 0.86 release
+life 1

@@ -84,6 +84,8 @@ struct Out {
     @location(2) tangent: vec4<f32>,
     @location(3) uv: vec2<f32>,
     @location(4) tint: vec4<f32>,
+    // The figure it belongs to, for the light (several may overlap).
+    @location(5) @interpolate(flat) who: u32,
 }
 
 @vertex
@@ -101,6 +103,7 @@ fn vs(v: In) -> Out {
     o.tangent = vec4<f32>(p.tangent, v.tangent.w);
     o.uv = v.uv;
     o.tint = v.tint;
+    o.who = v.who;
     return o;
 }
 
@@ -108,7 +111,7 @@ struct Seen {
     @location(0) colour: vec4<f32>,
     // Fine normal, and the smooth one (hair: along the strand).
     @location(1) normal: vec4<f32>,
-    // Surface, metal, how open to light, dents.
+    // Surface and figure, metal, how open to light, dents.
     @location(2) extra: vec4<f32>,
     @location(3) far: f32,
 }
@@ -150,7 +153,9 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
     var o: Seen;
     o.colour = vec4<f32>(c.rgb * look.colour * v.tint.rgb, look.rough * select(1.0, 0.3 + 0.7 * c.a, look.surface == 1u));
     o.normal = vec4<f32>(oct(m), oct(select(n, t, look.surface == 2u)));
-    o.extra = vec4<f32>(f32(look.surface) + 1.0, look.metal + 2.0 * floor(look.glow * 8.0 + 0.5), v.tint.a, dent);
+    // The surface and which figure, as one whole number (exact in 16 bits
+    // up to 2048: 8 surfaces, 256 figures).
+    o.extra = vec4<f32>(f32(look.surface + 8u * v.who) + 1.0, look.metal + 2.0 * floor(look.glow * 8.0 + 0.5), v.tint.a, dent);
     o.far = select(far, -far, behind);
     return o;
 }

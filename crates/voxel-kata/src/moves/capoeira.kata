@@ -1,0 +1,13 @@
+// Capoeira, the ginga: swings low from side to side, one leg back, arm before the face; a loop, written for the engine.
+loop
+pose side: hips up=-0.24 bend=20; foot_l at=0.04,0,-0.32; foot_r at=0.04,0,0.32; arms swing=30 spread=36; elbows bend=62; spine bend=10; neck bend=-8
+pose back_r: hips up=-0.30 bend=34 turn=22; foot_l at=0.18,0,-0.18; foot_r at=-0.62,0,0.14 point=46; hand_r at=0.38,1.18,-0.10; arm_l swing=-24 spread=46; elbow_l bend=46; spine bend=16; chest twist=-14; neck bend=-16; head twist=-10
+pose back_l = mirror back_r
+at 0 side
+at 0.45 back_r
+at 0.60 back_r
+at 1.05 side
+at 1.5 back_l
+at 1.65 back_l
+at 2.1 side
+lag 0.04

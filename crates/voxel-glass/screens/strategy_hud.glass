@@ -1,0 +1,56 @@
+glass strategy_hud "Strategy: what you own along the top, the chosen thing and its orders below, news at the side."
+look royal
+hud
+preview gold=2480 gold_in=126 wood=930 wood_in=-14 food=1710 people=214 room=240 turn=38 year="1204, spring"
+preview unit="Hill Wardens" kind="Spearmen, veteran" hp=82 men=96 might=34 guard=41 pace=3
+preview orders=[{"icon":"arrows-out-cardinal","tip":"March\nMove along the road","on":true},{"icon":"sword","tip":"Attack\nCharge the nearest enemy"},{"icon":"shield","tip":"Hold\nDig in, +50% guard"},{"icon":"campfire","tip":"Rest\nHeal 10 men a turn"},{"icon":"flag-banner","tip":"Raise a fort"},{"icon":"x","tip":"Disband"}]
+preview news=[{"icon":"warning","text":"Raiders seen near Oxbow"},{"icon":"handshake","text":"Merrow offers a trade"},{"icon":"book-open","text":"Masonry is learned"}]
+
+plate at=top y=16 gap=30
+  row gap=8 tip="Gold\n{gold_in:+} every turn"
+    icon coins .gold icon_size=28
+    text "{gold:,}"
+    small "{gold_in:+}" .good
+  row gap=8
+    icon tree icon_size=28
+    text "{wood:,}"
+    small "{wood_in:+}" .bad
+  row gap=8
+    icon grains icon_size=28
+    text "{food:,}"
+  row gap=8
+    icon users icon_size=28
+    text "{people} / {room}"
+  text "{year}" .gold
+
+col at=right gap=8 across=end stagger=0.1
+  plate each=news enter=right,0.3 pad=20,8
+    icon "{it.icon}" icon_size=26
+    text "{it.text}" size=23
+
+panel at=bottom_left w=1180 y=-20 pad=26 gap=12
+  row gap=26
+    stack w=150 h=150
+      shape w=full h=full fill=accent/20>deep/60 line=2,edge/60
+      icon flag-banner icon_size=86
+    col grow=1 gap=8
+      heading "{unit}"
+      small "{kind}"
+      bar value=hp .health h=16
+      row gap=26
+        row gap=8
+          icon users icon_size=24
+          text "{men}"
+        row gap=8
+          icon sword icon_size=24
+          text "{might}"
+        row gap=8
+          icon shield icon_size=24
+          text "{guard}"
+        row gap=8
+          icon boot icon_size=24
+          text "{pace}"
+    grid cols=3 gap=8 w=260
+      slot order each=orders value=it click
+
+button end_turn "End turn {turn}" at=bottom_right y=-290 .primary icon=hourglass key="Enter" w=380

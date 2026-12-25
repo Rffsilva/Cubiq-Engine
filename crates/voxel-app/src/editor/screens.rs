@@ -712,11 +712,20 @@ pub fn play_inputs(
     values: &BTreeMap<String, serde_json::Value>,
     typing: &mut Typing,
 ) -> Vec<(String, String)> {
-    let placed: Vec<Placed> = layout
-        .place(rect.width() as f64, rect.height() as f64, values)
-        .into_iter()
-        .filter(|p| p.kind == Kind::Input)
-        .collect();
+    let mut placed = layout.place(rect.width() as f64, rect.height() as f64, values);
+    placed.retain(|p| p.kind == Kind::Input);
+    type_in(ui, rect, placed, typing, None)
+}
+
+/// The same for inputs already placed (points from the corner of `rect`).
+/// With `glass`, that screen draws the letters and the caret itself.
+pub fn type_in(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    placed: Vec<Placed>,
+    typing: &mut Typing,
+    mut glass: Option<&mut voxel_ui::glass::lang::Stage>,
+) -> Vec<(String, String)> {
     typing.fields.retain(|id, _| placed.iter().any(|p| &p.id == id));
     let mut done = Vec::new();
     for p in &placed {
@@ -735,18 +744,33 @@ pub fn play_inputs(
             voxel_ui::Align::Center => egui::Align2::CENTER_CENTER,
             voxel_ui::Align::Right => egui::Align2::RIGHT_CENTER,
         };
+        let hidden = glass.is_some();
+        if hidden {
+            let v = ui.visuals_mut();
+            v.text_cursor.stroke = Stroke::NONE;
+            v.selection.bg_fill = Color32::TRANSPARENT;
+            v.selection.stroke = Stroke::NONE;
+        }
+        let id = ui.make_persistent_id(("game_input", &p.id));
         let resp = ui.put(
             r,
             egui::TextEdit::singleline(&mut field.1)
-                .id_salt(("game_input", &p.id))
+                .id(id)
                 .font(font)
-                .text_color(col(p.color))
-                .hint_text(egui::RichText::new(&p.hint).color(Color32::from_white_alpha(110)))
+                .text_color(if hidden { Color32::TRANSPARENT } else { col(p.color) })
+                .hint_text(egui::RichText::new(if hidden { "" } else { &p.hint }).color(Color32::from_white_alpha(110)))
                 .char_limit(p.letters.max(1))
                 .align(align)
                 .frame(egui::Frame::NONE)
                 .desired_width(r.width()),
         );
+        if let Some(g) = &mut glass {
+            let caret = resp.has_focus().then(|| {
+                let at = egui::TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range());
+                at.map_or(usize::MAX, |c| c.primary.index.0)
+            });
+            g.typed.insert(p.id.clone(), (field.1.clone(), caret));
+        }
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if enter || (resp.lost_focus() && field.1 != field.2) {
             done.push((p.id.clone(), field.1.clone()));

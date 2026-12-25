@@ -1,0 +1,17 @@
+// Flies a kite: looks up at it, holds the line and tugs, steps back, written for the engine.
+base cmu/79_41 to=6
+pose hold: hand_l at=0.24,1.16,-0.10; hand_r at=0.36,1.42,0.12; chest bend=-7; neck bend=-14; head bend=-18
+pose tug: hand_l at=0.18,1.08,-0.14; hand_r at=0.18,1.22,0.24; chest bend=-9; neck bend=-14; head bend=-18
+at 0 hold
+at 0.8 hold: hand_r at=0.40,1.48,0.10
+at 1.1 tug
+at 1.7 hold
+at 2.3 hold: hand_r at=0.42,1.50,0.02; head twist=-12
+at 2.6 tug: head twist=-12
+at 3.3 hold: hand_r at=0.40,1.46,0.24; head twist=10
+at 4.2 hold: hand_r at=0.44,1.50,0.20; head twist=10
+at 4.5 tug
+at 4.8 hold
+at 5.05 tug
+at 6 hold
+lag 0.03

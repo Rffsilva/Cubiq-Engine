@@ -1,0 +1,18 @@
+// Rides a bicycle, pedalling, hands on the handlebar; a loop, written for the engine.
+loop
+pose a: hips bend=34 up=0.06; hand_l at=0.58,1.04,-0.24; hand_r at=0.58,1.04,0.24; foot_r at=0.22,0.48,0.10; foot_l at=0.12,0.16,-0.10 point=14; neck bend=-16; head bend=-12
+pose b: hips bend=34 up=0.06; hand_l at=0.58,1.04,-0.24; hand_r at=0.58,1.04,0.24; foot_r at=0.34,0.32,0.10; foot_l at=0.00,0.32,-0.10 point=24; neck bend=-16; head bend=-12
+pose c = mirror a
+pose d = mirror b
+at 0 a
+at 0.18 b
+at 0.36 c
+at 0.54 d
+at 0.72 a
+wave hips lean=2.5 every=0.72
+wave spine lean=2 every=0.72 phase=0.5
+lag 0.01
+wave chest twist=4 every=0.72
+wave head bend=3 lean=2 every=0.72
+wave elbows bend=5 every=0.72
+wave arms swing=3 every=0.72

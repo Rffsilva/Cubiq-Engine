@@ -134,6 +134,8 @@ pub struct Kata {
     pub mirror: bool,
     pub speed: f64,
     pub lag: f64,
+    /// How much of what real people add is added (0 to 1, [`crate::life`]).
+    pub life: f64,
     pub meant: Option<Meant>,
     pub beats: Vec<Beat>,
     /// Exact turns per bone.
@@ -157,6 +159,8 @@ pub struct Kata {
     /// Judged as a drawn fight, not as a person.
     pub anime: bool,
     pub base: Option<Base>,
+    /// It is this real recording as it is ([`crate::takes`]).
+    pub take: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +168,50 @@ pub struct Base {
     pub kata: Box<Kata>,
     pub from: f64,
     pub to: Option<f64>,
+}
+
+impl Kata {
+    fn new() -> Self {
+        Self {
+            body: Body::human(1.75),
+            length: None,
+            looped: false,
+            in_place: false,
+            mirror: false,
+            speed: 1.0,
+            lag: 0.0,
+            life: 0.0,
+            meant: None,
+            beats: Vec::new(),
+            tracks: BTreeMap::new(),
+            aims: BTreeMap::new(),
+            path: Vec::new(),
+            waves: Vec::new(),
+            airs: Vec::new(),
+            plants: Vec::new(),
+            grips: Vec::new(),
+            events: Vec::new(),
+            freezes: Vec::new(),
+            tempo: Vec::new(),
+            step: None,
+            anime: false,
+            base: None,
+            take: None,
+        }
+    }
+
+    /// A real recording that comes with the language, by its id.
+    fn recorded(id: &str) -> Option<Self> {
+        let pack = crate::takes::builtin();
+        let t = pack.get(id)?;
+        Some(Self {
+            body: pack.body(t),
+            length: Some(t.seconds()),
+            looped: t.looped,
+            take: Some(id.into()),
+            ..Self::new()
+        })
+    }
 }
 
 /// Finds another movement by name, for `base NAME`.
@@ -200,30 +248,7 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
         }]);
     }
     let mut r = Reader {
-        k: Kata {
-            body: Body::human(1.75),
-            length: None,
-            looped: false,
-            in_place: false,
-            mirror: false,
-            speed: 1.0,
-            lag: 0.0,
-            meant: None,
-            beats: Vec::new(),
-            tracks: BTreeMap::new(),
-            aims: BTreeMap::new(),
-            path: Vec::new(),
-            waves: Vec::new(),
-            airs: Vec::new(),
-            plants: Vec::new(),
-            grips: Vec::new(),
-            events: Vec::new(),
-            freezes: Vec::new(),
-            tempo: Vec::new(),
-            step: None,
-            anime: false,
-            base: None,
-        },
+        k: Kata::new(),
         poses: BTreeMap::new(),
         problems: Vec::new(),
         line: 0,
@@ -304,7 +329,7 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-const STATEMENTS: &str = "body, bone, length, loop, once, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event, freeze, tempo, step, style";
+const STATEMENTS: &str = "body, bone, length, loop, once, in_place, mirror, speed, lag, life, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event, freeze, tempo, step, style";
 
 /// Directions for `point=`, in the parent's frame.
 fn direction(s: &str, name: &str) -> Option<DVec3> {
@@ -409,6 +434,13 @@ impl Reader<'_> {
             "lag" => match num(rest) {
                 Some(s) if (0.0..=0.2).contains(&s) => self.k.lag = s,
                 _ => self.bad("lag is seconds per joint, 0 to 0.2 (0.03 is natural)"),
+            },
+            "life" => match if rest.is_empty() { Some(1.0) } else { num(rest) } {
+                Some(_) if !crate::life::knows(&self.k.body) => {
+                    self.bad("life was learned from people: it needs body human with its usual bones")
+                }
+                Some(s) if (0.0..=1.0).contains(&s) => self.k.life = s,
+                _ => self.bad("life is how much of what real people add is added, 0 to 1"),
             },
             "meant" => {
                 if rest.is_empty() {
@@ -675,8 +707,12 @@ impl Reader<'_> {
             self.bad("movements may be based on each other at most 3 deep");
             return;
         }
-        match (self.lookup)(&name) {
-            Some(src) => match parse_deep(&src, self.lookup, self.depth + 1) {
+        let found = match Kata::recorded(&name) {
+            Some(k) => Some(Ok(k)),
+            None => (self.lookup)(&name).map(|src| parse_deep(&src, self.lookup, self.depth + 1)),
+        };
+        match found {
+            Some(k) => match k {
                 Ok(k) => {
                     let mut body = k.body.clone();
                     let shared = self.k.body.bones.iter().filter(|b| body.index(&b.name).is_some()).count();

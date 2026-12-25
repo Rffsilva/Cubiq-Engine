@@ -1,0 +1,19 @@
+// A burpee: down, plank, back in, jump up with the arms high; a loop, written for the engine.
+loop
+lag 0.02
+pose stand: legs swing=2; knees bend=4; arms swing=6 spread=8; elbows bend=12
+pose squat: hips up=-0.5 bend=62 fwd=-0.05; legs swing=95; hand_l on=0.42,0.07,-0.2 bend=-75; hand_r on=0.42,0.07,0.2 bend=-75; foot_l at=0,0,-0.13; foot_r at=0,0,0.13; neck bend=-20
+pose plank: hips bend=70 up=-0.53 fwd=-0.02; hand_l on=0.42,0.07,-0.2 bend=-75; hand_r on=0.42,0.07,0.2 bend=-75; foot_l at=-1.02,0,-0.1 point=70; foot_r at=-1.02,0,0.1 point=70; neck bend=-14; head bend=-10
+pose dip: hips up=-0.22 bend=22 fwd=-0.04; arms swing=-45; elbows bend=15; foot_l at=0,0,-0.13; foot_r at=0,0,0.13
+pose fly: hips bend=-4; arms swing=172 spread=8; elbows bend=8; legs swing=-4; knees bend=8; feet point=40
+at 0 stand
+at 0.45 squat
+at 0.55 squat
+at 0.8 plank
+at 1.05 plank
+at 1.35 squat
+at 1.6 dip
+at 1.8 fly
+at 2.02 dip: arms swing=60; hips up=-0.15
+at 2.5 stand
+air 1.68-1.98

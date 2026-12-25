@@ -1,0 +1,17 @@
+// Folds a shirt on a table: over from each side, then in half, written for the engine.
+base cmu/79_90 to=5.5
+pose flat: hand_l at=0.44,0.93,-0.30; hand_r at=0.44,0.93,0.30; elbows roll=55; spine bend=12; chest bend=8; neck bend=12; head bend=16
+at 0 flat
+at 0.7 flat: hand_r at=0.44,1.12,0.18
+at 1.1 flat: hand_r at=0.44,0.95,0.0; chest twist=-8
+at 1.6 flat: hand_r at=0.44,0.96,0.10
+at 2.1 flat: hand_l at=0.44,1.12,-0.18; hand_r at=0.44,0.96,0.12
+at 2.5 flat: hand_l at=0.44,0.95,0.0; hand_r at=0.44,0.96,0.14; chest twist=8
+at 3.1 flat: hand_l at=0.32,0.95,-0.14; hand_r at=0.32,0.95,0.14
+at 3.6 flat: hand_l at=0.42,1.14,-0.14; hand_r at=0.42,1.14,0.14; spine bend=6
+at 4.1 flat: hand_l at=0.54,0.95,-0.14; hand_r at=0.54,0.95,0.14; spine bend=16
+at 4.6 flat: hand_l at=0.44,0.95,-0.05; hand_r at=0.44,0.95,0.06
+at 5 flat: hand_l at=0.44,0.95,-0.16; hand_r at=0.44,0.95,0.16
+at 5.5 flat
+lag 0.03
+life 1

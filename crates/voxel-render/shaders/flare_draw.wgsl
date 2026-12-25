@@ -39,7 +39,8 @@ struct Look {
     right: vec3<f32>,
     depth_h: f32,
     up: vec3<f32>,
-    _a: f32,
+    // Share of the picture's breadth it is drawn at.
+    coarse: f32,
     jitter: vec2<f32>,
     size: vec2<f32>,
 }
@@ -64,6 +65,15 @@ const ORB: u32 = 12u;
 const CRACK: u32 = 13u;
 const LINES: u32 = 14u;
 const GLEAM: u32 = 15u;
+const SPRAY: u32 = 16u;
+const BUBBLE: u32 = 17u;
+const CURTAIN: u32 = 18u;
+const CRUST: u32 = 19u;
+const POOL: u32 = 20u;
+
+// Bits of `flags`.
+const ON_TOP: u32 = 1u;
+const REAL: u32 = 2u;
 
 const TAU: f32 = 6.2831853;
 // Nothing thinner than this many pixels is drawn: it fades instead.
@@ -91,7 +101,7 @@ fn to_clip(p: vec3<f32>) -> vec4<f32> {
 
 fn on_screen(p: vec3<f32>) -> vec2<f32> {
     let c = to_clip(p);
-    return c.xy / max(c.w, 0.05) * 0.5 * look.size;
+    return c.xy / max(c.w, 0.05) * 0.5 * look.size * look.coarse;
 }
 
 @vertex
@@ -226,7 +236,7 @@ fn roughen(q: Quad, p: vec2<f32>, seed: f32, cells: f32, amount: f32) -> vec2<f3
 }
 
 // Shapes --------------------------------------------------------------
-// (flare_shapes.wgsl)
+// (flare_shapes.wgsl drawn, flare_real.wgsl lifelike)
 
 // The part of a pixel in front of the world. The scene's depth is a coarser
 // picture: each of the four nearest texels says yes or no for the plane of
@@ -234,7 +244,7 @@ fn roughen(q: Quad, p: vec2<f32>, seed: f32, cells: f32, amount: f32) -> vec2<f3
 // crisp without stairs. `melt`: metres over which the shape sinks in.
 fn in_front(at: vec3<f32>, slope: vec3<f32>, frag: vec2<f32>, melt: f32, lift: f32) -> f32 {
     let size = vec2<f32>(look.depth_w, look.depth_h);
-    let px = frag / look.size * size - 0.5 - look.jitter;
+    let px = frag / (look.size * look.coarse) * size - 0.5 - look.jitter;
     let base = floor(px);
     let f = px - base;
     let k = dot(slope, at);
@@ -270,9 +280,9 @@ fn draw(in: VsOut) -> Inked {
     let slope = normalize(cross(dpdx(in.at), dpdy(in.at)) + vec3<f32>(1.0e-20));
 
     var a = ink.a * ink.c.a * clamp(in.seen, 0.0, 1.0);
-    if (q.flags & 1u) == 0u {
+    if (q.flags & ON_TOP) == 0u {
         var melt = 0.0;
-        if (q.shape == GLOW || q.shape == SMOKE || q.shape == FLAME || q.shape == ORB) {
+        if (q.shape == GLOW || q.shape == SMOKE || q.shape == FLAME || q.shape == ORB || q.shape == SPRAY) {
             melt = clamp(in.breadth * 0.18, 0.02, 1.2);
         }
         // Cracks and rings lie on a ground of voxels: over its unevenness.
@@ -308,7 +318,7 @@ fn draw(in: VsOut) -> Inked {
         let z = max(dot(in.at, look.forward), 0.05);
         let s = vec2<f32>(dot(push, look.right) / dot(look.right, look.right), -dot(push, look.up) / dot(look.up, look.up));
         var shown = clamp(in.seen, 0.0, 1.0);
-        if (q.flags & 1u) == 0u {
+        if (q.flags & ON_TOP) == 0u {
             shown *= in_front(in.at, slope, in.pos.xy, 0.0, 0.05 + far * 0.002);
         }
         // Read back from where the picture came: the other way.

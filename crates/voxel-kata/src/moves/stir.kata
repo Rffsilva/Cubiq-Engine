@@ -1,0 +1,24 @@
+// Stirs a pot with a long spoon, the other hand on the handle, written for the engine.
+base cmu/79_90 to=5
+pose hold: hand_l at=0.36,0.98,-0.24; elbow_l roll=30; elbow_r roll=45; hand_r at=0.40,1.14,0.10; spine bend=5; chest bend=5; neck bend=12; head bend=16
+at 0 hold: hand_r at=0.49,1.14,0.08
+at 0.28 hold: hand_r at=0.41,1.14,0.16
+at 0.55 hold: hand_r at=0.33,1.13,0.08
+at 0.82 hold: hand_r at=0.41,1.14,0.0
+at 1.1 hold: hand_r at=0.49,1.14,0.08
+at 1.38 hold: hand_r at=0.41,1.14,0.16
+at 1.65 hold: hand_r at=0.33,1.13,0.08
+at 1.92 hold: hand_r at=0.41,1.14,0.0
+at 2.2 hold: hand_r at=0.49,1.14,0.08
+at 2.5 hold: hand_r at=0.41,1.14,0.16
+at 2.8 hold: hand_r at=0.33,1.13,0.08
+at 3.1 hold: hand_r at=0.41,1.14,0.0
+at 3.4 hold: hand_r at=0.49,1.14,0.08
+at 3.7 hold: hand_r at=0.41,1.14,0.16
+at 4.0 hold: hand_r at=0.33,1.13,0.08
+at 4.4 hold: hand_r at=0.40,1.24,0.08
+at 5 hold: hand_r at=0.49,1.14,0.08
+lag 0.03
+wave chest twist=3 bend=2 every=1
+wave head bend=3 every=2
+life 0.5

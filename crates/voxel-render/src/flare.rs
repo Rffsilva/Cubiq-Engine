@@ -25,15 +25,41 @@ const PUSH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// the middle of a cloud must not cost the frame.
 pub const MOST_WORK: f32 = 12.0;
 
-/// What a pixel of a shape costs next to a plain one.
-fn work(shape: u32) -> f32 {
+/// The coarsest the effects are drawn when lifelike ones would cost more
+/// than [`MOST_WORK`]: shares of the picture's breadth. Smoke, fog and fire
+/// up close have no fine edges to lose.
+const COARSER: [f32; 4] = [1.0, 0.75, 0.5, 0.35];
+
+/// What a pixel of a shape costs next to a plain one, by its number of
+/// noise lookups.
+fn work(q: &Quad) -> f32 {
     use voxel_flare::Shape as S;
+    let shape = q.shape;
+    if lifelike(q) {
+        return match shape {
+            x if x == S::Smoke as u32 && q.soft > 0.6 => 2.0,
+            x if x == S::Curtain as u32 => 7.0,
+            x if x == S::Crust as u32 => 6.0,
+            x if x == S::Smoke as u32 || x == S::Bolt as u32 => 5.0,
+            x if x == S::Flame as u32 || x == S::Disc as u32 || x == S::Pool as u32 || x == S::Spray as u32 => 4.0,
+            x if x == S::Orb as u32 || x == S::Shard as u32 => 3.0,
+            x if x == S::Glow as u32 => 0.4,
+            _ => 1.5,
+        };
+    }
     match shape {
         x if x == S::Smoke as u32 || x == S::Flame as u32 => 2.0,
         x if x == S::Star as u32 || x == S::Crack as u32 || x == S::Bolt as u32 => 1.5,
         x if x == S::Glow as u32 => 0.4,
         _ => 1.0,
     }
+}
+
+/// Drawn as a camera would see it (`has_real` in flare_real.wgsl).
+fn lifelike(q: &Quad) -> bool {
+    use voxel_flare::Shape as S;
+    let drawn = [S::Slash, S::Trail, S::Crack, S::Lines].iter().any(|s| *s as u32 == q.shape);
+    q.shape >= S::Spray as u32 || (q.flags & voxel_flare::REAL != 0 && !drawn)
 }
 
 /// How the eye looks, for flare_draw.wgsl.
@@ -45,7 +71,8 @@ pub struct Look {
     right: [f32; 3],
     depth_h: f32,
     up: [f32; 3],
-    _a: f32,
+    /// Share of the picture's breadth the effects are drawn at.
+    coarse: f32,
     jitter: [f32; 2],
     size: [f32; 2],
 }
@@ -60,7 +87,7 @@ impl Look {
             right: basis.1.into(),
             depth_h: depth.1 as f32,
             up: basis.2.into(),
-            _a: 0.0,
+            coarse: 1.0,
             jitter,
             size: [1.0; 2],
         }
@@ -104,10 +131,27 @@ impl Look {
         }
     }
 
+    /// How coarse to draw so that lifelike shapes fit into the work of a frame.
+    fn coarseness(&self, quads: &[Quad]) -> f32 {
+        let big = self.size[0] * self.size[1] / 3_686_400.0;
+        let (mut all, mut real) = (0.0, 0.0);
+        for q in quads.iter().filter(|q| q.eaten < 1.0) {
+            let w = self.cover(q) * work(q) * big;
+            all += w;
+            real += if lifelike(q) { w } else { 0.0 };
+        }
+        // Drawings keep their sharp edges, whatever it takes.
+        if real < all * 0.5 {
+            return 1.0;
+        }
+        let fits = |c: &f32| all * c * c <= MOST_WORK;
+        COARSER.into_iter().find(fits).unwrap_or(COARSER[COARSER.len() - 1])
+    }
+
     /// The shapes worth drawing, in order, and whether any bends the picture.
     fn pick(&self, quads: &[Quad]) -> (Vec<Quad>, bool) {
         // This picture next to 2560 x 1440.
-        let big = self.size[0] * self.size[1] / 3_686_400.0;
+        let big = self.size[0] * self.size[1] / 3_686_400.0 * self.coarse * self.coarse;
         let mut left = MOST_WORK;
         let mut bends = false;
         let mut out: Vec<Quad> = Vec::with_capacity(quads.len());
@@ -117,7 +161,7 @@ impl Look {
                 continue;
             }
             let cover = self.cover(q);
-            let work = cover * work(q.shape) * big;
+            let work = cover * work(q) * big;
             if cover <= 0.0 || work > left {
                 continue;
             }
@@ -151,7 +195,8 @@ struct ScreenGpu {
     bodies: [f32; 4],
     keep: f32,
     spare: f32,
-    _b: [f32; 2],
+    coarse: f32,
+    _b: f32,
 }
 
 /// `voxel_flare::Painting` as flare_backdrop.wgsl reads it.
@@ -214,6 +259,8 @@ pub struct Shown<'a> {
     backdrop_bind: Option<wgpu::BindGroup>,
     count: u32,
     bends: bool,
+    /// Pixels the effects are drawn at.
+    size: [f32; 2],
 }
 
 fn uniform(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
@@ -427,10 +474,11 @@ impl FlarePass {
     /// hit distances in metres along each pixel's ray, as `look` says.
     pub fn prepare(&mut self, ctx: &GpuContext, frame: &Frame, look: Look, output: (u32, u32), depth: &wgpu::TextureView) -> Shown<'_> {
         let device = &ctx.device;
-        let look = Look {
+        let mut look = Look {
             size: [output.0 as f32, output.1 as f32],
             ..look
         };
+        look.coarse = look.coarseness(&frame.quads);
         if self.targets.as_ref().is_none_or(|t| t.size != output) {
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             let view = |label, format, usage| image(device, label, output, format, usage).create_view(&Default::default());
@@ -475,7 +523,8 @@ impl FlarePass {
             bodies: s.bodies,
             keep: s.keep.clamp(0.0, 1.0),
             spare: s.spare.clamp(0.0, 1.0),
-            _b: [0.0; 2],
+            coarse: look.coarse,
+            _b: 0.0,
         };
         ctx.queue.write_buffer(&self.screen_params, 0, bytemuck::bytes_of(&screen));
         if let Some(p) = &s.backdrop {
@@ -554,6 +603,7 @@ impl FlarePass {
             targets,
             count: quads.len() as u32,
             bends,
+            size: look.size.map(|s| (s * look.coarse).round()),
         }
     }
 }
@@ -614,6 +664,8 @@ impl Shown<'_> {
             if i == 0 {
                 pass.set_pipeline(&self.pass.draw[self.bends as usize]);
                 pass.set_bind_group(0, &self.draw_bind, &[]);
+                // A corner of the layer; the screen pass spreads it out again.
+                pass.set_viewport(0.0, 0.0, self.size[0], self.size[1], 0.0, 1.0);
                 pass.draw(0..6, 0..self.count);
             } else {
                 pass.set_pipeline(&self.pass.screen);
@@ -781,5 +833,23 @@ mod tests {
         assert_eq!(kept.len(), MOST_WORK as usize);
         assert_eq!(kept.last(), quads.last());
         assert!(!bends);
+    }
+
+    #[test]
+    fn much_smoke_is_drawn_coarser_and_drawings_never_are() {
+        let l = look();
+        let smoke = |n: usize, flags| {
+            let puff = |i: usize| Quad {
+                shape: voxel_flare::Shape::Smoke as u32,
+                flags,
+                ..at(0.0, -40.0 + i as f32 * 0.5, 50.0)
+            };
+            (0..n).map(puff).collect::<Vec<Quad>>()
+        };
+        assert_eq!(l.coarseness(&smoke(2, voxel_flare::REAL)), 1.0);
+        assert_eq!(l.coarseness(&smoke(8, voxel_flare::REAL)), 0.5);
+        assert_eq!(l.coarseness(&smoke(8, 0)), 1.0);
+        let c = Look { coarse: 0.5, ..l };
+        assert_eq!(c.pick(&smoke(8, voxel_flare::REAL)).0.len(), 8);
     }
 }

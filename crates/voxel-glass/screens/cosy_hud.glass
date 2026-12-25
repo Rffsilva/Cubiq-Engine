@@ -1,0 +1,25 @@
+glass cosy_hud "A farm or shop game: the day, the purse, tools and a friendly to-do list."
+look candy
+hud
+preview day="Spring 14" time="10:40" coins=3260 energy=72
+preview todo=[{"text":"Water the turnips","done":true},{"text":"Bring Pip a blue fish","done":false},{"text":"Mend the henhouse","done":false}]
+preview tools=[{"icon":"shovel","on":true},{"icon":"drop"},{"icon":"axe"},{"icon":"fish"},{"icon":"plant","count":12},{"icon":"egg","count":4}]
+
+plate at=top_left gap=14
+  icon sun icon_size=40
+  number "{day}" size=32
+  text "{time}"
+plate at=top_right gap=10
+  icon coins .gold icon_size=38
+  number "{coins:,}" size=36 count
+panel at=left w=380 pad=24 gap=10 y=-40
+  heading "Today" size=36
+  row each=todo gap=10
+    icon "check-circle" icon_size=30 .good if=it.done
+    icon "circle" icon_size=30 .faint if=!it.done
+    text "{it.text}" size=24 grow=1
+row at=bottom gap=10
+  slot tool each=tools value=it key="{i}"
+col at=bottom_right gap=8 across=middle
+  icon lightning icon_size=36
+  bar energy value=energy .stamina w=240

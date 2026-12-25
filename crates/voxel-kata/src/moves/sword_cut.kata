@@ -17,3 +17,4 @@ at 1.40 low: hips bend=8 fwd=0.52 up=-0.08; hand_r at=0.48,0.98,0.02; sword to=1
 at 1.9 ready stop: hips fwd=0.60 up=-0.04
 plant foot_r 1.0-1.9
 event 0.98 hit
+life 1

@@ -1,0 +1,129 @@
+# What people call each ready effect. `!` before a word: it means this one
+# (three times the weight). `_` joins words that must stand side by side;
+# small words between them (of, the, a) do not count. The first line wins a
+# tie. The words are cut to their stem, so `burn` is also burning and burns.
+campfire real !campfire !camp_fire !fire !flame !fireplace !hearth !stove log wood burn cosy crackle brazier fire_pit warm
+bonfire real !bonfire !bon_fire !inferno !blaze !pyre big roar burn wood flame fire festival
+torch_flame real !torch !flambeau flame fire wind burning_stick wall_torch
+candle_flame real !candle !lighter !match !oil_lamp !wick !tealight flame small still birthday
+gas_flame real !gas_flame !gas_burner !gas_stove !gas_ring !burner !bunsen !blowtorch gas flame blue cooker
+fire_wall real house window forest !wall_fire !fire_wall !wall_flame !wildfire !forest_fire !house_fire !burning_house !burning_building !grass_fire !curtain_fire !burning_forest burn flame fire house building row line front
+fire_breath real !fire_breath !breath_fire !breathe_fire !fire_breather !flamethrower !flame_thrower !dragon_fire !tongue_fire !jet_fire !jet_flame !stream_fire dragon spit blow flame fire
+embers real !ember !floating_spark !glowing_ash !spark_fire !cinder glow hot ash spark
+rocket_launch real !rocket !rocket_launch !missile !liftoff !lift_off !thruster !afterburner !exhaust_flame !jet_engine !booster launch space engine shuttle fire smoke
+smoke_plume real !smoky !smoke !plume !column_smoke !smokestack !chimney !factory_smoke !smoke_signal !exhaust !smog thick rise burn black drift
+smoke_wisp real !smoke !wisp !incense !cigarette !smoke_ring !cigar !pipe !vape !joss curl thin smoulder
+steam real !steamy !steam !vapor !vapour !kettle !hot_cup coffee tea soup !boil !vent !manhole !breath hot white cook rise
+geyser real !geyser !hot_spring erupt steam water column
+fog_bank real !foggy !misty !fog !mist !haze !low_cloud !dry_ice !cloud morning valley ground thick
+lightning real !electrical_storm !lightning !thunder !thunderstorm !thunderbolt !lightning_bolt !bolt storm sky strike cloud electric flash
+tesla_arcs real !tesla !arc !electric_arc !electricity !electric !electrical !short_circuit !tesla_coil !zap !discharge spark coil high_voltage energy
+plasma_globe real !plasma_globe !plasma_ball !plasma_lamp !plasma glass globe
+blast real !go_off car !explosion !explode !fireball !fire_ball !blast !detonation !detonate !bomb !blow_up !grenade !dynamite !demolition ball burst fire big barrel car
+mushroom_cloud real !mushroom_cloud !nuke !nuclear !atomic !mushroom !atom_bomb explosion bomb huge cloud
+muzzle_flash real !muzzle !gun !rifle !pistol !gunshot !gun_shot !shotgun !gunfire !machine_gun fire flash shot shoot
+cannon_shot real !tank !cannon !artillery !howitzer !tank_shot !mortar fire shot smoke shoot
+firework real !firework_shell !golden_star !star_shower explode ball shell !firework !fire_work !rocket_burst !pyrotechnic !sky_shell burst sky new_year celebration colour sparks
+firework_willow real !willow !golden_willow !golden_firework !gold_firework !hanging_trail firework gold trail
+sparkler real !sparkler !hand_firework !sparkling_stick !fuse burn hand spark birthday
+confetti real !confetti !party_popper !paper_snip !streamer !tickertape party win celebrate victory colour
+grinder_sparks real !molten_metal !foundry !grinder !spark !angle_grinder !grind !metal_spark !cutting_steel !cutting_metal !sawing !jet_spark !shower_spark metal steel hot spray forge scrape blacksmith anvil
+welding_arc real !weld !welder !arc_weld !plasma_cutter !solder blue white metal glare spark
+spark_wheel real !circle_spark !ring_spark !steel_wool !spark_wheel !catherine_wheel !pinwheel !wheel_spark !spinning_spark !spiral_spark spin circle swing burn
+splash real !water_balloon !puddle !shallow_water !pool jump run throw fall !splash !water_splash !splash_water !water_drop !drop !splashing !crown_water !water_crown !cannonball !dive !drop_water !plunge water drop puddle stone pool
+water_jet real !water_jet !jet_water !hose !fire_hose !water_cannon !squirt !burst_pipe !stream_water !sprinkler !water_spray spray water pipe pressure
+wave_crash real !wave !surf !breaker !crash_wave !sea_spray !tsunami rock sea ocean coast shore crash foam break
+waterfall real !waterfall !falls !cascade !cataract cliff creek water river
+fountain real !fountain water park jet spray up garden
+white_water real !rapid !white_water !river !stream !torrent !flood foam rush water rock
+ripples real !raindrop !make_ring ring !ripple !ring_water !water_ring !pond !rain_puddle !still_water water drop spread lake
+rain real !rain !rainfall !downpour !drizzle !shower !cloudburst drop storm heavy wet
+tornado real !funnel !funnel_cloud !tornado !twister !cyclone !whirlwind !vortex !dust_devil cloud spin storm
+waterspout real !waterspout !water_spout funnel sea spin
+whirlpool real !whirlpool !maelstrom !drain spin water foam vortex swirl
+lava_flow real molten bubble !lava !magma !lava_flow !lava_lake !molten_rock creep flow crust rock volcano river
+eruption real !lava_bomb crater !eruption !volcano !erupt !volcanic !lava_fountain !fountain_lava ash lava magma
+dust_cloud real !dusty !helicopter !dust !dust_cloud !puff_dust !dirt !kick_up_dust !rubble ground dry road horse car desert brown
+powder_burst real !powder !holi !flour !chalk !coloured_powder !pigment !talc throw burst colour cloud
+tyre_smoke real !drift_show !car_drift drift_car !drift !tyre_smoke !tire_smoke !burnout !tyre !tire !smoke_bank !wheelspin car race spin white smoke
+sandstorm real !sandy !sandstorm !sand_storm !haboob !dust_storm !sand desert wall storm roll wind
+snowfall real !snowy !snowfall !snow !snowflake !flake !falling_snow winter soft fall quiet christmas
+blizzard real !blow_snow !snow_blow !wind_snow !blizzard !snowstorm !snow_storm !whiteout wind winter drive snow storm heavy
+powder_snow real !snowboarder !snowball !powder_snow !avalanche !ski !skier !snowboard !snow_spray !snow_plume snow spray slope snowball
+hail real !hail !hailstone !hailstorm !sleet ice storm fall
+aurora real !aurora !northern_light !polar_light !southern_light !borealis curtain sky green night
+nebula real !nebula !galaxy !space_cloud !star_cloud !cosmic star space gas glow
+fireflies real !firefly !fire_fly !glow_worm !fairy_light !firefly_swarm !pixie !fairy night forest glow float magic mote
+sunrays real !light_ray !sunray !sunbeam !sun_ray !ray_light !god_ray !shaft_light !shaft_sunlight !sunlight !light_shaft !beam_sunlight !crepuscular window forest mist light
+sun_flare real star !lens_flare !sun_flare !sun !sunburst !starburst !glare bright light lens glint shine
+meteor real !meteor !shooting_star !comet !falling_star !meteorite sky tail night streak
+soap_bubbles real !soap_bubble !soap !bubble float blow child
+bubbles_rising real !bubble !scuba !fizzy !air_bubble !underwater_bubble !bubble_rise !bubble_underwater !fizz !champagne !aquarium !soda !diver_bubble water under rise sea
+ink_cloud real !milk_water !paint milk pour dissolve spread mix !ink !dye !ink_water !squid drop water swirl curl
+laser_show real !laser_beam !laser !laser_show !laser_light !spotlight !stage_light !searchlight !disco concert club beam light crowd
+light_trails real !traffic !streak_light !spiral_light !circle_light torch !paint_light !draw_light car city !light_trail !light_painting !long_exposure !light_streak !headlight !glow_stick trail light swing
+autumn_leaves real !leaf !leaves !autumn !petal !blossom fall wind tree
+aura_flame drawn !aura !flame_aura !power_aura !super !ki !chakra body flame power fighter energy glow surround
+aura_calm drawn !calm_aura !focus !soft_aura aura calm steady thin glow body
+aura_dark drawn !dark_aura !curse !cursed !evil !shadow !demonic !black_flame !darkness aura dark body power
+aura_steam drawn !steam_aura !hot_skin !overheat body steam aura push
+aura_storm drawn !lightning_aura !storm_aura !electric_aura !charged_body !electric_body body lightning aura storm electric fighter
+afterimage drawn !afterimage !after_image !ghost_copy !speed_ghost copy body ghost fast
+backdrop_burst drawn !backdrop !burst_backdrop !background_ray background ray blow
+backdrop_embers drawn !fire_backdrop !fire_background background fire ember
+backdrop_lines drawn !speed_background !line_background background speed line
+beam_fire drawn !beam !energy_beam !power_beam !death_ray !blast_energy !kamehameha_like palm energy shoot ray
+beam_palms drawn !palm_beam !two_hand_beam beam palm energy
+beam_hold drawn !steady_beam !beam_target beam hold energy ray
+beam_to drawn !quick_beam !laser_beam !laser_shot !laser_gun !blaster beam shot ray
+beam_hit drawn !beam_hit !beam_impact beam land hit
+block_sparks drawn !block !guard !deflect !blade_block blow spark sword shield
+parry_gleam drawn !parry !perfect_parry cold glint blade
+clash drawn !clash !sword_clash !collide !two_force blade force meet energy
+charge_ball drawn !charge !gather_energy !charge_ball !charge_up ball energy hand gather
+charge_inward drawn !suck_in !implode !black_hole !implosion !inward gather energy draw
+crater drawn !crater !ground_break !ground_crack !shatter_ground !earthquake !smash_ground ground crack slab hit slam
+cut_line drawn !cut_line !clean_cut !single_cut line cut blade fast
+dash_burst drawn !dash !kick_off !sprint !take_off burst speed air fast run
+dash_lines drawn !speed_line !fast_run speed line dash run
+debris_fall drawn !debris !falling_rock !falling_stone !rockfall !collapse !rubble_fall stone rock ceiling fall roof
+dust_puff drawn !dust_puff puff !footstep !footfall !step_dust dust foot step small hop
+dust_ring drawn !dust_ring !ring_dust dust ring ground
+skid_dust drawn !skid !slide_dust !brake dust slide foot stop
+landing_heavy drawn !heavy_landing !land_hard !superhero_landing !slam !stomp landing ground crack dust
+jump_ring drawn !jump !double_jump !leap ring air
+energy_ball drawn !energy_ball !ball_energy !orb !magic_ball !magic_missile !projectile !spirit_ball ball energy fly throw spell magic
+energy_ball_burst drawn !energy_burst !ball_burst !energy_explosion !magic_explosion energy ball burst spell magic
+explosion drawn !explosion !explode !blast !bomb !cartoon_explosion !anime_explosion !drawn_explosion explosion fire smoke
+explosion_huge drawn !huge_anime_explosion !dome_fire !city_explosion explosion huge building dome
+finisher_freeze drawn !finisher !final_blow !last_blow !killing_blow freeze ko finish
+fire_burst drawn !fire !flame !fire_burst !burst_fire !fire_spell !fire_magic !fire_hit !fire_punch fire spell tongue burst
+ice_burst drawn !ice !ice_burst !ice_spike !frost !freeze !ice_spell !ice_magic !icicle spike cold spell shatter
+water_burst drawn !water !splash !water_burst !water_spell !water_magic !burst_water !water_hit water spell burst
+wind_slash drawn !wind !wind_slash !air_blade !wind_blade !gust !wind_spell crescent air cut blade
+fist_trail drawn !punch_trail !fist_trail !fist punch trail streak
+foot_trail drawn !kick_trail !foot_trail !kick foot trail sweep
+focus_calm drawn !focus_line !concentration !concentrate quiet dim eye
+giant_spirit drawn !giant_spirit !spirit !avatar !guardian !summon giant ghost flame body
+gleam_eye drawn !eye !eye_gleam !glint eye_glow gleam flash
+heal drawn !heal !healing !cure !buff !restore !level_up !regenerate !holy !blessing green light magic mote
+impact_blunt_dust drawn !thud !hammer !body_check !blunt dust hit heavy
+impact_critical drawn !critical !crit !critical_hit hit blow glass crack black
+impact_heavy drawn !heavy_hit !heavy_punch !punch !impact !uppercut !heavy_blow !shockwave !shock_wave !power_punch hit blow big strong
+impact_light drawn !hit !light_hit !jab !light_punch !tap !quick_hit punch small star spark
+impact_slash drawn !sword_hit !blade_hit !cut !stab !slash_hit sword blade cut hit
+lightning_chain drawn !chain_lightning !lightning_chain !lightning_spell !lightning_hand lightning hand target leap
+lightning_strike drawn !lightning !thunder !bolt !lightning_strike_spell !smite !divine_lightning lightning strike ground
+power_burst drawn !power_burst !burst_power !release_power !shout !scream power blast shock stone
+power_up drawn !power_up !powering_up !transform !transformation !charging_power stone lift aura power
+shield_dome drawn !shield !dome !force_field !forcefield !barrier !bubble_shield !energy_shield !protect energy sphere guard
+slash_arc drawn !slash !sword_swing !sword !blade_arc !sword_slash !crescent !katana arc cut blade swing
+slash_heavy drawn !heavy_slash !huge_cut !giant_slash !great_sword !axe slash sword huge ground
+slash_flame_trail drawn !flame_sword !burning_blade !fire_sword !burning_sword !flaming_sword !fire_slash sword flame trail blade
+slash_ink_trail drawn !ink_brush !brush_stroke !calligraphy !ink_slash sword ink brush trail
+slash_trail drawn !sword_trail !blade_trail !swoosh sword blade trail
+slash_water_trail drawn !water_sword !water_slash !water_blade sword water trail
+smoke_burst drawn !smoke !smoke_bomb !vanish !ninja !smoke_burst !poof smoke hide trick
+teleport_in drawn !appear !teleport_in !materialize !spawn !arrive !teleport light line
+teleport_out drawn !disappear !teleport_out !dissolve !vanish_light !despawn light line
+wall_break drawn !wall_break !break_wall !smash_wall !wall_smash wall stone plaster crack

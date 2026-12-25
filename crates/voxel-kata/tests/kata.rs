@@ -13,12 +13,19 @@ fn ready(name: &str) -> Motion {
 
 #[test]
 fn every_move_that_comes_with_it_is_good() {
-    for (name, _, source) in moves::MOVES {
-        let kata = parse(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let seen = eyes::look_kata(&kata);
-        assert!(seen.scores.overall >= 8.0, "{name}: {}", seen.verdict);
-        assert!(!seen.timeline.is_empty() && !seen.figures.is_empty());
-    }
+    let check = |moves: &[(&str, &str, &str)]| {
+        for (name, _, source) in moves {
+            let kata = parse(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let seen = eyes::look_kata(&kata);
+            assert!(seen.scores.overall >= 8.0, "{name}: {}", seen.verdict);
+            assert!(!seen.timeline.is_empty() && !seen.figures.is_empty());
+        }
+    };
+    std::thread::scope(|s| {
+        for some in moves::MOVES.chunks(moves::MOVES.len().div_ceil(4)) {
+            s.spawn(move || check(some));
+        }
+    });
 }
 
 #[test]
@@ -763,4 +770,85 @@ fn a_dash_is_not_scored_as_sliding() {
         let k = parse(moves::source(name).unwrap()).unwrap();
         assert!(!eyes::look_kata(&k).verdict.contains("slid"), "{name}");
     }
+}
+
+#[test]
+fn recordings_with_biovision_names_are_read() {
+    let m = ready("walk");
+    let mut text = bvh::write(&m);
+    for (s, side) in [("_l", "Left"), ("_r", "Right")] {
+        for (ours, theirs) in [
+            ("collar", "Collar"),
+            ("arm", "Shoulder"),
+            ("elbow", "Elbow"),
+            ("hand", "Wrist"),
+            ("leg", "Hip"),
+            ("knee", "Knee"),
+            ("foot", "Ankle"),
+            ("toe", "Toe"),
+        ] {
+            text = text.replace(&format!("JOINT {ours}{s}\n"), &format!("JOINT {side}{theirs}\n"));
+        }
+    }
+    let read = bvh::read(&text, &bvh::Options::default()).unwrap();
+    let names = |b: &Body| b.bones.iter().map(|b| b.name.clone()).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names(&read.body), names(&m.body));
+}
+
+/// Badly placed markers make a knee fold backwards: on another body it
+/// folds forwards, and the foot is where it was.
+#[test]
+fn a_knee_that_was_recorded_backwards_is_put_right() {
+    let mut m = made("pose a: legs swing=10; knees bend=25\npose b: legs swing=20; knees bend=30\nat 0 a\nat 1 b");
+    let n = m.body.bones.len();
+    let (leg, knee, foot) = ("leg_l", "knee_l", "foot_l");
+    let [leg, knee, foot] = [leg, knee, foot].map(|b| m.body.index(b).unwrap());
+    let half = glam::DQuat::from_rotation_y(std::f64::consts::PI);
+    let feet: Vec<_> = m.all_placed();
+    for f in 0..m.frames() {
+        let t = &mut m.turns[f * n..(f + 1) * n];
+        // The thigh leans back and turns about; the foot still points ahead.
+        t[leg] = glam::DQuat::from_rotation_z(-0.6) * t[leg] * half;
+        t[foot] = half * t[foot];
+    }
+    let was = m.placed(5);
+    let now = change::onto(&m, &Body::human(1.75));
+    let p = now.placed(5);
+    assert!(p.at[foot].distance(was.at[foot]) < 0.03, "{} {}", p.at[foot], was.at[foot]);
+    let ahead = |p: &voxel_kata::motion::Placed| p.at[knee].x - (p.at[leg].x + p.at[foot].x) / 2.0;
+    assert!(ahead(&was) < 0.0 && ahead(&p) > 0.0, "{} {}", ahead(&was), ahead(&p));
+    assert!(ahead(&feet[5]) > 0.0);
+}
+
+#[test]
+fn life_moves_what_was_left_out_and_keeps_what_was_put_down() {
+    let src = "pose stand: foot_l at=0,0,-0.12; foot_r at=0,0,0.12; arms swing=5 spread=8; elbows bend=15\nat 0 stand\n\
+               at 0.6 stand: hand_r at=0.45,1.45,0.1; hips up=-0.05\nat 1.4 stand: hand_r at=0.45,1.45,0.1; hips up=-0.05\nat 2 stand\n";
+    let (dead, live) = (made(src), made(&format!("{src}life 1\n")));
+    let of = |m: &Motion, n: &str| m.body.index(n).unwrap();
+    assert_eq!(dead.frames(), live.frames());
+    let far = |n: &str, f: usize| dead.placed(f).at[of(&dead, n)].distance(live.placed(f).at[of(&live, n)]);
+    // The hand is where it was put, and the feet stand.
+    for f in [36, 60, 84] {
+        assert!(far("hand_r", f) < 0.01, "{f}: {}", far("hand_r", f));
+    }
+    for f in 0..live.frames() {
+        assert!(far("foot_l", f).max(far("foot_r", f)) < 0.015, "{f}");
+    }
+    // The rest of the body answers.
+    let most = |n: &str| (0..live.frames()).map(|f| far(n, f)).fold(0.0, f64::max);
+    assert!(most("head") > 0.005 && most("hand_l") > 0.01, "{} {}", most("head"), most("hand_l"));
+    assert!(parse("body dog\nlife 1\nat 0\nat 1").is_err());
+}
+
+#[test]
+fn a_loop_with_life_still_closes() {
+    let m = made(&format!("{}\nlife 1\n", moves::source("jumping_jacks").unwrap()));
+    assert!(m.looped);
+    // From the hips, for the recording drifts a little.
+    let hand = m.body.index("hand_r").unwrap();
+    let at = |f: usize| m.placed(f % m.frames()).at[hand] - m.placed(f % m.frames()).at[0];
+    let step = |f: usize| at(f).distance(at(f + 1));
+    let n = m.frames();
+    assert!(step(n - 1) < 1.5 * step(n - 2).max(step(n)) + 0.01, "{} {}", step(n - 1), step(n));
 }

@@ -1,0 +1,14 @@
+// Grabs hold and gives a headbutt, written for the engine.
+pose stand: foot_l at=0.18,0,-0.13; foot_r at=-0.16,0,0.13; hips up=-0.04; elbows bend=70; arms swing=20 spread=12; spine bend=6
+pose back = stand: hips fwd=-0.08 up=-0.05; hand_l at=0.42,1.32,-0.16; hand_r at=0.42,1.32,0.16; spine bend=-8; chest bend=-10; neck bend=-14; head bend=-16
+pose hit = stand: hips fwd=0.14 up=-0.08; hand_l at=0.38,1.24,-0.18; hand_r at=0.38,1.24,0.18; spine bend=20; chest bend=20; neck bend=22; head bend=12
+at 0 stand
+at 0.45 back
+at 0.56 back
+at 0.72 hit snap
+at 0.86 hit: hips fwd=0.12
+at 1.5 stand
+lag 0.05
+plant foot_l 0-1.5
+plant foot_r 0-1.5
+event 0.72 hit

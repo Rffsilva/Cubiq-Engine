@@ -1,0 +1,14 @@
+// Draws breath in, head back, sneezes hard into the elbow, written for the engine.
+base cmu/77_02 to=3
+pose rest: arms swing=3 spread=7; elbows bend=15
+pose in: arm_r swing=48 spread=18; elbow_r bend=95; arm_l swing=5 spread=9; elbow_l bend=25; spine bend=-5; chest bend=-9; neck bend=-6; head bend=-14
+pose blow: hand_r at=0.18,1.34,-0.24; arm_l swing=22 spread=10; elbow_l bend=30; spine bend=24; chest bend=20; neck bend=8; head bend=20; head twist=14
+at 0 rest
+at 0.55 in: head bend=-7; chest bend=-5
+at 0.75 in: head bend=-6; chest bend=-4
+at 1.15 in
+at 1.3 blow snap
+at 1.6 blow: spine bend=19
+at 2.1 rest: spine bend=5; elbow_r bend=50
+at 3 rest
+lag 0.03

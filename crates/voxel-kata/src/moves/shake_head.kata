@@ -1,0 +1,13 @@
+// Shakes the head: no, written for the engine.
+base cmu/77_02 to=2.8
+pose no: head twist=0; neck twist=0; head bend=3
+at 0 no
+at 0.3 no: head twist=-26; neck twist=-9
+at 0.62 no: head twist=27; neck twist=9
+at 0.94 no: head twist=-26; neck twist=-9
+at 1.26 no: head twist=25; neck twist=9
+at 1.58 no: head twist=-20; neck twist=-7
+at 1.9 no: head twist=13; neck twist=4
+at 2.3 no
+at 2.8 no
+lag 0.03

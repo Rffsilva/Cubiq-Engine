@@ -1,0 +1,20 @@
+// Kneels at a campfire, lights it and blows on the flame, written for the engine.
+pose kneel: hips up=-0.44 bend=20; foot_l at=0.36,0,-0.13; leg_r swing=-2; knee_r bend=96; foot_r point=-28; hand_l at=0.48,0.34,-0.10; hand_r at=0.46,0.38,0.06; spine bend=22; chest bend=10; head bend=12
+pose strike = kneel: hand_r at=0.52,0.32,-0.04
+pose blowing = kneel: hips up=-0.46 bend=36; spine bend=34; chest bend=18; neck bend=-6; head bend=-10; hand_l at=0.40,0.18,-0.24; hand_r at=0.42,0.18,0.20
+at 0 kneel
+at 0.5 kneel
+at 0.65 strike snap
+at 0.95 kneel
+at 1.1 strike snap
+at 1.4 kneel
+at 1.55 strike snap
+at 2.1 kneel: hand_r at=0.54,0.22,0.0
+at 2.7 kneel: hand_r at=0.54,0.22,0.0
+at 3.4 blowing
+at 4.3 blowing: chest bend=22
+at 4.6 blowing
+at 5.3 blowing: chest bend=22
+at 6.2 kneel
+lag 0.03
+life 0.5

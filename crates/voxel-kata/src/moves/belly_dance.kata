@@ -1,0 +1,19 @@
+// Belly dancing: circles and shakes the hips, arms floating like snakes; a loop, written for the engine.
+loop
+pose a: hips lean=9 up=-0.05; foot_l on=0.05,0,-0.10; foot_r on=0.0,0,0.12; spine lean=-7; chest lean=-3; arm_l swing=30 spread=84; elbow_l bend=30; arm_r swing=34 spread=112; elbow_r bend=42; head lean=4
+pose b: hips lean=0 bend=-7 up=-0.06 fwd=0.04; foot_l on=0.05,0,-0.10; foot_r on=0.0,0,0.12; spine bend=6; arm_l swing=32 spread=98; elbow_l bend=38; arm_r swing=32 spread=98; elbow_r bend=34
+pose c: hips lean=-9 up=-0.05; foot_l on=0.05,0,-0.10; foot_r on=0.0,0,0.12; spine lean=7; chest lean=3; arm_l swing=34 spread=112; elbow_l bend=42; arm_r swing=30 spread=84; elbow_r bend=30; head lean=-4
+pose d: hips lean=0 bend=9 up=-0.06 fwd=-0.04; foot_l on=0.05,0,-0.10; foot_r on=0.0,0,0.12; spine bend=-7; arm_l swing=32 spread=98; elbow_l bend=30; arm_r swing=32 spread=98; elbow_r bend=40
+at 0 a
+at 0.4 b
+at 0.8 c
+at 1.2 d
+at 1.6 a
+at 2.0 b
+at 2.4 c
+at 2.8 d
+at 3.2 a
+wave hips twist=5 every=0.2 on=1.6
+wave hand_l bend=18 every=1.6
+wave hand_r bend=18 every=1.6 phase=0.5
+lag 0.05

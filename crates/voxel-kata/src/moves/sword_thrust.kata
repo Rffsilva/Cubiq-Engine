@@ -13,3 +13,4 @@ at 0.64 lunge out: hips turn=-14 fwd=0.40
 at 0.80 lunge: hips fwd=0.43
 at 1.5 guard stop: hips turn=0 fwd=0.08
 event 0.60 hit
+life 1

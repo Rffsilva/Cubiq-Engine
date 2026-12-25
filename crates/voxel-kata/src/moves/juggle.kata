@@ -1,0 +1,40 @@
+// Juggles balls, the hands in turn scooping and tossing; a loop, written for the engine.
+base cmu/79_90 to=3.2
+pose l: hand_l at=0.34,1.18,-0.13; hand_r at=0.34,0.99,0.25; elbows roll=-70; neck bend=-6; head bend=-9
+pose m: hand_l at=0.32,1.06,-0.27; hand_r at=0.34,1.05,0.13; elbows roll=-70; neck bend=-6; head bend=-9
+pose r: hand_l at=0.34,0.99,-0.25; hand_r at=0.34,1.18,0.13; elbows roll=-70; neck bend=-6; head bend=-9
+pose n: hand_l at=0.34,1.05,-0.13; hand_r at=0.32,1.06,0.27; elbows roll=-70; neck bend=-6; head bend=-9
+at 0 l
+at 0.1 m
+at 0.2 r
+at 0.3 n
+at 0.4 l
+at 0.5 m
+at 0.6 r
+at 0.7 n
+at 0.8 l
+at 0.9 m
+at 1.0 r
+at 1.1 n
+at 1.2 l
+at 1.3 m
+at 1.4 r
+at 1.5 n
+at 1.6 l
+at 1.7 m
+at 1.8 r
+at 1.9 n
+at 2.0 l
+at 2.1 m
+at 2.2 r
+at 2.3 n
+at 2.4 l
+at 2.5 m
+at 2.6 r
+at 2.7 n
+at 2.8 l
+at 2.9 m
+at 3.0 r
+at 3.1 n
+at 3.2 l
+life 0.5

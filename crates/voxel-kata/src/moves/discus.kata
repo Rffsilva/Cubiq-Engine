@@ -1,0 +1,18 @@
+// Throws a discus: winds back, turns once and a half, lets it fly, written for the engine.
+pose wind: hips turn=-60; foot_l at=0,0,-0.32; foot_r at=0,0,0.32; knees bend=36; arm_r swing=-30 spread=82; elbow_r bend=4; arm_l swing=70 spread=10; elbow_l bend=50; chest twist=40; spine bend=10
+at 0 wind: hips turn=0; arm_r swing=10 spread=60; chest twist=0
+at 0.6 wind: hips turn=60
+at 0.95 wind: hips turn=-40 fwd=0.1; foot_r at=0,0.12,0.36
+at 1.2 wind: hips turn=-170 fwd=0.45 bend=8; foot_l at=0,0.14,-0.30
+at 1.45 wind: hips turn=-270 fwd=0.8; foot_l at=0.26,0,-0.30; foot_r at=-0.16,0,0.26; arm_r swing=-36 spread=80
+at 1.66 wind snap: hips turn=-350 fwd=0.95; foot_l at=0.3,0,-0.26; foot_r at=-0.24,0.04,0.2 point=40; arm_r swing=62 spread=84; arm_l swing=0 spread=60; elbow_l bend=80; chest twist=-10; head bend=-10; knees bend=16
+at 1.95 wind out: hips turn=-430 fwd=1.05; foot_r at=0.22,0,0.14; foot_l at=-0.3,0.12,-0.2; arm_r swing=100 spread=10; elbow_r bend=30; arm_l swing=-20 spread=50; chest twist=-20
+at 2.4 wind stop: hips turn=-470 fwd=1.05; arm_r swing=40 spread=30; elbow_r bend=30; arm_l swing=0 spread=40; chest twist=0
+event 1.66 throw hand_r
+lag 0.03
+plant foot_r 0-0.75
+plant foot_l 0-1.0
+plant foot_r 1.35-1.62
+plant foot_l 1.45-1.72
+plant foot_r 1.95-2.4
+life 0.5

@@ -1,0 +1,6 @@
+flare dust_cloud "a cloud of dust kicked up from dry ground"
+look real
+color main #907d56
+color core #f6e3cd
+color edge #6d5540
+at 0 smoke count=37 pos=-1..1,0.2,0 area=0.58 within=floor dir=out spread=48 speed=0.61..1.7 drag=0.94 rise=0.093 size=0.8>1.8..3:out life=2.9..5 eaten=0.067>0.17>0.27>0.67 rough=0.76 soft=0.36 color=main core=core edge=edge flow=0.56

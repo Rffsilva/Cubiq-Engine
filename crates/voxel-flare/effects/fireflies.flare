@@ -1,0 +1,10 @@
+flare fireflies "fireflies blinking in the dark"
+look real
+// inside: a camera stands in it
+loop 4
+color main #c8f040
+color core #fcffc0
+color edge #3c5c10
+at 0-4 glow rate=24 pos=-2.4..2.4,0.2..2.2,-1.5..1.5 dir=any speed=0.1..0.35 life=1.2..2.4 size=0.24..0.5 fade=0>1>0.3>1>0
+at 0-4 orb rate=24 pos=-2.4..2.4,0.2..2.2,-1.5..1.5 dir=any speed=0.1..0.3 life=1.2..2.4 size=0.03..0.05 fade=0>1>0.2>1>0 color=core
+at 0-4 light size=3 amount=0.4 color=main

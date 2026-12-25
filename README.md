@@ -57,6 +57,9 @@ What is in the box:
 - **Drawn effects** in Flare, a small language for the hits, auras, sword
   trails and beams of anime fights: text in, crisp shapes out, checked in
   words and pictures (`flare_write`).
+- **Game screens** as text with Glass: HUDs, menus and inventories in 14 looks,
+  laid out for every window, checked for what players could not read or
+  reach (`glass_save`, `glass_preview`).
 - **An editor** (`cubiq edit`) for looking around, building by hand and
   leaving notes for the agent on the spot ("make this tower taller").
 

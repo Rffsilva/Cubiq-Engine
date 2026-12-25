@@ -1,0 +1,14 @@
+// Sings into a microphone, the free hand reaching out with the words, written for the engine.
+base cmu/141_20 to=6
+pose mic: hand_r at=0.17,1.46,0.05; arm_r spread=22; arm_l swing=12 spread=12; elbow_l bend=40; head bend=-3
+at 0 mic
+at 0.9 mic: arm_l swing=55 spread=38; elbow_l bend=30; elbow_l roll=-60; chest twist=-8; head bend=-8
+at 1.7 mic: arm_l swing=50 spread=45; elbow_l bend=35; elbow_l roll=-60
+at 2.5 mic: arm_l swing=20 spread=14; elbow_l bend=70; chest bend=5
+at 3.3 mic: arm_l swing=100 spread=30; elbow_l bend=25; elbow_l roll=-50; chest bend=-8; head bend=-14; head twist=-10
+at 4.3 mic: arm_l swing=95 spread=38; elbow_l bend=30; elbow_l roll=-50; chest bend=-7; head bend=-12
+at 5.2 mic: arm_l swing=28 spread=14; elbow_l bend=85
+at 6 mic
+wave knees bend=6 every=0.8
+lag 0.03
+life 1

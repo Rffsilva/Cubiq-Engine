@@ -1,0 +1,7 @@
+flare smoke_wisp "a thin wisp of smoke, as from a blown out candle"
+look real
+loop 3
+color main #aab0b8
+color core #e6eaf0
+color edge #6c737c
+at 0-3 smoke rate=16 dir=up spread=3 drag=0 speed=0.55..0.65 life=3..3.6 size=0.03>0.2 stretch=3>1.8 rough=0.35 soft=0.6 cells=1.5 eaten=0>0.1>0.6 fade=0.7>0.5>0 spin=-10..10 flow=0.5 color=main core=core edge=edge

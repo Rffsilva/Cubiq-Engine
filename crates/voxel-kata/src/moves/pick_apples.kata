@@ -1,0 +1,17 @@
+// Reaches up to pick apples from a tree and puts them in a bag on the hip, written for the engine.
+base cmu/79_41 to=5
+pose up: hand_r at=0.32,1.96,0.10; hand_l at=0.20,0.98,-0.26; chest bend=-8 lean=-5; neck bend=-14; head bend=-18
+pose twist = up: hand_r at=0.24,1.80,0.12; elbow_r roll=50
+pose bag: hand_r at=0.18,1.0,-0.18; hand_l at=0.18,0.98,-0.28; spine bend=8; chest twist=-10; neck bend=10; head bend=12 twist=-10
+at 0 bag
+at 0.8 up
+at 1.1 up
+at 1.35 twist
+at 2.0 bag
+at 2.4 bag
+at 3.2 up: hand_r at=0.22,1.94,0.34; head twist=16
+at 3.5 up: hand_r at=0.22,1.94,0.34; head twist=16
+at 3.75 twist: hand_r at=0.18,1.78,0.32
+at 4.5 bag
+at 5 bag
+lag 0.03

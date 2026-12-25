@@ -1,0 +1,11 @@
+// Floats without gravity, weightless, turning slowly, limbs drifting; a loop, written for the engine.
+loop
+pose a: hips up=0.8 bend=18 lean=6; legs swing=38; knees bend=52; feet point=24; arm_l swing=58 spread=36; arm_r swing=42 spread=54; elbows bend=52; spine bend=8; head bend=4
+pose b: hips up=0.86 bend=6 lean=-6; leg_l swing=52; leg_r swing=24; knee_l bend=70; knee_r bend=38; feet point=28; arm_l swing=40 spread=58; arm_r swing=64 spread=34; elbows bend=44; spine bend=2 lean=5; head bend=-4 twist=10
+pose c: hips up=0.78 bend=22 lean=-2; leg_l swing=28; leg_r swing=50; knee_l bend=44; knee_r bend=72; feet point=22; arm_l swing=66 spread=48; arm_r swing=48 spread=62; elbows bend=60; spine bend=12 lean=-5; head twist=-8
+at 0 a
+at 2 b
+at 4 c
+at 6 a
+lag 0.08
+life 1

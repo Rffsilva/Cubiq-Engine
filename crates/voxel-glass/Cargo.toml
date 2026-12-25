@@ -1,0 +1,16 @@
+[package]
+name = "voxel-glass"
+description = "Glass, a text language for game interfaces: HUDs, menus, inventories and dialogs with their look, motion and focus, turned into flat shapes to draw at any moment, and described in words. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout", "variable-fonts"] }
+
+[dev-dependencies]
+image.workspace = true

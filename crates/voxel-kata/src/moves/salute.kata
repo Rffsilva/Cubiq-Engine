@@ -1,0 +1,13 @@
+// A soldier's salute: the right hand snaps to the brow, holds, drops, written for the engine.
+base cmu/111_28 to=3
+pose down: arm_r swing=2 spread=5; elbow_r bend=8
+pose brow: hand_r at=0.15,1.62,0.19; arm_r twist=-30; elbow_r roll=70
+at 0 down
+at 0.45 down: arm_r swing=8 spread=14; elbow_r bend=30
+at 0.72 brow snap
+at 1.9 brow
+at 2.12 down: arm_r swing=20 spread=18; elbow_r bend=60
+at 2.4 down stop
+at 3 down
+lag 0.03
+life 1

@@ -1,0 +1,12 @@
+// Push-ups on the floor, straight as a board; a loop, written for the engine.
+loop
+lag 0.02
+pose top: hips bend=70 up=-0.53 fwd=0.8; hand_l on=1.24,0.07,-0.25 bend=-75; hand_r on=1.24,0.07,0.25 bend=-75; foot_l on=-0.2,0,-0.08 point=70; foot_r on=-0.2,0,0.08 point=70; neck bend=-14; head bend=-12
+pose low = top: hips bend=83 up=-0.70 fwd=0.86; elbows roll=-20; neck bend=-10; head bend=-10
+at 0 top
+at 0.15 top
+at 0.75 low
+at 0.88 low
+at 1.35 top
+at 1.5 top
+life 1

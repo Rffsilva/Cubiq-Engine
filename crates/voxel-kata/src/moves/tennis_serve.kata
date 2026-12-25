@@ -1,0 +1,19 @@
+// A tennis serve: tosses, bends back, reaches high and hits down, written for the engine.
+pose stand: hips turn=70; foot_l at=0.05,0,-0.22; foot_r at=0,0,0.22; hand_l at=0.32,1.05,0.0; hand_r at=0.30,1.02,0.08; head twist=-60; neck twist=-10; knees bend=8
+pose down: hips turn=74; foot_l at=0.05,0,-0.22; foot_r at=0,0,0.22; hand_l at=0.24,0.78,-0.12; hand_r at=0.02,0.74,0.34; head twist=-60; knees bend=16; spine bend=8
+pose toss: hips turn=66 bend=-10 fwd=0.10; foot_l on=0.05,0,-0.20; foot_r on=-0.1,0,0.18; knees bend=42; arm_l swing=62 spread=118; elbow_l bend=4; hand_r at=-0.18,1.42,0.44; spine lean=10; chest bend=-8; head bend=-24; head twist=-44
+pose drop: hips turn=36 bend=-10 fwd=0.18; foot_l on=0.05,0,-0.20; foot_r on=0.0,0.02,0.10 point=30; knees bend=26; arm_l swing=88 spread=42; elbow_l bend=30; arm_r swing=-20 spread=104 twist=-70; elbow_r bend=132; chest bend=-12; head bend=-26; head twist=-24
+pose hit: hips turn=2 bend=6 fwd=0.30 up=0.16; arm_r swing=168 spread=10; elbow_r bend=6; arm_l swing=26 spread=8; elbow_l bend=88; legs swing=-6; knee_r bend=30; feet point=40; head bend=-20; chest lean=-10
+pose through: hips turn=-22 bend=20 fwd=0.62; foot_l on=0.62,0,-0.12; leg_r swing=-34; knee_r bend=42; hand_r at=0.36,0.70,-0.28; elbow_l bend=78; arm_l swing=12 spread=10; spine bend=22; chest twist=-16; knee_l bend=34
+at 0 stand
+at 0.35 stand
+at 0.75 down
+at 1.3 toss
+at 1.5 toss: hips fwd=0.12
+at 1.68 drop
+at 1.82 hit snap
+at 2.08 through out
+at 2.7 stand: hips turn=10 fwd=0.72; head twist=0; neck twist=0
+event 1.82 hit
+lag 0.03
+life 1

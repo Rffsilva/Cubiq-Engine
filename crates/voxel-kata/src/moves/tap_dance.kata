@@ -1,0 +1,25 @@
+// Tap dancing: quick heels and toes, loose arms; a loop, written for the engine.
+loop
+pose a: hips up=-0.05; foot_l at=0,0,-0.08; foot_r at=0.24,0.05,0.12 point=-24; arm_l swing=34 spread=26; arm_r swing=-10 spread=30; elbows bend=62; spine bend=5
+pose b: hips up=-0.04; foot_l at=0,0,-0.08; foot_r at=0.02,0.0,0.10 point=38; arms swing=10 spread=32; elbows bend=66; spine bend=4
+pose c = mirror a
+pose d = mirror b
+at 0 a
+at 0.15 b
+at 0.30 a: foot_r at=0.2,0,0.16 point=-10
+at 0.45 b: foot_r at=0,0,0.1 point=10
+at 0.60 c
+at 0.75 d
+at 0.90 c: foot_l at=0.2,0,-0.16 point=-10
+at 1.05 d: foot_l at=0,0,-0.1 point=10
+at 1.20 a
+at 1.35 a: foot_r at=0.10,0.14,0.05
+at 1.50 c
+at 1.65 c: foot_l at=0.10,0.14,-0.05
+at 1.80 b
+at 2.1 d
+at 2.4 a
+wave chest twist=7 every=0.6
+wave hips lean=3 every=0.6
+lag 0.02
+life 1

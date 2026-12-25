@@ -1,0 +1,27 @@
+glass character_select "Choose who to play: faces in a row, the chosen one large, strengths as bars."
+look comic
+menu
+preview who="Captain Comet" says="Justice has a nice ring to it!" power=80 speed=55 guard=65 trick=30
+preview cast=[{"icon":"star","on":true},{"icon":"lightning"},{"icon":"skull"},{"icon":"cat"},{"icon":"robot"},{"icon":"ghost"},{"icon":"crown-simple"},{"icon":"lock","dim":true}]
+
+veil
+title "{who}" at=top_left size=120 y=70 enter=left,0.25
+panel at=right w=620
+  quote "{says}"
+  rule
+  col gap=12
+    row gap=16
+      label "Power" w=120
+      bar value=power grow=1 full=bad
+    row gap=16
+      label "Speed" w=120
+      bar value=speed grow=1 full=mana
+    row gap=16
+      label "Guard" w=120
+      bar value=guard grow=1 full=good
+    row gap=16
+      label "Tricks" w=120
+      bar value=trick grow=1 full=xp
+  button ready "Ready!" .primary first icon=check-fat key="Enter"
+row at=bottom gap=12
+  slot face each=cast value=it w=120 h=120 click

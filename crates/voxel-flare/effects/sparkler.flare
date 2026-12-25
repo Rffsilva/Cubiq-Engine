@@ -1,0 +1,10 @@
+flare sparkler "a hand sparkler burning"
+look real
+loop 0.4
+color main #ffc860
+color core #fffdf0
+color edge #b05a10
+at 0-0.4 spark rate=340 within=shell dir=out speed=2.5..5 drag=3 rise=-1 life=0.06..0.2 size=0.012 stretch=16..40
+at 0-0.4 glow size=0.5 rough=1
+at 0-0.4 star size=0.4 rough=1 points=9
+at 0-0.4 light size=4 amount=1.5 color=main

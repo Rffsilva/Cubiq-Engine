@@ -1,0 +1,42 @@
+look arcade "Coin-op: black tube, glowing primary colours, 8-bit letters, blinking everything."
+color ink=#ffffff faint=#9aa3ff deep=#000005 pane=#05051a edge=#3b5bff
+color accent=#ffe600 accent2=#ffe600 gold=#ffe600 good=#00ff66 bad=#ff2020
+color health=#ff2020 health2=#ff2020 mana=#00c8ff mana2=#00c8ff stamina=#00ff66 stamina2=#00ff66 shield=#ffffff shield2=#ffffff xp=#ff3cf0 xp2=#ff3cf0
+style veil fill=black/88 pattern=scan,5,#3b5bff/8
+style panel fill=pane/96 corner=square line=5,edge double=3,9,#ff3cf0 pad=40 shadow=none pattern=scan,5,black/35
+style card fill=clear corner=square line=3,edge/70 double=none pattern=none
+style plate fill=black/70 corner=square line=none pad=12,8
+style text font=press-start size=20 lead=1.6 drop=none
+style title font=press-start size=72 lead=1.2 color=#fff04a>#ff8a00@0.55>#ff2020 drop=6,6,0,#3b1dff halo=18,#ff8a00/35
+style heading font=press-start size=30 color=#00e5ff
+style label font=press-start size=18 track=0 color=#ff3cf0
+style number font=press-start size=28
+style small font=press-start size=18 lead=1.6
+style quote font=press-start size=22 lead=1.7
+style bar h=26 corner=square fill=black line=3,white pad=4 pieces=16 piece_gap=3 ghost=#ff8a00 font=press-start size=14
+style ring thick=12 fill=#1a1a40 full=accent pieces=16 font=press-start size=22
+style button font=press-start size=24 corner=square fill=clear line=none pad=24,14 ease=0
+style button:on fill=clear line=none color=#00e5ff
+style button:focus color=#ffe600 fill=clear line=none icon_color=#ffe600 halo=12,#ffe600/40 stripe=left,8,#ff2020
+style tab font=press-start size=18 corner=square
+style tab:on fill=clear color=#00e5ff stripe=bottom,4,#00e5ff
+style tab:focus fill=clear color=#ffe600 line=none icon_color=#ffe600 stripe=bottom,4,#ffe600
+style toggle font=press-start size=20 full=good
+style toggle:focus full=good
+style slider font=press-start size=20
+style slider:focus full=accent
+style choice font=press-start size=20
+style input font=press-start size=22 corner=square line=3,white fill=black
+style slot corner=square fill=black/80 line=3,edge
+style slot:on line=4,#ffe600 fill=#3b3000
+style slot:focus line=4,white fill=#1a1a50
+style icon icon_color=#ffe600
+style key font=press-start size=18 corner=square fill=#ff2020 color=white line=none pad=10,8
+style rule h=4 fill=edge
+style .primary color=#00ff66 fill=clear
+style .primary:focus fill=clear color=#ffe600 line=none
+style .danger:focus fill=clear color=#ff2020
+style .tip double=none line=3,white
+style title.open drop=6,6,0,#3b1dff
+style text.open drop=3,3,0,black
+style small.open color=#c9ceff

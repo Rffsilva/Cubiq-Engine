@@ -1,0 +1,17 @@
+// Skims a flat stone over water: low sidearm throw, written for the engine.
+pose ready: hips turn=50; foot_l at=0.16,0,-0.26; foot_r at=-0.1,0,0.24; knees bend=24; hand_r at=0.22,1.0,0.22; arm_l swing=20 spread=20; elbow_l bend=30; head twist=-40
+pose back: hips turn=78; foot_l at=0.26,0,-0.34; foot_r at=-0.14,0,0.24; knees bend=48; spine bend=16 lean=12; arm_r swing=-16 spread=74; elbow_r bend=50; arm_l swing=50 spread=40; elbow_l bend=30; head twist=-66; chest twist=16
+pose throw: hips turn=8 fwd=0.3; foot_l on=0.55,0,-0.3; foot_r on=-0.15,0.04,0.2 point=44; knees bend=52; spine bend=20 lean=20; arm_r swing=62 spread=50; elbow_r bend=8; arm_l swing=-10 spread=40; elbow_l bend=50; chest twist=-12
+pose after: hips turn=-30 fwd=0.4; foot_l on=0.55,0,-0.3; foot_r on=-0.14,0.04,0.2 point=54; knees bend=34; spine bend=14 lean=6; arm_r swing=88 spread=-24; elbow_r bend=44; arm_l swing=-14 spread=44; elbow_l bend=36; chest twist=-26; head twist=30
+at 0 ready
+at 0.35 ready
+at 0.85 back
+at 1.12 throw snap
+at 1.36 after out
+at 1.8 after stop: hips turn=-20; chest twist=-14; knees bend=20
+event 1.12 throw hand_r
+lag 0.03
+plant foot_r 0-1.05
+plant foot_l 0-0.6
+plant foot_l 1.08-1.8
+life 1

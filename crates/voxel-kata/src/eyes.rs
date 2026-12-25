@@ -101,6 +101,10 @@ pub struct Seen {
     /// Good or not, what it looks like, the biggest problem and its fix.
     pub verdict: String,
     pub scores: Scores,
+    /// How much like a real person it moves, next to real recordings; not
+    /// for animals. Low in one stretch: that stretch is what looks wrong.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real: Option<crate::real::Real>,
     /// Real movements it looks most like, nearest first.
     pub looks_like: Vec<crate::known::Likeness>,
     pub problems: Vec<Trouble>,
@@ -1520,6 +1524,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
     }
     if let Some(a) = g.fall
         && human
+        && !climbs
         && !(norms::FALL.0..=norms::FALL.1).contains(&a)
     {
         let long = s.flights(0.2).iter().max_by_key(|(a, b)| b - a).map_or((0, 0), |x| *x);
@@ -1670,7 +1675,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
                 if g.dead.len() >= 4 { "bad" } else { "warn" },
                 "dead_parts",
                 format!("these never move: {}", g.dead.join(", ")),
-                "real bodies move as a whole: turn the chest with the arm, sway the free arm, keep the head on the target; or lay a `wave chest bend=2 every=3` under it",
+                "real bodies move as a whole: turn the chest with the arm, sway the free arm, keep the head on the target; or lay a `wave chest bend=2 every=3` under it, or write `life 1`",
             );
         }
         if let Some(x) = g.spread
@@ -1684,7 +1689,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
                     x * 1000.0,
                     norms::SPREAD.0 * 1000.0
                 ),
-                "add `lag 0.03`, start the hips a beat before the chest and the chest before the arm",
+                "add `lag 0.03`, start the hips a beat before the chest and the chest before the arm, or write `life 1`",
             );
         }
     }
@@ -2078,6 +2083,7 @@ fn seen(m: &Motion, meant: Option<&str>, drawn: Option<Drawn>) -> Seen {
     if problems.iter().any(|p| p.level == "bad") {
         overall = overall.min(5.5);
     }
+    let real = human_like(&s).then(|| crate::real::real(m)).flatten();
     let looks_like = if human_like(&s) {
         crate::known::likeness(&s, &f, 3)
     } else {
@@ -2097,6 +2103,13 @@ fn seen(m: &Motion, meant: Option<&str>, drawn: Option<Drawn>) -> Seen {
     if !human_like(&s) {
         verdict += " Not a person, so only the floor, sliding, jolts, shaking, pops and loops are checked: read the timeline and figures for the rest.";
     }
+    if let Some(r) = &real {
+        verdict += &format!(" Moves more like a real person than {:.0} of 100 recordings.", r.score);
+        let low = r.stretches.iter().min_by(|a, b| a[2].total_cmp(&b[2]));
+        if let Some([a, b, x]) = low.filter(|l| l[2] < 10.0 && r.stretches.len() > 1) {
+            verdict += &format!(" Least real from {a:.1} to {b:.1} s ({x:.0}).");
+        }
+    }
     if let Some(m) = meant
         && norms::job(m, &f, &g).is_none()
     {
@@ -2114,6 +2127,7 @@ fn seen(m: &Motion, meant: Option<&str>, drawn: Option<Drawn>) -> Seen {
             job,
             overall,
         },
+        real,
         looks_like,
         problems,
         facts: f,

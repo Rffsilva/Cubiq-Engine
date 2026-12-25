@@ -19,7 +19,7 @@ use voxel_api::render::{CameraPose, FlareShot, Image, look_angles};
 use voxel_api::session::figures::STILL;
 use voxel_api::session::flares::{FlareInfo, FlareSetInfo};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, Session};
-use voxel_flare::{Dummy, Flare, Frame, Kind, Limb, Play, Report, Set, Spot, Stage, View};
+use voxel_flare::{Design, Dummy, Flare, Frame, Kind, Limb, Play, Report, Set, Spot, Stage, View};
 
 use crate::image as im;
 use crate::render_tools::{RENDER_TIMEOUT, image_result, rel, save, size};
@@ -63,6 +63,40 @@ pub struct FlareWriteArgs {
     /// Also draw it at several moments, as flare_look does.
     #[serde(default)]
     pub picture: bool,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct FlareDesignArgs {
+    /// What is seen, in plain words: "a small blue campfire with thick black
+    /// smoke", "an anime punch", "a 3 metre tall waterfall".
+    pub words: String,
+    /// "real" (as a camera sees it) or "drawn" (as in an anime). Left out:
+    /// nature is real, fights and magic are drawn, unless the words say.
+    #[serde(default)]
+    pub look: Option<String>,
+    /// Save it under this name (assets/flares/<name>.flare).
+    #[serde(default)]
+    pub save: Option<String>,
+    #[serde(default)]
+    pub overwrite: bool,
+    /// Also draw it at several moments, as flare_look does.
+    #[serde(default)]
+    pub picture: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FlareDesigned {
+    /// The Flare text and what was understood.
+    #[serde(flatten)]
+    pub design: Design,
+    /// The name it was saved under.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
+    /// The picture, in the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -660,7 +694,7 @@ fn words<T: Serialize>(data: &T) -> Result<CallToolResult, ToolError> {
 #[tool_router(router = flare_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Flare, the engine's language for drawn visual effects (anime hits, auras, sword trails, beams, shockwaves, smoke, flashes of the whole picture): the whole reference, and every ready effect and set of the project and the engine. Read it before flare_write. For small cubes of dust, sparks or rain see effect_save instead.",
+        description = "Flare, the engine's language for visual effects, drawn (anime hits, auras, sword trails, beams, shockwaves, flashes of the whole picture) or lifelike (fire, smoke, water, lightning, snow): the whole reference, and every ready effect and set of the project and the engine. Read it before flare_write; flare_design makes an effect from plain words. For small cubes of dust, sparks or rain see effect_save instead.",
         annotations(read_only_hint = true)
     )]
     async fn flare_language(&self, ct: CancellationToken) -> Result<Json<FlareLanguage>, ToolError> {
@@ -725,6 +759,59 @@ impl VoxelServer {
                 image_result(&img, &said)
             }
             // It is saved: not having a picture is no failure.
+            Err(e) => {
+                said.notes.push(format!("no picture: {e}"));
+                words(&said)
+            }
+        }
+    }
+
+    #[tool(
+        description = "Make a visual effect from plain words: fire, smoke, lightning, explosions, water, snow, aurora, lava, auras, hits, sword trails... Words for colour, size (\"huge\", \"3 metres tall\"), amount (\"thick\"), pace (\"slow\"), length (\"for 2 seconds\"), what comes with it (\"with black smoke\") and what does not (\"without sparks\") are understood. Answers with a short Flare text to use or to change, what was understood, which words were not, and other effects they may mean. look: \"real\" as a camera sees it, \"drawn\" as in an anime. save: a name saves it at once; picture: true draws it. Example: {\"words\": \"a small blue campfire with thick black smoke\", \"save\": \"ghost_fire\", \"picture\": true}.",
+        annotations(destructive_hint = true, idempotent_hint = true),
+        output_schema = schema_for_output::<FlareDesigned>()
+    )]
+    async fn flare_design(&self, ct: CancellationToken, Parameters(a): Parameters<FlareDesignArgs>) -> Result<CallToolResult, ToolError> {
+        let look = match a.look.as_deref() {
+            None => None,
+            Some("real") => Some(voxel_flare::Look::Real),
+            Some("drawn") => Some(voxel_flare::Look::Drawn),
+            Some(l) => return Err(ToolError(ApiError::invalid("look", format!("'{l}' is not real or drawn")))),
+        };
+        let picture = a.picture;
+        let mut said = self
+            .session_call(move |s| {
+                let design = s.flare_design(&a.words, look)?;
+                let mut notes = Vec::new();
+                if let Some(n) = &a.save {
+                    let (_, report) = s.flare_write(n, &design.source, a.overwrite)?;
+                    notes.push(format!("saved; start it in a script: game.flare(\"{n}\", where)"));
+                    notes.extend(report.problems);
+                } else {
+                    notes.push("not saved: give save, or send the text to flare_write".into());
+                }
+                Ok(FlareDesigned {
+                    design,
+                    saved: a.save,
+                    picture: None,
+                    notes,
+                })
+            })
+            .await
+            .map_err(ToolError)?;
+        if !picture {
+            return words(&said);
+        }
+        let look = FlareLookArgs {
+            source: Some(said.design.source.clone()),
+            night: said.design.glows,
+            ..Default::default()
+        };
+        match self.flare_answer(ct, look).await {
+            Ok((seen, img)) => {
+                said.picture = seen.picture;
+                image_result(&img, &said)
+            }
             Err(e) => {
                 said.notes.push(format!("no picture: {e}"));
                 words(&said)

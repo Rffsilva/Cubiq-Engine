@@ -1,0 +1,14 @@
+// Shouts with the hands around the mouth, body leaning into it, written for the engine.
+base cmu/77_02 to=3.4
+pose rest: arms swing=4 spread=8; elbows bend=16
+pose cup: hand_l at=0.18,1.52,-0.10; hand_r at=0.18,1.52,0.10; elbows roll=-10; spine bend=-4; chest bend=-8; head bend=-6
+at 0 rest
+at 0.6 cup
+at 0.85 cup snap: spine bend=8; chest bend=10; head bend=-14; hand_l at=0.26,1.47,-0.10; hand_r at=0.26,1.47,0.10
+at 1.5 cup: spine bend=7; chest bend=8; head bend=-12; hand_l at=0.25,1.47,-0.10; hand_r at=0.25,1.47,0.10
+at 1.85 cup: spine bend=-2
+at 2.05 cup snap: spine bend=9; chest bend=10; head bend=-14; hand_l at=0.26,1.47,-0.10; hand_r at=0.26,1.47,0.10
+at 2.6 cup: spine bend=6; chest bend=6; head bend=-10
+at 3.4 rest
+lag 0.03
+life 1

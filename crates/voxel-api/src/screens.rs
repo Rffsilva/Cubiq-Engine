@@ -1,5 +1,6 @@
 //! Game screens (crate voxel-ui): HUDs and menus, saved as
-//! `assets/ui/<name>.toml`. Games show them to players by name.
+//! `assets/ui/<name>.toml`, or as text in the Glass language in
+//! `assets/ui/<name>.glass`. Games show them to players by name.
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -31,8 +32,8 @@ impl ScreenInfo {
         Self {
             name: name.into(),
             description: c.description.clone(),
-            elements: c.elements.len(),
-            buttons: c.elements.iter().filter(|e| e.clickable()).map(|e| e.id.clone()).collect(),
+            elements: c.count(),
+            buttons: c.buttons(),
             values: c.value_names(),
             warnings: Vec::new(),
         }
@@ -54,6 +55,11 @@ impl Session {
     /// which game screens use before the engine's. Files that are not
     /// fonts are left out.
     pub fn project_fonts(&self) -> Vec<Vec<u8>> {
+        self.named_fonts().into_iter().map(|f| f.1).collect()
+    }
+
+    /// The same with the names Glass styles call them by: their file names.
+    fn named_fonts(&self) -> Vec<(String, Vec<u8>)> {
         let Ok(root) = self.project_root() else { return Vec::new() };
         let Ok(rd) = std::fs::read_dir(root.join("assets").join("fonts")) else {
             return Vec::new();
@@ -71,8 +77,8 @@ impl Session {
         files
             .iter()
             .take(8)
-            .filter_map(|p| std::fs::read(p).ok())
-            .filter(|b| b.len() <= 32 << 20 && voxel_ui::fonts::readable(b))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_lowercase(), std::fs::read(p).ok()?)))
+            .filter(|(_, b)| b.len() <= 32 << 20 && voxel_ui::fonts::readable(b))
             .collect()
     }
 
@@ -86,7 +92,11 @@ impl Session {
         if let Ok(rd) = std::fs::read_dir(self.screens_dir()?) {
             for e in rd.flatten() {
                 let p = e.path();
-                let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".toml")) else {
+                let Some(name) = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(".toml").or(n.strip_suffix(".glass")))
+                else {
                     continue;
                 };
                 if let Ok(c) = self.ui_get(name) {
@@ -99,6 +109,11 @@ impl Session {
 
     pub fn ui_get(&self, name: &str) -> ApiResult<Layout> {
         voxel_project::validate_name("screen", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        if let Some(r) = self.glass_text(name) {
+            return self
+                .glass_read(&r?)
+                .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("assets/ui/{name}.glass {e}")));
+        }
         let p = self.screens_dir()?.join(format!("{name}.toml"));
         match std::fs::read_to_string(&p) {
             Ok(t) => voxel_ui::parse(&t).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display()))),
@@ -106,10 +121,77 @@ impl Session {
         }
     }
 
+    /// The text of a screen written in the Glass language, if it is one.
+    pub fn glass_text(&self, name: &str) -> Option<ApiResult<String>> {
+        let p = self.screens_dir().ok()?.join(format!("{name}.glass"));
+        p.exists()
+            .then(|| std::fs::read_to_string(&p).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))))
+    }
+
+    /// The text of a look: the project's `assets/ui/<name>.look`, or None.
+    pub fn screen_look(&self, name: &str) -> Option<String> {
+        voxel_project::validate_name("look", name).ok()?;
+        std::fs::read_to_string(self.screens_dir().ok()?.join(format!("{name}.look"))).ok()
+    }
+
+    /// The project's own looks: name and what they say about themselves.
+    pub fn screen_looks(&self) -> Vec<(String, String)> {
+        let dir = self.screens_dir().ok().and_then(|d| std::fs::read_dir(d).ok());
+        let mut out: Vec<(String, String)> = dir
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_str()?.strip_suffix(".look")?.to_string();
+                let about = voxel_ui::glass::lang::about(&self.screen_look(&n)?).to_string();
+                Some((n, about))
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Read Glass text with the project's looks and fonts.
+    pub fn glass_read(&self, text: &str) -> Result<Layout, voxel_ui::glass::lang::Fault> {
+        voxel_ui::glass::read(text, &|n| self.screen_look(n), voxel_ui::glass::fonts(&self.named_fonts()))
+    }
+
+    /// Check and save a Glass screen, or a look (its text starts with `look`).
+    pub fn glass_save(&self, name: &str, text: &str) -> ApiResult<Option<ScreenInfo>> {
+        self.writable_root()?;
+        voxel_project::validate_name("screen", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let bad = |e: voxel_ui::glass::lang::Fault| ApiError::invalid("text", format!("line {}: {}", e.line, e.message)).with_hint(e.hint);
+        let look = text.trim_start().starts_with("look ");
+        let info = if look {
+            let find = |n: &str| self.screen_look(n).or_else(|| voxel_ui::glass::lang::builtin_look(n));
+            voxel_ui::glass::lang::parse_look(text, &find).map_err(bad)?;
+            None
+        } else {
+            Some(ScreenInfo::of(name, &self.glass_read(text).map_err(bad)?))
+        };
+        let dir = self.screens_dir()?;
+        let p = dir.join(format!("{name}.{}", if look { "look" } else { "glass" }));
+        if !p.exists() && self.ui_list()?.len() >= MAX_SCREENS {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("a project holds at most {MAX_SCREENS} screens"),
+            ));
+        }
+        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        voxel_project::fsutil::atomic_write(&p, text.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        Ok(info)
+    }
+
     /// Check and save a screen.
     pub fn ui_save(&self, name: &str, c: &Layout) -> ApiResult<ScreenInfo> {
         self.writable_root()?;
         voxel_project::validate_name("screen", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        if self.glass_text(name).is_some() {
+            return Err(ApiError::invalid(
+                "name",
+                format!("'{name}' is a screen in the Glass language; save its text with glass_save, or delete it first"),
+            ));
+        }
         if let Some((f, m)) = c.problems().into_iter().next() {
             return Err(ApiError::invalid(format!("screen.{f}"), m));
         }
@@ -133,7 +215,9 @@ impl Session {
     pub fn ui_delete(&self, name: &str) -> ApiResult<()> {
         self.writable_root()?;
         voxel_project::validate_name("screen", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let p = self.screens_dir()?.join(format!("{name}.toml"));
+        let dir = self.screens_dir()?;
+        let glass = dir.join(format!("{name}.glass"));
+        let p = if glass.exists() { glass } else { dir.join(format!("{name}.toml")) };
         std::fs::remove_file(&p).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 ApiError::new(ErrorCode::NotFound, format!("no screen '{name}'"))

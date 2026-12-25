@@ -1,0 +1,12 @@
+// Climbs a rope hand over hand, the feet clamping it, written for the engine.
+meant climb
+pose hang: hips up=0.30; hand_l on=0.30,2.24,-0.02; hand_r on=0.30,2.04,0.02; legs swing=22 spread=-2; knees bend=28; feet point=20; head bend=-16
+pose tuck: hips up=0.34 bend=-10; hand_l on=0.30,2.24,-0.02; hand_r on=0.30,2.04,0.02; legs swing=92 spread=2; knees bend=104; feet point=10; head bend=-10
+pose push: hips up=0.72; hand_l on=0.30,2.24,-0.02; hand_r on=0.30,2.60,0.02; legs swing=20 spread=-2; knees bend=26; feet point=20; head bend=-18
+pose end: hips up=0.76; hand_l on=0.30,2.74,-0.02; hand_r on=0.30,2.60,0.02; legs swing=24 spread=-2; knees bend=30; feet point=20; head bend=-16
+at 0 hang
+at 0.6 tuck
+at 1.2 push
+at 1.6 end
+at 2.2 end: legs swing=92; knees bend=104; hips up=0.80 bend=-10
+lag 0.03

@@ -1,0 +1,42 @@
+look ember "Dark fantasy: black and old gold, thin lines, carved capitals, embers under the focus."
+color ink=#e9dfc9 faint=#a3957a deep=#0b0907 pane=#15110d edge=#c9a35c
+color accent=#d8ad5f accent2=#8a5f24 gold=#e8c074 good=#9bbf6b bad=#d2553a
+color health=#c2322b health2=#5d0f12 mana=#4f7fc4 mana2=#1d2f66 stamina=#8d9a4a stamina2=#3f4a1c xp=#d8ad5f xp2=#7a5520 shield=#b8c4cc shield2=#5a6872
+style veil fill=deep/60>deep/92 pattern=none
+style panel fill=pane/94>deep/97 corner=square line=1.5,edge/70>edge/25 double=1,7,edge/22 studs=11,gold,corners pad=36 shadow=0,18,60,black/70 pattern=noise,3,black/18
+style card corner=square fill=edge/8>edge/2 line=1,edge/28 studs=none double=none pattern=none
+style plate corner=square fill=deep/82 line=1,edge/38 pad=18,10
+style text font=garamond size=28 lead=1.3
+style title font=cinzel size=86 track=0.06 color=#f6e3b6>#c08f3f lead=1.05 drop=0,3,14,black/80
+style heading font=cinzel size=38 track=0.04 color=gold
+style label font=marcellus size=20 track=0.16 color=accent
+style number font=cinzel size=40 color=ink
+style small font=garamond size=23
+style quote font=garamond size=32
+style bar corner=square fill=deep/88 line=1.5,edge/60>edge/25 pad=3 font=marcellus ghost=#f0d9a8/70
+style ring thick=6 fill=deep/80 full=accent2>accent line=1,edge/40 font=cinzel size=34
+style button font=marcellus size=30 track=0.06 color=ink corner=square fill=clear line=none pad=30,12 min_h=58
+style button:on fill=clear>edge/16 color=gold line=none stripe=left,3,gold
+style button:focus color=#fff2d2 fill=clear>accent/38>clear:right line=none studs=9,gold halo=10,accent/45 icon_color=gold
+style tab font=marcellus size=26 fill=clear line=none corner=square
+style tab:on color=gold fill=clear>edge/16 stripe=bottom,2,gold
+style tab:focus color=#fff2d2 fill=clear>accent/30 line=none studs=none stripe=bottom,2,gold
+style toggle font=garamond size=28 studs=none
+style toggle:focus full=accent studs=none
+style slider font=garamond size=28 studs=none
+style slider:focus full=accent studs=none
+style choice font=garamond size=28 studs=none
+style choice:focus studs=none
+style input font=garamond size=28 corner=square line=1.5,edge/45
+style slot corner=square fill=#1d1711/92>#0c0a08/92 line=1.5,edge/45>edge/18 inner=14,black/60
+style slot:on line=2,gold fill=accent/28>accent/6
+style slot:focus line=2,#fff2d2 glow=16,accent/45
+style icon icon_color=accent
+style key font=marcellus size=20 corner=square fill=edge/14 line=1,edge/60
+style rule h=1.5 fill=clear>edge/80>clear studs=9,gold
+style .primary fill=clear>accent/26>clear:right color=gold line=none
+style .primary:focus fill=clear>accent/50>clear:right color=#fff2d2 line=none
+style .danger:focus fill=clear>bad/45>clear:right color=#ffd9cc studs=9,bad halo=10,bad/40
+style .tip corner=square studs=none double=none
+style title.open drop=0,3,14,black/80
+style small.open color=#cfc0a0

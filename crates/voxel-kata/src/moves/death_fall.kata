@@ -22,3 +22,4 @@ at 2.46 flat: hips fwd=0.56
 at 3.0 flat stop: hips fwd=0.56; head twist=52
 event 0.2 hit
 event 2.22 land
+life 1

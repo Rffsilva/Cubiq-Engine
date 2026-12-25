@@ -1,0 +1,21 @@
+// A volleyball spike: run-up, jump with both arms, hits the ball down, written for the engine.
+pose run: hips fwd=0; foot_l at=0.28,0,-0.12; foot_r at=-0.34,0.04,0.12 point=30; spine bend=14; arm_l swing=-20; arm_r swing=26; elbows bend=60
+pose dip: hips fwd=0.95; foot_l on=1.12,0,-0.18; foot_r on=0.86,0,0.16; knees bend=74; spine bend=26; arms swing=-44 spread=16; elbows bend=10
+pose off: hips fwd=1.15; foot_l on=1.12,0.0,-0.18 point=50; foot_r on=0.86,0.0,0.16 point=50; arms swing=130 spread=14; elbows bend=30; head bend=-10
+pose cock: hips fwd=1.42 bend=-14; arm_l swing=152 spread=14; elbow_l bend=8; arm_r swing=60 spread=108; elbow_r bend=108; knees bend=70; legs swing=-14; chest twist=24 bend=-10; head bend=-18
+pose hit: hips fwd=1.6 bend=8; arm_r swing=162 spread=10; elbow_r bend=8; arm_l swing=24 spread=12; elbow_l bend=70; knees bend=28; legs swing=14; chest twist=-16 bend=10; head bend=-8
+pose land: hips fwd=1.95; foot_l at=0.1,0,-0.2; foot_r at=0,0,0.2; knees bend=62; spine bend=26; hand_r at=0.36,0.9,-0.05; arm_l swing=10 spread=26; elbow_l bend=40
+at 0 run
+at 0.4 dip
+at 0.62 off
+at 0.84 cock
+at 0.98 hit snap
+at 1.24 land
+at 1.7 land stop: knees bend=14; spine bend=6; hips fwd=2.0
+air 0.62-1.24
+event 0.98 hit
+lag 0.03
+plant foot_l 0.38-0.6
+plant foot_r 0.38-0.6
+plant foot_l 0-0.16
+life 1

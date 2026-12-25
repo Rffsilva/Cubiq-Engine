@@ -1,0 +1,16 @@
+flare laser_show "laser beams fanning out over a crowd"
+look real
+loop 2
+color main #30ff70
+color core #e8fff0
+color edge #0a6a30
+at 0-2 beam pos=0,3,0 dir=-1,-0.25,0 long=6 size=0.09 width=0.5 rough=0.4 eaten=0 add=0.8
+at 0-2 beam pos=0,3,0 dir=-0.8,-0.6,0 long=6 size=0.09 width=0.5 rough=0.4 eaten=0 add=0.8
+at 0-2 beam pos=0,3,0 dir=-0.45,-0.9,0 long=6 size=0.09 width=0.5 rough=0.4 eaten=0 add=0.8
+at 0-2 beam pos=0,3,0 dir=0,-1,0 long=6 size=0.09 width=0.5 rough=0.4 eaten=0 add=0.8
+at 0-2 beam pos=0,3,0 dir=0.45,-0.9,0 long=6 size=0.09 width=0.5 rough=0.4 eaten=0 add=0.8
+at 0-2 beam pos=0,3,0 dir=0.8,-0.6,0 long=6 size=0.09 width=0.5 rough=0.4 eaten=0 add=0.8
+at 0-2 beam pos=0,3,0 dir=1,-0.25,0 long=6 size=0.09 width=0.5 rough=0.4 eaten=0 add=0.8
+at 0-2 glow pos=0,3,0 size=1
+at 0-2 smoke count=12 pos=-4..4,0..2.4,0 size=2..3 soft=1 fade=0.3 color=#0f5a2a core=#30c060 edge=#04180c eaten=0 flow=2
+at 0-2 light size=10 amount=1.5 color=main

@@ -1,4 +1,4 @@
-// The sixteen drawings (voxel-flare's `Shape`). In all of them p runs from
+// The drawings (voxel-flare's `Shape`). In all of them p runs from
 // -1 to 1 both ways, s is a small number that differs per seed, and the
 // answer's d is how far inside the outline a pixel lies.
 
@@ -529,6 +529,10 @@ fn shape(q: Quad, uv: vec2<f32>, light: vec2<f32>) -> Ink {
     var p = uv * 2.0 - 1.0;
     if (q.twist != 0.0) {
         p = turn(p, q.twist * TAU * (1.0 - min(length(p), 1.0)));
+    }
+    // Spray and bubbles are lifelike only.
+    if (((q.flags & REAL) != 0u && has_real(q.shape)) || q.shape >= SPRAY) {
+        return real_shape(q, uv, p, s, light);
     }
     var i: Ink;
     switch q.shape {

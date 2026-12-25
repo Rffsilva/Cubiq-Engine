@@ -1,0 +1,7 @@
+flare smoke_plume "a thick column of smoke rising, leaning in the wind"
+look real
+loop 5
+color main #a4a4a3
+color core #f2efec
+color edge #3c3f43
+at 0-5 smoke area=0.13 color=main core=core edge=edge rate=10 dir=0.35,1,0 spread=5 speed=0.6..0.8 drag=0.05 life=5.5..7.5 size=0.2>1..1.7:out eaten=0.08>0>0.3>0.85 rough=0.7 soft=0.2 spin=-6..6 flow=0.4 fade=1>0.9>0.3

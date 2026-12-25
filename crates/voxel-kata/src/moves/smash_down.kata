@@ -1,0 +1,14 @@
+// Lifts something overhead in both hands and smashes it on the ground, written for the engine.
+pose hold: foot_l at=0.10,0,-0.17; foot_r at=-0.08,0,0.17; hand_l at=0.34,1.04,-0.14; hand_r at=0.34,1.04,0.14; spine bend=6
+pose high: hips up=-0.02 bend=-8; foot_l at=0.10,0,-0.17; foot_r at=-0.08,0,0.17 point=20; hand_l at=-0.02,1.96,-0.15; hand_r at=-0.02,1.96,0.15; spine bend=-10; chest bend=-10; elbows bend=40
+pose slam: hips up=-0.26 bend=42; foot_l at=0.10,0,-0.17; foot_r at=-0.08,0,0.17; hand_l at=0.52,0.60,-0.17; hand_r at=0.52,0.60,0.17; spine bend=26; chest bend=12; neck bend=-6
+at 0 hold
+at 0.35 hold
+at 0.95 high
+at 1.05 high
+at 1.27 slam snap
+at 1.5 slam: hand_l at=0.36,0.52,-0.26; hand_r at=0.36,0.52,0.26
+at 2.3 hold: arms swing=8 spread=14; elbows bend=24
+lag 0.03
+event 1.22 hit
+life 1

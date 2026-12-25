@@ -1,0 +1,24 @@
+// Washes the hands at a sink, rubbing them round each other; a loop, written for the engine.
+base cmu/79_90 to=4
+pose a: hand_l at=0.38,0.98,-0.04; hand_r at=0.36,1.01,0.04; elbows roll=30; spine bend=14; chest bend=6; neck bend=10; head bend=16
+pose b: hand_l at=0.35,1.01,-0.03; hand_r at=0.40,0.98,0.05; elbow_l roll=-20; elbow_r roll=60; spine bend=14; chest bend=6; neck bend=10; head bend=16
+at 0 a
+at 0.25 b
+at 0.5 a
+at 0.75 b
+at 1.0 a
+at 1.25 b
+at 1.5 a: elbow_l roll=-40; hand_r at=0.37,1.03,0.0
+at 1.75 b
+at 2 a: elbow_l roll=-40; hand_r at=0.37,1.03,0.0
+at 2.25 b
+at 2.5 a
+at 2.75 b
+at 3 a
+at 3.25 b
+at 3.5 a
+at 3.75 b
+at 4 a
+lag 0.03
+wave chest twist=2 every=0.5
+life 0.5

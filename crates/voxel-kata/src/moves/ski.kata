@@ -1,0 +1,12 @@
+// Skis down a slope in short turns, knees together, poles in the hands; a loop, written for the engine.
+loop
+pose left: hips up=-0.26 bend=26 turn=-16 lean=-14; foot_l at=0.14,0,-0.02; foot_r at=0.06,0,0.22; hand_l at=0.46,0.98,-0.34; hand_r at=0.42,0.92,0.36; elbows roll=20; spine bend=14 lean=12; chest twist=14; neck bend=-12
+pose mid: hips up=-0.13 bend=16; foot_l at=0.10,0,-0.10; foot_r at=0.10,0,0.10; hand_l at=0.44,1.06,-0.32; hand_r at=0.44,1.06,0.32; spine bend=12; neck bend=-10
+pose right = mirror left
+at 0 mid
+at 0.5 left
+at 0.9 mid
+at 1.4 right
+at 1.8 mid
+lag 0.03
+life 1

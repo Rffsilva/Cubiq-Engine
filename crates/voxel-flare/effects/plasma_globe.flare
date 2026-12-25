@@ -1,0 +1,11 @@
+flare plasma_globe "threads of plasma in a glass ball"
+look real
+loop 2
+color main #c060ff
+color core #ffe8ff
+color edge #3a1080
+at 0-2 bolt count=9 dir=any long=0.5 size=0.28 width=0.09 points=2 rough=0.6 jag=0.16 eaten=0 boil=7
+at 0-2 orb size=0.4 eaten=0
+at 0-2 glow size=1.25 fade=0.45 color=#5a28c0
+at 0-2 bubble size=1.1 color=main
+at 0-2 light size=4 amount=1 color=main

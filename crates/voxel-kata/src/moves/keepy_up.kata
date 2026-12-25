@@ -1,0 +1,17 @@
+// Juggles a football with the feet, keepy-uppy; a loop, written for the engine.
+loop
+pose l: leg_l swing=44 spread=4; knee_l bend=24; foot_l point=18; foot_r on=0,0,0.10; arms spread=40 swing=6; elbows bend=36; spine bend=8 lean=5; neck bend=10; head bend=16; knee_r bend=16
+pose r: leg_r swing=44 spread=4; knee_r bend=24; foot_r point=18; foot_l on=0,0,-0.10; arms spread=42 swing=2; elbows bend=36; spine bend=8 lean=-5; neck bend=10; head bend=16; knee_l bend=16
+pose knee: leg_r swing=84 spread=4; knee_r bend=88; foot_l on=0,0,-0.10; arms spread=50 swing=8; elbows bend=36; spine bend=4 lean=-5; neck bend=6; head bend=12; knee_l bend=12
+pose mid: foot_l on=0,0,-0.10; foot_r on=0,0,0.10; knees bend=18; arms spread=32 swing=8; elbows bend=36; spine bend=9; neck bend=8; head bend=14
+at 0 mid
+at 0.24 r snap
+at 0.5 mid
+at 0.74 l snap
+at 1.0 mid
+at 1.26 knee
+at 1.56 mid
+at 1.8 r snap
+at 2.06 mid
+lag 0.03
+life 0.5

@@ -1,0 +1,11 @@
+flare sun_flare "the glare of the sun in a lens"
+look real
+loop 4
+color main #ffd890
+color core #ffffff
+color edge #a06830
+at 0-4 star size=3 points=8 width=0.6 eaten=0
+at 0-4 glow size=4.5 fade=0.7
+at 0-4 bubble pos=0,-0.9,0.7 size=0.3 color=#a0e0a0 fade=0.6
+at 0-4 bubble pos=0,-1.5,1.2 size=0.55 color=#e0a0d0 fade=0.6
+at 0-4 light size=30 amount=3 color=main

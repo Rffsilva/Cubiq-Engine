@@ -1,0 +1,15 @@
+glass loading "Waiting: where you are going, how far it is, and something worth reading."
+look royal
+menu
+preview place="The Saltmarsh" chapter="Chapter 2" done=64 tip="Lanterns burn longer in still air. Close the door behind you."
+
+shape w=full h=full at=center fill=deep>pane
+col at=bottom_left w=900 gap=8 across=start
+  label "{chapter}"
+  title "{place}"
+  space h=20
+  text "{tip}" max_w=760
+row at=bottom_right gap=16
+  number "{done}%"
+  icon circle-notch loop=spin,1.4 icon_size=48
+bar value=done at=bottom y=0 w=full h=8 full=accent corner=square line=none pad=0

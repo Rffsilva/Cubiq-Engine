@@ -1,0 +1,71 @@
+glass skill_tree "A skill tree: three branches that grow, points to spend, and what the picked one does."
+look orbit
+menu
+preview points=3 picked="Chain lightning" rank=2 ranks=5 about="Lightning jumps to 2 more enemies. Each jump keeps 70% of the damage." next="3 more enemies at rank 3" cost=1
+preview storm=[{"icon":"lightning","on":true,"count":2},{"icon":"cloud-lightning","on":true},{"icon":"waves"},{"icon":"tornado","dim":true}]
+preview fire=[{"icon":"fire","on":true},{"icon":"flame"},{"icon":"meteor","dim":true},{"icon":"sun","dim":true}]
+preview frost=[{"icon":"snowflake"},{"icon":"wind"},{"icon":"mountains","dim":true},{"icon":"diamond","dim":true}]
+
+veil
+row at=center gap=24 across=fill
+  panel w=860
+    row along=apart
+      heading "Skill tree"
+      row gap=10
+        label "Points"
+        number "{points}" .accent
+    row gap=20 along=apart
+      col gap=0 across=middle grow=1
+        slot storm4 value=storm.4 w=116 h=116 click corner=diamond
+        stack w=214 h=54
+          shape at=left x=40 w=70 h=5 turn=-44 fill=mana/45
+          shape at=right x=-40 w=70 h=5 turn=44 fill=mana/45
+        row gap=30
+          slot storm2 value=storm.2 w=92 h=92 click corner=ellipse
+          slot storm3 value=storm.3 w=92 h=92 click corner=ellipse
+        stack w=214 h=54
+          shape at=left x=40 w=70 h=5 turn=44 fill=mana
+          shape at=right x=-40 w=70 h=5 turn=-44 fill=mana/45
+        slot storm1 value=storm.1 w=104 h=104 click corner=ellipse
+        space h=14
+        label "Storm"
+      col gap=0 across=middle grow=1
+        slot fire4 value=fire.4 w=116 h=116 click corner=diamond
+        stack w=214 h=54
+          shape at=left x=40 w=70 h=5 turn=-44 fill=bad/45
+          shape at=right x=-40 w=70 h=5 turn=44 fill=bad/45
+        row gap=30
+          slot fire2 value=fire.2 w=92 h=92 click corner=ellipse
+          slot fire3 value=fire.3 w=92 h=92 click corner=ellipse
+        stack w=214 h=54
+          shape at=left x=40 w=70 h=5 turn=44 fill=bad
+          shape at=right x=-40 w=70 h=5 turn=-44 fill=bad/45
+        slot fire1 value=fire.1 w=104 h=104 click corner=ellipse
+        space h=14
+        label "Fire"
+      col gap=0 across=middle grow=1
+        slot frost4 value=frost.4 w=116 h=116 click corner=diamond
+        stack w=214 h=54
+          shape at=left x=40 w=70 h=5 turn=-44 fill=shield/45
+          shape at=right x=-40 w=70 h=5 turn=44 fill=shield/45
+        row gap=30
+          slot frost2 value=frost.2 w=92 h=92 click corner=ellipse
+          slot frost3 value=frost.3 w=92 h=92 click corner=ellipse
+        stack w=214 h=54
+          shape at=left x=40 w=70 h=5 turn=44 fill=shield
+          shape at=right x=-40 w=70 h=5 turn=-44 fill=shield/45
+        slot frost1 value=frost.1 w=104 h=104 click corner=ellipse
+        space h=14
+        label "Frost"
+  panel w=440
+    label "Rank {rank} of {ranks}"
+    heading "{picked}"
+    bar value=rank max=ranks pieces=5 h=14 .accent
+    rule
+    text "{about}"
+    row gap=10
+      icon arrow-fat-up .good icon_size=26
+      text "{next}" .good grow=1
+    space grow=1
+    button learn "Learn for {cost} point" .primary first off=points<1 text=center
+    button close "Back" .quiet key="Esc" text=center

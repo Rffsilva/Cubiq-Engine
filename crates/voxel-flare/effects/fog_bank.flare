@@ -1,0 +1,10 @@
+flare fog_bank "thick fog lying over the ground"
+look real
+// inside: a camera stands in it
+loop 8
+color main #c6ccd0
+color core #e4e8ea
+color edge #a0a8ae
+at 0-8 smoke count=16 pos=-9..9,0..1.2,3 size=5..8 stretch=0.45 soft=1 rough=0.3 cells=1 fade=0.9 eaten=0 flow=0.4 dir=1,0,0 speed=0.1..0.3 color=main core=core edge=edge
+at 0-8 smoke count=16 pos=-9..9,0..0.9,0 size=5..8 stretch=0.45 soft=1 rough=0.3 cells=1 fade=0.7 eaten=0 flow=0.4 dir=1,0,0 speed=0.1..0.3 color=main core=core edge=edge
+at 0-8 smoke count=16 pos=-9..9,0.8..2,5 size=5..8 stretch=0.45 soft=1 rough=0.3 cells=1 fade=0.5 eaten=0 flow=0.4 dir=1,0,0 speed=0.1..0.3 color=main core=core edge=edge

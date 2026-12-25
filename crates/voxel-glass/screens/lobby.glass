@@ -1,0 +1,36 @@
+glass lobby "Before a match: who is here, who is ready, the map, and the start."
+look tactical
+menu
+preview map="Dry Harbour" mode="Hold the crane" code="KITE-42" kit="Medic" ready=3 here=4 most=8 wait=12
+preview players=[{"name":"You","ready":true,"ping":14},{"name":"Osk","ready":true,"ping":31},{"name":"Juno","ready":false,"ping":48},{"name":"Rell","ready":true,"ping":22}]
+
+veil
+col at=center w=1360 gap=20
+  row along=apart across=end
+    col gap=0
+      label "{mode}"
+      title "{map}" size=88
+    col gap=0 across=end
+      label "Room code"
+      number "{code}" size=48
+  row gap=20 across=fill
+    panel grow=1
+      row along=apart
+        heading "Players"
+        small "{here} of {most}"
+      col gap=6
+        card each=players pad=16,10
+          row gap=14
+            icon user icon_size=28
+            text "{it.name}" grow=1
+            small "{it.ping} ms"
+            label "Ready" .good if=it.ready
+            label "Not yet" .faint if=!it.ready
+    panel w=420
+      heading "Your kit"
+      choice "" value=kit options=Assault|Medic|Scout
+      text "{ready} of {here} ready"
+      bar value=ready max=here h=10 full=good
+      space grow=1
+      button ready "Ready" .primary first icon=check
+      button leave "Leave" .quiet
