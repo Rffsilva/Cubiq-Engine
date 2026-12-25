@@ -1,47 +1,69 @@
-glass shooter_hud "A shooter: crosshair, ammunition, health and armour, score, map, who shot whom."
+glass shooter_hud "A shooter: crosshair, ammunition, health and armour, map, score, what you just did, who shot whom."
 look tactical
 hud
-preview health=64 armour=80 ammo=24 clip=30 spare=120 gun="KV-9 carbine" nades=2 score_us=47 score_them=39 goal=75 clock="06:12" low=false reloading=false
-preview feed=[{"by":"Osk","to":"Rell","us":true},{"by":"Viper","to":"Juno","us":false},{"by":"You","to":"Tamsin","us":true}]
+preview health=64 armour=80 ammo=24 clip=30 spare=120 gun="KV-9 carbine" nades=2 kits=1 score_us=47 score_them=39 goal=75 clock="06:12" reloading=false place="Crane yard"
+preview did="Tamsin down" points=100
+preview feed=[{"by":"Osk","to":"Rell"},{"by":"Viper","to":"Juno"},{"by":"You","to":"Tamsin"}]
+preview near=[{"x":-52,"y":-30,"color":"#8fd0ff"},{"x":44,"y":38,"color":"#8fd0ff"},{"x":-20,"y":62,"color":"#8fd0ff"},{"x":36,"y":-62,"color":"#ff6a55"},{"x":76,"y":-34,"color":"#ff6a55"}]
 
-stack crosshair at=center w=56 h=56 if=!reloading
-  shape at=top w=3 h=16 fill=white/90
-  shape at=bottom w=3 h=16 fill=white/90
-  shape at=left w=16 h=3 fill=white/90
-  shape at=right w=16 h=3 fill=white/90
-  shape at=center w=4 h=4 fill=accent
-label "Reloading" at=center y=60 if=reloading loop=blink,0.6
+stack crosshair at=center w=84 h=84 if=!reloading
+  shape at=top w=4 h=22 fill=white shadow=0,0,5,black/80
+  shape at=bottom w=4 h=22 fill=white shadow=0,0,5,black/80
+  shape at=left w=22 h=4 fill=white shadow=0,0,5,black/80
+  shape at=right w=22 h=4 fill=white shadow=0,0,5,black/80
+  shape at=center w=6 h=6 fill=accent corner=ellipse
+label "Reloading" at=center y=70 if=reloading loop=blink,0.6
+
+row did at=center y=130 gap=12 if=did enter=pop,0.15
+  icon skull icon_size=30 .bad
+  text "{did}" size=28
+  number "{points:+}" size=34 color=accent
+
+col map at=top_left gap=6
+  stack w=280 h=230
+    shape w=full h=full fill=deep/80 line=2,edge/50 pattern=grid,40,ink/14
+    shape at=center w=60 h=100 x=-60 y=20 fill=ink/14
+    shape at=center w=90 h=46 x=60 y=-20 fill=ink/14
+    shape each=near at=center x={it.x} y={it.y} w=14 h=14 corner=ellipse fill={it.color} line=2,black/70
+    icon navigation-arrow at=center icon_size=30 icon_color=white
+  small "{place}"
 
 plate score at=top y=26 gap=22
-  number "{score_us}" size=40 color=#8fd0ff count
-  col gap=4 w=150 across=fill
-    small "{clock}" text=center color=ink
+  number "{score_us}" size=48 color=#8fd0ff count
+  col gap=6 w=190 across=fill
+    number "{clock}" size=30 text=center color=ink
     row gap=4
-      bar value=score_us max=goal h=6 grow=1 full=#8fd0ff back=yes
-      bar value=score_them max=goal h=6 grow=1 full=bad
-  number "{score_them}" size=40 color=#ff7a66 count
+      bar value=score_us max=goal h=8 grow=1 full=#8fd0ff back=yes
+      bar value=score_them max=goal h=8 grow=1 full=bad
+  number "{score_them}" size=48 color=#ff7a66 count
 
 col feed at=top_right gap=6 across=end
   plate each=feed enter=right,0.2
-    text "{it.by}" size=23
-    icon crosshair-simple icon_size=22 icon_color=accent
-    text "{it.to}" size=23 .faint
+    text "{it.by}" size=24
+    icon crosshair-simple icon_size=24 icon_color=accent
+    text "{it.to}" size=24 .faint
 
-col vitals at=bottom_left w=380 gap=8
-  row gap=14 across=end
-    icon plus icon_size=34
-    number "{health}" size=76 react=health,punch count
-    row gap=6
-      icon shield icon_size=24 icon_color=shield
-      number "{armour}" size=34 color=shield count
-  bar value=health h=10 .health
-  bar value=armour h=6 .shield
+plate vitals at=bottom_left pad=22,14 gap=18
+  icon plus icon_size=44
+  col w=330 gap=8 across=fill
+    row along=apart across=end
+      number "{health}" size=80 react=health,punch count
+      row gap=6
+        icon shield icon_size=28 icon_color=shield
+        number "{armour}" size=42 color=shield count
+    bar value=health h=16 .health react=health,flash
+    bar value=armour h=10 .shield pieces=4
 
-col gun at=bottom_right gap=2 across=end
-  label "{gun}"
-  row gap=12 across=end
-    number "{ammo}" size=96 react=ammo,punch
-    number "/ {spare}" size=40 color=faint
-  row gap=8
-    icon bomb icon_size=26
-    number "{nades}" size=30
+plate gun at=bottom_right pad=22,14
+  col w=380 gap=8 across=fill
+    row along=apart across=end
+      label "{gun}"
+      row gap=8
+        icon bomb icon_size=28
+        number "{nades}" size=30
+        icon first-aid-kit icon_size=28
+        number "{kits}" size=30
+    row along=end across=end gap=12
+      number "{ammo}" size=104 react=ammo,punch
+      number "/ {spare}" size=46 color=faint
+    bar value=ammo max=clip pieces=30 h=16 full=accent

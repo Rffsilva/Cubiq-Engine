@@ -134,7 +134,7 @@ pub(super) const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("dial", &["Dial tone", "Telephone dialing, DTMF"]),
     ("tv", &["Television", "Speech"]),
     ("television", &["Television", "Speech"]),
-    ("radio", &["Radio", "Speech"]),
+    ("radio", &["Radio", "Static"]),
     ("cash", &["Cash register"]),
     ("switch", &["Clicking", "Tick"]),
     ("police", &["Police car (siren)"]),

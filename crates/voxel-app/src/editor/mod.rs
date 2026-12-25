@@ -565,6 +565,8 @@ struct EditorApp {
     objects_stale: bool,
     /// Rigs of the editor's project (level entities, the Animation tab).
     rigs: figures::RigCache,
+    /// Buildings coming down in the game.
+    ruins: crate::ruins::Ruins,
     edit_animators: figures::Animators,
     sound: sound::GameSound,
     started: std::time::Instant,
@@ -730,6 +732,7 @@ impl EditorApp {
             object_missing: Default::default(),
             models_due: None,
             rigs: Default::default(),
+            ruins: Default::default(),
             edit_animators: Default::default(),
             sound: sound::GameSound::for_test(args.test.mute, args.test.record.is_some()),
             started: std::time::Instant::now(),
@@ -1834,6 +1837,7 @@ impl EditorApp {
             self.game.as_mut().unwrap().smooth_things(&mut inst, models);
             if self.game.as_ref().is_some_and(|g| g.alone.is_none()) {
                 inst.extend(self.particle_objects());
+                inst.extend(self.ruin_objects());
             }
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
@@ -1929,6 +1933,37 @@ impl EditorApp {
             crate::people_draw::show(&mut g.eng.renderer, &people, &mut self.people_meshes);
             g.eng.renderer.objects.set_instances(inst);
         }
+    }
+
+    /// Buildings coming down in the game: their pieces and dust.
+    fn ruin_objects(&mut self) -> Vec<voxel_render::ObjectInstance> {
+        let (Some(game), Some(g)) = (&mut self.game, &mut self.gfx) else {
+            return Vec::new();
+        };
+        let (list, t) = game.buildings();
+        let r = &mut g.eng.renderer;
+        self.ruins.keep(&mut r.objects, |id| list.iter().any(|b| b.0 == id));
+        let session = &game.client.core.session;
+        let eye = g.eng.camera.pos.to_metres();
+        for (id, foot, name, how) in list {
+            // Its model may still be on its way.
+            if !self.ruins.knows(id)
+                && let Ok((_, model, _)) = session.prefab_object(&name)
+            {
+                self.ruins.add(&r.objects, eye, crate::ruins::Building { id, foot, model, how });
+            }
+        }
+        if self.ruins.is_empty() {
+            return Vec::new();
+        }
+        let queue = &r.ctx.queue;
+        self.ruins.show(&mut r.objects, queue, t, |objects, material| {
+            let id = session
+                .materials()
+                .resolve("material", &voxel_api::MaterialRef::Name(material.into()))
+                .ok()?;
+            crate::ruins::cube(objects, queue, id)
+        })
     }
 
     /// The player's own arm, or what it holds, in front of the camera.
@@ -2617,6 +2652,9 @@ impl EditorApp {
     /// Stop the running game and forget what belonged to it.
     fn close_game(&mut self) -> bool {
         let Some(mut game) = self.game.take() else { return false };
+        if let Some(g) = &mut self.gfx {
+            self.ruins.keep(&mut g.eng.renderer.objects, |_| false);
+        }
         if let Some(g) = &mut self.gfx {
             g.eng.set_lamps([]);
             g.eng.set_flares(&Default::default(), 1.0);

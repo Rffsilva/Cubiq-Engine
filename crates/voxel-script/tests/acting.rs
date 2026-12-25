@@ -348,6 +348,7 @@ fn pictured(core: &ServerCore, name: &str, back: f64) -> (Vec<voxel_api::render:
     use voxel_api::session::figures::{Figure, STILL, playing};
     let e = core.sim.entities.values().find(|e| e.name == name).unwrap();
     let f = Figure {
+        collapse: None,
         id: e.id.0,
         pos: e.pos(),
         yaw: e.yaw,

@@ -53,6 +53,13 @@ async fn rules_are_set_tried_and_played() {
     );
     let t = ok(&mut c, "break_test", json!({"pos": [4, 1.5, 2], "radius": 0.5, "power": 10})).await;
     assert!(t["held"]["shrine"].as_u64().unwrap() > 100, "{t}");
+    let house = json!({"min": [3.5, 0, -3], "max": [9, 4, 3]});
+    let t = ok(&mut c, "collapse_test", house).await;
+    assert!(
+        t["falls"]["brick_red"].as_u64().unwrap() > 1000 && t["held"]["rock"].as_u64().unwrap() > 1000,
+        "{t}"
+    );
+    assert!(t["summary"].as_str().unwrap().contains("rubble"), "{t}");
     let far = c.call("break_test", json!({"pos": [0, 0, 0], "radius": 50})).await.unwrap();
     assert!(!far.ok && far.text.contains("radius"), "{}", far.text);
 

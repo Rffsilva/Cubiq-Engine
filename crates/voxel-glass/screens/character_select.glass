@@ -1,27 +1,41 @@
-glass character_select "Choose who to play: faces in a row, the chosen one large, strengths as bars."
+glass character_select "Choose who to play: the chosen one large on the left, a wall of faces, strengths as bars."
 look comic
 menu
-preview who="Captain Comet" says="Justice has a nice ring to it!" power=80 speed=55 guard=65 trick=30
-preview cast=[{"icon":"star","on":true},{"icon":"lightning"},{"icon":"skull"},{"icon":"cat"},{"icon":"robot"},{"icon":"ghost"},{"icon":"crown-simple"},{"icon":"lock","dim":true}]
+style .face fill=pane/85
+style .face:on fill=pane/95 line=5,accent
+style .face:focus fill=pane line=5,gold color=ink icon_color=accent
+preview who="Captain Comet" kind="All-rounder" says="Justice has a nice ring to it!" face="star" power=80 speed=55 guard=65 trick=30
+preview cast=[{"icon":"star","name":"Comet","on":true},{"icon":"lightning","name":"Volt"},{"icon":"skull","name":"Morrow"},{"icon":"cat","name":"Jinx"},{"icon":"robot","name":"Unit 9"},{"icon":"ghost","name":"Wisp"},{"icon":"crown-simple","name":"Regent"},{"icon":"fire","name":"Cinder"},{"icon":"paw-print","name":"Bruno"},{"icon":"detective","name":"Slate"},{"icon":"alien","name":"Zib"},{"icon":"lock","name":"Locked","dim":true}]
 
 veil
-title "{who}" at=top_left size=120 y=70 enter=left,0.25
-panel at=right w=620
-  quote "{says}"
-  rule
-  col gap=12
+heading "Choose your fighter" at=top size=64
+
+row at=center y=40 w=92% gap=36 across=middle
+  panel chosen w=520 enter=left,0.25
+    stack w=full h=360
+      shape w=full h=full fill=accent/50>accent/8 pattern=rays,30,white/10
+      icon "{face}" icon_size=270
+    heading "{who}" size=56
+    small "{kind}"
+    col gap=10
+      row gap=16
+        label "Power" w=120
+        bar value=power grow=1 full=bad
+      row gap=16
+        label "Speed" w=120
+        bar value=speed grow=1 full=mana
+      row gap=16
+        label "Guard" w=120
+        bar value=guard grow=1 full=good
+      row gap=16
+        label "Tricks" w=120
+        bar value=trick grow=1 full=xp
+  col grow=1 gap=22 across=fill
+    grid cols=4 gap=16 stagger=0.02
+      button face .face each=cast on=it.on off=it.dim enter=pop,0.15 pad=10,12 h=212
+        col gap=6 across=middle along=middle w=full
+          icon "{it.icon}" icon_size=112
+          text "{it.name}" text=center color=ink w=full if=!it.dim
     row gap=16
-      label "Power" w=120
-      bar value=power grow=1 full=bad
-    row gap=16
-      label "Speed" w=120
-      bar value=speed grow=1 full=mana
-    row gap=16
-      label "Guard" w=120
-      bar value=guard grow=1 full=good
-    row gap=16
-      label "Tricks" w=120
-      bar value=trick grow=1 full=xp
-  button ready "Ready!" .primary first icon=check-fat key="Enter"
-row at=bottom gap=12
-  slot face each=cast value=it w=120 h=120 click
+      quote "{says}" grow=1 color=white
+      button ready "Ready!" .primary first icon=check-fat key="Enter" w=360

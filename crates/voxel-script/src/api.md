@@ -132,6 +132,7 @@ end)
 | `"overrun"` | script, at, rest | a script ran out of time last tick: its name, the line it was at, seconds it rests (0 none, -1 for good) |
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 | `"broken"` | b | an object with a `breaks` property broke (see "Breaking things"): `b = {id, name, pos, by, pieces, gone}`; `by` is who struck it (may be nil), `pieces` how many parts came off, `gone` is true when nothing of it still stands (else `id` is what is left) |
+| `"collapse"` | b | a building of `game.collapse` gave way, and again when it lies on the ground: `b = {id, name, min, max, by, down}`, `down` false then true |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
 | `"no_way"` | who | no way leads all the way to where a character was sent (`walk_to`, `follow`): it walks as close as it can, or stays put with `whole = true` |
@@ -1019,6 +1020,37 @@ or here).
   never break. Use `"broken"` for the score, the loot
   or the alarm. Pieces are `"debris"` with the object's name; at most
   200 loose bodies exist, the oldest go first.
+- `game.collapse{min = {0, 0, 0}, max = {7, 10, 8}}`: a whole building
+  comes down: it breaks into big pieces, dust rolls out, and rubble stays.
+  Made for many at once (a street, a city): the pieces are only drawn, not
+  simulated, so fifty houses in five seconds hardly cost the game a thing.
+  Everything solid in the box falls, so start it at the ground (`min` y)
+  and leave a little room around the walls; at most 16,384 cubic metres,
+  larger ones in several boxes, each from the ground up. Returns `{id,
+  falls, down}`: its entity, and in how many seconds it gives way (0.4 or
+  more: players get its pieces ready) and lies on the ground. Fields, all
+  optional:
+  - `name`, `by`: told to `"collapse"` handlers.
+  - `delay` (0): seconds until it gives way, at most 600. Give the houses
+    of a street each their own, all in one tick if you like (64 a tick).
+  - `toward`: the way it topples, `{x, y, z}` (y does not count, and
+    longer than 1 is as 1); away from the blast. Without it, it goes straight down.
+  - `pieces` (24): into about how many it breaks, 1 to 64; fewer are drawn
+    from afar.
+  - `rubble` (0.35): the share of it that stays as a heap, 0 to 1.
+  - `dust` (1): how much, 0 to 3, of `dust_material` ("concrete").
+  - `power` (10): what is stronger, and kept places, stay standing.
+  - `sound` ("break"), `land_sound` ("impact"): `""` for none.
+
+  What leaned on it (a bridge, a sign) falls as debris. Furniture is not
+  in the voxels: remove or break the entities inside on `"collapse"`.
+  People never break; who is in the way is put on top of the rubble, so
+  deal the damage yourself. Counts as a voxel edit; at most 256 at once.
+- `game.collapse_check{...}`: the same without doing it: `{falls =
+  {brick_red = 90000}, held = {rock = 200}, rubble_m = 0.6, seconds = 2}`.
+  It reads the building at once: the game stands still for some 50 ms for
+  a house (not counted as your script's time), so use it while building
+  the game; the tool `collapse_test` does the same.
 
 ```lua
 game.on("action", function(player, which, aim, eye)
