@@ -651,10 +651,11 @@ fn features(
     cells: &mut [(IVec3, Paint, u32)],
     told: &mut [Told],
 ) {
-    // Finer voxels show the real ones.
-    if !(0.005..0.05).contains(&cell) {
+    // Finer voxels show the real eyes, but still need the brows.
+    if !(0.002..0.05).contains(&cell) {
         return;
     }
+    let real = cell < 0.005;
     let m = f.model;
     let eyes = body.eyes(m);
     if eyes.is_empty() {
@@ -695,13 +696,25 @@ fn features(
             skin(p, e.front).map(|s| s.0)
         };
         // The outer corner first, the inner one where there is room.
-        if cell < 0.0165 {
+        if !real && cell < 0.0165 {
             new.extend(side(1).map(|i| (i, white)));
         }
-        if cell < 0.0105 {
+        if !real && cell < 0.0105 {
             new.extend(side(-1).map(|i| (i, white)));
         }
-        new.push((i, dark));
+        if real {
+            // They keep each of their colours.
+            let far = (0.014 / cell).ceil() as i32;
+            for k in 0..(2 * far + 1).pow(3) {
+                let n = 2 * far + 1;
+                let q = mid + IVec3::new(k % n, k / n % n, k / n / n) - far;
+                if let Some(j) = grid.get(q).filter(|j| own(*j)) {
+                    new.push((j, cells[j].1));
+                }
+            }
+        } else {
+            new.push((i, dark));
+        }
         let Some((line, colour)) = &e.brow else { continue };
         if cell > 0.017 {
             continue;
