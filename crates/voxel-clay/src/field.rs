@@ -66,6 +66,8 @@ pub struct Group {
     pub least: f32,
     /// Room its box keeps around the shapes.
     pad: f32,
+    /// Strokes that are left out for now: the faces get them later.
+    pub skip: Vec<usize>,
     steps: Vec<Step>,
     grid: Option<Grid>,
 }
@@ -186,10 +188,19 @@ pub struct Field<'a> {
     lie: Vec<crate::grain::Lie>,
     /// Strokes laid onto the skin they press, by item.
     laid: Vec<Option<Item>>,
+    /// Lines and paint are at least this wide, so that they never break up:
+    /// a little more than a voxel, a dot of a picture or a thousandth of
+    /// the model.
+    least: f32,
+    /// Painted edges are this soft: a dot of a picture.
+    soft: f32,
     tree: Vec<Branch>,
     /// Distances on a coarse grid, worked out where they are asked for.
     coarse: std::sync::OnceLock<Vec<AtomicU32>>,
 }
+
+/// Lines and inlays find a skin this far off, as a share of the model.
+const LINE_REACH: f32 = 0.15;
 
 /// Four feelers in a corner-wise star tell a slope.
 const STAR: [Vec3; 4] = [
@@ -255,6 +266,13 @@ pub struct Hit {
 
 impl<'a> Field<'a> {
     pub fn new(model: &'a Model) -> Field<'a> {
+        Field::shown(model, |_| (0.0, 0.0))
+    }
+
+    /// Made to be shown in cells or dots of a size. `show` gets the size of
+    /// the model and says how wide lines and paint are at least, and how
+    /// soft painted edges are.
+    pub fn shown(model: &'a Model, show: impl Fn(f32) -> (f32, f32)) -> Field<'a> {
         let st = &model.style;
         let boxes: Vec<(Vec3, Vec3)> = model.items.iter().map(|i| i.bounds()).collect();
         let mut parts = vec![(Vec3::MAX, Vec3::MIN, 0.0f32); model.parts.len()];
@@ -274,6 +292,7 @@ impl<'a> Field<'a> {
             p.2 = (p.1 - j).abs().max((j - p.0).abs()).length().max(1e-4);
         }
         let size = (hi - lo).max_element().max(1e-6);
+        let (least, soft) = show(size);
         // Which group a part's shapes start in: melting parts join their parent.
         let mut groups: Vec<Vec<usize>> = Vec::new();
         let mut root: Vec<usize> = (0..model.parts.len()).collect();
@@ -325,6 +344,8 @@ impl<'a> Field<'a> {
                 .map(|i| crate::grain::Lie::new(i, &model.colours[i.colour]))
                 .collect(),
             laid: vec![None; model.items.len()],
+            least,
+            soft,
             tree: vec![],
             coarse: Default::default(),
         };
@@ -363,6 +384,7 @@ impl<'a> Field<'a> {
                 clear,
                 least: 0.0,
                 pad: pad.x,
+                skip: vec![],
                 steps,
                 grid: None,
             });
@@ -396,7 +418,7 @@ impl<'a> Field<'a> {
                 Step::Item(j) => {
                     let it = &self.model.items[*j];
                     let k = it.blend.max(self.model.parts[it.part].melt).max(soft);
-                    reach[i] = open.iter().fold(k, |a, b| a.max(*b)) + self.size * 0.01;
+                    reach[i] = open.iter().fold(k, |a, b| a.max(*b)) + self.size * 0.01 + self.least;
                 }
             }
         }
@@ -468,7 +490,8 @@ impl<'a> Field<'a> {
         let mut bare = g.clone();
         bare.steps
             .retain(|s| !matches!(s, Step::Item(i) if matches!(m.items[*i].op, Op::Press(_))));
-        if bare.steps.len() == g.steps.len() {
+        let lines = |i: &usize| m.items[*i].lay != Lay::No;
+        if bare.steps.len() == g.steps.len() && !g.items.iter().any(lines) {
             return;
         }
         // Leaving steps out moves the ends of the pieces.
@@ -501,6 +524,17 @@ impl<'a> Field<'a> {
         let mut done = Vec::new();
         for &i in &g.items {
             let it = &m.items[i];
+            match it.lay {
+                Lay::Line => {
+                    done.push((i, self.run(&bare, it, e)));
+                    continue;
+                }
+                Lay::Inlay => {
+                    done.push((i, self.sink(&bare, it)));
+                    continue;
+                }
+                Lay::No => {}
+            }
             if !matches!(it.op, Op::Press(_)) {
                 continue;
             }
@@ -539,13 +573,214 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// A line laid onto the skin of a group: a flat band that goes deep
+    /// enough to be felt a little beside the skin too.
+    fn run(&self, bare: &Group, it: &Item, e: f32) -> Item {
+        let mut new = it.clone();
+        let far = self.size * LINE_REACH;
+        // The nearest skin, and which way it faces.
+        let slide = |p: Vec3| {
+            let mut q = p;
+            for _ in 0..16 {
+                let d = self.at(bare, q).d;
+                if d.abs() < e * 0.5 {
+                    break;
+                }
+                q -= self.slope(bare, q, e) * d * 0.9;
+            }
+            ((q - p).length() <= far && self.at(bare, q).d.abs() < e * 8.0).then_some(q)
+        };
+        let Shape::Tube { stops, flat } = &mut new.shape else { return new };
+        let half = (stops[0].wide * it.stretch).max(self.least * 0.5);
+        let closed = stops.len() > 2 && stops[0].at.distance(stops[stops.len() - 1].at) < 1e-6;
+        let mut on: Vec<Vec3> = Vec::with_capacity(stops.len());
+        for s in stops.iter() {
+            on.extend(slide(it.frame.transform_point3(s.at)));
+        }
+        if on.len() < 2 {
+            return new;
+        }
+        // Even steps, and corners the slide made taken out again.
+        for _ in 0..2 {
+            let old = on.clone();
+            let n = old.len();
+            for i in 0..n {
+                let (a, b) = match (i, closed) {
+                    (0, true) => (old[n - 2], old[1]),
+                    (i, true) if i == n - 1 => (old[n - 2], old[1]),
+                    (0, _) => continue,
+                    (i, _) if i == n - 1 => continue,
+                    _ => (old[i - 1], old[i + 1]),
+                };
+                // Where the text has a corner, it stays.
+                if (old[i] - a).normalize_or_zero().dot((b - old[i]).normalize_or_zero()) > 0.8 {
+                    let q = old[i] * 0.5 + (a + b) * 0.25;
+                    on[i] = slide(q).unwrap_or(q);
+                }
+            }
+        }
+        on.dedup_by(|a, b| a.distance(*b) < e);
+        let deep = (self.size * 0.004).max(half * 2.0).max(self.least * 3.0).max(match it.op {
+            Op::Press(by) => by.abs() * 3.0,
+            _ => 0.0,
+        }) + self.model.style.get("facets") * self.size * 0.5;
+        let k = 1.0 / it.stretch.max(1e-9);
+        let last = on.len() - 1;
+        *flat = !closed;
+        *stops = (0..=last)
+            .map(|i| {
+                let way = match (i, closed) {
+                    (0, true) => on[1] - on[last - 1],
+                    (i, true) if i == last => on[1] - on[last - 1],
+                    _ => on[(i + 1).min(last)] - on[i.saturating_sub(1)],
+                };
+                let n = self.slope(bare, on[i], e.max(half * 0.3));
+                // Not through to the other side of a thin wall.
+                let mut thin = deep;
+                for _ in 0..4 {
+                    if thin <= self.least * 3.0 || self.at(bare, on[i] - n * thin).d < -thin * 0.2 {
+                        break;
+                    }
+                    thin *= 0.5;
+                }
+                crate::shape::Stop {
+                    at: it.back.transform_point3(on[i]),
+                    wide: half * k,
+                    thin: thin.max(half * 0.5) * k,
+                    side: it.back.transform_vector3(way.cross(n)).normalize_or(Vec3::Z),
+                }
+            })
+            .collect();
+        new
+    }
+
+    /// An inlay moved straight in or out until its middle is on the skin.
+    fn sink(&self, bare: &Group, it: &Item) -> Item {
+        let mut new = it.clone();
+        let (lo, hi) = it.shape.bounds();
+        let mid = it.frame.transform_point3((lo + hi) * 0.5);
+        let e = self.size * 2e-4;
+        let way = match &it.shape {
+            Shape::Plate { plane, .. } => it.frame.transform_vector3(plane.back(glam::Vec2::ZERO, 1.0)),
+            Shape::Text(_) => it.frame.transform_vector3(Vec3::Z),
+            _ => self.slope(bare, mid, e),
+        }
+        .normalize_or(Vec3::Y);
+        let far = self.size * LINE_REACH;
+        let ends = [1.0f32, -1.0].map(|side| {
+            let mut t = 0.0;
+            for _ in 0..200 {
+                let d = self.at(bare, mid + way * t * side).d.abs();
+                if d < e {
+                    return t;
+                }
+                t += d.max(e) * 0.9;
+                if t > far {
+                    break;
+                }
+            }
+            f32::MAX
+        });
+        let t = if ends[0] <= ends[1] { ends[0] } else { -ends[1] };
+        if t.abs() <= far {
+            let mut f = it.frame;
+            f.translation += glam::Vec3A::from(way * t);
+            new.place(f);
+        }
+        new
+    }
+
+    /// The shape as it lies on the skin.
+    pub fn lies(&self, i: usize) -> &Item {
+        self.laid[i].as_ref().unwrap_or(&self.model.items[i])
+    }
+
+    /// How wide a stroke or a painted shape is at its thinnest, as shown.
+    pub fn width(&self, i: usize) -> f32 {
+        let it = self.lies(i);
+        (it.shape.thinnest() * it.stretch).max(self.least)
+    }
+
+    /// The distance to the edge of a painted shape, as wide as it is shown.
+    pub fn edge(&self, i: usize, p: Vec3) -> f32 {
+        let it = self.lies(i);
+        let d = it.distance(p);
+        // Letters that grow into each other cannot be read.
+        if self.least <= 0.0 || it.lay == Lay::Line || matches!(it.shape, Shape::Text(_)) {
+            return d;
+        }
+        d - ((self.least - it.shape.thinnest() * it.stretch) * 0.5).max(0.0)
+    }
+
+    /// How far in from the rim of a stroke a place is: 0 there, 1 where it
+    /// is felt in full.
+    pub fn depth(&self, i: usize, p: Vec3) -> f32 {
+        let it = self.lies(i);
+        let full = match it.lay {
+            Lay::Inlay => {
+                let by = if let Op::Press(by) = it.op { by.abs() } else { 0.0 };
+                (by * 0.6).min(it.shape.thinnest() * it.stretch * 0.25)
+            }
+            _ => it.shape.thickness(it.back.transform_point3(p)) * it.stretch,
+        };
+        -it.distance(p) / full.max(1e-6)
+    }
+
+    /// Whether a shape that paints, presses or cuts comes to any surface.
+    pub fn reaches(&self, g: &Group, i: usize) -> bool {
+        let mut g = g.clone();
+        g.skip = g
+            .items
+            .iter()
+            .copied()
+            .filter(|k| matches!(self.model.items[*k].op, Op::Press(_)))
+            .collect();
+        let it = self.lies(i);
+        let e = self.size * 2e-4;
+        let on = |p: Vec3| {
+            let mut q = p;
+            for _ in 0..12 {
+                q -= self.slope(&g, q, e) * self.at(&g, q).d * 0.9;
+            }
+            self.at(&g, q).d.abs() < e * 8.0 && self.edge(i, q) < e
+        };
+        if let Shape::Tube { stops, .. } = &it.shape {
+            let near = |s: &crate::shape::Stop| on(it.frame.transform_point3(s.at));
+            if stops.iter().any(near) || it.lay == Lay::Line {
+                return stops.iter().any(near);
+            }
+        }
+        let (a, b) = it.shape.bounds();
+        let (mut inside, mut outside) = (false, false);
+        let mut close: Vec<(f32, Vec3)> = Vec::new();
+        for k in 0..343 {
+            let t = Vec3::new((k % 7) as f32, (k / 7 % 7) as f32, (k / 49) as f32) / 6.0 * 0.98 + 0.01;
+            let p = it.frame.transform_point3(a + (b - a) * t);
+            if it.distance(p) > 0.0 {
+                continue;
+            }
+            let d = self.at(&g, p).d;
+            (inside, outside) = (inside || d <= 0.0, outside || d >= 0.0);
+            if inside && outside || it.op == Op::Cut && inside {
+                return true;
+            }
+            close.push((d.abs(), p));
+        }
+        // Too small, or what it works on too thin, to have caught both sides.
+        close.sort_by(|a, b| a.0.total_cmp(&b.0));
+        on(it.frame.transform_point3((a + b) * 0.5)) || close.iter().take(16).any(|p| on(p.1))
+    }
+
     /// How strongly a stroke is felt at a place, 0 to 1.
-    fn felt(&self, i: usize, p: Vec3) -> f32 {
+    pub fn felt(&self, i: usize, p: Vec3) -> f32 {
         let (lo, hi) = self.boxes[i];
         if p.cmplt(lo).any() || p.cmpgt(hi).any() {
             return 0.0;
         }
         let Some(it) = &self.laid[i] else { return 0.0 };
+        if it.lay == Lay::Inlay {
+            return self.depth(i, p).clamp(0.0, 1.0);
+        }
         let (half, most) = match &it.shape {
             // Its width just here: what the middle line would feel.
             Shape::Tube { stops, .. } => (
@@ -755,8 +990,8 @@ impl<'a> Field<'a> {
                 }
                 Op::Paint => {}
                 Op::Press(by) => {
-                    if d < 1e8 {
-                        let by = by * self.felt(i, q);
+                    if d < 1e8 && !g.skip.contains(&i) {
+                        let by = by * self.felt(i, if it.lay == Lay::No { q } else { p });
                         d -= by;
                         own -= by;
                     }
@@ -781,6 +1016,11 @@ impl<'a> Field<'a> {
             d *= 0.8;
         }
         Hit { d, item }
+    }
+
+    /// The box around a shape as it lies on the skin.
+    pub fn around_item(&self, i: usize) -> (Vec3, Vec3) {
+        self.boxes[i]
     }
 
     pub fn slope(&self, g: &Group, p: Vec3, e: f32) -> Vec3 {
@@ -929,12 +1169,18 @@ impl<'a> Field<'a> {
                 rgb *= 1.0 + relief(c.surface, local / c.size).1 * much;
             }
         }
+        // A pane set into a solid body: there is nothing to see through it
+        // but the dark inside, and what it mirrors.
+        let set = it.lay == Lay::Inlay && c.clear > 0.0;
+        if set {
+            rgb *= 1.0 - c.clear * 0.85;
+        }
         Paint {
             rgb,
-            rough: c.rough,
+            rough: if set { c.rough.min(0.08) } else { c.rough },
             metal: c.metal,
             glow: c.glow,
-            clear: c.clear,
+            clear: if set { 0.0 } else { c.clear },
             // Styles without fine detail stay plain.
             surface: if self.detail > 0.0 { c.surface } else { Surface::Smooth },
         }
@@ -1000,6 +1246,17 @@ impl<'a> Field<'a> {
             crate::deep::deep(c.surface, self.spot(i, p), c.size.max(cell * 0.7), Some(&mut paint));
             paint.rgb = paint.rgb.clamp(Vec3::ZERO, Vec3::ONE);
         }
+        // A ridge too fine for voxels is told by its shade.
+        for &k in &g.items {
+            if let (Op::Press(by), Lay::Line) = (self.model.items[k].op, self.model.items[k].lay)
+                && by > 0.0
+                && by < cell * 0.75
+                && !g.skip.contains(&k)
+            {
+                let t = (self.depth(k, p) * 4.0).clamp(0.0, 1.0);
+                paint.rgb = (paint.rgb * (1.0 + t * 0.25)).min(Vec3::ONE);
+            }
+        }
         (paint, i)
     }
 
@@ -1038,6 +1295,11 @@ impl<'a> Field<'a> {
         // On a sheet's rim or in a fold the faces know better.
         let mut m = if s.dot(n) > 0.1 { s } else { n };
         let (mut paint, i) = self.paint(group, p);
+        if matches!(self.model.items[i].shape, Shape::Loft { .. }) {
+            // A loft is made of flat bands; the light shall not show them.
+            let t = ((s.dot(n) - 0.95) / 0.035).clamp(0.0, 1.0);
+            m = m.lerp(n, t).normalize_or(m);
+        }
         let c = &self.model.colours[self.model.items[i].colour];
         let mut rise = 0.0;
         if c.surface.is_deep() && self.detail > 0.0 {
@@ -1124,12 +1386,13 @@ impl<'a> Field<'a> {
                     d = d.min(e) - h * h * k * 0.25;
                 }
                 Op::Paint => {
-                    if far > it.blend * 0.5 {
+                    let soft = it.blend.max(self.soft);
+                    if far > soft * 0.5 + self.least {
                         continue;
                     }
-                    let e = it.distance(p);
-                    let t = if it.blend > 0.0 {
-                        (0.5 - e / it.blend).clamp(0.0, 1.0)
+                    let e = self.edge(i, p);
+                    let t = if soft > 0.0 {
+                        (0.5 - e / soft).clamp(0.0, 1.0)
                     } else {
                         (e < 0.0) as u8 as f32
                     };
@@ -1154,9 +1417,13 @@ impl<'a> Field<'a> {
                     own = own.max(e);
                 }
                 Op::Press(by) => {
-                    let by = by * self.felt(i, p);
-                    d -= by;
-                    own -= by;
+                    let felt = self.felt(i, p);
+                    d -= by * felt;
+                    own -= by * felt;
+                    // Little light comes into a narrow groove.
+                    if by < 0.0 && it.lay == Lay::Line {
+                        out.rgb *= 1.0 - (-by / self.width(i)).min(0.6) * 1.1 * (felt * 4.0).min(1.0);
+                    }
                 }
             }
         }
@@ -1173,7 +1440,7 @@ impl<'a> Field<'a> {
             match it.op {
                 Op::Press(by) => up += by * self.felt(i, p),
                 Op::Paint if it.part == on && (lo - p).max(p - hi).max(Vec3::ZERO).length() <= it.blend * 0.5 => {
-                    let e = it.distance(p);
+                    let e = self.edge(i, p);
                     let t = if it.blend > 0.0 {
                         (0.5 - e / it.blend).clamp(0.0, 1.0)
                     } else {

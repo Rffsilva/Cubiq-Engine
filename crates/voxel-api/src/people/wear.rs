@@ -6,7 +6,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_human::Figure;
 
+use super::armour::{self, Face, Place};
 use super::paint::rough;
+use super::print::Print;
 use super::shape::{Corner, Shell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -36,6 +38,12 @@ pub enum Kind {
     Boots,
     /// Soft shoes with a thick pale sole and laces.
     Trainers,
+    /// A stiff piece of armour, see `on`.
+    Plate,
+    /// Over hands and wrists, see `cuffs`.
+    Gloves,
+    /// Stiff, round the head, see `face`.
+    Helmet,
 }
 
 impl Kind {
@@ -132,6 +140,7 @@ pub enum Stuff {
     /// Smooth, with a sheen.
     Silk,
     Leather,
+    Metal,
 }
 
 /// One piece of clothing. Listed from the skin outward.
@@ -141,8 +150,26 @@ pub struct Wear {
     pub kind: Kind,
     /// "#rrggbb".
     pub colour: String,
-    #[serde(default)]
-    pub stuff: Stuff,
+    /// Cloth when nothing is said; plates and helmets metal, gloves leather.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuff: Option<Stuff>,
+    /// Where a plate is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<Place>,
+    /// How thick a plate or a helmet is at its edge, metres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<f32>,
+    /// How much a helmet leaves free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<Face>,
+    /// 0 a mirror to 1 dull, and how much it is metal: else as its stuff is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rough: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metal: Option<f32>,
+    /// A pattern on the cloth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print: Option<Print>,
     /// How far it stands off the body, metres.
     #[serde(default)]
     pub loose: Option<f32>,
@@ -170,7 +197,8 @@ pub struct Wear {
     /// How far an open front stands open, metres.
     #[serde(default)]
     pub gap: Option<f32>,
-    /// Pockets on the chest, 1 or 2; 4: two more at the hips.
+    /// Pockets on the chest, 1 or 2; 4: two more at the hips. Of trousers:
+    /// 2 in front, 4 two more behind, 6 two more on the thighs.
     #[serde(default)]
     pub pockets: u32,
     /// Height of the sleeves' cuffs, metres.
@@ -211,6 +239,18 @@ impl Wear {
             Kind::Coat => 0.026,
             Kind::Jumpsuit | Kind::Overalls => 0.022,
             Kind::Skirt | Kind::Sleeves => 0.0,
+            // Over the edge of the breast plate.
+            Kind::Plate if self.on == Some(Place::Shoulders) => 0.028,
+            Kind::Plate => 0.020,
+            Kind::Gloves => 0.0035,
+            Kind::Helmet => 0.012,
+        })
+    }
+    pub fn stuff(&self) -> Stuff {
+        self.stuff.unwrap_or(match self.kind {
+            Kind::Plate | Kind::Helmet => Stuff::Metal,
+            Kind::Gloves => Stuff::Leather,
+            _ => Stuff::Cloth,
         })
     }
     pub fn neck(&self) -> Neck {
@@ -228,7 +268,8 @@ impl Wear {
     }
     pub fn cuffs(&self) -> f32 {
         let shirt = self.neck() == Neck::Collar && matches!(self.kind, Kind::Top) && self.arms > 0.8;
-        self.cuffs.unwrap_or(if shirt { 0.055 } else { 0.0 })
+        let usual = if self.kind == Kind::Gloves { 0.05 } else { 0.0 };
+        self.cuffs.unwrap_or(if shirt { 0.055 } else { usual })
     }
     /// How far the lower edge is below the hip joints.
     pub fn low(&self) -> f32 {
@@ -533,7 +574,7 @@ impl Map {
     }
 
     /// From the middle of the arm to a place beside it.
-    fn off_arm(&self, p: Vec3) -> Vec3 {
+    pub fn off_arm(&self, p: Vec3) -> Vec3 {
         let q = Vec3::new(p.x, p.y, p.z.abs());
         let [s, e, h] = self.arm;
         let near = |a: Vec3, b: Vec3| {
@@ -577,6 +618,58 @@ impl Map {
         k * k * (3.0 - 2.0 * k)
     }
 
+    /// The middle of the trunk or a leg at a place's height, and about how
+    /// thick it is there.
+    pub fn middle(&self, p: Vec3, legs: bool) -> (Vec3, f32) {
+        if legs && p.y < self.crotch {
+            let k = ((p.y - self.foot) / (self.knee.y - self.foot)).max(0.0);
+            let mut v = self.heel.lerp(self.knee, k);
+            v.z *= p.z.signum();
+            return (v, 0.075);
+        }
+        (Vec3::new(self.neck.x, 0.0, 0.0), 0.155)
+    }
+
+    /// Metres inside the edge of a plate.
+    fn plate(&self, on: Place, c: &Corner) -> f32 {
+        let (p, t) = (c.at, self.tall);
+        let q = Vec3::new(p.x, p.y, p.z.abs());
+        let [s, e, h] = self.arm;
+        let arm = self.arm_share(c);
+        let (along, all) = self.down_arm(p);
+        let upper = (e - s).length();
+        // Down to a height, with a side that faces forward or out.
+        let limb = |low: f32, high: f32, open: f32| {
+            if arm > 0.3 {
+                return -1.0;
+            }
+            let (mid, r) = self.middle(p, true);
+            let v = (p - mid).normalize_or_zero();
+            let turn = Vec2::new(v.x, v.z * p.z.signum()).normalize_or_zero().dot(Vec2::new(0.88, 0.47));
+            (p.y - low).min(high - p.y).min((turn - open) * r)
+        };
+        match on {
+            Place::Chest => {
+                let hole = Vec2::new(q.y - s.y, q.z - s.z).length() - 0.062 * t;
+                let hole = if q.z > s.z - 0.012 * t { hole.min(-0.01) } else { hole };
+                (self.neckline(Neck::Round, p) - 0.004 * t - p.y)
+                    .min(p.y - self.waist + 0.012 * t)
+                    .min(hole)
+                    .min((0.35 - arm) * 0.1)
+            }
+            Place::Shoulders => {
+                let mid = s + (e - s).normalize_or_zero() * 0.020 * t;
+                0.068 * t - (q - mid).length()
+            }
+            Place::Forearms if arm < 0.6 => -1.0,
+            Place::Forearms => (along - upper - 0.045 * t)
+                .min(all - 0.012 * t - along)
+                .min((h - q).length() - 0.01),
+            Place::Thighs => limb(self.knee.y + 0.040 * t, self.crotch - 0.012 * t, -0.35),
+            Place::Shins => limb(self.foot + 0.030 * t, self.knee.y + 0.004 * t, -0.55),
+        }
+    }
+
     /// The right ankle.
     pub fn ankle(&self) -> Vec3 {
         self.heel
@@ -598,6 +691,13 @@ impl Map {
             upper + b.max(0.0) * lower
         };
         (along, upper + lower)
+    }
+
+    /// Metres down the arm without a step at the elbow.
+    pub fn along_arm(&self, p: Vec3) -> f32 {
+        let [s, e, h] = self.arm;
+        let way = (h - s) / (h - s).length_squared().max(1e-9);
+        (Vec3::new(p.x, p.y, p.z.abs()) - s).dot(way) * ((e - s).length() + (h - e).length())
     }
 
     /// The height of a neckline over a place: cloth is under it.
@@ -646,7 +746,13 @@ impl Map {
                     up.min(low).min(self.opening(w, p))
                 }
             }
-            Kind::Skirt | Kind::Sleeves => -1.0,
+            Kind::Skirt | Kind::Sleeves | Kind::Helmet => -1.0,
+            Kind::Plate => self.plate(w.on.unwrap_or(Place::Chest), c),
+            Kind::Gloves if self.arm_share(c) < 0.6 => -1.0,
+            Kind::Gloves => {
+                let (along, all) = self.down_arm(p);
+                along - all + w.cuffs()
+            }
             _ if self.arm_share(c) > 0.3 => -1.0,
             Kind::Trousers => (self.waist + 0.012 * self.tall - p.y).min(p.y - leg(w.legs())),
             Kind::Overalls => {
@@ -790,6 +896,12 @@ pub fn cut(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
 }
 
 pub fn hem(s: &mut Shell, w: &Wear, level: usize) {
+    if matches!(w.kind, Kind::Plate | Kind::Helmet) {
+        if level < 3 {
+            s.hem(w.edge.unwrap_or(0.005), 0.012);
+        }
+        return;
+    }
     if level < 2 && !matches!(w.kind, Kind::Skirt | Kind::Sleeves) {
         s.hem((w.loose() * 0.4).clamp(0.0015, 0.004), 0.012);
     }
@@ -800,16 +912,27 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
     if matches!(w.kind, Kind::Skirt | Kind::Sleeves) {
         return hung(f, w, level);
     }
+    if w.kind == Kind::Helmet {
+        return armour::helmet(f, w, level);
+    }
     // Pieces that show another through an opening keep their edges from far
     // away too.
     let open = |w: &Wear| matches!(w.kind, Kind::Jacket | Kind::Coat | Kind::Overalls);
     let mesh = if open(w) || over.iter().any(open) { level.min(2) } else { level };
     let mut s = Shell {
         corners: all.to_vec(),
-        faces: f.part("tights").map(|p| p.levels[mesh].clone()).unwrap_or_default(),
+        faces: f
+            .part(if w.kind == Kind::Gloves { "skin" } else { "tights" })
+            .map(|p| p.levels[mesh].clone())
+            .unwrap_or_default(),
     };
+    if w.kind == Kind::Gloves {
+        s.faces.retain(|t| t.iter().all(|i| m.inside(w, &s.corners[*i as usize]) > -0.03));
+    }
     s.weld();
-    s.finer();
+    if w.kind != Kind::Gloves {
+        s.finer();
+    }
     s.cut(|c| m.inside(w, c));
     if s.faces.is_empty() {
         return s;
@@ -840,6 +963,16 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
                 let k = soft(out.length() / 0.006);
                 return (out, b.normal.lerp(out.normalize_or(b.normal), k).normalize_or(b.normal));
             }
+            if w.on == Some(Place::Chest) {
+                // Over all hollows, as a barrel.
+                let out = m.torso.push(b.at);
+                return (
+                    out,
+                    b.normal
+                        .lerp(out.normalize_or(b.normal), soft(out.length() / 0.014) * 0.85)
+                        .normalize_or(b.normal),
+                );
+            }
             if !cloth && w.kind != Kind::Belt {
                 return (Vec3::ZERO, b.normal);
             }
@@ -860,6 +993,9 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
     let free: Vec<f32> = body
         .iter()
         .map(|b| {
+            if w.kind == Kind::Plate {
+                return loose;
+            }
             let hang = 0.35 + 0.65 * (1.0 - b.normal.y.max(0.0));
             let leg = if w.kind.legs() && fall.cut < TIGHT + 0.01 {
                 1.0 + 0.7 * ((m.knee.y + 0.05 - b.at.y) / 0.3).clamp(0.0, 1.0)
@@ -887,6 +1023,8 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
         Kind::Belt => (6, 10),
         k if k.shoe() => (3, 12),
         Kind::Socks => (3, 5),
+        Kind::Plate => (6, 10),
+        Kind::Gloves => (1, 2),
         _ => (8, 6),
     };
     // Far fewer corners: as many rounds would shrink it.
@@ -942,7 +1080,18 @@ pub fn sew(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
             }
         }
     }
-    if level == 0 && w.creases > 0.0 {
+    if let Some(on) = w.on {
+        // Metres from the edge, for its trim.
+        for (c, b) in s.corners.iter_mut().zip(&body) {
+            c.uv = Vec2::new(m.inside(w, b), 0.0);
+        }
+        // Hard edges do not wave.
+        s.even(10, 0.5);
+        armour::stiffen(f, &mut s, on);
+        s.tidy();
+        return s;
+    }
+    if level == 0 && w.creases > 0.0 && w.kind != Kind::Gloves {
         let mut pressed = s.clone();
         for (c, k) in pressed.corners.iter_mut().zip(&press) {
             c.open = *k;

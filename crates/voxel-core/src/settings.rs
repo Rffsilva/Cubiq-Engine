@@ -119,6 +119,10 @@ pub struct Settings {
     /// Grass blades, leaves and fur: 0 = off, 1 = up to 14 m away, 2 = up
     /// to 32 m and more of them.
     pub strand_quality: u32,
+    /// Lifelike effects (Flare's `look real`) may cost this much a frame,
+    /// about a millisecond on an M1 for each 1; beyond it smoke, fire and
+    /// water are drawn coarser. Drawn effects always keep their sharp edges.
+    pub effects_work: f32,
 }
 
 impl Settings {
@@ -155,6 +159,7 @@ impl Settings {
             texture_size: 256,
             round_light: 1,
             strand_quality: 1,
+            effects_work: 4.0,
         };
         match preset {
             Preset::M1 => m1,
@@ -175,6 +180,7 @@ impl Settings {
                 texture_size: 512,
                 round_light: 2,
                 strand_quality: 2,
+                effects_work: 12.0,
                 ..m1
             },
             Preset::Reference => Self {
@@ -187,6 +193,7 @@ impl Settings {
                 texture_size: 512,
                 round_light: 2,
                 strand_quality: 2,
+                effects_work: 12.0,
                 ..m1
             },
         }

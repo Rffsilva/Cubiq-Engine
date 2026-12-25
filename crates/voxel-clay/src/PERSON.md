@@ -12,6 +12,9 @@ never sculpted: it starts from one real human base that everybody shares.
 After `man` or `woman` come any of:
 
 - `slim` `athletic` `strong` `heavy` `young` `old`
+- a face: `smile` `frown` `laugh` `shout`, or `smile=-1..1` and
+  `mouth_open=0..1`; calm when nothing is said
+- `bust`: only head, neck and shoulders, on a flat closed end
 - `age=18..90`, `height=1.3..2.3` (metres), `muscle=0..1`, `weight=0..1`,
   `proportions=0..1` (0.5 is average), `female=0..1`
 - `african=0..1 asian=0..1 european=0..1`: how much of the face and build

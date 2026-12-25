@@ -77,6 +77,7 @@ impl Figure {
             .fold(f32::MAX, f32::min);
         // It looks along z; we look along x.
         let mut corners: Vec<Vec3> = raw.iter().map(|c| Vec3::new(c.z, c.y - floor, -c.x) * 1e-4).collect();
+        open_mouth(b, &mut corners, p.open);
         let plain = corners.clone();
         define(b, &mut corners, p);
         fit(b, &plain, &mut corners);
@@ -100,7 +101,7 @@ impl Figure {
         let tangent = tangents(&at, &normal, &uv, &parts);
         let joints = joints(b, &corners);
         let weight = weights(b, &corners);
-        Figure {
+        let whole = Figure {
             at,
             normal,
             tangent,
@@ -109,6 +110,10 @@ impl Figure {
             weight: b.corner.iter().map(|c| weight[*c as usize]).collect(),
             parts,
             joints,
+        };
+        match p.bust {
+            Some(stand) => crate::bust::Bust::new(&whole, stand).figure(whole),
+            None => whole,
         }
     }
 
@@ -150,6 +155,30 @@ impl Figure {
                 )
             })
             .unzip()
+    }
+}
+
+/// Drops the jaw, with the chin, the lower teeth and the tongue.
+fn open_mouth(b: &Base, at: &mut [Vec3], much: f32) {
+    let Some(j) = b.joints.iter().position(|j| j.name == "jaw").filter(|_| much > 0.0) else {
+        return;
+    };
+    let c = Base::middle(at, &b.joints[j].cube);
+    let turn = Quat::from_rotation_z(-much * 0.42);
+    for (i, p) in at.iter_mut().enumerate() {
+        let k: f32 = (0..4).filter(|a| b.joint[i][*a] as usize == j).map(|a| b.weight[i][a]).sum();
+        if k > 0.0 {
+            *p = p.lerp(c + turn * (*p - c), k);
+        }
+    }
+    // The tongue lies low, and the upper teeth show under the lip.
+    for (name, by) in [("tongue", Vec3::new(-0.007, -0.009, 0.0)), ("teeth", Vec3::new(0.0, -0.004, 0.0))] {
+        let part = b.parts.iter().filter(|p| p.name == name).flat_map(|p| p.levels[0].iter().flatten());
+        let used: std::collections::BTreeSet<usize> = part.map(|i| b.corner[*i as usize] as usize).collect();
+        for i in used {
+            let k: f32 = (0..4).filter(|a| b.joint[i][*a] as usize == j).map(|a| b.weight[i][a]).sum();
+            at[i] += by * much * if name == "teeth" { 1.0 - k } else { 1.0 };
+        }
     }
 }
 

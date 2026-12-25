@@ -24,23 +24,45 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let (mut views, mut slots, mut meshes, mut nodes) = (String::new(), String::new(), String::new(), String::new());
     let (mut n_views, mut n_meshes) = (0, 0);
-    // Matt, metal, glowing and clear faces need a material each.
-    let kind = |f: usize| -> usize {
-        let p = mesh.paint[mesh.faces[f][0] as usize];
-        if p.clear > 0.0 {
-            3
-        } else if p.glow > 0.25 {
-            2
-        } else {
-            (p.metal > 0.5) as usize
-        }
-    };
-    let mut by = vec![[const { Vec::new() }; 4]; m.parts.len()];
+    // Faces as rough, as much of a metal, as clear and glowing share a
+    // material; roughness and metal in steps of a twentieth.
+    let step = |v: f32| (v.clamp(0.0, 1.0) * 20.0).round() as u8;
+    let mut kinds: std::collections::BTreeMap<[u8; 4], usize> = Default::default();
+    let looks: Vec<usize> = (0..mesh.faces.len())
+        .map(|f| {
+            let p = mesh.paint[mesh.faces[f][0] as usize];
+            let k = [step(p.rough), step(p.metal), (p.glow > 0.25) as u8, (p.clear > 0.0) as u8];
+            let n = kinds.len();
+            *kinds.entry(k).or_insert(n)
+        })
+        .collect();
+    let mut by = vec![vec![Vec::new(); kinds.len()]; m.parts.len()];
     for f in 0..mesh.faces.len() {
         if let Some(b) = by.get_mut(mesh.part[f] as usize) {
-            b[kind(f)].push(f);
+            b[looks[f]].push(f);
         }
     }
+    let mut materials: Vec<(usize, String)> = kinds
+        .iter()
+        .map(|([rough, metal, glow, clear], n)| {
+            let name = match (clear, glow, *metal > 10) {
+                (1, ..) => "clear",
+                (_, 1, _) => "glow",
+                (.., true) => "metal",
+                _ => "matt",
+            };
+            let more = match (clear, glow) {
+                (1, _) => r#""alphaMode":"BLEND","#,
+                (_, 1) => r#""emissiveFactor":[0.4,0.4,0.4],"#,
+                _ => "",
+            };
+            let (r, k) = (*rough as f32 / 20.0, *metal as f32 / 20.0);
+            let text = format!(r#"{{"name":"{name}{n}",{more}"pbrMetallicRoughness":{{"metallicFactor":{k},"roughnessFactor":{r}}}}}"#);
+            (*n, text)
+        })
+        .collect();
+    materials.sort_unstable();
+    let materials: Vec<String> = materials.into_iter().map(|m| m.1).collect();
     for (i, p) in m.parts.iter().enumerate() {
         let joint = p.joint();
         let mut prims = String::new();
@@ -111,15 +133,13 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
     let mut json = format!(
         concat!(
             r#"{{"asset":{{"version":"2.0","generator":"Clay"}},"scene":0,"scenes":[{{"nodes":{:?}}}],"nodes":[{}],"meshes":[{}],"#,
-            r#""materials":[{{"name":"matt","pbrMetallicRoughness":{{"metallicFactor":0,"roughnessFactor":0.75}}}},"#,
-            r#"{{"name":"metal","pbrMetallicRoughness":{{"metallicFactor":0.85,"roughnessFactor":0.4}}}},"#,
-            r#"{{"name":"glow","emissiveFactor":[0.4,0.4,0.4],"pbrMetallicRoughness":{{"metallicFactor":0,"roughnessFactor":0.9}}}},"#,
-            r#"{{"name":"clear","alphaMode":"BLEND","pbrMetallicRoughness":{{"metallicFactor":0,"roughnessFactor":0.1}}}}],"#,
+            r#""materials":[{}],"#,
             r#""buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#
         ),
         roots,
         nodes,
         meshes,
+        materials.join(","),
         bin.len(),
         views,
         slots

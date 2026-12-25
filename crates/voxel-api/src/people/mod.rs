@@ -2,9 +2,11 @@
 //! and clothes, moved by Kata's turns and drawn as triangles. The simple
 //! body of rods that goes with it is what the rest of the engine uses.
 
+pub mod armour;
 pub mod hair;
 pub mod mould;
 pub mod paint;
+pub mod print;
 pub mod rigged;
 pub mod shape;
 pub mod solid;
@@ -19,8 +21,10 @@ use std::sync::Arc;
 use glam::{DAffine3, IVec3, Mat4, Quat, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use voxel_core::smooth::{Rod, SmoothLook, SmoothMesh, SmoothPart, Surface};
+use voxel_core::smooth::{Rod, SmoothLook, SmoothMesh, SmoothPart, SmoothVertex, Surface};
 use voxel_human::Figure;
+use voxel_human::bust::{Bust, Cut, mix, renumber};
+use voxel_human::hand::{Fit, Hand, mirror};
 
 use hair::{Beard, Hair, Skull};
 use paint::{Picture, Tone};
@@ -69,6 +73,13 @@ pub struct Person {
     /// Stiff things: swords, sheaths, hats, armour.
     #[serde(default)]
     pub things: Vec<Thing>,
+    /// What the left and the right hand do: "fist", "point", "grip
+    /// thick=0.04", as after `hand_l` and `hand_r` in Clay. Without it they
+    /// hang, or close round what they hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_l: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_r: Option<String>,
     /// A smooth Clay model of the project whose parts are worn too, joint
     /// by joint: armour, hats. `model_write` sets it for a text that dresses
     /// a `person`.
@@ -243,6 +254,8 @@ pub struct Made {
     pub pictures: Vec<Named<Picture>>,
     /// How far what is worn reaches past the body.
     pub reach: f32,
+    /// What the left and right hand do when nothing moves the fingers.
+    hands: [Option<(Hand, Fit)>; 2],
 }
 
 pub fn colour(s: &str) -> Result<Vec3, String> {
@@ -280,8 +293,10 @@ impl Person {
     /// Enough is worn for the skin to show everywhere else.
     pub fn covered(&self) -> bool {
         let on = |k: &[Kind]| self.wear.iter().any(|w| k.contains(&w.kind));
-        let woman = voxel_human::parse(&self.body).is_ok_and(|b| b.female > 0.5);
-        let legs = self.wear.iter().any(|w| w.kind.legs()) || on(&[Kind::Skirt]);
+        let body = voxel_human::parse(&self.body).ok();
+        let woman = body.as_ref().is_some_and(|b| b.female > 0.5);
+        // A bust ends above the hips.
+        let legs = body.is_some_and(|b| b.bust.is_some()) || self.wear.iter().any(|w| w.kind.legs()) || on(&[Kind::Skirt]);
         // An open front leaves the chest to what is under it.
         let chest = |w: &Wear| w.kind.top() && w.front() != wear::Front::Open;
         legs && (!woman || self.wear.iter().any(chest))
@@ -289,32 +304,101 @@ impl Person {
 }
 
 pub fn make(p: &Person) -> Result<Made, String> {
-    make_with(p, Figure::new(&voxel_human::parse(&p.body)?), &[])
+    let (who, _) = who(p)?;
+    make_with(p, Figure::new(&who), &[])
+}
+
+/// The body of a person, whole, and how high it stands when only its bust
+/// is shown.
+pub fn who(p: &Person) -> Result<(voxel_human::Person, Option<f32>), String> {
+    let mut who = voxel_human::parse(&p.body)?;
+    let stand = who.bust.take();
+    Ok((who, stand))
+}
+
+/// A mesh for a game, cut to a bust.
+struct Flat<'a>(&'a mut Vec<SmoothVertex>);
+
+impl Flat<'_> {
+    fn weights(&self, i: u32) -> ([u8; 4], [f32; 4]) {
+        let v = &self.0[i as usize];
+        (v.joint, v.weight.map(|w| w as f32 / 255.0))
+    }
+    fn push(&mut self, like: SmoothVertex, at: Vec3, normal: Vec3, (joint, weight): ([u8; 4], [f32; 4])) -> u32 {
+        let mut w = weight.map(|w| (w * 255.0).round() as i32);
+        w[0] += 255 - w.iter().sum::<i32>();
+        self.0.push(SmoothVertex {
+            at: at.into(),
+            normal: normal.normalize_or(Vec3::Y).into(),
+            joint,
+            weight: w.map(|w| w.clamp(0, 255) as u8),
+            ..like
+        });
+        self.0.len() as u32 - 1
+    }
+}
+
+impl Cut for Flat<'_> {
+    fn place(&self, i: u32, rest: &[Mat4]) -> Vec3 {
+        let (j, w) = self.weights(i);
+        mix(rest, &j, &w).transform_point3(self.0[i as usize].at.into())
+    }
+    fn between(&mut self, a: u32, b: u32, t: f32) -> u32 {
+        let (p, q) = (self.0[a as usize], self.0[b as usize]);
+        let w = voxel_human::bust::joints([(a, 1.0 - t), (b, t)].into_iter().map(|(i, k)| {
+            let (j, w) = self.weights(i);
+            (j, w, k)
+        }));
+        let like = SmoothVertex {
+            uv: glam::Vec2::from(p.uv).lerp(q.uv.into(), t).into(),
+            ..p
+        };
+        let normal = Vec3::from(p.normal).lerp(q.normal.into(), t);
+        self.push(like, Vec3::from(p.at).lerp(q.at.into(), t), normal, w)
+    }
+    fn end(&mut self, of: &[u32], way: Vec3, out: f32, rest: &[Mat4]) -> u32 {
+        let n = of.len() as f32;
+        let w = voxel_human::bust::joints(of.iter().map(|i| {
+            let (j, w) = self.weights(*i);
+            (j, w, 1.0 / n)
+        }));
+        let back = mix(rest, &w.0, &w.1).inverse();
+        let mid = of.iter().map(|i| self.place(*i, rest)).sum::<Vec3>() / n + way * out;
+        self.push(self.0[of[0] as usize], back.transform_point3(mid), back.transform_vector3(way), w)
+    }
 }
 
 /// A piece of clothing in four levels.
 struct Piece {
     shell: [Shell; 4],
     look: SmoothLook,
+    /// Another colour of the piece before it, not a thing over it.
+    same: bool,
 }
 
 /// Everything a person wears, each piece a little outside the last.
 fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece>, String> {
     let mut pieces: Vec<Piece> = Vec::new();
+    // What is worn already, for the plates over it.
+    let mut laid: Vec<[Shell; 4]> = Vec::new();
     for (i, w) in p.wear.iter().enumerate() {
-        let gap = 0.002 + 0.0036 * i as f32;
+        // Plates lie side by side, not each over the last.
+        let gap = 0.002 + 0.0036 * p.wear[..i].iter().filter(|w| w.kind != Kind::Plate).count() as f32;
         let over = &p.wear[i + 1..];
         let look = |c: Vec3, stuff: Stuff| {
             let (surface, rough, depth) = match stuff {
                 Stuff::Cloth => (Surface::Cloth, 0.85, 0.5),
                 Stuff::Silk => (Surface::Cloth, 0.55, 0.2),
                 Stuff::Leather => (Surface::Plain, 0.42, 0.35),
+                Stuff::Metal => (Surface::Plain, 0.34, 0.0),
             };
+            let hard = stuff == Stuff::Metal;
             SmoothLook {
                 surface,
                 colour: c.into(),
-                rough,
-                relief: Some(if stuff == Stuff::Leather { key("pores") } else { key("weave") }),
+                rough: w.rough.unwrap_or(rough).clamp(0.05, 1.0),
+                metal: w.metal.unwrap_or(if hard { 1.0 } else { 0.0 }).clamp(0.0, 1.0),
+                relief: (!hard).then(|| if stuff == Stuff::Leather { key("pores") } else { key("weave") }),
                 relief_repeat: if stuff == Stuff::Leather { 12.0 } else { 110.0 },
                 relief_depth: depth,
                 two_sided: true,
@@ -326,7 +410,20 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
             Some(t) => colour(t)?,
             None => main * 0.8,
         };
-        let raw = [0, 1, 2, 3].map(|l| wear::sew(f, all, map, w, over, gap, l));
+        let raw = [0, 1, 2, 3].map(|l| {
+            let mut s = wear::sew(f, all, map, w, over, gap, l);
+            if w.kind == Kind::Plate {
+                let below: Vec<&Shell> = laid.iter().map(|b: &[Shell; 4]| &b[l]).collect();
+                let on = w.on.unwrap_or(armour::Place::Chest);
+                armour::clear(f, &mut s, on, &below, 0.005);
+                s.even(3, 0.5);
+                armour::clear(f, &mut s, on, &below, 0.004);
+            }
+            s
+        });
+        if p.wear.iter().any(|w| w.kind == Kind::Plate) {
+            laid.push(raw.clone());
+        }
         let shell = [0, 1, 2, 3].map(|l| {
             let mut s = raw[l].clone();
             wear::hem(&mut s, w, l);
@@ -341,12 +438,43 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
             pieces.push(Piece {
                 shell: [0, 1, 2, 3].map(|l| wear::sole(all, f.part("tights").map_or(&[][..], |p| &p.levels[0]), map, w, gap, l)),
                 look: look(sole, Stuff::Leather),
+                same: false,
             });
         }
-        pieces.push(Piece {
-            shell,
-            look: look(main, w.stuff),
-        });
+        match &w.print {
+            Some(q) => {
+                let of = colour(&q.colour)?;
+                let mut parts: [[Shell; 4]; 3] = Default::default();
+                for (l, s) in shell.into_iter().enumerate() {
+                    // From far away the lines run together.
+                    if l > 1 {
+                        parts[0][l] = s;
+                        continue;
+                    }
+                    for (part, s) in parts.iter_mut().zip(print::split(map, w, q, &s)) {
+                        part[l] = s;
+                    }
+                }
+                let colours = match q.pattern {
+                    print::Pattern::Check => [main, main * 0.5 + of * 0.5, of],
+                    _ => [main, of, of],
+                };
+                for (k, (shell, c)) in parts.into_iter().zip(colours).enumerate() {
+                    if !shell[0].faces.is_empty() {
+                        pieces.push(Piece {
+                            shell,
+                            look: look(c, w.stuff()),
+                            same: k > 0,
+                        });
+                    }
+                }
+            }
+            None => pieces.push(Piece {
+                shell,
+                look: look(main, w.stuff()),
+                same: false,
+            }),
+        }
         if w.kind.top() && matches!(w.neck(), Neck::Vee | Neck::Crossed | Neck::High) {
             pieces.push(Piece {
                 shell: [0, 1, 2, 3].map(|l| {
@@ -356,13 +484,14 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                         Shell::default()
                     }
                 }),
-                look: look(trim, w.stuff),
+                look: look(trim, w.stuff()),
+                same: false,
             });
         }
         let sewn = tailor::Sewn { f, all, map, w, over, gap };
         for (dye, shell) in tailor::details(&sewn, &raw) {
             let look = match dye {
-                Dye::Cloth => look(if w.trim.is_some() { trim } else { main * 0.86 }, w.stuff),
+                Dye::Cloth => look(if w.trim.is_some() { trim } else { main * 0.86 }, w.stuff()),
                 Dye::Button => {
                     let of = w.buttons.as_deref().map(colour).transpose()?;
                     // Seen on any cloth: pale on dark, dark on pale.
@@ -375,10 +504,18 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                     look(if w.trim.is_some() { trim } else { usual }, Stuff::Cloth)
                 }
             };
-            pieces.push(Piece { shell, look });
+            pieces.push(Piece { shell, look, same: false });
         }
     }
     Ok(pieces)
+}
+
+/// Hair where a helmet is does not show through it.
+fn under_helmet(p: &Person, s: &Skull, mut hair: Shell) -> Shell {
+    for w in p.wear.iter().filter(|w| w.kind == Kind::Helmet) {
+        hair.cut(|c| 2.0 - armour::within(s, w, c.at));
+    }
+    hair
 }
 
 /// Hair that is a shape and not ribbons, with its colour: an afro, plaits, a
@@ -387,9 +524,12 @@ fn bulk(p: &Person, f: &Figure, all: &[Corner]) -> Result<Vec<(Vec3, [Shell; 4])
     let skull = Skull::new(f);
     let of = colour(&p.hair_colour)?;
     let mut out = Vec::new();
-    if matches!(p.hair, Hair::Afro | Hair::Curly | Hair::Braids) {
+    if matches!(p.hair, Hair::Afro | Hair::Curly | Hair::Braids | Hair::Dreads) {
         let long = p.hair_length.unwrap_or(p.hair.length());
-        out.push((of, [0, 1, 2, 3].map(|l| hair::solid(f, &skull, p.hair, long, l))));
+        out.push((
+            of,
+            [0, 1, 2, 3].map(|l| under_helmet(p, &skull, hair::solid(f, &skull, p.hair, long, l))),
+        ));
     }
     if p.beard != Beard::None {
         let c = p.beard_colour.as_deref().map(colour).transpose()?.unwrap_or(of);
@@ -626,13 +766,29 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
                 two_sided: true,
                 ..Default::default()
             },
-            levels: [0, 1, 2, 3].map(|l| add(&mut all, hair::grow(&f, &skull, p.hair, long, l))),
+            levels: [0, 1, 2, 3].map(|l| add(&mut all, under_helmet(p, &skull, hair::grow(&f, &skull, p.hair, long, l)))),
         });
     }
     let mut mesh = SmoothMesh {
         vertices: all.iter().map(Corner::packed).collect(),
         parts,
     };
+    if let Some(stand) = who(p)?.1 {
+        let bust = Bust::new(&f, stand);
+        for (i, part) in mesh.parts.iter_mut().enumerate() {
+            // Hair and what has holes in its picture stays open.
+            let close = (!part.look.cut).then_some(0.0004 * i as f32);
+            for l in &mut part.levels {
+                bust.cut(&mut Flat(&mut mesh.vertices), l, close);
+            }
+        }
+        let old = renumber(mesh.parts.iter_mut().flat_map(|p| &mut p.levels).flatten());
+        mesh.vertices = old.iter().map(|i| mesh.vertices[*i]).collect();
+        for v in &mut mesh.vertices {
+            v.at[1] += bust.up;
+        }
+        bust.lift(&mut f);
+    }
     for t in &p.things {
         let j = f.find(&t.on).ok_or(format!("things: there is no joint '{}'", t.on))?;
         let model = voxel_clay::parse(&t.clay)
@@ -653,7 +809,16 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
             q
         }));
     }
+    let mut hands = [None, None];
+    for (k, said) in [&p.hand_l, &p.hand_r].into_iter().enumerate() {
+        if let Some(t) = said {
+            let hand = Hand::parse(t)?;
+            let fit = f.closes(k == 1, hand.thick.unwrap_or(0.03));
+            hands[k] = Some((hand, fit));
+        }
+    }
     Ok(Made {
+        hands,
         figure: f,
         meshes: vec![Named {
             key: key((&id, "body")),
@@ -737,7 +902,15 @@ impl Made {
     /// they rest.
     /// `grips`: the left and the right hand hold something.
     pub fn posed(&self, turn: impl Fn(&str) -> Option<Quat>, step: Vec3, place: DAffine3, grips: [bool; 2]) -> ScenePerson {
-        let turn = |n: &str| turn(n).unwrap_or_else(|| finger(n, grips[n.ends_with("_r") as usize]));
+        let turn = |n: &str| {
+            turn(n).unwrap_or_else(|| {
+                let k = n.ends_with("_r") as usize;
+                match &self.hands[k] {
+                    Some((hand, fit)) => bent(hand, fit, n),
+                    None => finger(n, grips[k]),
+                }
+            })
+        };
         let joints = self.figure.pose(turn, step);
         let rods = rods(&self.figure, &joints);
         let (lo, hi) = rods.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), r| {
@@ -766,66 +939,19 @@ impl Made {
 
 /// The middle of a closed hand, in the hand's own frame.
 pub fn palm(f: &Figure, bone: &str) -> Option<Vec3> {
-    let side = if bone.ends_with("_r") { 1.0 } else { -1.0 };
-    let end = if side > 0.0 { "_r" } else { "_l" };
-    let (h, m, l) = (f.find(bone)?, f.find(&format!("middle{end}"))?, f.find(&format!("ring{end}"))?);
-    let own = |p: Vec3| f.joints[h].undo.transform_point3(p);
-    let k = own((f.joints[m].bound + f.joints[l].bound) * 0.5) * 0.94;
-    Some(k + Vec3::new(0.0, 0.0, -side) * 0.030 * (k.length() / 0.09))
+    f.palm(bone, 0.03)
 }
 
 /// How a finger's joint is turned when nothing says so: closed round what
 /// the hand holds, or hanging. Everything else stays as it is.
 pub fn finger(name: &str, full: bool) -> Quat {
-    if full { fist(name) } else { rest(name) }
+    bent(&Hand::new(if full { "grip" } else { "rest" }), &Fit::default(), name)
 }
 
-/// How a hand hangs when nothing says how its fingers are.
-fn rest(name: &str) -> Quat {
-    let side = if name.ends_with("_r") { 1.0 } else { -1.0 };
-    let stem = name.trim_end_matches("_l").trim_end_matches("_r");
-    let curl: f32 = match stem {
-        "index" => 0.18,
-        "index2" => 0.26,
-        "index3" => 0.16,
-        "middle" => 0.26,
-        "middle2" => 0.34,
-        "middle3" => 0.2,
-        "ring" => 0.32,
-        "ring2" => 0.4,
-        "ring3" => 0.22,
-        "little" => 0.36,
-        "little2" => 0.42,
-        "little3" => 0.24,
-        _ => return Quat::IDENTITY,
-    };
-    Quat::from_rotation_x(curl * side)
-}
-
-/// Fingers closed round a handle 3 cm thick, the thumb laid over them.
-fn fist(name: &str) -> Quat {
-    let side = if name.ends_with("_r") { 1.0 } else { -1.0 };
-    let stem = name.trim_end_matches("_l").trim_end_matches("_r");
-    let bend = |x: f32, y: f32, z: f32| Quat::from_euler(glam::EulerRot::XYZ, x * side, y * side, z);
-    let curl: f32 = match stem {
-        "index" => 0.49,
-        "index2" => 0.66,
-        "index3" => 0.90,
-        "middle" => 0.62,
-        "middle2" => 0.84,
-        "middle3" => 1.04,
-        "ring" => 0.54,
-        "ring2" => 0.68,
-        "ring3" => 1.04,
-        "little" => 0.15,
-        "little2" => 0.55,
-        "little3" => 0.80,
-        "thumb" => return bend(0.02, 0.46, -0.29),
-        "thumb2" => return bend(0.05, 0.23, 0.0),
-        "thumb3" => return bend(-0.15, 0.12, 0.0),
-        _ => return Quat::IDENTITY,
-    };
-    Quat::from_rotation_x(curl * side)
+/// The turn of a finger's joint in a hand of either side.
+fn bent(hand: &Hand, fit: &Fit, name: &str) -> Quat {
+    let q = hand.turn(name, fit).unwrap_or(Quat::IDENTITY);
+    if name.ends_with("_r") { q } else { mirror(q) }
 }
 
 /// Gives coarser shells the openness of the nearest corner of the finest.

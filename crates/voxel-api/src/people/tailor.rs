@@ -62,6 +62,12 @@ pub fn details(s: &Sewn, raw: &[Shell; 4]) -> Vec<(Dye, [Shell; 4])> {
     if w.kind == Kind::Trainers {
         add(Dye::Laces, &|r, _| laces(m, r));
     }
+    if matches!(w.kind, Kind::Plate | Kind::Helmet) && w.trim.is_some() {
+        add(Dye::Cloth, &|r, _| lifted(r, |c| 0.011 - c.uv.x, |_| 0.002));
+    }
+    if w.kind == Kind::Trousers && w.pockets > 0 {
+        trouser_pockets(s, &mut add);
+    }
     if !w.kind.top() {
         return out;
     }
@@ -155,6 +161,62 @@ pub fn details(s: &Sewn, raw: &[Shell; 4]) -> Vec<(Dye, [Shell; 4])> {
         _ => {}
     }
     out
+}
+
+type Add<'a> = dyn FnMut(Dye, &dyn Fn(&Shell, usize) -> Shell) + 'a;
+
+/// Slanted openings in front, patches behind and on the thighs.
+fn trouser_pockets(s: &Sewn, add: &mut Add) {
+    let (m, t) = (s.map, s.map.tall);
+    let shown = |c: &Corner| 0.006 - s.over.iter().map(|o| m.inside(o, c)).fold(-1.0, f32::max);
+    add(Dye::Cloth, &|r, _| {
+        let welt = |c: &Corner| {
+            // From near the belt down and out to the side.
+            let (u, v) = (c.at.z.abs() - 0.055 * t, m.waist - 0.012 * t - c.at.y);
+            let off = (u * 0.92 - v * 0.38).abs();
+            (0.0045 - off)
+                .min(v.min(0.085 * t - v) * 0.5)
+                .min(c.at.x - m.neck.x - 0.01)
+                .min(shown(c))
+        };
+        lifted(r, welt, |_| 0.0025)
+    });
+    let mut patch = |half: f32, at: &dyn Fn(&Corner) -> (f32, f32, f32)| {
+        add(Dye::Cloth, &|r, _| {
+            let inside = |c: &Corner| {
+                let (u, v, side) = at(c);
+                (half - u.abs())
+                    .min(v + half * 1.2 - (half - u.abs()).max(0.0) * 0.2)
+                    .min(half - v)
+                    .min(side)
+                    .min(shown(c))
+            };
+            lifted(r, inside, |_| 0.0025)
+        });
+        add(Dye::Cloth, &|r, _| {
+            let flap = |c: &Corner| {
+                let (u, v, side) = at(c);
+                (half * 1.06 - u.abs())
+                    .min(v - half * 0.45)
+                    .min(half * 1.05 - v)
+                    .min(side)
+                    .min(shown(c))
+            };
+            lifted(r, flap, |_| 0.0055)
+        });
+    };
+    if s.w.pockets > 3 {
+        patch(0.032 * t, &|c| {
+            (c.at.z.abs() - 0.048 * t, c.at.y - m.hip - 0.012 * t, m.neck.x - c.at.x)
+        });
+    }
+    if s.w.pockets > 5 {
+        let y = (m.crotch * 0.62) + m.foot * 0.38;
+        patch(0.040 * t, &|c| {
+            let (mid, _) = m.middle(c.at, true);
+            (c.at.x - mid.x, c.at.y - y, (c.at.z - mid.z) * c.at.z.signum() - 0.02)
+        });
+    }
 }
 
 /// The cloth of the same piece with another neckline, closed in front.
