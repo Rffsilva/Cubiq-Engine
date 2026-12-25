@@ -1,5 +1,6 @@
 flare ink_cloud "ink dropped into clear water: curling clouds"
 look real
+// before white: ink is photographed in a lit tank
 color main #1c2f9c
 color core #4a64d8
 color edge #0a1250

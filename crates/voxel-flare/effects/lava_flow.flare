@@ -1,5 +1,6 @@
 flare lava_flow "glowing lava creeping, dark crust breaking open"
 look real
+// inside: it fills the ground
 loop 4
 color main #f03a08
 color core #ffb040

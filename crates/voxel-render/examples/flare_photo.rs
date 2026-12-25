@@ -149,6 +149,9 @@ fn main() {
     };
     let ctx = wait(GpuContext::new(&GpuContext::instance(), None)).expect("a GPU");
     let skies = [false, true].map(|day| [sky(size, day, false), sky(size, day, true)]);
+    let paper: Vec<u8> = (0..size * size)
+        .flat_map(|i| [238 - (i / size * 14 / size) as u8, 241, 243, 255])
+        .collect();
     let mut pass = FlarePass::new(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     for (name, text) in &texts {
         let flare = match voxel_flare::parse_with(text, &find) {
@@ -161,6 +164,12 @@ fn main() {
         let lit = flare.lines.iter().any(|l| l.kind == voxel_flare::Kind::Light);
         let day = place == "--day" || (place.is_empty() && !lit);
         let long = flare.length().unwrap_or(2.0);
+        // How it is photographed is noted in the effect, or in what it uses.
+        let noted = |what: &str| {
+            let used = |l: &str| Some(find(l.split(" use ").nth(1)?.split_whitespace().next()?)?.contains(what));
+            text.contains(what) || text.lines().any(|l| used(l) == Some(true))
+        };
+        let (inside, white) = (noted("// inside"), noted("// before white"));
         let shares: Vec<f64> = match film {
             Some(fps) => {
                 let whole = if flare.loops { flare.seconds } else { long };
@@ -187,7 +196,6 @@ fn main() {
             };
             let draw = |v: &View| draw_at(now, v);
             // Snow and rain are all round the one who looks: `// inside`.
-            let inside = text.contains("// inside");
             let seen = if film.is_none() {
                 fit(&draw, inside)
             } else {
@@ -205,7 +213,11 @@ fn main() {
             let back = if place == "--floor" {
                 Backdrop::Floor(0.0)
             } else {
-                Backdrop::Image(&skies[usize::from(day)][usize::from(v.forward.y < -0.5)])
+                Backdrop::Image(if white {
+                    &paper
+                } else {
+                    &skies[usize::from(day)][usize::from(v.forward.y < -0.5)]
+                })
             };
             let img = pass.picture(&ctx, &f, &v, (size, size), back);
             let file = format!("{name}-{k}.png");
