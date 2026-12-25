@@ -552,9 +552,9 @@ fn buried(r: &mut Report, m: &Model, big: f32) {
     }
     let f = Field::new(m);
     let deep = big * 5e-4;
-    let mut group = vec![usize::MAX; m.items.len()];
+    let mut group = vec![vec![]; m.items.len()];
     for (g, x) in f.groups.iter().enumerate() {
-        x.items.iter().for_each(|i| group[*i] = g);
+        x.items.iter().for_each(|i| group[*i].push(g));
     }
     let body = |t: &Item| t.word == crate::body::WORD;
     let list: Vec<usize> = (0..m.items.len()).filter(|i| !body(&m.items[*i])).collect();
@@ -586,7 +586,7 @@ fn buried(r: &mut Report, m: &Model, big: f32) {
             }
             Op::Keep => false,
             _ if person(t) => false,
-            _ => group[i] == usize::MAX || !f.reaches(&f.groups[group[i]], i),
+            _ => !group[i].iter().any(|g| f.reaches(&f.groups[*g], i)),
         }
     });
     let mut lines: BTreeMap<(usize, bool), (usize, usize)> = BTreeMap::new();

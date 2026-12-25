@@ -15,7 +15,7 @@ use crate::shape::Shape;
 pub const THIN: f32 = 0.0012;
 
 /// More faces than this are not cut any finer.
-const MOST: usize = 600_000;
+pub const MOST: usize = 600_000;
 
 /// The strokes that the grid of `cell` would break up: the faces are made
 /// without them, and [`lift`] presses them in afterwards. `lines` false:
@@ -95,7 +95,9 @@ fn rims(f: &Field, g: &Group) -> Vec<Rim> {
     for &i in &g.items {
         let it = &f.model.items[i];
         let press = g.skip.contains(&i);
-        if !press && (it.op != Op::Paint || it.blend > 0.0) {
+        // The edge of fur is soft.
+        let furry = f.model.colours[it.colour].surface == crate::model::Surface::Fur;
+        if !press && (it.op != Op::Paint || it.blend > 0.0 || furry) {
             continue;
         }
         let (lo, hi) = f.around_item(i);
@@ -135,14 +137,14 @@ fn rims(f: &Field, g: &Group) -> Vec<Rim> {
     out
 }
 
-type Edge = (u32, u32);
+pub type Edge = (u32, u32);
 
 fn edge(a: u32, b: u32) -> Edge {
     (a.min(b), a.max(b))
 }
 
 /// The longest side of a face: the same one from both faces beside it.
-fn longest(at: &[Vec3], t: &[u32; 3]) -> Edge {
+pub fn longest(at: &[Vec3], t: &[u32; 3]) -> Edge {
     let e = [edge(t[0], t[1]), edge(t[1], t[2]), edge(t[2], t[0])];
     let long = |e: &Edge| at[e.0 as usize].distance_squared(at[e.1 as usize]);
     let (mut best, mut far) = (e[0], long(&e[0]));
@@ -174,6 +176,45 @@ fn halve(at: &[Vec3], marked: &HashMap<Edge, u32>, t: [u32; 3], out: &mut Vec<[u
     let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
     halve(at, marked, [a, m, c], out);
     halve(at, marked, [m, b, c], out);
+}
+
+/// Halves the faces along the marked sides and all that must go with them.
+/// `middle` says where the new corner between two others lies.
+pub fn halve_all(
+    at: &mut Vec<Vec3>,
+    faces: &mut Vec<[u32; 3]>,
+    mut marked: HashMap<Edge, u32>,
+    middle: impl Fn(Vec3, Vec3, Vec3) -> Vec3 + Sync,
+) {
+    // A face is only ever cut across its longest side first.
+    loop {
+        let more: Vec<Edge> = faces
+            .iter()
+            .filter(|t| (0..3).any(|k| marked.contains_key(&edge(t[k], t[(k + 1) % 3]))))
+            .map(|t| longest(at, t))
+            .filter(|e| !marked.contains_key(e))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        marked.extend(more.into_iter().map(|e| (e, 0)));
+    }
+    let mut list: Vec<Edge> = marked.keys().copied().collect();
+    list.sort_unstable();
+    let one = |e: &Edge| {
+        let (a, b) = (at[e.0 as usize], at[e.1 as usize]);
+        middle(a, b, (a + b) * 0.5)
+    };
+    let new = spread(list.chunks(500).collect(), |c| c.iter().map(one).collect::<Vec<_>>()).concat();
+    for (e, p) in list.into_iter().zip(new) {
+        marked.insert(e, at.len() as u32);
+        at.push(p);
+    }
+    let mut out = Vec::with_capacity(faces.len() + marked.len() * 2);
+    for t in faces.iter() {
+        halve(at, &marked, *t, &mut out);
+    }
+    *faces = out;
 }
 
 /// Cuts the faces of a group. `bent`: new corners go onto the surface; else
@@ -214,25 +255,8 @@ pub fn score(f: &Field, g: &Group, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 3]>
         if marked.is_empty() {
             break;
         }
-        // A face is only ever cut across its longest side first.
-        loop {
-            let more: Vec<Edge> = faces
-                .iter()
-                .filter(|t| (0..3).any(|k| marked.contains_key(&edge(t[k], t[(k + 1) % 3]))))
-                .map(|t| longest(at, t))
-                .filter(|e| !marked.contains_key(e))
-                .collect();
-            if more.is_empty() {
-                break;
-            }
-            marked.extend(more.into_iter().map(|e| (e, 0)));
-        }
-        let mut list: Vec<Edge> = marked.keys().copied().collect();
-        list.sort_unstable();
         let e = f.size * 2e-4;
-        let middle = |e2: &Edge| {
-            let (a, b) = (at[e2.0 as usize], at[e2.1 as usize]);
-            let mid = (a + b) * 0.5;
+        halve_all(at, faces, marked, |a, b, mid| {
             if !bent {
                 return mid;
             }
@@ -241,17 +265,7 @@ pub fn score(f: &Field, g: &Group, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 3]>
                 p -= f.slope(g, p, e) * f.at(g, p).d * 0.95;
             }
             if p.distance(mid) < a.distance(b) * 0.2 { p } else { mid }
-        };
-        let new = spread(list.chunks(500).collect(), |c| c.iter().map(middle).collect::<Vec<_>>()).concat();
-        for (e, p) in list.into_iter().zip(new) {
-            marked.insert(e, at.len() as u32);
-            at.push(p);
-        }
-        let mut out = Vec::with_capacity(faces.len() + marked.len() * 2);
-        for t in faces.iter() {
-            halve(at, &marked, *t, &mut out);
-        }
-        *faces = out;
+        });
     }
     for r in &rims {
         for step in r.steps {
