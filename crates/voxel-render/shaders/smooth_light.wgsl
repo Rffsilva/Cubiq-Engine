@@ -136,7 +136,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let seen = textureLoad(g_colour, c, 0);
     let ns = textureLoad(g_normal, c, 0);
     let ex = textureLoad(g_extra, c, 0);
-    let surface = u32(ex.x + 0.5) - 1u;
+    let tag = u32(ex.x + 0.5) - 1u;
+    let surface = tag % 8u;
     // Metal, and light of its own in steps of an eighth above it.
     let own = floor(ex.y * 0.5) * 0.125;
     let metal = ex.y - floor(ex.y * 0.5) * 2.0;
@@ -155,16 +156,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (hair) {
         ng = n;
     }
-    // Which figure this is, for its rods.
-    var who = -1;
-    var best = 1e9;
-    for (var i = 0u; i < people.count; i++) {
-        let q = distance(people.figures[i].ball.xyz, p) / people.figures[i].ball.w;
-        if (q < best && q < 1.05) {
-            best = q;
-            who = i32(i);
-        }
-    }
+    // Which figure this is, for its rods and light: drawn with the pixel,
+    // as balls of figures that stand on each other overlap.
+    let drawn = tag / 8u;
+    let who = select(-1, i32(drawn), drawn < people.count);
     let sun = frame.sun;
     let rnd = gi_random(gid.x, gid.y, 91u);
     let texel = select(0.004, people.figures[max(who, 0)].tile.w, who >= 0);
