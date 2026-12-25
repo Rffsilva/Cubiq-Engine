@@ -166,7 +166,7 @@ fn new_clothes_say_what_is_wrong_with_them() {
     for (line, says) in [
         ("wear trousers #333333 cut=baggy", "tight, straight, wide"),
         ("wear belt #333333 cut=wide", "sleeves or legs"),
-        ("wear trousers #333333 pockets=2", "not for trousers"),
+        ("wear trousers #333333 pockets=3", "0, 2 (in front), 4"),
         ("wear top #333333 pockets=3", "0, 1, 2"),
         ("wear top #333333 front=shut", "plain buttons zip open"),
         ("wear top #333333 front=buttons buttons=pale", "not a colour"),
@@ -225,7 +225,8 @@ fn nothing_shows_through_an_open_front_but_the_shirt() {
 
 #[test]
 fn buttons_pockets_and_cuffs_are_pieces_of_their_own() {
-    let layers = |l: &str| outfit(l).layer.iter().max().expect("cloth") + 1;
+    let cloth = |l: &&u32| **l != voxel_clay::body::FINE;
+    let layers = |l: &str| outfit(l).layer.iter().filter(cloth).max().expect("cloth") + 1;
     let plain = layers("wear top #333333 arms=1");
     // Collar and cuffs.
     assert_eq!(layers("wear top #333333 arms=1 neck=collar"), plain + 2);
@@ -253,4 +254,111 @@ fn an_afro_is_a_ball_and_a_beard_goes_with_the_jaw() {
         (0..4).any(|k| v.joint[k] == jaw && v.weight[k] > 60)
     });
     assert!(on.count() * 3 > beard.levels[0].len(), "it opens with the mouth");
+}
+
+#[test]
+fn hard_pieces_and_prints_say_what_is_wrong_with_them() {
+    for (line, says) in [
+        ("wear plate #99a", "a plate where?"),
+        ("wear plate knees #99a", "cannot be on 'knees'"),
+        ("wear plate chest chest #99a", "there twice"),
+        ("wear plate chest #99a pockets=2", "plate has no 'pockets'"),
+        ("wear plate chest #zzz", "not a colour"),
+        ("wear helmet #99a face=beak", "open nasal cheeks closed"),
+        ("wear gloves #421 edge=0.004", "gloves has no 'edge'"),
+        ("wear top #eee wavy=#a00", "wavy"),
+        ("wear top #eee striped", "striped"),
+        ("wear top #eee stripes=reddish", "not a colour"),
+        ("wear top #eee stripes=#a00 check=#00a", "one pattern"),
+        ("wear top #eee every=0.05", "about a pattern"),
+        ("wear top #eee check=#a00 run=up", "run is for stripes"),
+        ("wear boots #321 stripes=#a00", "cloth"),
+    ] {
+        let e = fault(line);
+        assert!(e.contains(says) && e.contains("line 3"), "{line}: {e}");
+    }
+}
+
+/// Clothes by the colour they have, and how many faces each has.
+fn dyes(o: &voxel_clay::body::Outfit) -> std::collections::BTreeMap<[u8; 3], usize> {
+    let mut n = std::collections::BTreeMap::new();
+    for c in &o.paint {
+        *n.entry(c.rgb.to_array().map(|v| (v * 255.0).round() as u8)).or_insert(0) += 1;
+    }
+    n
+}
+
+#[test]
+fn a_print_is_two_colours_and_a_check_a_third_where_they_cross() {
+    let of = |print: &str| dyes(&outfit(&format!("wear top #ffffff{print}")));
+    let (plain, striped, check) = (of(""), of(" stripes=#ff0000"), of(" check=#ff0000"));
+    assert!(!plain.contains_key(&[255, 0, 0]) && striped.contains_key(&[255, 0, 0]));
+    assert_eq!(striped.len(), plain.len() + 1);
+    assert_eq!(check.len(), plain.len() + 2);
+    // A colour with stripes gives them to the cloth.
+    let m = clay::parse(
+        "model a\nperson man\ncolor sail #ffffff stripes=#0000ff every=0.08\nwear top sail",
+        None,
+    )
+    .expect("reads");
+    assert!(dyes(m.body.as_ref().expect("a body").outfit.as_ref().expect("dressed")).contains_key(&[0, 0, 255]));
+}
+
+#[test]
+fn plates_lie_outside_the_shirt_and_fit_who_wears_them() {
+    for who in ["man", "woman heavy", "man strong height=2.0"] {
+        let t = format!("model a\nperson {who}\nhair none\nwear top #ff0000\nwear plate chest #0000ff");
+        let m = clay::parse(&t, None).expect("reads");
+        let o = m.body.expect("a body").outfit.expect("dressed");
+        // Straight ahead, over the breast: metal in front, cloth behind it.
+        let blue = |i: usize| o.paint[i].rgb.z > 0.5 && o.paint[i].rgb.x < 0.1;
+        let red = |i: usize| o.paint[i].rgb.x > 0.5 && o.paint[i].rgb.z < 0.1;
+        let plate: Vec<f32> = (0..o.at.len()).filter(|i| blue(*i)).map(|i| o.at[i].y).collect();
+        let mid = (plate.iter().fold(f32::MAX, |a, b| a.min(*b)) + plate.iter().fold(0.0f32, |a, b| a.max(*b))) * 0.5;
+        let front = |metal: bool| {
+            let mine = (0..o.at.len()).filter(|i| if metal { blue(*i) } else { red(*i) });
+            let near = mine.map(|i| o.at[i]).filter(|p| (p.y - mid).abs() < 0.03 && p.z.abs() < 0.03);
+            near.fold(f32::MIN, |a, p| a.max(p.x))
+        };
+        let gap = front(true) - front(false);
+        assert!((0.002..0.05).contains(&gap), "{who}: {gap}");
+    }
+}
+
+#[test]
+fn one_line_makes_a_plate_for_each_place() {
+    let p = person("model a\nperson man\nwear top #eee\nwear plate chest shoulders shins #99a\nwear helmet #99a face=closed");
+    let on: Vec<String> = p.wear.iter().filter_map(|w| w.on).map(|o| format!("{o:?}")).collect();
+    assert_eq!((p.wear.len(), on.join(" ").as_str()), (5, "Chest Shoulders Shins"));
+}
+
+#[test]
+fn a_hand_and_dreads_are_in_the_file_too() {
+    let p = person("model a\nperson man smile\nhair dreads length=0.4\nhand_r point thumb=0");
+    let j = serde_json::to_value(&p).expect("json");
+    assert_eq!((j["hair"].as_str(), j["hand_r"].as_str()), (Some("dreads"), Some("point thumb=0")));
+    assert!(p.hand_l.is_none());
+    let of = |hair: &str| {
+        let m = clay::parse(&format!("model a\nperson man\nhair {hair}"), None).expect("reads");
+        m.body.expect("a body").outfit.expect("dressed").at.len()
+    };
+    assert!(of("dreads") > of("none") + 5000);
+}
+
+#[test]
+fn a_dressed_bust_is_only_the_top() {
+    let of = |w: &str| {
+        let m = clay::parse(
+            &format!("model a\nperson man{w}\nhair crop\nwear top #eee\nwear trousers #333"),
+            None,
+        )
+        .expect("reads");
+        let o = m.body.expect("a body").outfit.expect("dressed");
+        let used: std::collections::BTreeSet<u32> = o.faces.iter().flatten().copied().collect();
+        let y = used.iter().map(|i| o.at[*i as usize].y);
+        (y.clone().fold(f32::MAX, f32::min), y.fold(f32::MIN, f32::max))
+    };
+    let (low, high) = of(" bust");
+    assert!(low.abs() < 0.02 && (0.4..0.75).contains(&high), "{low} {high}");
+    assert!(of("").1 > 1.6);
 }

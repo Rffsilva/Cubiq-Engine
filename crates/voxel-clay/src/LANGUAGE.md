@@ -268,14 +268,15 @@ step down needs a quarter of the memory: a picture of 2048 costs about
 They are cut and grown on the real body, bend with it, and need a `person`
 line. Colours are `#rrggbb` or the name of a `color` above.
 
-- `hair`: none crop swept bob long ponytail bun topknot curly afro braids;
+- `hair`: none crop swept bob long ponytail bun topknot curly afro braids
+  dreads;
   `length` in metres of what hangs, or of an afro how far it stands out.
   `beard=` moustache goatee full, with `beard_length` (metres at the chin)
   and `beard_color`: `hair afro #1c1410 beard=goatee`.
 - `wear` one line for each piece, in the order they are put on, each over
   the last: top jacket coat trousers jumpsuit overalls belt socks shoes
-  boots trainers skirt sleeves. All take `stuff`
-  (cloth silk leather), `trim` (a second colour), `loose` (metres off the
+  boots trainers skirt sleeves gloves plate helmet. All take `stuff`
+  (cloth silk leather metal), `trim` (a second colour), `loose` (metres off the
   skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints
   (0.1 the hips, 0.45 the knees), or how high a belt is. A top listed before
   the trousers is tucked in.
@@ -284,6 +285,12 @@ line. Colours are `#rrggbb` or the name of a `color` above.
 - `cut` of legs and sleeves: tight (follows the body), straight, wide, or a
   number: how wide it ends beside its start. Trousers, jackets, coats and
   jumpsuits are straight when nothing is said, a top is tight.
+- Printed cloth: `stripes=#colour`, `chevron=#colour` or `check=#colour`,
+  with `every` (metres from line to line, 0.06), `amount` (how much of the
+  cloth the lines take, 0.5) and, for stripes, `run=up` (they go round when
+  nothing is said). The name of a `color` with stripes does the same.
+- `pockets` of trousers: 2 in front, 4 with two behind, 6 with two on the
+  thighs.
 - What has sleeves also takes `front` (plain buttons zip open), `gap`
   (metres an open front stands open), `pockets` (1 or 2 on the chest, 4 with
   the hips), `cuffs` (their height; a shirt has them) and `buttons` (colour
@@ -298,14 +305,51 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   (degrees it goes round, 0 = front), `pleats`, `pleat_depth`, `joints`
   (starts of the names of rig parts that swing it). Of sleeves `top` is how
   thick and `hem` how far under the arm they are at the elbow and the wrist.
+- Armour is cut from the body as clothes are, but stiff, and lies over all
+  that is worn before it: `wear plate PLACES #colour`, with any of chest
+  shoulders forearms thighs shins, and `loose` (metres off the skin),
+  `edge` (thickness at the rim), `trim`, `rough`, `metal`. `wear helmet
+  #colour face=nasal`: `face` is open, nasal (a bar over the nose), cheeks or
+  closed (a slit for the eyes). `wear gloves #colour` take `cuffs` (metres up
+  the arm). List them after the clothes.
+
+      wear plate chest shoulders #a8b0ba trim=#c09040
+      wear helmet #a8b0ba face=nasal
 - No `wear` line: everyday clothes. `wear none`: a plain suit. Hips, and a
   woman's chest, are never bare.
-- Armour, hats, swords and capes are shapes like any other, in a part on
+- Other armour, hats and capes are shapes like any other, in a part on
   the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
 
 With `output smooth` the game draws skin, cloth and strands of hair; the
 voxel version wears the same in cubes. Paint and `dent` lines on the body
 show only on a person without these lines.
+
+### Hands, held things, sitting, faces and busts
+
+    hand_r point thumb=0
+    part staff in hand_r
+      cyl r=0.016 height=1.7 color=wood
+    hold mug in hand_l at=0,-0.05,0.055
+    pose sit seat=0.45
+
+- `hand_l`, `hand_r` or `hands` and a shape: rest fist grip point open flat
+  thumb (up). `thumb= index= middle= ring= little=` close one finger, 0
+  straight to 1. Hands nobody speaks of are at `rest`.
+- `part NAME in hand_r` puts a part where the hand closes, and the fingers
+  close round it as far as it is thick there (to 12 cm); it goes with the
+  arm in every pose. Build it round its own 0,0,0, standing up: up is the
+  thumb's side. `at` and `turn` move it in the hand. `hold NAME in hand_r`
+  does so with a part made above it. One thing for each hand; a second hand
+  on the same thing you pose yourself.
+- `pose sit seat=0.45`: thighs on a seat that high (metres), feet on the
+  floor, hands on the thighs unless the arms have a pose. Put the seat's
+  shape under the person at 0,0,0.
+- After `person`, `smile`, `frown`, `laugh` or `shout` set the face, or
+  `smile=-1..1` and `mouth_open=0..1`. Left out, a calm face.
+- `person woman bust`: head, neck and shoulders with a flat closed end that
+  stands on 0,0,0, dressed by the same lines. `bust=1.1` puts the end that
+  high. In a `figure` it stands on a plinth: `figure b at=0,1.1,0`; `style
+  stone` makes a statue of it.
 
 ### More than one person
 
