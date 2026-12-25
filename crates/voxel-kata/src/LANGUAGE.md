@@ -214,6 +214,18 @@ takes their place. `base walk` + `at 0: arm_r to=up` walks with an arm raised. W
 height=0.24` then `base dog_walk` walks with a cat's short steps, and
 metres in your own lines are the cat's.
 
+`base cmu/70_09 from=1 to=4` starts from one of 1,400 real recordings that
+come with the language; `motion_design` finds them by words. This is how
+most things are best made: keep the real legs, hips and breathing and
+write only what the hands or the head do. A man playing the guitar is
+someone standing about, with two hands put on a guitar:
+
+    base cmu/111_28 to=6
+    pose neck: hand_l at=0.32,1.22,-0.42; hand_r at=0.24,1.02,0.10
+    at 0 neck
+    at 0.25 neck: hand_r at=0.24,0.96,0.12
+    at 0.5 neck
+
 ## Exact movement: recordings written as Kata
 
     path 0:0,0.02 0.25:0.31,-0.05,0.02         // hips: TIME:fwd,up,right

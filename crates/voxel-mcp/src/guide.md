@@ -766,8 +766,9 @@ a dog's gaits, a bird, a snake, an insect...).
 - Start from a real one: `motion_design {"words": "sneaks along quietly",
   "loop_seconds": [0.8, 2], "save_as": "sneak"}` finds the movement among
   1,400 recordings of people (Carnegie Mellon's, free to use in any
-  product) and the ready moves, puts it on the standard person and saves
-  it as Kata you can change. Say what the body does. `found` lists the
+  product) and the ready moves, and saves it as Kata for the standard
+  person: `base cmu/139_32`, to which you add your own beats (keep the
+  real legs and breathing, change what the hands do). Say what the body does. `found` lists the
   others with how well each fits; take one with `"take": "cmu/139_32"`,
   a part of it with `from` and `to`. If nothing fits it says so and names
   the nearest: write that one with `motion_write`.

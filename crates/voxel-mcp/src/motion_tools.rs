@@ -204,8 +204,9 @@ pub struct MotionDesignArgs {
     /// Close the best cycle into a loop between these seconds long: [0.8, 1.5] for a walk.
     #[serde(default)]
     pub loop_seconds: Option<[f64; 2]>,
-    /// How close the text is to the recording, in millimetres at the end of
-    /// each limb. Default 8; 30 is a sketch to edit.
+    /// Write every movement of every joint out as text, this close in
+    /// millimetres at the end of each limb (30 is a sketch to edit), instead
+    /// of naming the recording (`base cmu/...`).
     #[serde(default)]
     pub within_mm: Option<f64>,
     /// Save it as this movement and clip.
@@ -229,8 +230,12 @@ pub struct MotionDesigned {
     pub found: Vec<takes::Found>,
     /// What it looks like, with how real it moves.
     pub seen: Seen,
-    /// The movement as Kata, and the clip when it was saved.
-    pub movement: MotionMatched,
+    /// The movement as Kata, to change and send to motion_write (a long
+    /// one only begins here; motion_source gives all of a saved one).
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<MotionClip>,
+    pub note: String,
     /// Whose recordings these are, and what they may be used for.
     pub from: String,
 }
@@ -566,6 +571,14 @@ fn matched(s: &Session, a: &MotionMatchArgs) -> ApiResult<MotionMatched> {
     copied(s, a, m, meant)
 }
 
+fn start_of(source: &str) -> String {
+    let short = |l: &str| match l.char_indices().nth(200) {
+        Some((i, _)) => format!("{}...", &l[..i]),
+        None => l.to_string(),
+    };
+    source.lines().take(12).map(|l| short(l) + "\n").collect()
+}
+
 fn copied(s: &Session, a: &MotionMatchArgs, m: Motion, meant: Option<String>) -> ApiResult<MotionMatched> {
     let (m, r) = s.motion_match(
         &m,
@@ -592,15 +605,7 @@ fn copied(s: &Session, a: &MotionMatchArgs, m: Motion, meant: Option<String>) ->
         ),
         None => "nothing saved: pass save_as to keep the copy".into(),
     };
-    let start = source
-        .lines()
-        .take(12)
-        .map(|l| match l.char_indices().nth(200) {
-            Some((i, _)) => format!("{}...", &l[..i]),
-            None => l.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let start = start_of(&source);
     Ok(MotionMatched {
         comparison: r.comparison,
         seconds: (m.length() * 100.0).round() / 100.0,
@@ -645,29 +650,54 @@ fn designed(s: &Session, a: MotionDesignArgs) -> ApiResult<MotionDesigned> {
         to: a.to,
         ..Default::default()
     };
-    match used.strip_prefix("move/") {
-        Some(n) => pick.name = Some(n.into()),
-        None => pick.take = Some(used.clone()),
-    }
+    let name = match used.strip_prefix("move/") {
+        Some(n) => {
+            pick.name = Some(n.into());
+            n
+        }
+        None => {
+            pick.take = Some(used.clone());
+            &used
+        }
+    };
     let (m, meant) = load(s, &pick).map_err(|e| e.with_field("take"))?;
-    let args = MotionMatchArgs {
-        pick,
-        within_mm: Some(a.within_mm.unwrap_or(8.0)),
-        loop_seconds: a.loop_seconds,
-        onto_height: None,
-        save_as: a.save_as,
-        save_rig: a.save_rig,
-        travel: a.travel,
-        overwrite: a.overwrite,
+    let about = found.iter().find(|f| f.id == used).map_or("", |f| f.words.as_str());
+    let (m, source) = if a.loop_seconds.is_some() || a.within_mm.is_some() {
+        let (m, r) = s.motion_match(
+            &m,
+            &Copying {
+                within: Some(a.within_mm.unwrap_or(8.0) / 1000.0),
+                looped: a.loop_seconds.map(|[lo, hi]| (lo, hi)),
+                onto: None,
+            },
+        )?;
+        (m, r.source)
+    } else {
+        // The recording itself; what the text adds goes on top.
+        let span: String = [("from", a.from), ("to", a.to)]
+            .iter()
+            .filter_map(|(k, v)| v.map(|v| format!(" {k}={v}")))
+            .collect();
+        (m, format!("base {name}{span}\n"))
+    };
+    let source = format!("// {}: {used}, {about}\n{source}", a.words.replace('\n', " "));
+    let clip = match &a.save_as {
+        Some(n) => Some(s.motion_write(n, &source, a.save_rig.as_deref(), a.travel, a.overwrite)?.0),
+        None => None,
     };
     Ok(MotionDesigned {
         seen: looked(&m, meant.as_deref()),
         from: if used.starts_with("move/") {
-            "written for the engine".into()
+            "a movement of the engine or the project".into()
         } else {
             pack.note().into()
         },
-        movement: copied(s, &args, m, meant)?,
+        note: match &clip {
+            Some(c) => format!("saved as '{}' of rig '{}'\n{}", c.clip, c.rig, play_it(c)),
+            None => "nothing saved: pass save_as, or send the source with your changes to motion_write".into(),
+        },
+        source: start_of(&source),
+        clip,
         used,
         found,
     })
@@ -800,7 +830,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Make a movement from plain words. Finds it among real recordings of people that games may use and the ready movements, puts it on the standard person and writes it as Kata, ready to change (motion_source gives the text). Says how much like a real person it moves and lists the other candidates: ask again with take to use one, from/to to keep a part, loop_seconds to close a walk. Example: {\"words\": \"sneaks along quietly\", \"loop_seconds\": [0.8, 2], \"save_as\": \"sneak\"}.",
+        description = "Make a movement from plain words. Finds it among real recordings of people that games may use and the ready movements, and gives it as Kata on the standard person: a short text (`base cmu/... from= to=`) that you can add your own beats to, keeping the real legs and breathing and changing what the hands do. Says how much like a real person it moves and lists the other candidates: ask again with take to use one, from/to to keep a part, loop_seconds to close a walk. Example: {\"words\": \"sneaks along quietly\", \"loop_seconds\": [0.8, 2], \"save_as\": \"sneak\"}.",
         annotations(destructive_hint = true, idempotent_hint = true)
     )]
     async fn motion_design(

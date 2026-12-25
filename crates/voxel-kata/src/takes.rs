@@ -611,7 +611,8 @@ impl Pack {
         self.head.takes.iter().find(|t| t.id == id)
     }
 
-    pub fn motion(&self, t: &Take) -> Motion {
+    /// Whose skeleton the take moves.
+    pub fn body(&self, t: &Take) -> Body {
         let bones = self.head.bodies[t.body]
             .iter()
             .map(|b| Bone {
@@ -621,11 +622,15 @@ impl Pack {
                 tip: b.tip.map(DVec3::from),
             })
             .collect();
-        let body = Body {
+        Body {
             kind: "human".into(),
             bones,
             held: vec![],
-        };
+        }
+    }
+
+    pub fn motion(&self, t: &Take) -> Motion {
+        let body = self.body(t);
         let mut m = unpress(&self.data[t.at..t.at + t.bytes], &body, t.frames, t.fps);
         m.looped = t.looped;
         m

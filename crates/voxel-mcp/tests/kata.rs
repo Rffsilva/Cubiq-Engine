@@ -349,7 +349,9 @@ async fn a_movement_from_plain_words() {
     assert!(r["used"].as_str().unwrap().starts_with("cmu/"), "{}", r["used"]);
     assert!(r["found"][0]["words"].as_str().unwrap().contains("digging"), "{}", r["found"]);
     assert!(r["seen"]["real"]["score"].as_f64().is_some(), "{}", r["seen"]);
-    assert!(r["movement"]["comparison"]["similarity"].as_f64().unwrap() > 90.0);
+    let source = r["source"].as_str().unwrap();
+    assert!(source.contains("\nbase cmu/") && source.contains(" to=4"), "{source}");
+    assert_eq!(r["clip"]["seconds"].as_f64().unwrap().round(), 4.0, "{r}");
     assert!(tmp.path().join("game/assets/motions/human/dig.kata").exists());
 
     // Another candidate by its id, and the recording itself to look at.
@@ -357,6 +359,20 @@ async fn a_movement_from_plain_words() {
     let o = ok(&mut c, "motion_design", json!({"words": "digs", "take": other, "to": 2.0})).await;
     assert_eq!(o["used"], json!(other));
     ok(&mut c, "motion_look", json!({"take": r["used"], "to": 3.0})).await;
+
+    // The recording with other hands on it.
+    let up = format!("{source}pose up: arm_r to=up\nat 0 up\n");
+    let w = ok(&mut c, "motion_write", json!({"name": "dig-up", "source": up})).await;
+    assert!((w["clip"]["seconds"].as_f64().unwrap() - 4.0).abs() < 0.1, "{w}");
+
+    // A loop is written out.
+    let l = ok(
+        &mut c,
+        "motion_design",
+        json!({"words": "sneaks", "loop_seconds": [0.8, 2.5], "save_as": "sneak"}),
+    )
+    .await;
+    assert_eq!(l["clip"]["looping"], json!(true), "{l}");
 
     // Better nothing than something else.
     let e = c.call("motion_design", json!({"words": "plays the trumpet"})).await.unwrap();

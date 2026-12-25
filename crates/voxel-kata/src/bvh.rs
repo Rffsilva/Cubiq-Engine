@@ -26,6 +26,18 @@ const NAMES: &[(&str, &str)] = &[
     ("rightupperleg", "leg_r"),
     ("leftlowerleg", "knee_l"),
     ("rightlowerleg", "knee_r"),
+    ("lefthip", "leg_l"),
+    ("righthip", "leg_r"),
+    ("leftknee", "knee_l"),
+    ("rightknee", "knee_r"),
+    ("leftankle", "foot_l"),
+    ("rightankle", "foot_r"),
+    ("leftcollar", "collar_l"),
+    ("rightcollar", "collar_r"),
+    ("leftelbow", "elbow_l"),
+    ("rightelbow", "elbow_r"),
+    ("leftwrist", "hand_l"),
+    ("rightwrist", "hand_r"),
     ("leftleg", "knee_l"),
     ("rightleg", "knee_r"),
     ("leftshin", "knee_l"),
@@ -48,8 +60,9 @@ const NAMES: &[(&str, &str)] = &[
     ("righthand", "hand_r"),
 ];
 
-/// Our name for a joint, or none.
-fn known(raw: &str, taken: &[String]) -> Option<String> {
+/// Our name for a joint, or none. With `collars` in the file its shoulders
+/// are where the arms begin.
+fn known(raw: &str, taken: &[String], collars: bool) -> Option<String> {
     let n: String = raw
         .rsplit(':')
         .next()
@@ -71,6 +84,7 @@ fn known(raw: &str, taken: &[String]) -> Option<String> {
     {
         return None;
     }
+    let n = if collars { n.replace("shoulder", "arm") } else { n };
     if let Some((_, ours)) = NAMES.iter().find(|(k, _)| n.starts_with(k)) {
         return (!taken.iter().any(|t| t == ours)).then(|| ours.to_string());
     }
@@ -252,12 +266,13 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
     // A file with Kata's own bone names (as [`write`] makes): elsewhere a
     // "left leg" is often the shin.
     let own = ["leg_l", "knee_l", "foot_l"].iter().all(|n| joints.iter().any(|j| j.name == *n));
+    let collars = joints.iter().any(|j| j.name.to_lowercase().contains("collar"));
     for (i, j) in joints.iter().enumerate() {
         if i == 0 {
             names.push("hips".into());
             continue;
         }
-        let name = if own { Some(j.name.clone()) } else { known(&j.name, &names) };
+        let name = if own { Some(j.name.clone()) } else { known(&j.name, &names, collars) };
         // Empty joints (CMU's hip joints) and fingers carry no shape.
         let lower = j.name.to_lowercase();
         let finger = ["index", "thumb", "middle", "ring", "pinky", "finger"]
