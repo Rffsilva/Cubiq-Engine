@@ -505,6 +505,31 @@ impl SmoothGpu {
         !self.figures.is_empty()
     }
 
+    /// Where the figures nearest `camera` stand, for the soft shadow under
+    /// their feet (`contacts` in light.wgsl): feet metres from the camera
+    /// and how far round them it reaches.
+    pub fn contacts(&self, camera: DVec3) -> ([[f32; 4]; crate::frame::MAX_CONTACTS], u32) {
+        let mut list: Vec<(f64, [f32; 4])> = self
+            .figures
+            .iter()
+            .map(|f| {
+                let feet = f.place.translation;
+                let size = f.place.matrix3.x_axis.length();
+                let mid = f.place.transform_point3(f.ball.0.as_dvec3());
+                let reach = f.ball.1 as f64 * size * 0.55;
+                let at = DVec3::new(mid.x, feet.y, mid.z) - camera;
+                (at.length_squared(), [at.x as f32, at.y as f32, at.z as f32, reach as f32])
+            })
+            .collect();
+        list.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = [[0.0; 4]; crate::frame::MAX_CONTACTS];
+        let n = list.len().min(out.len());
+        for (o, (_, c)) in out.iter_mut().zip(list) {
+            *o = c;
+        }
+        (out, n as u32)
+    }
+
     pub(crate) fn targets(&self) -> Option<&Targets> {
         self.targets.as_ref()
     }

@@ -127,6 +127,19 @@ pub struct PlayViewArgs {
     /// that moment, the voxels as they are now.
     #[serde(default)]
     pub back: f64,
+    /// Frames the picture is built up over, 1 to 64 (default 16). For
+    /// films 5 to 7 are enough and two to three times as fast; fewer are
+    /// noisier where light and edges are still settling.
+    #[serde(default)]
+    pub frames: Option<u32>,
+    /// Send the picture back in the answer too (default true). Films that
+    /// only need the saved file set false: faster, and no picture to read.
+    #[serde(default = "yes")]
+    pub inline: bool,
+    /// Save the picture in .voxel/renders (play_film keeps its own).
+    #[serde(skip, default = "yes")]
+    #[schemars(skip)]
+    pub(crate) keep: bool,
 }
 
 fn w640() -> u32 {
@@ -490,128 +503,16 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A picture of the running game through a bot's eyes ({\"bot\": \"ana\"}) or from a camera ({\"camera\": {\"position\": [..], \"look_at\": [..]}}), drawn as a player sees it: voxels as they are now (digging and building show), characters as their posed 3D figures, props and debris as their models, and through a bot's eyes its own first-person arm and held model (game.hold, swinging as in the game window); other entities are also labelled unless mark_entities is false; screens: true draws the game screen the bot is shown (HUD, menu) over it. notes say what was left out (figures that did not fit the renderer's model pool). Use it to see what a player sees: is the goal visible, is the path blocked.",
+        description = "A picture of the running game through a bot's eyes ({\"bot\": \"ana\"}) or from a camera ({\"camera\": {\"position\": [..], \"look_at\": [..]}}), drawn as a player sees it: voxels as they are now (digging and building show), characters as their posed 3D figures, props and debris as their models, and through a bot's eyes its own first-person arm and held model (game.hold, swinging as in the game window); other entities are also labelled unless mark_entities is false; screens: true draws the game screen the bot is shown (HUD, menu) over it. notes say what was left out (figures that did not fit the renderer's model pool). width and height up to 2048 (1920x1080 for films; the saved file has the full size, the picture in the answer is scaled to fit 1536); frames (1-64, default 16) is how many frames each picture is built over, 5-7 film two to three times as fast; inline: false leaves the picture out of the answer. Use it to see what a player sees: is the goal visible, is the path blocked.",
         annotations(read_only_hint = true),
         output_schema = rmcp::handler::server::tool::schema_for_output::<PlayView>()
     )]
     async fn play_view(&self, ct: CancellationToken, Parameters(a): Parameters<PlayViewArgs>) -> Result<CallToolResult, ToolError> {
-        let go = async {
-            let (w, h) = (size("width", a.width)?, size("height", a.height)?);
-            let fixed = match (&a.bot, &a.camera) {
-                (_, Some(c)) => Some(c.resolve("camera")?),
-                (Some(_), None) => None,
-                (None, None) => return Err(ApiError::invalid("bot", "give a bot to look through, or a camera")),
-            };
-            if a.screens && a.bot.is_none() {
-                return Err(ApiError::invalid("screens", "a game screen belongs to a bot: give bot"));
-            }
-            if !(0.0..=1.0).contains(&a.back) {
-                return Err(ApiError::invalid("back", "a share of a tick, 0 to 1"));
-            }
-            if a.back > 0.0 && a.camera.is_none() {
-                return Err(ApiError::invalid(
-                    "back",
-                    "pictures between two ticks need a camera of their own: give camera",
-                ));
-            }
-            let back = a.back;
-            let bot = a.bot.clone();
-            let want_screen = a.screens;
-            let (world, camera, markers, tick) = self
-                .with_play(ct.clone(), move |p, _| {
-                    let st = p.state();
-                    let (camera, me) = match (fixed, &bot) {
-                        (Some(c), _) => (c, None),
-                        (None, Some(bot)) => {
-                            let (eye, yaw, pitch) = p.view(bot)?;
-                            let camera = CameraPose {
-                                position: eye.to_array(),
-                                yaw_deg: yaw as f32,
-                                pitch_deg: pitch as f32,
-                                fov_deg: p.fov(bot).unwrap_or(75.0) as f32,
-                            };
-                            (camera, p.bot_entity(bot))
-                        }
-                        (None, None) => unreachable!("checked above"),
-                    };
-                    let markers = entity_markers(&st, me);
-                    let overlay = p.overlay(me);
-                    p.seen_from(&camera, (w, h));
-                    let mut world = p.world_ref(me, back)?;
-                    // Through a bot's eyes: its own arm and what it holds.
-                    if fixed.is_none()
-                        && let Some(bot) = &bot
-                    {
-                        let eye = glam::DVec3::from_array(camera.position);
-                        let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
-                        std::sync::Arc::make_mut(&mut world.objects).extend(hand);
-                    }
-                    let own_eyes = me.is_some() && !p.camera_outside(me);
-                    p.put_flares(&mut world, &camera, (w, h), me, own_eyes, back);
-                    let screen = match (&bot, want_screen) {
-                        (Some(b), true) => p.bot_screen(b)?,
-                        _ => None,
-                    };
-                    Ok((world, camera, (markers, overlay, screen), p.tick()))
-                })
-                .await?;
-            let (markers, (overlay, holding), screen) = markers;
-            let req = ViewRequest {
-                camera,
-                width: w,
-                height: h,
-                view: DebugView::default(),
-            };
-            let (mut imgs, root, dir, _) = self.render_world_views(ct, Some(world), vec![req]).await?;
-            let mut img = imgs.remove(0);
-            let mut notes = self.renderer().map(|r| r.last_notes()).unwrap_or_default();
-            draw_overlay(&mut img, &camera, &overlay, holding.as_deref());
-            if !overlay.is_empty() {
-                notes.push(format!("{} marks drawn (beams, rings, labels, text)", overlay.len()));
-            }
-            if a.mark_entities {
-                draw_markers(&mut img, &camera, &markers, &mut notes);
-            }
-            match screen {
-                Some((name, layout, values)) => {
-                    let placed = layout.place(w as f64, h as f64, &values);
-                    let want: std::collections::BTreeSet<(String, u32)> = placed
-                        .iter()
-                        .filter_map(|p| {
-                            let px = (p.rect[2].round().min(p.rect[3].round()) * 0.8).round().clamp(16.0, 512.0) as u32;
-                            if p.kind == voxel_ui::Kind::Icon {
-                                return (!p.text.is_empty()).then(|| (p.text.clone(), px));
-                            }
-                            p.item.as_ref().filter(|i| !i.icon.is_empty()).map(|i| (i.icon.clone(), px))
-                        })
-                        .collect();
-                    let icons: std::collections::BTreeMap<(String, u32), voxel_api::render::Image> = self
-                        .session_call(move |s| {
-                            Ok(want
-                                .into_iter()
-                                .filter_map(|k| Some((k.clone(), s.item_icon(&k.0, k.1).ok()?)))
-                                .collect())
-                        })
-                        .await?;
-                    let mut icon = |n: &str, px: u32| icons.get(&(n.to_string(), px)).cloned();
-                    crate::screen_tools::draw(&mut img, &placed, &mut icon);
-                    notes.push(format!("screen '{name}' drawn over the picture ({} elements shown)", placed.len()));
-                }
-                None if a.screens => notes.push("the bot is shown no game screen".into()),
-                None => {}
-            }
-            let path = save(&dir, &format!("play-{}", a.bot.as_deref().unwrap_or("camera")), &img)?;
-            Ok((
-                img,
-                PlayView {
-                    path: rel(&root, &path),
-                    tick,
-                    camera,
-                    notes,
-                },
-            ))
-        };
-        let (img, v) = go.await.map_err(ToolError)?;
+        let inline = a.inline;
+        let (img, v) = self.play_view_inner(ct, a).await.map_err(ToolError)?;
+        if !inline {
+            return crate::render_tools::data_result(&v);
+        }
         image_result(&img, &v)
     }
 
@@ -811,5 +712,135 @@ impl VoxelServer {
             })
         };
         go.await.map(Json).map_err(ToolError)
+    }
+}
+
+impl VoxelServer {
+    /// [`VoxelServer::play_view`]: the picture (saved) and what it shows.
+    pub(crate) async fn play_view_inner(&self, ct: CancellationToken, a: PlayViewArgs) -> ApiResult<(voxel_api::render::Image, PlayView)> {
+        let (w, h) = (size("width", a.width)?, size("height", a.height)?);
+        let fixed = match (&a.bot, &a.camera) {
+            (_, Some(c)) => Some(c.resolve("camera")?),
+            (Some(_), None) => None,
+            (None, None) => return Err(ApiError::invalid("bot", "give a bot to look through, or a camera")),
+        };
+        if a.screens && a.bot.is_none() {
+            return Err(ApiError::invalid("screens", "a game screen belongs to a bot: give bot"));
+        }
+        if !(0.0..=1.0).contains(&a.back) {
+            return Err(ApiError::invalid("back", "a share of a tick, 0 to 1"));
+        }
+        if let Some(f) = a.frames
+            && !voxel_api::render::PICTURE_FRAMES_RANGE.contains(&f)
+        {
+            return Err(ApiError::invalid("frames", "1 to 64 frames a picture (16 by default)"));
+        }
+        if a.back > 0.0 && a.camera.is_none() {
+            return Err(ApiError::invalid(
+                "back",
+                "pictures between two ticks need a camera of their own: give camera",
+            ));
+        }
+        let back = a.back;
+        let bot = a.bot.clone();
+        let want_screen = a.screens;
+        let (world, camera, markers, tick) = self
+            .with_play(ct.clone(), move |p, _| {
+                let st = p.state();
+                let (camera, me) = match (fixed, &bot) {
+                    (Some(c), _) => (c, None),
+                    (None, Some(bot)) => {
+                        let (eye, yaw, pitch) = p.view(bot)?;
+                        let camera = CameraPose {
+                            position: eye.to_array(),
+                            yaw_deg: yaw as f32,
+                            pitch_deg: pitch as f32,
+                            fov_deg: p.fov(bot).unwrap_or(75.0) as f32,
+                        };
+                        (camera, p.bot_entity(bot))
+                    }
+                    (None, None) => unreachable!("checked above"),
+                };
+                let markers = entity_markers(&st, me);
+                let overlay = p.overlay(me);
+                p.seen_from(&camera, (w, h));
+                let mut world = p.world_ref(me, back)?;
+                // Through a bot's eyes: its own arm and what it holds.
+                if fixed.is_none()
+                    && let Some(bot) = &bot
+                {
+                    let eye = glam::DVec3::from_array(camera.position);
+                    let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
+                    std::sync::Arc::make_mut(&mut world.objects).extend(hand);
+                }
+                let own_eyes = me.is_some() && !p.camera_outside(me);
+                p.put_flares(&mut world, &camera, (w, h), me, own_eyes, back);
+                let screen = match (&bot, want_screen) {
+                    (Some(b), true) => p.bot_screen(b)?,
+                    _ => None,
+                };
+                Ok((world, camera, (markers, overlay, screen), p.tick()))
+            })
+            .await?;
+        let (markers, (overlay, holding), screen) = markers;
+        let req = ViewRequest {
+            camera,
+            width: w,
+            height: h,
+            view: DebugView::default(),
+            frames: a.frames,
+        };
+        let (mut imgs, root, dir, _) = self.render_world_views(ct, Some(world), vec![req]).await?;
+        let mut img = imgs.remove(0);
+        let mut notes = self.renderer().map(|r| r.last_notes()).unwrap_or_default();
+        draw_overlay(&mut img, &camera, &overlay, holding.as_deref());
+        if !overlay.is_empty() {
+            notes.push(format!("{} marks drawn (beams, rings, labels, text)", overlay.len()));
+        }
+        if a.mark_entities {
+            draw_markers(&mut img, &camera, &markers, &mut notes);
+        }
+        match screen {
+            Some((name, layout, values)) => {
+                let placed = layout.place(w as f64, h as f64, &values);
+                let want: std::collections::BTreeSet<(String, u32)> = placed
+                    .iter()
+                    .filter_map(|p| {
+                        let px = (p.rect[2].round().min(p.rect[3].round()) * 0.8).round().clamp(16.0, 512.0) as u32;
+                        if p.kind == voxel_ui::Kind::Icon {
+                            return (!p.text.is_empty()).then(|| (p.text.clone(), px));
+                        }
+                        p.item.as_ref().filter(|i| !i.icon.is_empty()).map(|i| (i.icon.clone(), px))
+                    })
+                    .collect();
+                let icons: std::collections::BTreeMap<(String, u32), voxel_api::render::Image> = self
+                    .session_call(move |s| {
+                        Ok(want
+                            .into_iter()
+                            .filter_map(|k| Some((k.clone(), s.item_icon(&k.0, k.1).ok()?)))
+                            .collect())
+                    })
+                    .await?;
+                let mut icon = |n: &str, px: u32| icons.get(&(n.to_string(), px)).cloned();
+                crate::screen_tools::draw(&mut img, &placed, &mut icon);
+                notes.push(format!("screen '{name}' drawn over the picture ({} elements shown)", placed.len()));
+            }
+            None if a.screens => notes.push("the bot is shown no game screen".into()),
+            None => {}
+        }
+        let path = if a.keep {
+            save(&dir, &format!("play-{}", a.bot.as_deref().unwrap_or("camera")), &img)?
+        } else {
+            dir.clone()
+        };
+        Ok((
+            img,
+            PlayView {
+                path: rel(&root, &path),
+                tick,
+                camera,
+                notes,
+            },
+        ))
     }
 }

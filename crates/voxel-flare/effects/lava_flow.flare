@@ -1,10 +1,10 @@
 flare lava_flow "glowing lava creeping, dark crust breaking open"
 look real
 loop 4
-color main #e30008
-color core #9c7352
-color edge #352d2d
-at 0-4 crust size=3 cells=5 rough=0.28 width=0.2 fade=1
-at 0-4 crust pos=1.8,0.03,1.2 size=1.6 cells=3.5 rough=0.51 fade=0.96 seed=5
-at 0-4 glow core=main size=4 fade=0.37
-at 0-4 light size=11 amount=0.8 color=main
+color main #f03a08
+color core #ffb040
+color edge #2a2422
+at 0-4 crust size=7 cells=9 rough=0.22 width=0.14 fade=1
+at 0-4 crust pos=1.2,0.03,0.8 size=3.2 cells=7 rough=0.4 fade=1 seed=5
+at 0-4 smoke rate=3 area=2.5 within=floor dir=up speed=0.3..0.6 size=0.8>2 life=2 soft=1 fade=0>0.18>0 color=#5a4a44 core=#8a6a58 edge=#2a2220
+at 0-4 light size=10 amount=2 color=main

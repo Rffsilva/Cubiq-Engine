@@ -188,7 +188,12 @@ without one they live their usual moment each round.
    `edge` (in shadow): name all three, close to each other and greyish.
 4. What burns has a `light` line; its `core` is pale, its `edge` dark red.
 5. Weather needs depth: soft grey smoke behind, big near flakes, small far ones.
-6. Start from the ready one: `campfire`, `smoke_plume`, `lightning`, `splash`,
+6. Take your time. Measured on real videos, smoke and dust keep their shape for
+   0.4 to 1.2 s, water 0.4 to 0.8 s, fire and explosions about 0.4 s, only
+   electric arcs change within 0.15 s. Smoke that boils looks small and fake:
+   `flow=0.4..0.6`, slow `speed`, `life=4..6`. Fire's brightness goes up and
+   down by a tenth about twice a second, never evenly.
+7. Start from the ready one: `campfire`, `smoke_plume`, `lightning`, `splash`,
    `waterfall`, `snowfall`, `aurora`, `lava_flow`, `nebula`... (`flare_list`).
 
 ## What makes it look like anime

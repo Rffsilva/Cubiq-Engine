@@ -4,4 +4,4 @@ loop 2
 color main #cdf0e4
 color core #ebebeb
 color edge #1b6989
-at 0-2 bubble rate=130 area=0.263 within=floor dir=up spread=9.56 speed=0.749..1.28 orbit=9.42 life=1.6..2.2 size=0.0363..0.17>0.0604..0.242
+at 0-2 bubble rate=130 area=0.26 within=floor dir=up spread=9.6 speed=0.75..1.3 orbit=9.4 life=1.6..2.2 size=0.036..0.17>0.06..0.24

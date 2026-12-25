@@ -1,17 +1,17 @@
 flare tornado "a tornado: a dark funnel turning under the clouds"
 look real
 loop 3
-color main #6e6e76
-color core #a0a0a8
-color edge #34343c
-at 0-3 smoke count=9 pos=-0.00,0.00..0.90,0 area=0.06 within=floor orbit=150 size=0.50..0.75 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=-0.11,0.62..1.52,0 area=0.08 within=floor orbit=150 size=0.53..0.80 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=-0.20,1.24..2.14,0 area=0.13 within=floor orbit=150 size=0.62..0.93 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=-0.24,1.86..2.76,0 area=0.22 within=floor orbit=150 size=0.77..1.16 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=-0.24,2.48..3.38,0 area=0.35 within=floor orbit=150 size=0.98..1.47 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=-0.19,3.10..4.00,0 area=0.51 within=floor orbit=150 size=1.25..1.88 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=-0.11,3.72..4.62,0 area=0.71 within=floor orbit=150 size=1.58..2.37 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=0.00,4.34..5.24,0 area=0.94 within=floor orbit=150 size=1.97..2.96 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=9 pos=0.11,4.96..5.86,0 area=1.21 within=floor orbit=150 size=2.42..3.63 stretch=1.5 rough=0.7 cells=1.8 soft=0.25 eaten=0 color=main core=core edge=edge
-at 0-3 smoke count=44 pos=0,6.2..7.4,0 area=7 within=floor size=3..5 stretch=0.5 rough=0.5 cells=1.4 eaten=0 soft=0.2 color=#5c5e66 core=#8c8e96 edge=#2c2e36
-at 0-3 smoke count=20 area=1 within=floor orbit=200 size=0.7..1.4 color=#7a664e core=#a08c70 edge=#4a3c2c soft=0.6 eaten=0.05
+color main #73737b
+color core #a2a1a9
+color edge #2c2c34
+at 0-3 smoke count=8 pos=-0.00,0.00..0.90,0 area=0.06 within=floor orbit=138 size=0.427..0.641 stretch=1.5 rough=0.765 cells=1.69 soft=0.527 eaten=0 color=main core=core edge=edge
+at 0-3 smoke count=8 pos=-0.11,0.62..1.52,0 area=0.0426 within=floor orbit=132 size=1.07..1.61 stretch=1.78 rough=0.826 cells=1.8 soft=0.238 eaten=0 color=main core=core edge=edge
+at 0-3 smoke count=7 pos=-0.20,1.24..2.14,0 area=0.132 within=floor orbit=150 size=0.418..0.627 stretch=1.83 rough=0.677 cells=1.69 soft=0.227 eaten=0 color=main core=core edge=edge
+at 0-3 smoke count=14 pos=-0.24,1.86..2.76,0 area=0.295 within=floor orbit=150 size=0.568..0.855 stretch=1.43 rough=0.666 cells=1.37 soft=0.241 eaten=0 color=main core=core edge=edge
+at 0-3 smoke count=9 pos=-0.24,2.48..3.38,0 area=0.361 within=floor orbit=167 size=1.04..1.57 stretch=1.72 rough=1 cells=1.71 soft=0.179 eaten=0 color=main core=core edge=edge
+at 0-3 smoke count=9 pos=-0.19,3.10..4.00,0 area=0.51 within=floor orbit=158 size=0.758..1.14 stretch=2.73 rough=0.651 cells=2.33 soft=0.265 eaten=0.107 color=main core=core edge=edge
+at 0-3 smoke count=10 pos=-0.11,3.72..4.62,0 area=0.609 within=floor orbit=157 size=1.58..2.37 stretch=1.38 rough=0.538 cells=2.01 soft=0.25 eaten=0.0231 color=main core=core edge=edge
+at 0-3 smoke count=7 pos=0.00,4.34..5.24,0 area=0.907 within=floor orbit=149 size=1.36..2.04 stretch=2.34 rough=0.67 cells=3.08 soft=0.25 eaten=0 color=main core=core edge=edge
+at 0-3 smoke count=10 pos=0.11,4.96..5.86,0 area=1.41 within=floor orbit=152 size=2.42..3.63 stretch=1.64 rough=0.844 cells=1.91 soft=0.285 eaten=0 color=main core=core edge=edge
+at 0-3 smoke count=39 pos=0,6.2..7.4,0 area=6.61 within=floor size=2.76..4.6 stretch=0.461 rough=0.5 cells=2.16 eaten=0 soft=0.2 color=#747780 core=#9698a0 edge=#25272f
+at 0-3 smoke count=15 area=0.747 within=floor orbit=293 size=0.851..1.7 color=#78664f core=#88775b edge=#4a3a2e soft=0.626 eaten=0.055

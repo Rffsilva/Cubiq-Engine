@@ -1,10 +1,10 @@
 flare splash "something heavy drops into water: a crown of water shoots up"
 look real
 color main #8fa3ad
-color core #f6fbff
-color edge #2c3c46
-at 0 spray count=11 area=0.35 within=rim dir=up spread=32 size=0.6>1.5:out stretch=1.3 life=0.7..1 cells=5 eaten=0.1>0.15>1 color=main core=core edge=edge
-at 0 spray count=4 dir=up spread=8 size=0.5>1.3:out stretch=2 life=0.8..1.1 cells=6 eaten=0.05>0.2>1 color=main core=core edge=edge
-at 0 spark count=130 area=0.3 dir=up spread=45 speed=3..7 rise=-9.8 life=0.6..1.1 size=0.03..0.05 stretch=1.6 color=core edge=main
-at 0 ring size=0.8>4:out width=0.3 face=ground life=0.9 fade=0.8>0
-at 0 smoke count=5 area=0.5 dir=up spread=60 speed=1..2 size=0.5>1.3 color=#c8d6dc core=#ffffff edge=#8fa2ad fade=0.5>0 soft=1 life=0.9
+color core #f5faff
+color edge #2f3f47
+at 0 spray count=18 area=0.384 within=rim dir=up spread=59.4 size=0.6>1.5:out stretch=0.772 life=0.7..1 cells=4.9 eaten=0.133>0.2>1 color=main core=core edge=edge
+at 0 spray count=4 dir=up spread=8.3 size=0.567>1.47:out stretch=2 life=0.8..1.1 cells=4.13 eaten=0.0566>0.226>1 color=main core=core edge=edge
+at 0 spark count=130 area=0.222 dir=up spread=32 speed=3.99..9.32 rise=-8.34 life=0.6..1.1 size=0.0282..0.047 stretch=2.45 color=core edge=main
+at 0 ring size=1.14>5.74:out width=0.22 face=ground life=0.9 fade=0.985>0
+at 0 smoke count=5 area=0.575 dir=up spread=90.4 speed=1..2 size=0.64>1.66 color=#e1f1f7 core=#ffffff edge=#95a8b2 fade=0.453>0 soft=1 life=0.9

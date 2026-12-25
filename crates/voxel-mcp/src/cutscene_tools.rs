@@ -185,6 +185,7 @@ impl VoxelServer {
                     width: tw,
                     height: th,
                     view: Default::default(),
+                    frames: None,
                 });
                 shots.push(TimedShot {
                     t,

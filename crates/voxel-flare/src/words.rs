@@ -664,7 +664,10 @@ pub fn design(text: &str, look: Option<Look>, more: &[(String, String)]) -> Resu
         .map(|(name, text)| Entry {
             name: name.clone(),
             look: if text.contains("look real") { Look::Real } else { Look::Drawn },
-            words: name.split('_').map(|w| (vec![stem(w)], 2.0)).collect(),
+            // Each word of its name, and the whole name before all else.
+            words: (name.split('_').map(|w| (vec![stem(w)], 2.0)))
+                .chain([(name.split('_').map(stem).collect(), MEANS)])
+                .collect(),
             said: said(text),
         })
         .collect();
@@ -682,7 +685,7 @@ pub fn design(text: &str, look: Option<Look>, more: &[(String, String)]) -> Resu
             .map(|k| {
                 let fits = match look {
                     Some(l) if l != entries[k].look => 0.6,
-                    None if entries[k].look == Look::Drawn => DRAWN_SHARE,
+                    None if entries[k].look == Look::Drawn && k >= own.len() => DRAWN_SHARE,
                     _ => 1.0,
                 };
                 (score(entries[k], &stems[i]).0 * fits, k)

@@ -68,6 +68,14 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_of_ones_own_is_known_by_its_name() {
+        let own = words::design("a small blue campfire with thick black smoke", None, &[]).unwrap();
+        let more = [("ghost_fire".to_string(), own.source)];
+        let d = words::design("a huge ghost fire", None, &more).unwrap();
+        assert!(d.source.contains("use ghost_fire"), "{}", d.source);
+    }
+
+    #[test]
     fn words_become_effects() {
         let source = |w: &str| design(w, None, &[]).unwrap_or_else(|e| panic!("{w}: {e}")).source;
         // (words, what the text must say)

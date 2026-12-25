@@ -431,6 +431,14 @@ pub(crate) fn image_result<T: Serialize>(img: &Image, data: &T) -> Result<CallTo
     Ok(r)
 }
 
+/// [`image_result`] without the picture: only the structured data.
+pub(crate) fn data_result<T: Serialize>(data: &T) -> Result<CallToolResult, ToolError> {
+    let json = serde_json::to_value(data).map_err(|e| ToolError(ApiError::internal(e.to_string())))?;
+    let mut r = CallToolResult::success(vec![ContentBlock::text(json.to_string())]);
+    r.structured_content = Some(json);
+    Ok(r)
+}
+
 pub(crate) fn save(dir: &Path, name: &str, img: &Image) -> ApiResult<PathBuf> {
     let p = dir.join(format!("{}-{name}.png", stamp()));
     std::fs::write(&p, im::encode_png(img)?).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))?;
@@ -541,6 +549,7 @@ impl VoxelServer {
             width: meta.width,
             height: meta.height,
             view: meta.view,
+            frames: None,
         };
         let (mut imgs, root, dir, _) = self.render_views_inner(ct, vec![req]).await?;
         let img = imgs.remove(0);
@@ -599,6 +608,7 @@ impl VoxelServer {
                 width: size("width", a.width)?,
                 height: size("height", a.height)?,
                 view: a.view,
+                frames: None,
             };
             if a.markers.len() > 32 {
                 return Err(ApiError::invalid("markers", "at most 32 markers"));
@@ -690,6 +700,7 @@ impl VoxelServer {
                         width: tw,
                         height: th,
                         view: a.view,
+                        frames: None,
                     }
                 })
                 .collect();
@@ -756,6 +767,7 @@ impl VoxelServer {
                         width: res,
                         height: res,
                         view: a.view,
+                        frames: None,
                     }],
                 )
                 .await?;

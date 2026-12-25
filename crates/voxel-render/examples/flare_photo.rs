@@ -1,8 +1,10 @@
 //! Photographs effects one by one, alone and filling the picture, so that a
 //! program can hold them against pictures of real fire, smoke or lightning.
 //! `cargo run --release -p voxel-render --example flare_photo -- OUT_DIR [effect.flare ...]
-//! [--size 448] [--at 0.1,0.3,0.6] [--night|--day|--floor]`
+//! [--size 448] [--at 0.1,0.3,0.6] [--night|--day|--floor] [--film 15]`
 //! Effects with a `light` line are taken by night, others by day, unless told.
+//! `--film` keeps the eye still and takes that many pictures a second, three
+//! seconds of a loop or the whole of what ends: for measuring how it moves.
 //! Without files: every ready effect. `--at`: shares of each effect's length.
 //! Writes OUT_DIR/NAME-K.png and prints name, picture, seconds, shapes.
 
@@ -117,6 +119,7 @@ fn save(path: &Path, size: u32, rgba: &[u8]) {
 
 fn main() {
     let (mut files, mut size, mut place) = (Vec::new(), 448u32, String::new());
+    let mut film = None;
     let mut at = vec![0.08, 0.2, 0.4, 0.65];
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -126,6 +129,7 @@ fn main() {
                 let list = args.next().expect("--at 0.1,0.5");
                 at = list.split(',').map(|v| v.parse().expect("a share")).collect();
             }
+            "--film" => film = args.next().and_then(|v| v.parse::<f64>().ok()),
             "--floor" | "--night" | "--day" => place = a,
             _ => files.push(PathBuf::from(a)),
         }
@@ -157,22 +161,43 @@ fn main() {
         let lit = flare.lines.iter().any(|l| l.kind == voxel_flare::Kind::Light);
         let day = place == "--day" || (place.is_empty() && !lit);
         let long = flare.length().unwrap_or(2.0);
-        for (k, share) in at.iter().enumerate() {
+        let shares: Vec<f64> = match film {
+            Some(fps) => {
+                let whole = if flare.loops { flare.seconds } else { long };
+                let seconds = if flare.loops { 3.0 } else { long.min(8.0) };
+                (0..(seconds * fps) as u32).map(|i| f64::from(i) / fps / whole).collect()
+            }
+            None => at.clone(),
+        };
+        // A film's eye is set by its middle picture and does not move.
+        let mut eye: Option<View> = None;
+        for (k, share) in shares.iter().enumerate() {
             // A loop is taken once it is in full swing.
             let now = if flare.loops {
                 flare.tail().min(8.0) + flare.seconds * share
             } else {
                 long * share
             };
-            let draw = |v: &View| {
+            let draw_at = |now: f64, v: &View| {
                 let mut f = Frame::default();
                 voxel_flare::play(&flare, &Play::default(), now, v, &Dummy, &mut f);
                 f.screen = Screen::default();
                 f.finish();
                 f
             };
+            let draw = |v: &View| draw_at(now, v);
             // Snow and rain are all round the one who looks: `// inside`.
-            let Some(v) = fit(&draw, text.contains("// inside")) else {
+            let inside = text.contains("// inside");
+            let seen = if film.is_none() {
+                fit(&draw, inside)
+            } else {
+                if eye.is_none() {
+                    let middle = if flare.loops { now } else { long * 0.4 };
+                    eye = fit(&|v: &View| draw_at(middle, v), inside);
+                }
+                eye
+            };
+            let Some(v) = seen else {
                 println!("{name}\tempty\t{now:.3}\t0");
                 continue;
             };

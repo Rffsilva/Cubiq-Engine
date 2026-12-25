@@ -1,12 +1,12 @@
 flare bonfire "a big bonfire roaring"
 look real
 loop 1.5
-color main #db550e
-color core #f6e0ab
-color edge #924835
-at 0-1.5 flame rate=34 area=0.404 within=floor size=0.617..1.1>0.549 stretch=3.42..5.24 life=0.5..0.9 eaten=0.3>0>0.2>1 rough=1 add=0.753 follow=no
-at 0-1.5 flame count=5 area=0.561 within=floor size=1.5 stretch=0.998 rough=1 add=0.225 eaten=0
-at 0-1.5 glow size=6 fade=0.104 edge=#3c0800 pos=0,1.2,0
-at 0-1.5 smoke rate=6 pos=0,2.6,0 area=0.4 dir=up spread=6.79 speed=0.964..1.93 size=1.33>3.3 life=1.2 color=#332a25 edge=#150d05 core=#805123 soft=0.921 fade=0>0.987>0
-at 0-1.5 spark rate=70 area=0.592 dir=up spread=45.5 speed=1.5..4 rise=1 drag=0.366 life=0.6..1.5 size=0.018 stretch=5.16..11.7
-at 0-1.5 light size=17.9 amount=1.78 color=main
+color main #ff8018
+color core #fff0b8
+color edge #8a1c02
+at 0-1.5 flame rate=22 area=0.55 within=floor size=0.9..1.6>0.8 stretch=1.5..2.3 life=0.5..0.9 eaten=0.3>0>0.2>1 rough=0.8 add=0.6 follow=no
+at 0-1.5 flame count=5 area=0.4 within=floor size=1.5 stretch=1.3 rough=0.6 add=0.4 eaten=0
+at 0-1.5 glow size=6 fade=0.25 edge=#401000 pos=0,1.2,0
+at 0-1.5 smoke rate=5 pos=0,2.6,0 area=0.4 dir=up spread=15 speed=1..2 size=0.8>2 life=1.2 color=#3a2a22 edge=#140c08 core=#7a4a28 soft=0.8 fade=0>0.4>0
+at 0-1.5 spark rate=60 area=0.5 dir=up spread=25 speed=1.5..4 rise=1 drag=0.5 life=0.6..1.5 size=0.018 stretch=4..9
+at 0-1.5 light size=14 amount=3 color=main

@@ -1,8 +1,8 @@
 flare firework_willow "a golden firework whose trails hang down like a willow"
 look real
-color main #ff8143
-color core #fcedd1
-color edge #b6664e
-at 0 spark count=179 within=shell dir=out speed=13.4..15.8 drag=0.677 rise=-6.03 life=1.8..2.6 size=0.108>0.0495 stretch=50>34 fade=1>1>0
-at 0 glow size=20.4 fade=0.238>0 life=0.8
-at 0 light size=39.9 amount=1.22>0 life=1.2
+color main #ffb850
+color core #fff4d8
+color edge #8a4a10
+at 0 spark count=190 within=shell dir=out speed=17..20 drag=1.5 rise=-7 life=1.8..2.6 size=0.13>0.06 stretch=50>34 fade=1>0.9>0
+at 0 glow size=14 fade=0.25>0 life=0.8
+at 0 light size=40 amount=3>0 life=1.2

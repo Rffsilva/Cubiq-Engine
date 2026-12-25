@@ -1,8 +1,7 @@
-flare smoke_wisp "a thin wisp of smoke curling up, from incense or a cigarette"
+flare smoke_wisp "a thin wisp of smoke, as from a blown out candle"
 look real
 loop 3
-color main #a9b2bd
-color core #eef3f8
-color edge #4a525c
-at 0-3 smoke rate=16 area=0.02 dir=up spread=5 speed=0.35..0.45 orbit=60 life=2.4 size=0.06>0.34 stretch=1.8 fade=0.6>0.35>0 rough=1 cells=2.6 soft=0.8 spin=-30..30 eaten=0.1>0.3>0.6 color=main core=core edge=edge
-at 0-3 light size=3 amount=0.5 color=main
+color main #aab0b8
+color core #e6eaf0
+color edge #6c737c
+at 0-3 smoke rate=16 dir=up spread=3 drag=0 speed=0.55..0.65 life=3..3.6 size=0.03>0.2 stretch=3>1.8 rough=0.35 soft=0.6 cells=1.5 eaten=0>0.1>0.6 fade=0.7>0.5>0 spin=-10..10 flow=0.5 color=main core=core edge=edge
