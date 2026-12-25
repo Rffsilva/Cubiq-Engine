@@ -74,13 +74,15 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
     match args.first().map(|s| s.as_str()) {
         Some("draw") if args.len() >= 3 => {
             let t = std::time::Instant::now();
-            let m = load(&args[1], args, read)?.posed();
+            let mut m = load(&args[1], args, read)?.posed();
             let fine = Fine {
                 cells: setting(args, "fine", 88.0),
                 ..Fine::default()
             };
             let cell = setting(args, "voxel", 0.0f32);
             let me = if cell > 0.0 {
+                // As it would stand in a game that shows it in voxels.
+                m.smooth = false;
                 voxels::cubes(&m, cell, true)
             } else {
                 mesh(&m, fine)

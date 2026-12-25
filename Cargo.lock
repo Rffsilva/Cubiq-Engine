@@ -4835,7 +4835,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voxel-anim"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "schemars",
@@ -4847,7 +4847,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-api"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "blake3",
  "crossbeam-channel",
@@ -4884,7 +4884,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-app"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -4930,7 +4930,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-audio"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "claxon",
  "cpal",
@@ -4945,7 +4945,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-brain"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anthropic",
  "log",
@@ -4956,7 +4956,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-clay"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "image",
@@ -4970,7 +4970,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -4980,7 +4980,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-cutscene"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "schemars",
@@ -4990,7 +4990,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-egui"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -5002,7 +5002,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-flare"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -5012,7 +5012,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-fx"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "schemars",
@@ -5022,7 +5022,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-gen"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "log",
@@ -5034,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-glass"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bytemuck",
  "image",
@@ -5046,7 +5046,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-grain"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "image",
  "schemars",
@@ -5055,7 +5055,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-human"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "flate2",
  "glam",
@@ -5065,7 +5065,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-kata"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "schemars",
@@ -5075,7 +5075,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-library"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "voxel-anim",
@@ -5084,7 +5084,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-mcp"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -5125,7 +5125,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-mesh"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "gltf",
@@ -5134,7 +5134,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-net"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "blake3",
  "crossbeam-channel",
@@ -5158,7 +5158,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-project"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "log",
  "proptest",
@@ -5171,7 +5171,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-render"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -5190,7 +5190,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-script"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "libc",
@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-sim"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "glam",
  "schemars",
@@ -5223,7 +5223,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-stream"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -5234,7 +5234,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-trace-cpu"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -5245,7 +5245,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-ui"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "epaint_default_fonts",
  "schemars",

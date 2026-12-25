@@ -582,7 +582,7 @@ impl Play {
     pub fn model_names(&mut self) -> Vec<String> {
         let now = self.now();
         let mut out = Vec::new();
-        for e in self.drawn(now) {
+        for e in self.drawn(now).into_iter().filter(|e| e.collapse.is_none()) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
             match self.rig(&e) {
                 // A smooth person is drawn instead of these.
@@ -612,8 +612,9 @@ impl Play {
         let drawn = self.drawn(now);
         let mut moments = self.pose_all(&drawn, t);
         for e in drawn {
-            // Hidden by a script (`game.hide`).
-            if e.hidden {
+            // Hidden by a script (`game.hide`), or a building coming down
+            // (see [`Play::buildings`]).
+            if e.hidden || e.collapse.is_some() {
                 continue;
             }
             // A backdrop in the world's place leaves few in the picture.
@@ -713,6 +714,16 @@ impl Play {
         self.animators.keep(&seen);
         self.bodies.retain(|id, _| seen.contains(id));
         out
+    }
+
+    /// The buildings coming down: their entities and models by name. The
+    /// time they are shown at, seconds, comes with them.
+    pub fn buildings(&mut self) -> (Vec<(u32, DVec3, String, voxel_sim::Collapse)>, f64) {
+        let now = self.now();
+        let core = &self.client.core;
+        let t = core.view_time(now).unwrap_or(now);
+        let of = |e: voxel_net::proto::EntityView| Some((e.id, DVec3::from_array(e.pos), e.model?, e.collapse?));
+        (core.view(now).into_iter().filter(|e| !e.hidden).filter_map(of).collect(), t)
     }
 
     /// Poses every rigged figure by its clip and keeps them all, for those

@@ -1,36 +1,50 @@
-glass lobby "Before a match: who is here, who is ready, the map, and the start."
+glass lobby "Before a match: a card for everyone in the room, who is ready, the map, and one large Ready."
 look tactical
 menu
-preview map="Dry Harbour" mode="Hold the crane" code="KITE-42" kit="Medic" ready=3 here=4 most=8 wait=12
-preview players=[{"name":"You","ready":true,"ping":14},{"name":"Osk","ready":true,"ping":31},{"name":"Juno","ready":false,"ping":48},{"name":"Rell","ready":true,"ping":22}]
+style card:on fill=pane/95 line=4,accent
+preview map="Dry Harbour" mode="Hold the crane" code="KITE-42" kit="Medic" ready=3 here=4 most=6 starts="Starts when everyone is ready"
+preview talk=[{"who":"Osk","says":"I can hold the crane if someone covers me"},{"who":"Juno","says":"two minutes, getting tea"}]
+preview players=[{"name":"You","icon":"first-aid-kit","kit":"Medic","level":18,"ready":true,"host":true,"me":true},{"name":"Osk","icon":"crosshair","kit":"Scout","level":31,"ready":true},{"name":"Juno","icon":"wrench","kit":"Engineer","level":9,"ready":false},{"name":"Rell","icon":"sword","kit":"Assault","level":24,"ready":true},{"open":true},{"open":true}]
 
 veil
-col at=center w=1360 gap=20
-  row along=apart across=end
-    col gap=0
-      label "{mode}"
-      title "{map}" size=88
-    col gap=0 across=end
-      label "Room code"
-      number "{code}" size=48
-  row gap=20 across=fill
-    panel grow=1
+row at=top y=56 w=92% along=apart across=end
+  col gap=0
+    label "Lobby: {mode}"
+    title "{map}" size=92
+  col gap=0 across=end
+    label "Room code"
+    number "{code}" size=56
+
+row at=center y=-60 w=92% h=470 gap=16 across=fill stagger=0.05
+  card each=players grow=1 on=it.me enter=rise,0.25 pad=16,18 h=full fill=pane/85
+    col w=full h=full gap=10 across=fill if=!it.open
       row along=apart
-        heading "Players"
-        small "{here} of {most}"
-      col gap=6
-        card each=players pad=16,10
-          row gap=14
-            icon user icon_size=28
-            text "{it.name}" grow=1
-            small "{it.ping} ms"
-            label "Ready" .good if=it.ready
-            label "Not yet" .faint if=!it.ready
-    panel w=420
-      heading "Your kit"
-      choice "" value=kit options=Assault|Medic|Scout
-      text "{ready} of {here} ready"
-      bar value=ready max=here h=10 full=good
-      space grow=1
-      button ready "Ready" .primary first icon=check
-      button leave "Leave" .quiet
+        small "Level {it.level}" color=ink
+        icon crown-simple .gold icon_size=28 if=it.host
+      stack grow=1
+        shape w=full h=full fill=accent/30>accent/4 if=it.me
+        shape w=full h=full fill=ink/14>ink/3 if=!it.me
+        icon "{it.icon}" icon_size=130
+      text "{it.name}" size=34 text=center
+      small "{it.kit}" text=center
+      row gap=8 along=middle if=it.ready
+        icon check-circle .good icon_size=30
+        label "Ready" .good size=24
+      row gap=8 along=middle if=!it.ready
+        icon hourglass icon_size=28
+        label "Not ready" size=24
+    col w=full h=full gap=12 across=middle along=middle if=it.open
+      icon user-plus icon_size=72 opacity=0.6
+      small "Open place"
+
+col chat at=bottom_left x=76 y=-200 w=900 gap=4
+  text "<accent>{line.who}</> {line.says}" each=talk as=line size=24
+row at=bottom y=-56 w=92% gap=14 across=middle
+  col gap=8 w=340 across=fill
+    text "{here} of {most} players, {ready} ready"
+    bar value=ready max=here pieces=4 h=14 full=good
+    small "{starts}"
+  space grow=1
+  button leave "Leave" .quiet
+  choice "" value=kit options=Assault|Medic|Scout|Engineer w=300
+  button ready "Ready" .primary first icon=check key="Enter" w=380 min_h=84 size=44

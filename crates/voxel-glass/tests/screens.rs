@@ -217,3 +217,29 @@ fn tabs_start_on_the_first_and_turn() {
     s.draw(&g, &none, &view);
     assert!(has(&s, "b") && !has(&s, "a"));
 }
+
+/// `x` and `y` can follow a value: marks on a map, lines on a bar.
+#[test]
+fn places_follow_values() {
+    let g = read("glass map \"Marks\"\nhud\nstack at=center w=200 h=200\n  icon skull each=near at=center x={it.x} y={it.y} icon_size=20");
+    let places = |x: f64| {
+        let mut s = Stage::new(fonts());
+        let values = [("near".to_string(), json!([{"x": x, "y": -30}, {"x": 0, "y": 0}]))].into();
+        s.draw(&g, &values, &View::still(1920.0, 1080.0))
+    };
+    let (a, b) = (format!("{:?}", places(0.0)), format!("{:?}", places(40.0)));
+    assert_ne!(a, b, "the mark did not move with its value");
+    assert!(parse("glass a \"b\"\nhud\ntext \"c\" at=top x=far", &builtin_look).is_err());
+}
+
+/// A tall child of a growing box takes the box's share, not the whole column.
+#[test]
+fn growing_boxes_leave_room_for_what_follows() {
+    let g = read(
+        "glass a \"b\"\nmenu\ncol at=center w=300 h=400\n  stack grow=1\n    shape w=full h=full fill=accent\n  button go \"Go\" h=60",
+    );
+    let mut s = stage(&g);
+    s.draw(&g, &g.preview, &View::still(1920.0, 1080.0));
+    let b = s.hits.iter().find(|x| x.id == "go").expect("the button");
+    assert!(b.rect[1] + b.rect[3] <= 540.0 + 200.5, "the button is pushed out: {:?}", b.rect);
+}

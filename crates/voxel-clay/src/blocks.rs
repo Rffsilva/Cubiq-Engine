@@ -716,9 +716,10 @@ pub fn fit(model: &Model, cell: f32) -> Fit {
 
 /// How far to move a model to the right so that what stands in its middle
 /// is an odd number of voxels wide where that suits it better: half a voxel
-/// or none.
+/// or none. The voxels of a smooth model stay where they are: they stand in
+/// for its skin when something is touched or bumped into.
 pub fn aside(m: &Model, cell: f32) -> Vec3 {
-    if m.body.is_some() || !m.figures.is_empty() {
+    if m.smooth || m.body.is_some() || !m.figures.is_empty() {
         return Vec3::ZERO;
     }
     Vec3::new(aside_along(m, cell, 0), 0.0, aside_along(m, cell, 2))

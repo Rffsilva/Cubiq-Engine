@@ -736,7 +736,7 @@ pub fn classes_for(words: &str) -> Vec<&'static str> {
 /// (0..1) and which words name it (bit i: the i-th distinct word): a
 /// class whose whole name is said in two or more words ("fire alarm") 1,
 /// one said in one word 0.9; from the table of everyday words 0.9, 0.75,
-/// 0.6 down its list, less (x0.8) for a word that is not one of `main`
+/// 0.6 down its list, less (x0.5) for a word that is not one of `main`
 /// (the words that chose the recipe), so "metal scrape" is a scrape
 /// before it is metal.
 pub fn class_weights(words: &str, main: &[String]) -> Vec<(&'static str, f32, u32)> {
@@ -760,7 +760,7 @@ pub fn class_weights(words: &str, main: &[String]) -> Vec<(&'static str, f32, u3
         None => out.push((c, w, bits)),
     };
     for (i, s) in ws.iter().enumerate() {
-        let k = if mains.is_empty() || mains.contains(s) { 1.0 } else { 0.8 };
+        let k = if mains.is_empty() || mains.contains(s) { 1.0 } else { 0.5 };
         for (t, cs) in word_classes() {
             if key(t) == *s {
                 for (j, c) in cs.iter().enumerate() {

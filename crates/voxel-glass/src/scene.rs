@@ -294,6 +294,8 @@ struct Inst<'a> {
     /// The key that also clicks it.
     cap: String,
     want: [f32; 2],
+    /// `x` and `y`, a number or a value of the game.
+    nudge: [Option<f32>; 2],
 }
 
 fn ease_out(t: f32) -> f32 {
@@ -1017,6 +1019,7 @@ impl<'a> Expand<'_, 'a> {
             tip: n.get("tip").map(|t| data::fill(t, &get)).unwrap_or_default(),
             cap: n.get("key").map(|t| data::fill(t, &get)).unwrap_or_default(),
             want: [0.0; 2],
+            nudge: ["x", "y"].map(|k| data::fill(n.get(k)?, &get).trim().parse().ok().filter(|v: &f32| v.is_finite())),
             style,
         };
         let deeper = delay
@@ -1052,8 +1055,8 @@ enum Flow {
 
 /// A thing in a row, column or grid, moved from its place by `x` and `y`;
 /// the others stay where they are.
-fn moved(n: &Node, r: [f32; 4]) -> [f32; 4] {
-    [r[0] + n.num("x").unwrap_or(0.0), r[1] + n.num("y").unwrap_or(0.0), r[2], r[3]]
+fn moved(i: &Inst, r: [f32; 4]) -> [f32; 4] {
+    [r[0] + i.nudge[0].unwrap_or(0.0), r[1] + i.nudge[1].unwrap_or(0.0), r[2], r[3]]
 }
 
 fn flow(n: &Node) -> Flow {
@@ -1270,8 +1273,8 @@ impl Out<'_> {
         let edge = |given: Option<f32>, f: f32, size: f32, area: f32| {
             given.unwrap_or(if size >= area - 0.5 { 0.0 } else { margin * (1.0 - 2.0 * f) })
         };
-        let x = area[0] + (area[2] - w) * fx + edge(i.node.num("x"), fx, w, area[2]);
-        let y = area[1] + (area[3] - h) * fy + edge(i.node.num("y"), fy, h, area[3]);
+        let x = area[0] + (area[2] - w) * fx + edge(i.nudge[0], fx, w, area[2]);
+        let y = area[1] + (area[3] - h) * fy + edge(i.nudge[1], fy, h, area[3]);
         self.put(i, [x, y, w, h]);
     }
 
@@ -1317,7 +1320,7 @@ impl Out<'_> {
                     } else {
                         m[1]
                     };
-                    self.put(k, moved(k.node, [c[0] + (c[2] - w) * 0.5, c[1] + (c[3] - h) * 0.5, w, h]));
+                    self.put(k, moved(k, [c[0] + (c[2] - w) * 0.5, c[1] + (c[3] - h) * 0.5, w, h]));
                 }
             }
             Flow::Grid(cols) => {
@@ -1353,7 +1356,7 @@ impl Out<'_> {
                             w
                         };
                         let high = if across == Side::Fill { h } else { m[1] };
-                        self.put(k, moved(k.node, [c[0] + (step + gap) * j as f32, y, w, high]));
+                        self.put(k, moved(k, [c[0] + (step + gap) * j as f32, y, w, high]));
                     }
                     y += h + gap;
                 }
@@ -1378,7 +1381,9 @@ impl Out<'_> {
                         } else {
                             left.max(1.0)
                         };
-                        let m = self.measure(k, [c[2], c[3]], max);
+                        // What grows down a column: its share is all the height there is.
+                        let tall = if down && g > 0.0 { (before * g / grows).max(1.0) } else { c[3] };
+                        let m = self.measure(k, [c[2], tall], max);
                         let mut a = if down { m[1] } else { m[0] };
                         if g > 0.0 {
                             a = if down { a.max(0.0) } else { max };
@@ -1414,7 +1419,7 @@ impl Out<'_> {
                     } else {
                         [c[0] + p, c[1] + q, a, b2]
                     };
-                    self.put(k, moved(k.node, rect));
+                    self.put(k, moved(k, rect));
                     p += a + step;
                 }
             }
@@ -2538,6 +2543,7 @@ impl Out<'_> {
             tip: String::new(),
             cap: String::new(),
             want: [0.0; 2],
+            nudge: [None; 2],
         };
         self.boxed(&fake, [x, y, w, h].map(|v| v * self.s), &boxed);
         self.letters(&a, x + p[0], y + p[1], a.width, Side::Start, &head, color(&head).as_ref(), &[]);

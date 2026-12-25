@@ -2,6 +2,7 @@
 //! takes from. A pack is small: every number is stored as how far it is
 //! from where the two before it were heading, through an adaptive coder.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use glam::{DQuat, DVec3};
@@ -532,6 +533,31 @@ const MANNER: &[&str] = &[
     "tired",
 ];
 
+/// What being taken for the thing asked can add to how well it fits.
+const TAKEN_FOR: f64 = 0.12;
+
+/// What a judge that watched people in real films calls each movement of
+/// this crate: every name it knows with its words, and per movement the
+/// 30 likeliest names, the best first.
+struct Named {
+    names: Vec<Vec<String>>,
+    of: HashMap<&'static str, Vec<u16>>,
+}
+
+fn named_by_judge() -> &'static Named {
+    static NAMED: OnceLock<Named> = OnceLock::new();
+    NAMED.get_or_init(|| {
+        let mut lines = include_str!("named.tsv").lines();
+        Named {
+            names: lines.next().unwrap_or("").split('\t').map(terms).collect(),
+            of: lines
+                .filter_map(|l| l.split_once('\t'))
+                .map(|(id, n)| (id, n.split(' ').filter_map(|x| x.parse().ok()).collect()))
+                .collect(),
+        }
+    })
+}
+
 /// The words of a text, each as the word that stands for its kind.
 pub fn terms(text: &str) -> Vec<String> {
     let text = text.to_lowercase();
@@ -716,6 +742,21 @@ impl Pack {
             .collect();
         let all: f64 = ask.iter().map(|a| a.1).sum();
         let own: Vec<String> = said(words).into_iter().filter(|w| ask.iter().any(|a| a.0 == kind(w))).collect();
+        // The names of the judge that say the same as the words.
+        let judge = named_by_judge();
+        let alike: Vec<f64> = judge
+            .names
+            .iter()
+            .map(|n| {
+                let both: f64 = ask.iter().filter(|a| n.contains(&a.0)).map(|a| a.1).sum();
+                if both == 0.0 {
+                    return 0.0;
+                }
+                both / (all + n.iter().filter(|w| !ask.iter().any(|a| a.0 == **w)).map(|w| rare(w)).sum::<f64>())
+            })
+            .collect();
+        let best = alike.iter().copied().fold(0.0, f64::max);
+        let meant = |n: u16| best >= 0.4 && alike.get(usize::from(n)).is_some_and(|a| *a >= best * 0.9);
         let mut out: Vec<(f64, usize)> = has
             .iter()
             .enumerate()
@@ -749,6 +790,14 @@ impl Pack {
                     let has = said(text);
                     let same = own.iter().filter(|w| has.contains(w)).count() as f64 / own.len().max(1) as f64;
                     let order = order * (1.0 + 0.08 * same);
+                    // Of movements that answer the words alike, the one
+                    // that is taken for it by who only sees it move.
+                    let place = match self.head.takes.get(i) {
+                        Some(t) => judge.of.get(t.id.as_str()),
+                        None => judge.of.get(format!("move/{}", named[i - self.head.takes.len()].0).as_str()),
+                    }
+                    .and_then(|n| n.iter().position(|n| meant(*n)));
+                    let order = order * place.map_or(1.0, |p| 1.0 + TAKEN_FOR * (1.0 - (p / 3) as f64 / 10.0));
                     (got / all * drawn * order / (1.0 + 0.06 * more) * (0.9 + 0.1 * real / 100.0), i)
                 })
             })
@@ -829,6 +878,26 @@ mod tests {
     }
 
     #[test]
+    fn of_movements_that_fit_alike_the_one_taken_for_it_comes_first() {
+        let judge = named_by_judge();
+        assert!(judge.names.len() > 600 && judge.of.len() > 1900);
+        assert!(
+            judge
+                .of
+                .values()
+                .all(|n| n.len() == 30 && n.iter().all(|i| usize::from(*i) < judge.names.len()))
+        );
+        // Written down as "basketball" both, but only one is seen dribbling
+        // by who does not know what it was called.
+        let place = |id: &str, name: &str| {
+            let n = judge.names.iter().position(|n| *n == terms(name)).unwrap();
+            judge.of[id].iter().position(|x| usize::from(*x) == n)
+        };
+        let first = &builtin().find("dribbles a basketball", 1)[0];
+        assert!(place(&first.id, "dribbling basketball").is_some_and(|p| p < 20), "{first:?}");
+    }
+
+    #[test]
     fn plain_words_find_real_recordings() {
         let p = builtin();
         assert!(p.takes().len() > 1000 && p.note().contains("Carnegie Mellon"));
@@ -839,7 +908,7 @@ mod tests {
             ("claps and applauds", ""),
             ("throws a baseball", "baseball pitch"),
             ("walks like a zombie", "zombie walk"),
-            ("wipes a window", "wash windows"),
+            ("wipes a window", "window"),
             ("yawns and stretches", "stretch and yawn"),
         ] {
             let f = p.find(words, 1);

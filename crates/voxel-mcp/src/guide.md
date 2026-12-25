@@ -360,6 +360,15 @@ go back to if they do not like the result.
   light, where the sun's own shadows show it). The drawn look follows the
   time of day: warm at dusk, blue at night; a look per time of day
   (`look_save`) changes its colours further.
+- What drawn figures cost: no more than in the real light. 60 pictures a
+  second allow 16.7 ms for each. 20 smooth people walking in view, all
+  drawn (`cubiq speed`, terrain, 2560 x 1600 on screen), take 3 ms on an
+  RTX 4060 Ti under Windows. An M1 Mac takes 27 ms at full sharpness
+  (1280 x 800 traced; 19 ms with nobody in view) and 14.4 ms at 0.6 of it,
+  the lowest the game goes to by itself. So 20 is about the most for an M1
+  in an open landscape; in a forest, which is slower to draw, plan fewer.
+  `cubiq speed --scenes terrain --scales 1,0.6 --people 20` measures
+  another computer, step by step, without the game's own rules.
 - Named looks switch the whole picture in one tick. `look_save {"name":
   "ember", "look": {"figure_light": "toon", "toon_tones": 3, "line_swell":
   1.5, "rim_colour": "#ffb040", "sky_colour": "#401010", "fog_m": 120}}`
@@ -792,7 +801,10 @@ a dog's gaits, a bird, a snake, an insect...).
   `100style/...` must be named in the credits. Say what the body does. `found` lists the
   others with how well each fits; take one with `"take": "cmu/139_32"`,
   a part of it with `from` and `to`. If nothing fits it says so and names
-  the nearest: write that one with `motion_write`.
+  the nearest: write that one with `motion_write`. Of movements that fit
+  the words alike, the first is the one a judge that watched people in
+  hundreds of thousands of real film clips takes for it by the movement
+  alone.
 - Does it move like a person? `seen.real` in every report compares the
   movement with real people in videos: `score` 50 is the middle of real
   recordings, under 10 something looks off, and `stretches` says when
@@ -2563,9 +2575,50 @@ digging have power 10.
   rules with `game.set_breaking` and hear `"broken"`; `game.shoot` with
   `explode` strikes with power 10. See "Breaking things" in the script
   reference.
+- Whole buildings, a street or a city: `game.collapse{min, max}` takes a
+  building down for the price of its hole; see "Taking a city apart".
 - To see it: start a game with `play_start`, strike from a script or as a
   player, and look with `play_view`. `play_observe` says which things near
   you can break, how far they are cracked, and "you broke the barrel".
+
+## Taking a city apart
+
+Many buildings within a few seconds: use `game.collapse` for all of them,
+not explosions. Blows and loose pieces are simulated one by one, which
+is right for a few and far too slow for fifty houses.
+- Keep a list of boxes, one for each building, from the ground up with a
+  little room around it. `collapse_test {"min": [0,0,0], "max": [7,10,8]}`
+  says what of it falls, what stays, how long it takes and how high the
+  rubble lies. If it lists grass or dirt, raise `min` y. Towers over
+  16,384 cubic metres take several boxes side by side.
+- Start all in one tick (up to 64, the rest in the next), each with its own `delay`, growing with the
+  distance from the blast, and `toward` pointing away from it: a wave runs
+  through the town.
+  ```lua
+  local function blast(at, houses)
+    for _, h in ipairs(houses) do
+      local dx = (h.min[1] + h.max[1]) / 2 - at[1]
+      local dz = (h.min[3] + h.max[3]) / 2 - at[3]
+      local d = math.sqrt(dx * dx + dz * dz)
+      game.collapse{name = h.name, min = h.min, max = h.max,
+        delay = d / 25, toward = {dx, 0, dz}}
+    end
+  end
+  ```
+- The game's part happens in `"collapse"`: `down` false is the moment it
+  gives way (shake the view, clear out the furniture and the lamps
+  inside), `down` true the landing (damage who is near, score, loot).
+- Far away needs nothing from you: each player's machine draws fewer
+  and coarser pieces the further a building is.
+- `rubble` 0.35 is a heap one can climb; 0 leaves an empty plot. Rubble
+  is ordinary voxels: it can be dug, and is saved with the world. A
+  save made while buildings wait for their `delay` does not know that
+  they were to fall.
+- For the one house next to the player add a `game.strike` or two before
+  it goes: a few real pieces to bump into beside the many that are only
+  drawn.
+- Look at it with `play_step` to the middle of the fall and `play_view`;
+  `cubiq bench-collapse --houses 50 --seconds 5` times it on a machine.
 
 ## Time travel: rewind a game and find when something happened
 

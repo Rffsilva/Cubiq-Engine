@@ -69,6 +69,7 @@ fn scaled_figures_are_drawn_bigger_from_their_feet() {
         clip: None,
         motion: STILL,
         attached: &[],
+        collapse: None,
     };
     let one = s.scene(&[fig(1.0)], 0.0).0;
     let three = s.scene(&[fig(3.0)], 0.0).0;
@@ -118,6 +119,7 @@ fn carried_models_follow_their_part_and_the_figure_scale() {
         clip: None,
         motion: STILL,
         attached,
+        collapse: None,
     };
     let bare = s.scene(&[fig(1.0, &[])], 0.0).0;
     let armed = s.scene(&[fig(1.0, &hand)], 0.0).0;
