@@ -18,3 +18,4 @@ plant foot_l 0.70-2.35
 plant foot_r 0-1.6
 event 0.68 block
 event 1.18 hit
+life 1

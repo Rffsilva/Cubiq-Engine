@@ -22,3 +22,4 @@ at 2.4 a
 wave chest twist=7 every=0.6
 wave hips lean=3 every=0.6
 lag 0.02
+life 1

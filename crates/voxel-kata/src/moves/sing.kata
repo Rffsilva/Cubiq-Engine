@@ -11,3 +11,4 @@ at 5.2 mic: arm_l swing=28 spread=14; elbow_l bend=85
 at 6 mic
 wave knees bend=6 every=0.8
 lag 0.03
+life 1

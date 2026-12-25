@@ -11,3 +11,4 @@ at 1.5 slam: hand_l at=0.36,0.52,-0.26; hand_r at=0.36,0.52,0.26
 at 2.3 hold: arms swing=8 spread=14; elbows bend=24
 lag 0.03
 event 1.22 hit
+life 1

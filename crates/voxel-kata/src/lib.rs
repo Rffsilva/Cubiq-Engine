@@ -25,6 +25,7 @@ pub mod flat;
 pub mod held;
 pub mod known;
 pub mod lang;
+pub mod life;
 pub mod matcher;
 pub mod motion;
 pub mod moves;

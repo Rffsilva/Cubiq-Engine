@@ -14,3 +14,4 @@ at 1.95 fist: spine bend=8
 at 2.4 fist: hand_r at=0.24,1.2,0.12
 at 3 rest
 lag 0.03
+life 1

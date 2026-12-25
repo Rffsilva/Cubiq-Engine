@@ -16,3 +16,4 @@ at 3.15 dip snap
 at 4.0 dip: head twist=30
 at 4.7 close
 lag 0.03
+life 1

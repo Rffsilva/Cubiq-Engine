@@ -10,3 +10,4 @@ at 0.75 land: hips fwd=0.6
 at 1.05 lift: hips fwd=0.78
 at 1.35 set: hips fwd=0.94
 lag 0.03
+life 1

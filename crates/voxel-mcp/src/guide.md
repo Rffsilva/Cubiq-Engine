@@ -798,6 +798,11 @@ a dog's gaits, a bird, a snake, an insect...).
   recordings, under 10 something looks off, and `stretches` says when
   (limbs that do not bend, arms out of step, even glides between poses,
   jumps). Drawn fights are exaggerated on purpose and score low.
+- Write only the poses that matter and add the line `life 1`: a net that
+  learned from recorded people adds what they do between and beside the
+  poses, and keeps hands and standing feet where you put them. Real
+  movements written as key poses fall from 60 to 5 of 100 in `seen.real`;
+  this brings most of it back. `life 0.5` adds half.
 - Anime fights: write `style anime` and read "Drawn fights" in
   `motion_language`. Poses held long and snapped between, `freeze` for the
   stop on a hit, `tempo` for slow motion; the eyes then check that every

@@ -18,3 +18,4 @@ at 4.7 pan: hand_r at=0.42,1.19,0.0
 at 5.0 pan: hand_r at=0.42,1.14,0.0
 at 6 pan
 lag 0.03
+life 1

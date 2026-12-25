@@ -24,3 +24,4 @@ wave chest twist=6 every=0.9
 wave elbows bend=7 every=0.9
 wave arms swing=5 every=0.9
 wave head bend=5 every=0.45
+life 0.5

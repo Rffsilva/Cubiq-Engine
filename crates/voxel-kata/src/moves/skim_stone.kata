@@ -14,3 +14,4 @@ lag 0.03
 plant foot_r 0-1.05
 plant foot_l 0-0.6
 plant foot_l 1.08-1.8
+life 1

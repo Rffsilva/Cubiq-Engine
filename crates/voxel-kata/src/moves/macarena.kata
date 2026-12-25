@@ -40,3 +40,4 @@ at 7.75 l6: hips right=0.06 lean=12 up=-0.07; spine lean=-12; foot_l at=0,0,-0.1
 at 8.22 l6: hips right=-0.05 lean=-10 up=-0.08; spine lean=10; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
 at 8.79 st: hips up=-0.04
 at 9.21 st: hips up=-0.02; arm_r swing=25
+life 0.5

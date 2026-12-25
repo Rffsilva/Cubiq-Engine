@@ -11,3 +11,4 @@ at 5.4 on: hand_r at=0.24,0.82,0.12; head bend=8
 at 6 on
 wave hand_r bend=8 every=0.27
 lag 0.03
+life 1

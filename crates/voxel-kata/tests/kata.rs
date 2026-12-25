@@ -819,3 +819,36 @@ fn a_knee_that_was_recorded_backwards_is_put_right() {
     assert!(ahead(&was) < 0.0 && ahead(&p) > 0.0, "{} {}", ahead(&was), ahead(&p));
     assert!(ahead(&feet[5]) > 0.0);
 }
+
+#[test]
+fn life_moves_what_was_left_out_and_keeps_what_was_put_down() {
+    let src = "pose stand: foot_l at=0,0,-0.12; foot_r at=0,0,0.12; arms swing=5 spread=8; elbows bend=15\nat 0 stand\n\
+               at 0.6 stand: hand_r at=0.45,1.45,0.1; hips up=-0.05\nat 1.4 stand: hand_r at=0.45,1.45,0.1; hips up=-0.05\nat 2 stand\n";
+    let (dead, live) = (made(src), made(&format!("{src}life 1\n")));
+    let of = |m: &Motion, n: &str| m.body.index(n).unwrap();
+    assert_eq!(dead.frames(), live.frames());
+    let far = |n: &str, f: usize| dead.placed(f).at[of(&dead, n)].distance(live.placed(f).at[of(&live, n)]);
+    // The hand is where it was put, and the feet stand.
+    for f in [36, 60, 84] {
+        assert!(far("hand_r", f) < 0.01, "{f}: {}", far("hand_r", f));
+    }
+    for f in 0..live.frames() {
+        assert!(far("foot_l", f).max(far("foot_r", f)) < 0.015, "{f}");
+    }
+    // The rest of the body answers.
+    let most = |n: &str| (0..live.frames()).map(|f| far(n, f)).fold(0.0, f64::max);
+    assert!(most("head") > 0.005 && most("hand_l") > 0.01, "{} {}", most("head"), most("hand_l"));
+    assert!(parse("body dog\nlife 1\nat 0\nat 1").is_err());
+}
+
+#[test]
+fn a_loop_with_life_still_closes() {
+    let m = made(&format!("{}\nlife 1\n", moves::source("jumping_jacks").unwrap()));
+    assert!(m.looped);
+    // From the hips, for the recording drifts a little.
+    let hand = m.body.index("hand_r").unwrap();
+    let at = |f: usize| m.placed(f % m.frames()).at[hand] - m.placed(f % m.frames()).at[0];
+    let step = |f: usize| at(f).distance(at(f + 1));
+    let n = m.frames();
+    assert!(step(n - 1) < 1.5 * step(n - 2).max(step(n)) + 0.01, "{} {}", step(n - 1), step(n));
+}
