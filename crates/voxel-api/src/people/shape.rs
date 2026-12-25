@@ -241,7 +241,7 @@ impl Shell {
             } else {
                 return None;
             };
-            (hi - lo < most && line - lo > 0.03 && hi - line > 0.03).then(|| (line - x) / (y - x))
+            (hi - lo < most && line - lo > 0.03 && hi - line > 0.03).then_some((line - x) / (y - x))
         });
     }
 
