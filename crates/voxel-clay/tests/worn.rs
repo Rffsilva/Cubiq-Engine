@@ -1,0 +1,117 @@
+//! Wear, natural surfaces, broken stone and things wrapped around others.
+
+use glam::Vec3;
+use voxel_clay::mesh::{Fine, mesh};
+use voxel_clay::{Mesh, parse};
+
+fn made(text: &str) -> Mesh {
+    mesh(&parse(text).unwrap(), Fine::default())
+}
+
+fn wrong(text: &str, line: usize, says: &str) {
+    let e = parse(text).unwrap_err();
+    let all = format!("{} {}", e.message, e.hint);
+    assert!(e.line == line && all.contains(says), "line {}: {all}", e.line);
+}
+
+/// The mean of something over the surface of a place: large faces count more.
+fn mean(m: &Mesh, on: &dyn Fn(Vec3) -> bool, of: &dyn Fn(Vec3) -> f32) -> f32 {
+    let (mut sum, mut all) = (0.0, 0.0);
+    for f in &m.faces {
+        let c = f.map(|i| m.at[i as usize]);
+        if on((c[0] + c[1] + c[2]) / 3.0) {
+            let area = (c[1] - c[0]).cross(c[2] - c[0]).length();
+            sum += area * f.iter().map(|i| of(m.paint[*i as usize].rgb)).sum::<f32>() / 3.0;
+            all += area;
+        }
+    }
+    assert!(all > 0.0, "nothing there");
+    sum / all
+}
+
+/// How much of a place is redder than blue: rust on grey.
+fn rusty(m: &Mesh, on: impl Fn(Vec3) -> bool) -> f32 {
+    mean(m, &on, &|c| if c.x > c.z + 0.08 { 1.0 } else { 0.0 })
+}
+
+const STEP: &str = "color steel #8d9196
+box size=1,0.2,1 base color=steel
+box at=-0.25,0.2,0 size=0.5,0.6,1 base color=steel
+";
+
+#[test]
+fn rust_gathers_in_corners_and_grows_with_the_amount() {
+    let m = |amount: f32| made(&format!("{STEP}weather rust amount={amount} up=0"));
+    let inner = |p: Vec3| p.z.abs() < 0.45 && p.x > -0.001 && p.x < 0.06 && (p.y - 0.2).abs() < 0.06;
+    let open = |p: Vec3| p.z.abs() < 0.45 && p.x < 0.01 && p.y > 0.45 && p.y < 0.75;
+    assert_eq!(rusty(&m(0.0), |_| true), 0.0);
+    let some = m(0.45);
+    assert!(
+        rusty(&some, inner) > rusty(&some, open) + 0.3,
+        "{} {}",
+        rusty(&some, inner),
+        rusty(&some, open)
+    );
+    let much = m(1.0);
+    assert!(rusty(&much, |_| true) > 0.8, "{}", rusty(&much, |_| true));
+    // Another chance, other places.
+    let other = made(&format!("{STEP}weather rust amount=0.45 up=0 seed=2"));
+    assert!(other.at.len() != some.at.len());
+}
+
+#[test]
+fn paint_wears_off_at_edges_and_dust_lies_on_top() {
+    let box_ = "color c #2050a0\nbox size=1 color=c\n";
+    let m = made(&format!("{box_}weather edges amount=0.6 color=#ff0000"));
+    let red = |m: &Mesh, on: &dyn Fn(Vec3) -> bool| mean(m, on, &|c| c.x);
+    let rim = |p: Vec3| p.abs().cmpgt(Vec3::splat(0.485)).bitmask().count_ones() >= 2;
+    let flat = |p: Vec3| p.abs().cmpgt(Vec3::splat(0.4)).bitmask().count_ones() == 1;
+    assert!(red(&m, &rim) > red(&m, &flat) + 0.3, "{} {}", red(&m, &rim), red(&m, &flat));
+    let m = made(&format!("{box_}weather dust amount=0.9 color=#ff0000"));
+    let (top, side) = (red(&m, &|p| p.y > 0.499), red(&m, &|p| p.y.abs() < 0.3));
+    assert!(top > side + 0.3, "{top} {side}");
+}
+
+#[test]
+fn wear_keeps_to_what_it_names() {
+    let text = "color steel #8d9196
+color grip #707070
+part a at=0,0,0
+  box size=0.4 color=steel
+part b at=0,0,1
+  box size=0.4 color=grip
+part c at=0,0,2
+  box size=0.4 color=steel
+weather rust amount=1 only=steel not=c";
+    let m = made(text);
+    let of = |z: f32| rusty(&m, |p| (p.z - z).abs() < 0.3);
+    assert!(of(0.0) > 0.8);
+    assert_eq!((of(1.0), of(2.0)), (0.0, 0.0));
+}
+
+#[test]
+fn mistakes_in_wear_name_the_line() {
+    let w = |s: &str, says: &str| wrong(&format!("ball size=1\nweather {s}"), 2, says);
+    w("", "needs a kind");
+    w("rusty", "there is no weather 'rusty'");
+    w("rust amount=2", "from 0 to 1");
+    w("rust size=0", "more than 0");
+    w("rust only=nose", "neither a colour nor a part");
+    w("rust colr=#ffffff", "colr");
+    wrong("def a\n  ball size=1\n  weather rust\nend\nuse a", 3, "whole model");
+}
+
+#[test]
+fn grown_surfaces_stand_out_in_shape_and_colour() {
+    for s in ["bark", "rock", "driftwood", "layers", "husk", "rings", "leather"] {
+        let m = made(&format!("color a #a08060 surface={s}\ncyl r=0.2 height=1 color=a"));
+        let side: Vec<usize> = (0..m.at.len()).filter(|i| m.at[*i].y.abs() < 0.35).collect();
+        let r: Vec<f32> = side.iter().map(|i| m.at[*i].x.hypot(m.at[*i].z)).collect();
+        let deep = r.iter().fold(0.0f32, |a, b| a.max(*b)) - r.iter().fold(1.0f32, |a, b| a.min(*b));
+        assert!(deep > 0.0015 && deep < 0.09, "{s} is {deep} deep");
+        let g: Vec<f32> = side.iter().map(|i| m.paint[*i].rgb.y).collect();
+        let mean = g.iter().sum::<f32>() / g.len() as f32;
+        let var = (g.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / g.len() as f32).sqrt();
+        assert!(var > 0.02, "{s} varies by {var}");
+    }
+}

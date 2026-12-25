@@ -112,6 +112,7 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
     let model = fitted.as_ref().map_or(model, |f| &f.model);
     let line = |item: usize| fitted.as_ref().map_or(&Mark::Plain, |f| &f.marks[item]);
     let mut f = Field::shown(model, |_| (cell * if tidy { 1.15 } else { 1.3 }, 0.0));
+    f.grid = cell;
     if tidy {
         f.calm = cell * 0.55;
     }
@@ -618,6 +619,7 @@ fn thin(
             clear: c.clear,
             surface: Surface::Smooth,
             coat: Vec3::ZERO,
+            item: u32::MAX,
         };
         if finish {
             paint = f.finish_open(paint, p + n * (cell * 0.3), n);

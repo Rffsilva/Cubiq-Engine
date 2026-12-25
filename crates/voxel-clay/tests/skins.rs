@@ -126,7 +126,21 @@ fn a_sail_bellies_the_way_the_text_says() {
 
 #[test]
 fn a_pattern_without_a_size_fits_its_piece() {
-    for s in ["wood", "rough", "rock", "hammered", "cloth", "planks", "scales", "bark"] {
+    for s in [
+        "wood",
+        "rough",
+        "rock",
+        "hammered",
+        "cloth",
+        "planks",
+        "scales",
+        "bark",
+        "driftwood",
+        "layers",
+        "husk",
+        "rings",
+        "leather",
+    ] {
         // How far a small slab strays from its flat top.
         let m = made(&format!("color a #8a6a4a surface={s}\nbox size=0.1,0.02,0.1 color=a"));
         let top = m.bounds().1.y;

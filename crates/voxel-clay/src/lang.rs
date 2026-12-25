@@ -1614,6 +1614,7 @@ impl Reader {
                     self.model.meant.push((k.into(), v.round().max(0.0) as usize));
                 }
             }
+            "weather" => self.weather(l, env)?,
             "body" => {
                 let Some(name) = l.words.get(1) else {
                     return fault(l, "a body needs a kind", "for example: body human height=1.8");
@@ -1837,7 +1838,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style output color let part to use body person skin eyes hair wear hand_r hold pose meant for if def path cut keep paint inlay raise dent branches figure, or a shape: {}",
+                        "lines start with: model style output color weather let part to use body person skin eyes hair wear hand_r hold pose meant for if def path cut keep paint inlay raise dent branches figure, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -2252,6 +2253,121 @@ impl Reader {
                 part: h.part,
                 model: r.model,
             });
+        }
+        Ok(())
+    }
+
+    /// `weather rust amount=0.5 only=slide,frame`: a layer of wear.
+    fn weather(&mut self, l: &Line, env: &Env) -> Res<()> {
+        use crate::weather::{KINDS, SUMS, Weather};
+        let names = || KINDS.iter().map(|k| k.name).collect::<Vec<_>>().join(" ");
+        if self.depth > 0 {
+            return fault(
+                l,
+                "`weather` is for the whole model, not for a piece or a figure",
+                "write it outside, and name what it lies on: weather rust only=slide",
+            );
+        }
+        let a = Args::new(l, 1, env);
+        let Some(name) = a.flags.first().copied() else {
+            return fault(
+                l,
+                "weather needs a kind",
+                format!("for example: weather rust amount=0.4. Kinds: {} old", names()),
+            );
+        };
+        a.used.borrow_mut().push(name.into());
+        // `old` is several at once.
+        let kinds: Vec<(&str, f32)> = match name {
+            "old" => vec![("fade", 0.6), ("dirt", 0.9), ("edges", 0.8), ("scratches", 0.6)],
+            n => vec![(n, 1.0)],
+        };
+        let share = |key: &str, v: f32| -> Res<f32> {
+            if (0.0..=1.0).contains(&v) {
+                Ok(v)
+            } else {
+                a.bad(key, "from 0 to 1".into())
+            }
+        };
+        let size = |key: &str| -> Res<Option<f32>> {
+            match a.nums(key)?.as_deref() {
+                None => Ok(None),
+                Some([v]) if *v > 0.0 => Ok(Some(*v)),
+                _ => a.bad(key, "metres, more than 0".into()),
+            }
+        };
+        let amount = share("amount", a.num("amount", 0.5)?)?;
+        for (kind, much) in kinds {
+            let Some(k) = KINDS.iter().find(|k| k.name == kind) else {
+                return fault(l, format!("there is no weather '{kind}'"), format!("there are: {} old", names()));
+            };
+            let mut w = Weather::new(k, amount * much);
+            w.line = l.n;
+            if let Some(c) = a.raw("color").or(a.raw("colour")) {
+                let i = self.colour(l, c, env)?;
+                w.rgb = Some(self.model.colours[i].rgb);
+                // One colour of the text's own, unless it names two.
+                w.to = None;
+            }
+            if let Some(c) = a.raw("to") {
+                let i = self.colour(l, c, env)?;
+                w.to = Some(self.model.colours[i].rgb);
+            }
+            w.size = size("size")?;
+            w.reach = size("reach")?;
+            w.depth = if a.raw("depth").is_some() {
+                Some(a.num("depth", 0.0)?)
+            } else {
+                None
+            };
+            for (key, v) in SUMS.iter().zip(&mut w.sums) {
+                *v = a.num(key, *v)?;
+            }
+            w.pits = a.num("pits", w.pits)?.max(0.0);
+            w.soft = a.num("soft", w.soft)?.max(0.01);
+            w.strength = share("strength", a.num("strength", w.strength)?)?;
+            for (key, v) in [("rough", &mut w.rough), ("metal", &mut w.metal)] {
+                if a.raw(key).is_some() {
+                    *v = Some(share(key, a.num(key, 0.0)?)?);
+                }
+            }
+            w.seed = a.num("seed", 1.0)? as i32 as u32;
+            let list = |key: &str| a.raw(key).map_or(vec![], |v| v.split(',').map(str::to_string).collect::<Vec<_>>());
+            w.only = list("only");
+            w.but = list("not");
+            self.model.weather.push(w);
+        }
+        a.done(false)
+    }
+
+    /// Finds what `only=` and `not=` of the `weather` lines name, now that
+    /// all parts are there.
+    fn weather_on(&mut self) -> Res<()> {
+        let m = &self.model;
+        let find = |names: &[String], line: usize| {
+            names
+                .iter()
+                .map(|n| {
+                    let parts: Vec<usize> = (0..m.parts.len()).filter(|i| matches(&m.parts[*i], n)).collect();
+                    match m.colours.iter().position(|c| c.name == *n) {
+                        Some(c) => Ok(Only::Colour(c)),
+                        None if !parts.is_empty() => Ok(Only::Parts(parts)),
+                        None => Err(Fault {
+                            line,
+                            message: format!("weather: '{n}' is neither a colour nor a part of this model"),
+                            hint: "for example: weather rust only=steel,slide not=grip".into(),
+                        }),
+                    }
+                })
+                .collect::<Res<Vec<Only>>>()
+        };
+        let found = m
+            .weather
+            .iter()
+            .map(|w| Ok((find(&w.only, w.line)?, find(&w.but, w.line)?)))
+            .collect::<Res<Vec<_>>>()?;
+        for (w, (on, off)) in self.model.weather.iter_mut().zip(found) {
+            (w.on, w.off) = (on, off);
         }
         Ok(())
     }
@@ -3633,6 +3749,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
     }
     r.run(&rest, &mut env, &scope, &mut vec![])?;
     r.limbs()?;
+    r.weather_on()?;
     crate::body::paint_small(&mut r.model);
     if r.model.body.is_some() {
         let on_body = |i: &&Item| {

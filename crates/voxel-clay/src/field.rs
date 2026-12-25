@@ -21,6 +21,8 @@ pub struct Paint {
     pub surface: Surface,
     /// Hair on it: how wide a lock is, how long, how flat. No fur: 0.
     pub coat: Vec3,
+    /// The item that gave it, for wear that keeps to some.
+    pub item: u32,
 }
 
 impl Default for Paint {
@@ -33,6 +35,7 @@ impl Default for Paint {
             clear: 0.0,
             surface: Surface::Smooth,
             coat: Vec3::ZERO,
+            item: u32::MAX,
         }
     }
 }
@@ -47,6 +50,7 @@ impl Paint {
             glow: l(self.glow, b.glow),
             clear: l(self.clear, b.clear),
             surface: if t < 0.5 { self.surface } else { b.surface },
+            item: if t < 0.5 { self.item } else { b.item },
             // Fur ends where another surface begins.
             coat: match (self.coat.x > 0.0, b.coat.x > 0.0) {
                 (true, true) => self.coat.lerp(b.coat, t),
@@ -168,6 +172,11 @@ pub struct Around {
     pub corner: f32,
     /// Out on a ridge.
     pub ridge: f32,
+    /// For wear: low between other surfaces, out on an edge, and under a
+    /// ledge that water drips from.
+    pub low: f32,
+    pub out: f32,
+    pub drip: f32,
 }
 
 impl Around {
@@ -177,6 +186,9 @@ impl Around {
             hid: f(|a| a.hid),
             corner: f(|a| a.corner),
             ridge: f(|a| a.ridge),
+            low: f(|a| a.low),
+            out: f(|a| a.out),
+            drip: f(|a| a.drip),
         }
     }
 }
@@ -208,6 +220,8 @@ pub struct Field<'a> {
     /// Bumps lower than this are left out: they would only make a flat side
     /// of voxels ragged. 0 but for tidy voxels.
     pub calm: f32,
+    /// Size of the voxels that wear is shown in, 0 without.
+    pub grid: f32,
     tree: Vec<Branch>,
     /// Distances on a coarse grid, worked out where they are asked for.
     coarse: std::sync::OnceLock<Vec<AtomicU32>>,
@@ -231,16 +245,6 @@ fn relief(s: Surface, p: Vec3) -> (f32, f32) {
         Surface::Rough => {
             let n = noise::rough(p, 11);
             (n, n * 0.25)
-        }
-        Surface::Rock => {
-            let (a, b, id) = noise::cells(p * 0.7, 3);
-            let h = ((b - a) * 3.0).min(1.0) * 0.8 + noise::rough(p * 1.7, 5) * 0.3 - 0.5;
-            (h, h * 0.3 + (id - 0.5) * 0.35)
-        }
-        Surface::Bark => {
-            let n = noise::rough(p * Vec3::new(1.6, 0.3, 1.6), 31);
-            let h = 1.0 - (n.abs() * 3.0).min(1.0);
-            (-h, -h * 0.55)
         }
         Surface::Bricks => {
             let row = (p.y * 2.0).floor();
@@ -362,6 +366,7 @@ impl<'a> Field<'a> {
             least,
             soft,
             calm: 0.0,
+            grid: 0.0,
             tree: vec![],
             coarse: Default::default(),
         };
@@ -1105,7 +1110,7 @@ impl<'a> Field<'a> {
         d -= soft * 0.35;
         let c = &m.colours[m.items[item].colour];
         let fine = c.surface == Surface::Knit && c.size < g.least * 2.5;
-        if c.surface != Surface::Smooth && !c.surface.is_deep() && !c.surface.is_flat() && !fine && self.detail > 0.0 {
+        if c.is_relief() && !fine && self.detail > 0.0 {
             let size = self.lie[item].size(c).max(self.calm * 5.0);
             let depth = self.lie[item].depth(c) * self.detail * crate::grain::shown(size, g.least);
             if d.abs() < depth * 3.0 && depth >= self.calm {
@@ -1118,6 +1123,16 @@ impl<'a> Field<'a> {
                 };
             }
             d *= 0.8;
+        }
+        if c.surface == Surface::Leather && self.detail > 0.0 {
+            let size = self.folds(c);
+            let depth = size * 0.055 * self.detail.min(1.5);
+            if d.abs() < depth * 3.0 && depth >= self.calm {
+                let it = &m.items[item];
+                let q = it.back.transform_point3(q) * it.stretch;
+                d -= crate::deep::folds(q / size).0 * depth;
+            }
+            d *= 0.9;
         }
         Hit { d, item }
     }
@@ -1286,6 +1301,9 @@ impl<'a> Field<'a> {
                     crate::grain::shown(size, least)
                 };
                 rgb *= 1.0 + relief(c.surface, local / size).1 * much * seen;
+                if c.surface == Surface::Leather {
+                    rgb *= 1.0 + crate::deep::folds(local / self.folds(c)).1 * much;
+                }
             }
         }
         // A pane set into a solid body: there is nothing to see through it
@@ -1303,6 +1321,7 @@ impl<'a> Field<'a> {
             // Styles without fine detail stay plain.
             surface: if self.detail > 0.0 { c.surface } else { Surface::Smooth },
             coat: self.hairs(i),
+            item: i as u32,
         }
     }
 
@@ -1314,6 +1333,11 @@ impl<'a> Field<'a> {
         }
         let size = self.lie[i].size(c).max(self.size / 700.0);
         Vec3::new(size, c.length.unwrap_or(size * 4.5), c.lie)
+    }
+
+    /// How far apart the folds of leather lie: seen on the whole model.
+    pub fn folds(&self, c: &crate::model::Colour) -> f32 {
+        (c.size * 4.0).max(self.size * 0.025).max(self.least * 4.0)
     }
 
     /// How large the pattern of an item's colour is on it.
@@ -1455,6 +1479,12 @@ impl<'a> Field<'a> {
             let e = e.max(size * 0.3);
             let h = |p: Vec3| crate::coat::strands(p, way, size);
             let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (size * 0.3 * self.detail.min(1.5) / (4.0 * e));
+            m = (m - (up - m * up.dot(m))).normalize_or(m);
+        }
+        if !self.model.weather.is_empty() {
+            let e = e.max(dot);
+            let h = |p: Vec3| self.eaten(paint.item, p, n, &round);
+            let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() / (4.0 * e);
             m = (m - (up - m * up.dot(m))).normalize_or(m);
         }
         let open = (1.0 - round.hid * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
@@ -1706,12 +1736,110 @@ impl<'a> Field<'a> {
                 * 0.4;
             o.ridge = (ridge + e * 0.3).clamp(0.0, 1.0);
         }
+        self.exposed(p, n, &mut o);
         o
+    }
+
+    /// Whether wear may lie on an item of the model.
+    fn wears(&self, item: u32) -> bool {
+        self.model.items.get(item as usize).is_some_and(|i| i.word != crate::body::WORD)
+    }
+
+    /// What wear asks of a place: is it low, on an edge, under a ledge?
+    fn exposed(&self, p: Vec3, n: Vec3, o: &mut Around) {
+        let all = &self.model.weather;
+        if all.is_empty() {
+            return;
+        }
+        let whole = self.size;
+        let side = n.any_orthonormal_vector();
+        let up = n.cross(side);
+        // Close by: do the sides fall away, or stand up?
+        let h = (whole * 0.007).max(self.grid * 0.8);
+        let round = [side, -side, up, -up, (side + up) * 0.707, (side - up) * -0.707];
+        let falls = |h: f32| {
+            let far = |v: &Vec3| (self.solid(p + *v * h, h) / h).clamp(-1.0, 1.0);
+            round.iter().map(far).sum::<f32>() / 6.0
+        };
+        let mean = falls(h);
+        o.out = (mean * 3.0).clamp(0.0, 1.0);
+        // Knocks reach a little way in from an edge.
+        if all.iter().any(|w| w.kind == "edges") {
+            o.out = o.out.max((falls(h * 3.5) * 3.0).clamp(0.0, 0.75));
+        }
+        // Farther out: how much of the way out is blocked.
+        let reach = all.iter().filter_map(|w| w.reach).fold(0.0, f32::max);
+        let reach = if reach > 0.0 { reach } else { whole * 0.05 }.max(self.grid * 2.5);
+        let mut low = (-mean * 2.0).clamp(0.0, 1.0);
+        for k in [0.2f32, 0.5, 1.0] {
+            let h = reach * k;
+            let d = self.solid(p + n * h, h);
+            low += 0.45 * (1.0 - (d / h).clamp(0.0, 1.0));
+        }
+        o.low = low.min(1.0);
+        if all.iter().any(|w| w.way == crate::weather::Way::Drips) {
+            let flat = Vec3::new(n.x, 0.0, n.z).normalize_or(n);
+            let h = (whole * 0.009).max(self.grid * 0.9);
+            let long = whole * 0.25;
+            // Climbs beside the wall until something hangs over it.
+            let mut t = 0.0;
+            while t < long {
+                let d = self.solid(p + flat * h + Vec3::Y * t, h * 4.0);
+                if d < h * 0.6 {
+                    o.drip = 1.0 - (t / long).sqrt();
+                    break;
+                }
+                t += d.max(h * 0.5);
+            }
+        }
+    }
+
+    /// A colour with the wear of the text laid over it.
+    fn worn(&self, c: &mut Paint, p: Vec3, n: Vec3, round: &Around) {
+        if self.model.weather.is_empty() || !self.wears(c.item) {
+            return;
+        }
+        let i = &self.model.items[c.item as usize];
+        for w in self.model.weather.iter().filter(|w| w.takes(i.colour, i.part)) {
+            w.over(c, p, n, round, self.size, self.grid);
+        }
+    }
+
+    /// How far wear moves a place on an item out or in.
+    pub fn eaten(&self, item: u32, p: Vec3, n: Vec3, round: &Around) -> f32 {
+        if self.model.weather.is_empty() || !self.wears(item) {
+            return 0.0;
+        }
+        let i = &self.model.items[item as usize];
+        let thick = i.shape.thinnest() * i.stretch * 0.2;
+        let on = self.model.weather.iter().filter(|w| w.takes(i.colour, i.part));
+        on.map(|w| w.height(p, n, round, self.size))
+            .sum::<f32>()
+            .clamp(-thick, thick.max(self.size * 0.002))
+    }
+
+    /// The colour of wear alone at a place, and how high it is there.
+    pub fn wear_at(&self, item: u32, p: Vec3, n: Vec3) -> (Vec3, f32) {
+        let mut round = Around::default();
+        self.exposed(p, n, &mut round);
+        let mut c = Paint {
+            rgb: self
+                .model
+                .items
+                .get(item as usize)
+                .map_or(Vec3::splat(0.5), |i| self.model.colours[i.colour].rgb),
+            item,
+            ..Paint::default()
+        };
+        self.worn(&mut c, p, n, &round);
+        (c.rgb, self.eaten(item, p, n, &round))
     }
 
     fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around) -> Paint {
         let s = &self.model.style;
         let mut o = paint;
+        self.worn(&mut o, p, n, &round);
+        o.item = u32::MAX;
         let k = self.size;
         let mut c = o.rgb;
         let mono = s.get("mono") as i32;

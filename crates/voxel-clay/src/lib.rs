@@ -43,6 +43,7 @@ pub mod style;
 pub mod tidy;
 pub mod typical;
 pub mod voxels;
+pub mod weather;
 pub mod web;
 
 pub use field::{Field, Paint};

@@ -1037,7 +1037,10 @@ exactly that, and the engine counts whether it is so.
   clothes, parts and a pose. They stand still; people who move are models
   of their own.
 - Also in the language: `text "FIRST AID"` for letters, `loft` for blades and
-  hulls, `surface=wood`, `planks`, `marble`, `knit` and `feathers`, and a
+  hulls, `surface=wood`, `planks`, `marble`, `knit`, `feathers`, `bark`,
+  `driftwood`, `rock`, `layers`, `husk` and `rings` (a root), a layer of
+  wear over everything (`weather old amount=0.4`, `weather rust only=steel`,
+  also dirt, stains, edges, scratches, fade, drips, moss, dust), and a
   colour with `clear=0.7` for glass, water and wings (see-through voxels in
   the game). `line` and `seam` lay thin trim and panel gaps on the skin,
   `inlay` sets panes, lamps and badges into it, `along=` stands copies on a

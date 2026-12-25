@@ -427,8 +427,8 @@ people who walk about by themselves make a model of each. At most 24;
     color cat #d9893b stripes=#5a3216 every=0.12 amount=0.35
 
 `to` and `along` (up down front back out tip) fade over the part.
-`surface`: rough rock scales fur bark planks bricks hammered cloth wood
-marble knit feathers, with `size` of one bump and `depth`. `size` is in
+`surface`: rough rock layers scales fur bark driftwood husk rings planks
+bricks hammered cloth wood marble knit feathers, with `size` of one bump and `depth`. `size` is in
 metres on the finished model: `scale=` does not change it. Leave `size` and
 `depth` out and they suit the piece: a small foot gets a finer grain than a
 floor. A pattern too fine for faces or voxels fades out there.
@@ -450,7 +450,14 @@ floor. A pattern too fine for faces or voxels fades out there.
   the head: fish, snakes, dragons. `size` is the width of one.
 
 - `wood`: grain that runs along the piece, with rings on its ends. For
-  furniture, handles, stocks.
+  furniture, handles, stocks. It is flat until `depth=0.002` lets the grain
+  stand out, as on old boards.
+- Grown and broken things, in shape and colour: `bark` (plates with deep
+  cracks along the piece), `driftwood` (dead grey wood, split, with knots),
+  `rock` (broken faces that meet in edges), `layers` (stone in beds),
+  `husk` (dry plant skin: fibres and wrinkles) and `rings` (creases and
+  pale scars across a root, such as a carrot). `size` is one plate, crack
+  or bed, `depth` how deep, `lines=` the colour in the cracks.
 - `planks`: boards side by side along the piece, whole ones that fit its
   width; staves around a cyl. Their ends meet only on something much longer
   than a board is wide. For one board use `wood`.
@@ -490,12 +497,41 @@ In a game, bark, fur, hammered, cloth and the six below also give the
 voxels a matching surface texture.
 Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
 (a beast's: thick, creased, blotched),
-`leather` (a net of veins, for wings too), `horn` (growth rings), `hair`
+`leather` (a net of veins, for wings too; its folds show without pictures), `horn` (growth rings), `hair`
 (strands, down the part) and `worn` (scratched, dented, rusty metal). Seen
 from afar and in voxels they give a natural mottle; `model_look` with
 `"fine": true` shows them up close. `spots stripes patches` with `every` and
 `amount`. Pick 3 to 5 main colours: one large and quiet, one second, one
 small and strong.
+
+### Wear: rust, dirt, scratches, moss
+
+    weather old amount=0.4
+    weather rust amount=0.6 only=steel
+    weather edges amount=0.5 color=#8a8d90 only=paint
+    weather drips amount=0.5 not=glass
+
+Real things are never clean. A `weather` line lays wear over the finished
+colours of the whole model. It feels the real form: where it is hollow,
+where edges are, what looks up, what hangs under a ledge. `amount` goes from
+0 (new) to 1 (ruined); 0.3 is used, 0.6 is old. Lines lie over each other in
+their order. `only=` and `not=` name colours or parts, with commas.
+
+- `rust`: gathers in corners and low places, ragged, and pits the metal.
+- `dirt`: grime in hollows. `stains`: blotches anywhere.
+- `edges`: paint worn off along sharp edges; `color=` is what is under it.
+- `scratches`: thin bright lines. `fade`: bleached by the sun from above.
+- `drips`: streaks down from ledges, holes and rims.
+- `moss`: green cushions on top and in hollows. `dust`: a film on what looks
+  up; `color=#ffffff strength=1` makes it snow.
+- `old`: fade, dirt, edges and scratches together.
+
+All of it can change: `color` and `to` (the thin rim and the thick middle),
+`size` of its grain and `reach` out of corners in metres, `depth` (metres it
+stands out, below 0 it eats in), `pits` (how ragged), `soft` (its rim),
+`strength` (how much it covers), `rough`, `metal`, `seed` (another chance).
+What draws it: `hollows edges up patches grain`, each about -1 to 2. So
+`weather rust hollows=0 up=1.5` rusts from the top. People stay clean.
 
 ## Styles
 
