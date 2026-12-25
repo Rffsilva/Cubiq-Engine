@@ -1,0 +1,38 @@
+look royal "Grand strategy: deep blue enamel, brushed brass, engraved capitals, quiet order."
+color ink=#f3ecd9 faint=#a9b3c6 deep=#0a1222 pane=#16233d edge=#c8a45a
+color accent=#e3bd6c accent2=#a87a2c gold=#f0cd7c good=#8fc78a bad=#e0604e
+color health=#d8483a health2=#8a1f1c mana=#5fa0e8 mana2=#2a5aa8 stamina=#9ab85a stamina2=#55702a shield=#d0d8e4 shield2=#8a98ac xp=#e3bd6c xp2=#a87a2c
+style veil fill=deep/60>deep/90
+style panel fill=#1b2b4a/97>#0f1a30/98 corner=notch,16 line=3,#f3d894>#7a5a22 double=1,8,edge/45 shadow=0,14,40,black/60 pattern=noise,2,black/12 pad=36
+style card fill=white/5>white/2 corner=round,4 line=1,edge/30 double=none pattern=none shadow=none
+style plate fill=#16233d>#0c1628 corner=point,18 line=2,#f3d894>#7a5a22 pad=36,8 shadow=0,4,12,black/50
+style text font=barlow size=25
+style title font=marcellus size=84 track=0.1 upper=yes color=#fbeabb>#c89a45 drop=0,3,10,black/70
+style heading font=marcellus size=38 track=0.05 color=gold
+style label font=barlow-bold size=18 track=0.12 color=accent
+style number font=marcellus size=38
+style quote font=garamond size=32
+style bar corner=round,3 fill=#060b16 line=2,#d8b468>#6a4c1c pad=3 font=barlow-bold size=16
+style ring thick=7 fill=#060b16 full=accent2>accent font=marcellus size=32 line=1.5,edge/70
+style button font=marcellus size=28 track=0.05 corner=notch,10 fill=#2a4070>#1a2a4c line=2,edge/60>edge/25 pad=30,12 inner=12,white/6
+style button:focus fill=#f3d894>#b98a38 color=#1c1408 icon_color=#1c1408 line=2,#fff3cf
+style tab font=marcellus size=24 corner=square fill=clear line=none inner=none
+style tab:on color=gold fill=clear>edge/18 stripe=bottom,3,gold
+style tab:focus color=white fill=edge/22 line=none icon_color=white stripe=bottom,3,gold
+style toggle font=barlow size=25 corner=round,4
+style toggle:focus full=#5a3c0c
+style slider font=barlow size=25 corner=round,4
+style slider:focus full=#5a3c0c
+style choice font=barlow size=25 corner=round,4
+style input corner=round,4 fill=#060b16 line=2,edge/45
+style slot corner=round,5 fill=#0a1426 line=2,edge/60>edge/25 inner=14,black/50
+style slot:on line=3,gold fill=accent/25>accent/8
+style slot:focus line=3,white
+style icon icon_color=accent
+style key font=barlow-bold size=18 corner=round,4 fill=edge/18 line=1.5,edge/70
+style rule h=2 fill=clear>edge/80>clear studs=9,gold
+style .primary fill=#4a7a3c>#2c5424 color=ink icon_color=ink line=2,edge/80
+style .primary:focus fill=#f3d894>#b98a38 color=#1c1408
+style .danger:focus fill=#d85a48>#8f2a1e color=white icon_color=white
+style .tip corner=round,6 double=none pattern=none line=2,edge/70
+style title.open drop=0,3,10,black/70

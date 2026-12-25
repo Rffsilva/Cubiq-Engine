@@ -258,7 +258,9 @@ fn mouse_of(s: &Step) -> Vec<Vec<Mouse>> {
 
 impl Replay {
     /// This frame's mouse events for the view `rect` (points), and where
-    /// the pointer is to be drawn. `screen` is the game screen shown.
+    /// the pointer is to be drawn. `screen` is the game screen shown;
+    /// `glass` finds the middle of a thing on the Glass screens as they
+    /// stand now (0 to 1), whatever page is open.
     pub fn mouse(
         &mut self,
         rect: egui::Rect,
@@ -266,6 +268,7 @@ impl Replay {
             std::sync::Arc<voxel_ui::Layout>,
             std::collections::BTreeMap<String, serde_json::Value>,
         )>,
+        glass: &dyn Fn(&str) -> Option<[f64; 2]>,
     ) -> (Vec<egui::Event>, Option<egui::Pos2>) {
         let at = |p: [f64; 2]| rect.min + egui::vec2(p[0] as f32 * rect.width(), p[1] as f32 * rect.height());
         let mut out = Vec::new();
@@ -273,19 +276,14 @@ impl Replay {
             match m {
                 Mouse::To(p) => self.pointer = Some([p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]),
                 Mouse::ToElement(id) => {
-                    let placed = screen.and_then(|(l, v)| {
-                        l.place(rect.width() as f64, rect.height() as f64, v)
-                            .into_iter()
-                            .find(|e| e.id == id)
+                    let (w, h) = (rect.width() as f64, rect.height() as f64);
+                    let placed = glass(&id).or_else(|| {
+                        let (l, v) = screen?;
+                        let r = l.place(w, h, v).into_iter().find(|e| e.id == id)?.rect;
+                        Some([(r[0] + r[2] * 0.5) / w.max(1.0), (r[1] + r[3] * 0.5) / h.max(1.0)])
                     });
                     match placed {
-                        Some(e) => {
-                            let r = e.rect;
-                            self.pointer = Some([
-                                (r[0] + r[2] * 0.5) / rect.width().max(1.0) as f64,
-                                (r[1] + r[3] * 0.5) / rect.height().max(1.0) as f64,
-                            ]);
-                        }
+                        Some(p) => self.pointer = Some(p),
                         None => {
                             let line = match screen {
                                 Some(_) => format!("--replay: the screen shows no element '{id}' to click"),
@@ -372,7 +370,7 @@ mod tests {
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
         let mut frames = Vec::new();
         while !r.mouse.is_empty() {
-            frames.push(r.mouse(rect, Some(&screen)).0);
+            frames.push(r.mouse(rect, Some(&screen), &|_| None).0);
         }
         let pressed = |e: &egui::Event| match e {
             egui::Event::PointerButton {

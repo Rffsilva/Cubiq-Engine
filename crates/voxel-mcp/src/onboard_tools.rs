@@ -201,8 +201,8 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "ui",
         "Screens, dialogue and quests",
-        "Game UI (HUD, menus, buttons), branching conversations with characters, and quests.",
-        &["screen_", "dialogue_", "quest_"],
+        "Game UI (HUD, menus, inventories; write them in Glass: glass_language), branching conversations with characters, and quests.",
+        &["glass_", "screen_", "dialogue_", "quest_"],
     ),
     (
         "jobs",
@@ -686,11 +686,12 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
 2. Design first, as data: `design_get {}` for an example, then `design_save {"design": {...}}` with the core loop, win and lose, each level's contents and pacing targets. Tell the person in a pin: `pin_add {"text": "Design: ...", "pos": [0, 0, 0], "tags": ["design"]}`. Keep the first version tiny: one level, one goal.
 3. Level: follow `recipe {"name": "build_level"}` (spawn, goal trigger, a few obstacles).
 4. Rules: `script_write` behaviours (a script that returns a table; name it in an entity's `script` field), `script_check {}` until clean. Score, timers, win/lose via game.* calls.
-5. Characters: `rig_get {"name": "player"}` as a start, `rig_save`, `clip_save`; enemies walk with nav (`nav_path`, `nav_map`) and scripts.
-6. Juice: `flare_write` (impacts, auras, sword trails, beams; `flare_language` first), `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`; make missing ones with `sound_design`), music (`music_compose`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
-7. Test: `game_check {"remember": true, ...}` until it passes, then `playtest_report {"pin": true}` and fix its problems (slow start, dull stretches, too hard for novices) until the overall score is 80 or more; follow `recipe {"name": "playtest"}` for hands-on play; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
-8. Done when `design_check {}` says complete: fix its `next` line until then.
-9. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic (design_save it first)."#,
+5. Screens: `glass_language {}`, then a HUD and a menu from the nearest ready ones (`glass_save {"name": "hud", "from": "adventure_hud", "look": "ember"}`), one look for the whole game; put right what its notes call `bad` and see them with `glass_preview`.
+6. Characters: `rig_get {"name": "player"}` as a start, `rig_save`, `clip_save`; enemies walk with nav (`nav_path`, `nav_map`) and scripts.
+7. Juice: `flare_write` (impacts, auras, sword trails, beams; `flare_language` first), `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`; make missing ones with `sound_design`), music (`music_compose`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
+8. Test: `game_check {"remember": true, ...}` until it passes, then `playtest_report {"pin": true}` and fix its problems (slow start, dull stretches, too hard for novices) until the overall score is 80 or more; follow `recipe {"name": "playtest"}` for hands-on play; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
+9. Done when `design_check {}` says complete: fix its `next` line until then.
+10. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic (design_save it first)."#,
     ),
 ];
 
@@ -839,7 +840,7 @@ pub const STARTER_SETS: &[StarterSet] = &[
             "quest_save",
             "quest_check",
             "npc_ai_save",
-            "screen_save",
+            "glass_save",
             "script_write",
             "play_start",
             "play_step",
@@ -864,8 +865,9 @@ pub const STARTER_SETS: &[StarterSet] = &[
             "script_reference",
             "script_write",
             "script_check",
-            "screen_save",
-            "screen_preview",
+            "glass_language",
+            "glass_save",
+            "glass_preview",
             "play_start",
             "play_step",
             "play_restart",
@@ -874,7 +876,7 @@ pub const STARTER_SETS: &[StarterSet] = &[
         ],
         &[
             "Games that change their world (mining, building)",
-            "Game screens (HUD and menus)",
+            "Game screens written in Glass",
             "Playtesting with bots",
         ],
     ),

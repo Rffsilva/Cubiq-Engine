@@ -4996,6 +4996,7 @@ dependencies = [
  "bytemuck",
  "egui",
  "egui-winit",
+ "voxel-glass",
  "wgpu",
  "winit",
 ]
@@ -5030,6 +5031,18 @@ dependencies = [
  "serde",
  "serde_json",
  "voxel-core",
+]
+
+[[package]]
+name = "voxel-glass"
+version = "0.12.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "schemars",
+ "serde",
+ "serde_json",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -5241,6 +5254,7 @@ dependencies = [
  "serde_json",
  "toml",
  "ttf-parser",
+ "voxel-glass",
 ]
 
 [[package]]

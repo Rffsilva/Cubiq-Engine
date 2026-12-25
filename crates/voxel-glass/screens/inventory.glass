@@ -1,0 +1,46 @@
+glass inventory "A bag: things in a grid, what the picked one does, and what is worn."
+look plain
+menu
+preview gold=1284 weight=41 max_weight=60 picked="Drowned Sabre" kind="One-handed sword" about="Its edge never dries. Strikes slow the living and hurt the drowned." damage=48 better=6 speed="1.4" worth=320
+preview worn=[{"icon":"crown-simple","color":"#b98cff"},{"icon":"t-shirt","color":"#4aa8ff"},{"icon":"hand-fist"},{"icon":"boot","color":"#5fd38a"},{"icon":"sword","color":"#ffb347","on":true},{"icon":"shield"}]
+preview bag=[{"icon":"sword","color":"#ffb347","on":true},{"icon":"axe"},{"icon":"flask","count":3,"color":"#5fd38a"},{"icon":"key","color":"#4aa8ff"},{"icon":"scroll","count":2},{"icon":"diamond","color":"#b98cff"},{"icon":"carrot","count":7},{"icon":"fish","count":2},{"icon":"book-open"},{"icon":"lamp","left":0.35},{"icon":"compass-tool"},{"icon":"feather","count":14},{"icon":"bomb","count":5},{"icon":"bone","count":9},{"icon":"leaf","count":21},null,null,null,null,null,null,null,null,null]
+
+veil
+row at=center gap=20 across=fill enter=rise,0.25
+  panel w=230 across=middle
+    label "Worn"
+    grid cols=1 gap=10 w=76
+      slot worn each=worn value=it
+  panel w=620
+    row along=apart
+      heading "Bag"
+      row gap=8
+        icon coins .gold
+        number "{gold:,}" size=32
+    grid cols=6 gap=12
+      slot item each=bag value=it
+    col gap=6
+      row along=apart
+        small "Weight"
+        small "{weight} of {max_weight}"
+      bar value=weight max=max_weight h=12 full=accent
+  panel w=480
+    label "{kind}" .accent
+    heading "{picked}"
+    rule
+    row gap=36
+      col gap=2
+        label "Damage"
+        row gap=8 across=end
+          number "{damage}"
+          text "+{better}" .good
+      col gap=2
+        label "Speed"
+        number "{speed}"
+    text "{about}"
+    space grow=1
+    row gap=8
+      icon coins .gold icon_size=24
+      small "Worth {worth}"
+    button equip "Equip" .primary first key="E"
+    button drop "Drop" .quiet key="X"

@@ -1,0 +1,44 @@
+look brawl "Anime fighter: everything leans, thick black, flame orange, halftone and hard shadows."
+color ink=#ffffff faint=#d9cfe8 deep=#0c0714 pane=#1a0f2b edge=#ffffff
+color accent=#ffd21f accent2=#ff6a00 gold=#ffd21f good=#4dff88 bad=#ff2742
+color health=#ffe14a health2=#ff7a00 mana=#35d0ff mana2=#1457ff stamina=#7dff5a stamina2=#1eb53a shield=#a7f0ff shield2=#3aa8ff xp=#ff5ad1 xp2=#a01cff
+style veil fill=#2a0f4a/70>deep/92 pattern=halftone,18,black/25
+style panel fill=pane/95>deep/97 corner=square lean=-8 line=4,black shadow=12,12,0,black/70 stripe=top,8,accent2>accent:right pad=36,32 pattern=halftone,16,white/3
+style card corner=square lean=-8 fill=white/9 line=none stripe=none shadow=none pattern=none
+style plate corner=square lean=-12 fill=black/82 line=none pad=26,8 shadow=6,6,0,accent2/85
+style text font=condensed-bold size=28 drop=0,2,3,black/70
+style title font=condensed-slant size=132 upper=yes lead=0.9 color=white>#ffe14a@0.45>accent2 outline=9,black drop=9,9,0,accent2/0 drop=8,10,0,black/80
+style heading font=condensed-slant size=52 upper=yes outline=5,black color=white>accent
+style label font=condensed-slant size=24 track=0.03 color=accent outline=3,black drop=none
+style number font=condensed-slant size=64 outline=6,black color=white>accent
+style small font=condensed-bold size=23 drop=0,2,3,black/70
+style bar corner=square lean=-20 fill=black/80 line=4,black pad=4 full=health2>health ghost=white font=condensed-slant size=22
+style ring thick=12 fill=black/75 full=accent2>accent font=condensed-slant size=40
+style button font=condensed-slant size=38 upper=yes corner=square lean=-14 fill=black/78 line=none pad=40,12 min_h=64
+style button:focus fill=accent2>accent:right color=black icon_color=black line=none scale=1.05 shadow=8,8,0,black/80
+style tab font=condensed-slant size=30 corner=square lean=-14 fill=black/60
+style tab:on color=black fill=accent
+style tab:focus color=black fill=white scale=1 shadow=none line=none icon_color=black
+style toggle font=condensed-bold size=30 scale=1
+style toggle:focus scale=1.01 full=black
+style slider font=condensed-bold size=30
+style slider:focus scale=1.01 full=black
+style choice font=condensed-bold size=30
+style choice:focus scale=1.01
+style input font=condensed-bold size=30 corner=square lean=-10 line=3,black
+style slot corner=square lean=-8 fill=black/75 line=3,black inner=10,accent2/25
+style slot:on line=4,accent fill=accent2/55>black/50
+style slot:focus line=4,white scale=1.06
+style key font=condensed-slant size=24 corner=square lean=-10 fill=white color=black line=none
+style rule h=5 fill=accent2>accent>clear:right
+style .health full=health2>health
+style .mana full=mana2>mana
+style .stamina full=stamina2>stamina
+style .shield full=shield2>shield
+style .xp full=xp2>xp
+style .primary fill=accent2>accent:right color=black icon_color=black
+style .primary:focus fill=white color=black
+style .danger:focus fill=bad color=white
+style .tip lean=0 shadow=6,6,0,black/60 stripe=left,6,accent
+style title.open drop=8,10,0,black/80
+style button.open drop=none

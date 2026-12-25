@@ -1,0 +1,38 @@
+glass quest_log "Quests: a list, the chosen one with its steps, and what it pays."
+look ember
+menu
+preview picked="The Drowned Bell" giver="Mother Tansy" about="Something rings below the flooded crypt. The lamp keeper wants it silent before the next new moon." gold=250 xp=900
+preview quests=[{"name":"The Drowned Bell","place":"Flooded crypt","on":true},{"name":"A letter for Orrin","place":"Saltmarsh"},{"name":"Nine black candles","place":"Old chapel"},{"name":"The miller's debt","place":"Hollow mill"}]
+preview steps=[{"text":"Speak to the lamp keeper","done":true},{"text":"Open the tide gate","done":true},{"text":"Find the diver's lantern","done":false},{"text":"Silence the bell","done":false}]
+
+veil
+row at=center gap=22 across=fill
+  panel w=520
+    heading "Quests"
+    col gap=6
+      button quest each=quests on=it.on first text=left pad=18,8
+        col gap=0 grow=1 across=start
+          text "{it.name}"
+          small "{it.place}"
+  panel w=820
+    label "From {giver}"
+    heading "{picked}"
+    rule
+    text "{about}"
+    col gap=10
+      row each=steps gap=12
+        icon check-circle icon_size=30 .good if=it.done
+        icon circle icon_size=30 .faint if=!it.done
+        text "{it.text}" .faint if=it.done grow=1
+        text "{it.text}" if=!it.done grow=1
+    space grow=1
+    row gap=30
+      row gap=8
+        icon coins .gold
+        text "{gold}"
+      row gap=8
+        icon star .accent
+        text "{xp} experience"
+    row gap=12
+      button track "Show on map" .primary icon=map-pin grow=1
+      button close "Back" .quiet key="Esc" grow=1

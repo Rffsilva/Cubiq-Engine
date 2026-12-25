@@ -1,0 +1,30 @@
+glass adventure_hud "An action adventure HUD: health, stamina, quest, compass, abilities, gold."
+look plain
+hud
+preview health=72 max_health=100 stamina=55 mana=80 level=12 xp=640 xp_next=1000 gold=1284 potions=3 time="17:42"
+preview quest="The Drowned Bell" step="Find the diver's lantern in the flooded crypt" done=2 total=5
+preview skills=[{"icon":"sword","on":true},{"icon":"fire","cooldown":0.6},{"icon":"shield"},{"icon":"lightning","cooldown":0.25}]
+
+row vitals at=top_left gap=18 across=middle
+  stack
+    ring value=xp max=xp_next .xp w=104 h=104 thick=7 full=xp2>xp
+    number "{level}" size=46
+  col w=420 gap=8
+    bar health value=health max=max_health .health h=26 react=health,flash
+    bar stamina value=stamina .stamina h=14 w=78%
+    bar mana value=mana .mana h=14 w=62%
+
+col quest at=top_right w=400 gap=6 across=end
+  label "{quest}" .accent text=right
+  text "{step}" size=24 text=right drop=0,2,6,black/80
+  small "{done} of {total} found" text=right drop=0,2,6,black/80
+
+row abilities at=bottom gap=10
+  slot skill each=skills value=it key="{i}" w=84 h=84
+
+plate purse at=bottom_right
+  icon coins .gold
+  number "{gold:,}" size=34 count
+  space w=8
+  icon flask .bad
+  number "{potions}" size=34

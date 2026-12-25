@@ -1,0 +1,41 @@
+look ink "Samurai: brush strokes, rice paper and black ink, one red sun, space to breathe."
+color ink=#f5efe2 faint=#c2b9a8 deep=#100d0b pane=#191512 edge=#f5efe2
+color accent=#c8281e accent2=#8f150f gold=#d9b36a good=#9cb06a bad=#e0402f
+color health=#f5efe2 health2=#f5efe2 mana=#c8281e mana2=#c8281e stamina=#d9b36a stamina2=#d9b36a shield=#b7c2c4 shield2=#b7c2c4 xp=#d9b36a xp2=#d9b36a
+style veil fill=#100d0b/45>#100d0b/90
+style panel fill=pane/94 corner=square rough=9 line=none pattern=brush,14,black/45 shadow=0,8,30,black/50 pad=44,38
+style card fill=white/5 corner=square rough=0 line=none pattern=none shadow=none
+style plate fill=#100d0b/84 corner=square rough=6 pad=26,10 pattern=brush,10,black/40
+style text font=garamond size=29 lead=1.3
+style title font=marcellus size=104 track=0.16 lead=1.05 drop=0,4,18,black/55
+style heading font=marcellus size=42 track=0.08
+style label font=marcellus size=22 track=0.2 color=accent
+style number font=marcellus size=42
+style small font=garamond size=25
+style quote font=garamond size=34
+style bar h=14 corner=square rough=3 fill=#100d0b/75 line=none pad=0 ghost=accent font=marcellus size=16
+style ring thick=5 fill=#100d0b/55 full=accent font=marcellus size=34
+style button font=marcellus size=32 track=0.08 corner=square fill=clear line=none pad=34,10
+style button:focus fill=accent rough=8 color=white icon_color=white line=none pattern=brush,12,accent2/70
+style tab font=marcellus size=26 corner=square rough=0
+style tab:on color=ink fill=clear stripe=bottom,3,accent
+style tab:focus color=white fill=accent/45 line=none rough=0 pattern=none icon_color=white
+style toggle font=garamond size=29 track=0
+style toggle:focus full=#f5efe2 rough=5
+style slider font=garamond size=29 track=0
+style slider:focus full=#f5efe2 rough=5
+style choice font=garamond size=29 track=0
+style choice:focus rough=5
+style input font=garamond size=29 corner=square line=none stripe=bottom,2,edge/60 fill=black/35
+style slot corner=square rough=4 fill=#100d0b/80 line=none stripe=bottom,2,edge/45
+style slot:on fill=accent/70 stripe=bottom,3,edge
+style slot:focus fill=edge/22 stripe=bottom,3,accent
+style icon icon_color=ink
+style key font=marcellus size=20 corner=square rough=2 fill=edge color=#100d0b line=none
+style rule h=3 rough=2 fill=edge/70>edge/0:right
+style .primary fill=accent rough=7 color=white icon_color=white pattern=brush,12,accent2/70
+style .primary:focus fill=#f5efe2 color=#100d0b icon_color=#100d0b pattern=brush,12,#c2b9a8/70
+style .danger:focus fill=accent2 color=white
+style .tip rough=4 pattern=none
+style title.open drop=0,4,18,black/65
+style label.accent color=#e8584a

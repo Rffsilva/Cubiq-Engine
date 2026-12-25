@@ -1,0 +1,40 @@
+look neon "Cyberpunk: black glass, cut corners, acid yellow and cyan, scan lines, hot pink warnings."
+color ink=#e8fbff faint=#7fa6b5 deep=#05070c pane=#0a1019 edge=#39e6ff
+color accent=#f7f03c accent2=#f7f03c gold=#f7f03c good=#3dffa0 bad=#ff2e63
+color health=#ff2e63 health2=#ff2e63 mana=#39e6ff mana2=#39e6ff stamina=#f7f03c stamina2=#f7f03c shield=#39e6ff shield2=#39e6ff xp=#b14dff xp2=#b14dff
+style veil fill=deep/70>deep/90 pattern=scan,4,black/30
+style panel fill=pane/90>deep/94 corner=cut,28,tr,bl line=2,edge/85>edge/25 pattern=scan,4,edge/4 shadow=none glow=22,edge/16 pad=30
+style card corner=cut,14,br fill=edge/9>edge/3 line=1,edge/35 pattern=none glow=none
+style plate corner=cut,12,br fill=deep/82 stripe=left,4,accent pad=20,10
+style text font=rajdhani size=28 lead=1.25
+style title font=chakra-bold size=88 upper=yes track=0.0 color=accent halo=16,accent/35
+style heading font=chakra-bold size=38 upper=yes
+style label font=tech-mono size=19 color=edge track=0.06
+style number font=chakra-bold size=42
+style small font=rajdhani size=24
+style quote font=rajdhani size=32
+style bar corner=cut,7,br fill=edge/12 line=1,edge/40 pad=3 font=chakra-bold ghost=white/80 glow=none
+style ring thick=7 fill=edge/14 full=edge font=chakra-bold size=32 pieces=24
+style button font=chakra-bold size=28 upper=yes corner=cut,16,br fill=edge/10>edge/4 line=1.5,edge/45 pad=28,14
+style button:focus fill=accent color=#07090d icon_color=#07090d line=none glow=20,accent/35 shift=6,0
+style tab font=chakra-bold size=24 corner=cut,10,br
+style tab:on color=accent fill=accent/12 stripe=bottom,3,accent
+style tab:focus color=#07090d fill=accent line=none glow=none shift=0,0 icon_color=#07090d
+style toggle font=rajdhani-bold size=28 full=edge
+style toggle:focus full=#07090d
+style slider font=rajdhani-bold size=28 full=edge
+style slider:focus full=#07090d
+style choice font=rajdhani-bold size=28
+style input font=tech-mono size=26 corner=cut,10,br line=1.5,edge/50
+style slot corner=cut,14,br fill=deep/80>edge/10 line=1.5,edge/45
+style slot:on line=2.5,accent fill=accent/20>accent/4
+style slot:focus line=2.5,white fill=edge/30>edge/10 glow=14,edge/45
+style icon icon_color=edge
+style key font=chakra-bold size=20 corner=cut,5,br fill=clear line=1.5,accent color=accent
+style rule h=2 fill=edge/70>edge/0:right
+style .primary fill=accent color=#07090d icon_color=#07090d line=none
+style .primary:focus fill=white line=none glow=24,accent/60
+style .danger:focus fill=bad color=white icon_color=white glow=20,bad/50
+style .tip corner=cut,12,br glow=none stripe=none
+style small.open color=#b5dbe6
+style title.open drop=0,3,10,black/80

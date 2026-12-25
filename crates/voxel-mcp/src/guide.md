@@ -1776,7 +1776,64 @@ the film is smooth at any `fps`.
  "name": "trailer"}
 ```
 
-## Game screens (HUD and menus)
+## Game screens written in Glass
+
+Glass is the language for screens that should look and feel finished: HUDs,
+title and pause menus, inventories, shops, dialogue, settings, maps of
+skills. You say what is on the screen and what matters most; Glass lays it
+out for every window, and brings the letters (30 fonts), icons (1,205),
+looks, pages, focus, keys and motion.
+
+1. `glass_language {}` once: the reference, how to make a good screen, the
+   ready looks and the ready screens.
+2. Start from what is nearest: `glass_save {"name": "hud", "from":
+   "adventure_hud", "look": "parchment"}`, or `glass_get` its text, change it
+   and save that. A look of the game's own is a text too (`look rust from
+   ember` and a few lines), so all its screens change together.
+3. `glass_save` answers with notes: put every `bad` one right. Then
+   `glass_preview {"name": "hud"}` shows it over the world as players see it
+   (`"pages": ["*"]` for all its pages, `"look"` to try another).
+4. Scripts use it like any screen: `game.ui(p, "hud")`, `game.ui_set(p,
+   "health", 50)`. The screen turns its own pages, tabs and switches; scripts
+   hear "ui_click" (p, id, screen, button, shift) for buttons and "ui_input"
+   (p, id, text, screen) for sliders, switches, choices and typing.
+5. Play it: `play_view {"bot": "ana", "screens": true}` shows it with the
+   game's real values. Bots click with `"click": "resume"`, and set sliders,
+   switches and fields with `"type_in": {"music": "40"}`. Only what shows
+   now can be clicked: turn the page first, as players must.
+
+```
+glass pause "Go on, change settings, leave."
+look ember
+menu
+preview place="Old mill"
+
+page main
+  panel at=center w=560
+    heading "Paused"
+    small "{place}"
+    button resume "Resume" icon=play .primary first key="Esc"
+    button "Leave" icon=sign-out .danger go=leave
+page leave
+  panel at=center w=600
+    heading "Leave the game?"
+    row gap=12
+      button "Stay" go=back first grow=1
+      button leave "Leave" .danger grow=1
+```
+
+In the window, menus take the mouse, the arrow keys with Enter, and Esc (the
+thing with `key="Esc"`, a button called `close`, or back a page). HUDs leave
+the mouse to the game.
+
+A screen for players answers three questions at a glance: what is happening
+to me, what can I do, and what is the best thing to do now. One thing stands
+out per screen; the rest is quiet.
+
+## Game screens as lists of elements
+
+The older way, for simple HUDs or when every box must sit at an exact
+place. Both ways can be mixed in one game.
 
 - A screen is a list of elements (text, panel, bar, button, slot) pinned to an
   anchor (top_left ... bottom_right, center), saved with `screen_save`.

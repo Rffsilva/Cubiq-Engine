@@ -154,6 +154,7 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-anim` | Rigs, clips and the character state machine |
 | `voxel-kata` | Kata, the animation language: parser and player, the "eyes" that describe movement in words, the BVH matcher and comparison, ready moves (`src/moves/*.kata`), reference (`src/LANGUAGE.md`); depends on no other crate; `kata` binary |
 | `voxel-flare` | Flare, the language for drawn effects: parser, player (shapes for a camera at a moment), report in words, ready effects and sets, reference (`src/LANGUAGE.md`); depends on no renderer. `voxel_api::flare_run` runs them in a moving world for every viewer; `game.flare` and `voxel-net/src/flares.rs` tell who starts what |
+| `voxel-glass` | Glass, the language for game screens: parser, layout, looks (`looks/*.look`), ready screens (`screens/*.glass`), focus and clicks, a checker for what makes a screen hard to use, and a painter without a GPU; reference `src/LANGUAGE.md`; depends on no renderer. `voxel_egui::glass` (`glass.wgsl`) draws the same shapes on the GPU: change both painters together |
 | `voxel-audio` | Sounds, 3D mixer with occlusion |
 | `voxel-fx` | Particle effects |
 | `voxel-cutscene` | Camera cutscenes |
