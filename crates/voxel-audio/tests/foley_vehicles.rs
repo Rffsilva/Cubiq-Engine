@@ -41,7 +41,7 @@ fn each_kind_of_vehicle_and_machine_has_its_own_recipe() {
         ("sewing machine", "running mechanism:"),
         ("gears grinding", "running mechanism:"),
         ("camera shutter", "camera:"),
-        ("typewriter", "device:"),
+        ("typewriter", "typing:"),
     ] {
         let got = recipe(words);
         assert!(got.starts_with(want), "'{words}' picked '{got}', not '{want}'");

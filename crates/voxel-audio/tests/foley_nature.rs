@@ -39,17 +39,15 @@ fn what_the_water_does_picks_the_recipe() {
 
 #[test]
 fn the_ground_moving_is_a_rumble_not_a_break() {
-    for words in [
-        "avalanche rumble",
-        "earthquake rumble",
-        "rocks sliding, landslide",
-        "rockslide on a mountain",
-    ] {
+    for words in ["avalanche rumble", "earthquake rumble", "rockslide on a mountain"] {
         assert_eq!(recipe(words), "rumble", "{words}");
         assert!(classes_for(words).contains(&"Rumble"), "{words}");
     }
+    // Loose stones on the move have recordings of their own.
+    assert_eq!(recipe("rocks sliding, landslide"), "rocks");
+    assert_eq!(recipe("rocks crumbling"), "rocks");
     // Breaking things stay with the break recipe.
-    assert_eq!(recipe("rocks crumbling"), "break");
+    assert_eq!(recipe("ice breaking"), "break");
 }
 
 #[test]

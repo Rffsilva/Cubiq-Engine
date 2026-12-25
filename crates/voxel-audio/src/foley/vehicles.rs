@@ -389,7 +389,7 @@ pub(super) const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("highway", &["Traffic noise, roadway noise"]),
     ("horn", &["Vehicle horn, car horn, honking", "Toot"]),
     ("tire", &["Skidding", "Tire squeal"]),
-    ("tyre", &["Skidding", "Tire squeal"]),
+    ("tyre", &["Skidding", "Tire squeal", "Hiss", "Air brake"]),
     ("skid", &["Skidding", "Tire squeal"]),
     ("burnout", &["Skidding", "Tire squeal"]),
     ("brake", &["Air brake", "Hiss"]),

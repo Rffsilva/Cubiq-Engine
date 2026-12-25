@@ -33,7 +33,7 @@ fn each_blade_sound_has_its_own_recipe() {
         ("sandpaper on wood", "rubbing"),
         ("sweeping leaves with a broom", "sweeping"),
         ("digging a hole with a spade", "digging"),
-        ("squeaking rubber", "squeak"),
+        ("squeaking rubber", "balloon rubbed"),
         ("table dragged over stone", "dragging"),
         ("metal scrape", "scrape"),
         ("dagger scraping on a sword", "scrape"),

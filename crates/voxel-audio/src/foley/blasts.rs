@@ -257,7 +257,6 @@ pub(super) const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("lava", &["Eruption", "Rumble"]),
     ("static", &["Static", "Radio"]),
     ("interference", &["Static", "Radio"]),
-    ("shaver", &["Electric shaver, electric razor"]),
     ("razor", &["Electric shaver, electric razor"]),
     ("machinegun", &["Machine gun", "Gunshot, gunfire", "Fusillade"]),
     ("artillery", &["Artillery fire", "Explosion", "Boom"]),
