@@ -417,6 +417,7 @@ impl Shape {
             Shape::Many(s) => s.iter().map(Shape::thinnest).fold(0.0, f32::max),
             Shape::Plate { half, .. } => 2.0 * half,
             Shape::Loft { form, .. } => form.thin.min(all()),
+            Shape::Skin(s) => s.sheet.unwrap_or(f32::MAX).min(all()),
             Shape::Text(t) => 2.0 * t.half.min(t.deep),
             Shape::Wrap(w) => w.what.thinnest() * w.stretch,
             Shape::Ring { wide, tall, .. } => 2.0 * wide.min(*tall),

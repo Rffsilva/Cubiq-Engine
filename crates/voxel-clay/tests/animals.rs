@@ -45,7 +45,7 @@ fn every_kind_reads_and_stands_on_the_ground() {
         .lines()
         .filter_map(|l| l.strip_prefix("- `")?.split('`').next())
         .collect();
-    assert!(kinds.len() >= 35, "{}", kinds.len());
+    assert!(kinds.len() >= 44, "{}", kinds.len());
     for k in kinds {
         let m = read(&format!("animal {k}\n"));
         let (lo, hi) = range(&m);
@@ -144,6 +144,25 @@ fn coats_have_tones_and_dark_ones_a_sheen() {
 }
 
 #[test]
+fn joints_turn_as_said_and_the_skin_bends_with_them() {
+    let tip = |t: &str| {
+        let m = read(t);
+        joint(&m, "tail3") - joint(&m, "tail")
+    };
+    let (rest, up, right) = (
+        tip("animal labrador\n"),
+        tip("animal labrador turn_tail=60\n"),
+        tip("animal labrador turn_tail=0,60\n"),
+    );
+    assert!(up.y > rest.y + 0.05 && right.z > rest.z + 0.03, "{rest} {up} {right}");
+    let one = read("animal labrador turn_ear_r=0,0,40\n");
+    let same = read("animal labrador\n");
+    let way = |m: &Model, n: &str| m.parts.iter().find(|p| p.name == n).unwrap().frame.matrix3.y_axis;
+    assert!(way(&one, "ear_r").distance(way(&same, "ear_r")) > 0.3);
+    assert!(way(&one, "ear_l").distance(way(&same, "ear_l")) < 1e-3);
+}
+
+#[test]
 fn mistakes_name_their_line() {
     for (text, says) in [
         ("// x\nanimal griffin\n", ["line 2", "no animal 'griffin'"]),
@@ -156,6 +175,11 @@ fn mistakes_name_their_line() {
             ],
         ),
         ("animal wolf pose=dance\n", ["line 1", "no pose 'dance'"]),
+        ("animal turtle pose=swim\n", ["line 1", "'turtle' cannot do pose=swim"]),
+        ("animal carp pose=walk\n", ["line 1", "it has no leg"]),
+        ("animal carp pose=walk\n", ["it can: stand", "swim"]),
+        ("animal wolf turn_wing=5\n", ["line 1", "no joint 'wing'"]),
+        ("animal wolf turn_tail=5,5,5,5\n", ["line 1", "one to three numbers"]),
         ("animal wolf height=1 long=2\n", ["line 1", "give one size"]),
         ("animal wolf legs=2\n", ["line 1", "does not know 'legs'"]),
         ("animal wolf\nanimal wolf\n", ["line 2", "there already is a part"]),

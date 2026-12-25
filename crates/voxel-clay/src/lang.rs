@@ -57,6 +57,7 @@ enum Node {
     For(Line, Vec<Node>),
     If(Line, Vec<Node>, Vec<Node>),
     Figure(Line, Vec<Node>),
+    Room(Line, Vec<Node>),
 }
 
 #[derive(Clone, Debug)]
@@ -209,6 +210,10 @@ fn tree(all: &[Line], i: &mut usize, defs: &mut Vec<Def>, inside: Option<&Line>)
             "figure" => {
                 let (b, _) = tree(all, i, defs, Some(l))?;
                 out.push(Node::Figure(l.clone(), b));
+            }
+            "room" => {
+                let (b, _) = tree(all, i, defs, Some(l))?;
+                out.push(Node::Room(l.clone(), b));
             }
             "if" => {
                 let (a, other) = tree(all, i, defs, Some(l))?;
@@ -515,6 +520,67 @@ struct Copy {
 /// long as the branches are fine.
 type Twigs = [(Vec3, Vec3)];
 
+/// The places in the room that `over=NAME` names.
+fn room<'a>(a: &'a Args) -> Option<&'a [String]> {
+    match a.env.get(&format!("room {}", a.raw("over")?)) {
+        Some(Val::Path(all)) => Some(all),
+        _ => None,
+    }
+}
+
+fn place(text: &str) -> Vec3 {
+    let v: Vec<f32> = text.split(',').filter_map(|v| v.parse().ok()).collect();
+    if let [x, y, z] = v[..] { Vec3::new(x, y, z) } else { Vec3::ZERO }
+}
+
+/// Sets `px py pz` for thing `k` of `n` in a room.
+fn put_place(held: Option<&[String]>, e: &mut Env, k: usize, n: usize) {
+    if let Some(p) = held.and_then(|h| h.get(k * h.len() / n.max(1))) {
+        let p = place(p);
+        for (k, v) in [("px", p.x), ("py", p.y), ("pz", p.z)] {
+            e.insert(k.into(), Val::Num(v));
+        }
+    }
+}
+
+/// Places in a room at least `apart` from each other and `edge` from its
+/// walls, packed closely: each new one lies next to those before it.
+fn packed(inside: impl Fn(Vec3) -> f32, (lo, hi): (Vec3, Vec3), apart: f32, edge: f32, seed: u32) -> Vec<Vec3> {
+    let size = (hi - lo).max(Vec3::splat(1e-6));
+    // Places to choose from, about 7 along `apart`.
+    let step = (size.element_product() / 400_000.0).cbrt().max(apart / 7.0);
+    let n = (size / step).ceil().as_ivec3().max(glam::IVec3::ONE);
+    let mut all: Vec<(Vec3, f32)> = Vec::new();
+    for x in 0..n.x {
+        for y in 0..n.y {
+            for z in 0..n.z {
+                let off = |c: i32| crate::noise::hash3(x * 811 + c, y, z, seed);
+                let p = lo + (Vec3::new(x as f32, y as f32, z as f32) + Vec3::new(off(1), off(2), off(3))) * size / n.as_vec3();
+                if inside(p) >= edge {
+                    all.push((p, f32::MAX));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut next = all
+        .iter()
+        .map(|p| p.0)
+        .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap_or(std::cmp::Ordering::Equal));
+    while let Some(p) = next {
+        out.push(p);
+        if out.len() > MAX_COPIES {
+            break;
+        }
+        all.retain_mut(|q| {
+            q.1 = q.1.min(q.0.distance(p));
+            q.1 >= apart
+        });
+        next = all.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|q| q.0);
+    }
+    out
+}
+
 /// Where copy `k` of `n` lies when they are strewn about: beside `at`,
 /// turned, and how large.
 fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat, f32)>> {
@@ -528,6 +594,18 @@ fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat
         Some([b, l, t]) => Vec3::new(*b, *l, *t),
         Some(_) => return a.bad("wild", "give one number, or three: bend,lean,twist".into()),
     };
+    if let Some(all) = room(a) {
+        let given = a.raw("wild").is_some();
+        let own = |c: i32| crate::noise::hash3(k as i32, c, 401, seed) * 2.0 - 1.0;
+        let spin = if given {
+            turn(wild * Vec3::new(own(5), own(6), own(7)))
+        } else {
+            Quat::IDENTITY
+        };
+        // Fewer than fit are spread over all of it.
+        let p = place(&all[k * all.len() / n.max(1)]);
+        return Ok(Some((p, spin, 1.0 + vary * own(4))));
+    }
     let Some(over) = a.raw("over") else {
         if round || shell {
             return a.bad("over", "`round` and `shell` need a size: over=4,2,4".into());
@@ -551,8 +629,13 @@ fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat
     let half = match numbers(over, a.env) {
         Ok(v) if v.len() == 3 => Vec3::new(v[0], v[1], v[2]) * 0.5,
         Ok(v) if v.len() == 1 => Vec3::splat(v[0] * 0.5),
-        Ok(_) => return a.bad("over", "give three sizes: forward,up,right, or `twigs`".into()),
-        Err(e) => return a.bad("over", e),
+        Ok(_) => {
+            return a.bad(
+                "over",
+                "give three sizes: forward,up,right, or `twigs`, or the name of a `room`".into(),
+            );
+        }
+        Err(e) => return a.bad("over", format!("{e}; there is no room of that name before this line either")),
     };
     // Steps that never bunch up nor line up.
     let g = 1.220_744_1_f32;
@@ -694,7 +777,14 @@ fn placing(a: &Args, twigs: &Twigs, one: Option<usize>) -> Res<(Vec<Copy>, usize
     if scale.min_element() <= 0.0 {
         return a.bad("scale", "must be more than 0".into());
     }
-    let copies = a.num("copies", 1.0)?;
+    let held = room(a).map_or(1, <[String]>::len);
+    let copies = a.num("copies", held as f32)?;
+    if room(a).is_some() && copies > held as f32 {
+        return a.bad(
+            "copies",
+            format!("the room holds {held} places: ask for fewer, or make `apart=` smaller"),
+        );
+    }
     let ring = a.num("ring", 0.0)?;
     let most = 0.0..=MAX_COPIES as f32;
     if !most.contains(&copies) || !most.contains(&ring) {
@@ -785,6 +875,9 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
     for (k, v) in [("i", 0.0), ("n", 1.0)] {
         first.entry(k.into()).or_insert(Val::Num(v));
     }
+    let whole = Args::new(line, from, env);
+    let held = room(&whole);
+    put_place(held, &mut first, 0, 1);
     let a = Args::new(line, from, &first);
     let (all, count) = placing(&a, twigs, None)?;
     a.used.borrow_mut().extend(known.iter().map(|k| k.to_string()));
@@ -816,6 +909,7 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
         if paired {
             e.insert("side".into(), Val::Num(c.side));
         }
+        put_place(held, &mut e, c.n - 1, count);
         let (v, _) = placing(&Args::new(line, from, &e), twigs, Some(c.n - 1))?;
         if let Some(c) = v.into_iter().nth(if paired { at % 2 } else { 0 }) {
             out.push(c);
@@ -1448,6 +1542,7 @@ impl Reader {
         for n in nodes {
             self.steps += 1;
             match n {
+                Node::Room(l, body) => self.room(l, body, env, scope, here)?,
                 Node::For(l, body) => {
                     // for i 1..6
                     let (Some(v), Some((a, b))) = (l.words.get(1), l.words.get(2).and_then(|r| r.split_once(".."))) else {
@@ -1494,6 +1589,81 @@ impl Reader {
                 Node::Line(l) => self.line(l, env, scope, here)?,
             }
         }
+        Ok(())
+    }
+
+    /// `room NAME apart=0.01` with shapes, then `end`: places to pack things
+    /// into. The shapes themselves are not seen.
+    fn room(&mut self, l: &Line, body: &[Node], env: &mut Env, scope: &Scope, here: &[Here]) -> Res<()> {
+        let eg = "for example: room pulp apart=0.01 / ball size=0.1 / end, and then: ball size=0.009 over=pulp";
+        let Some(name) = l.words.get(1).filter(|w| !w.contains('=')) else {
+            return fault(l, "a room needs a name", eg);
+        };
+        let Some(h) = here.first().cloned() else {
+            return fault(l, "a room belongs to a part", "write it below the `part` line whose shapes fill it");
+        };
+        let a = Args::new(l, 2, env);
+        let apart = a.num("apart", 0.0)?;
+        if apart <= 0.0 {
+            return a.bad(
+                "apart",
+                format!("metres from the middle of one thing to the next, more than 0; {eg}"),
+            );
+        }
+        let edge = a.num("edge", apart * 0.5)?;
+        let seed = a.num("seed", 1.0)? as i32 as u32;
+        a.done(false)?;
+        let (first, parts) = (self.model.items.len(), self.model.parts.len());
+        let (part, frame) = (h.part, h.frame);
+        self.run(body, &mut env.clone(), scope, &mut vec![h])?;
+        let items = self.model.items.split_off(first);
+        if self.model.parts.len() > parts
+            || items
+                .iter()
+                .any(|i| i.part != part || !matches!(i.op, Op::Add | Op::Cut | Op::Keep))
+        {
+            return fault(l, "a room is made of shapes, `cut` and `keep` alone", eg);
+        }
+        let solid = items.iter().filter(|i| i.op == Op::Add);
+        let (lo, hi) = solid
+            .map(|i| i.bounds())
+            .fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        if lo.x > hi.x {
+            return fault(l, format!("room '{name}' has no shape in it"), eg);
+        }
+        let inside = |p: Vec3| {
+            -items.iter().fold(f32::MAX, |d, i| match i.op {
+                Op::Add => d.min(i.distance(p)),
+                Op::Cut => d.max(-i.distance(p)),
+                _ => d.max(i.distance(p)),
+            })
+        };
+        let all = packed(
+            inside,
+            (lo, hi),
+            apart * frame.matrix3.x_axis.length(),
+            edge * frame.matrix3.x_axis.length(),
+            seed,
+        );
+        if all.is_empty() || all.len() > MAX_COPIES {
+            let what = if all.is_empty() {
+                "nothing fits into".into()
+            } else {
+                format!("more than {MAX_COPIES} places in")
+            };
+            let hint = if all.is_empty() {
+                "make `apart=` or `edge=` (how far from its walls) smaller"
+            } else {
+                "make `apart=` larger"
+            };
+            return fault(l, format!("{what} room '{name}'"), hint);
+        }
+        let back = frame.inverse();
+        let text = |p: &Vec3| {
+            let p = back.transform_point3(*p);
+            format!("{},{},{}", p.x, p.y, p.z)
+        };
+        env.insert(format!("room {name}"), Val::Path(all.iter().map(text).collect()));
         Ok(())
     }
 
@@ -2621,6 +2791,7 @@ impl Reader {
         let mut e0 = e.clone();
         e0.insert("i".into(), e.get("i").cloned().unwrap_or(Val::Num(0.0)));
         let n = Args { env: &e0, ..probe };
+        let held = room(&n);
         let count = if n.keys.iter().any(|k| k.0 == "copies" || k.0 == "ring") {
             let ring = n.num("ring", 0.0)?;
             let c = if ring >= 1.0 { ring } else { n.num("copies", 1.0)? };
@@ -2629,7 +2800,7 @@ impl Reader {
             }
             c.round() as usize
         } else {
-            1
+            held.map_or(1, <[String]>::len)
         };
         if count == 0 {
             return Ok(());
@@ -2660,6 +2831,7 @@ impl Reader {
                 ei.insert("i".into(), Val::Num(i as f32));
             }
             ei.entry("i".into()).or_insert(Val::Num(0.0));
+            put_place(held, &mut ei, i, count);
             let a = Args::new(l, from, &ei);
             let (places, _) = placing(&a, &twigs, Some(i))?;
             let own = if word == RAYS { a.raw("ray_color") } else { None };

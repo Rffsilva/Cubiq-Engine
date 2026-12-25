@@ -19,6 +19,8 @@ pub struct Skin {
     pub half: f32,
     /// Look smooth over edges flatter than this (degrees).
     pub crease: f32,
+    /// How thick it is where it is a closed thin sheet, such as a fin.
+    pub sheet: Option<f32>,
     /// No place inside is farther from the skin than this.
     pub deepest: f32,
     nodes: Vec<Node>,
@@ -133,6 +135,7 @@ impl Skin {
             half,
             crease,
             deepest: f32::MAX,
+            sheet: None,
             nodes: Vec::new(),
             order: Vec::new(),
             sides: None,
@@ -150,6 +153,19 @@ impl Skin {
             s.sides = s.find_sides().map(Arc::new);
         }
         s
+    }
+
+    /// Says that it is a thin sheet, however wide it is: twice its volume
+    /// over its area is how thick.
+    pub fn as_sheet(mut self) -> Skin {
+        let (mut volume, mut area) = (0.0, 0.0);
+        for f in 0..self.faces.len() {
+            let [a, b, c] = self.corners(f).map(|p| p - self.bounds.0);
+            volume += a.dot(b.cross(c)) / 6.0;
+            area += (b - a).cross(c - a).length() * 0.5;
+        }
+        self.sheet = Some(2.0 * volume.abs() / area.max(1e-12));
+        self
     }
 
     /// Places on an edge that has not just two faces going opposite ways get

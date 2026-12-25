@@ -9,6 +9,10 @@ pub struct Pose {
     pub name: String,
     pub about: String,
     pub words: BTreeMap<String, Vec<f32>>,
+    /// Joints it cannot do without; `a|b` is one of them.
+    pub needs: Vec<String>,
+    /// Joints turned further, after the pose: bend, yaw, roll.
+    pub more: BTreeMap<String, [f32; 3]>,
 }
 
 impl Pose {
@@ -21,19 +25,30 @@ impl Pose {
                 out.push(Pose {
                     name: name.into(),
                     about: about.trim().trim_matches('"').into(),
-                    words: BTreeMap::new(),
+                    ..Pose::default()
                 });
                 continue;
             }
             for w in line.split_whitespace() {
                 let bad = || format!("line {}: '{w}' is not a word=number,number of a pose", n + 1);
                 let (k, v) = w.split_once('=').ok_or_else(bad)?;
+                if k == "needs" {
+                    let p = out.last_mut().ok_or_else(bad)?;
+                    p.needs = v.split(',').map(String::from).collect();
+                    continue;
+                }
                 let v: Result<Vec<f32>, _> = v.split(',').map(str::parse).collect();
                 let p = out.last_mut().ok_or_else(bad)?;
                 p.words.insert(k.into(), v.map_err(|_| bad())?);
             }
         }
         Ok(out)
+    }
+
+    /// The first thing it needs that these joints lack.
+    pub fn lacks<'a>(&self, joints: impl Iterator<Item = &'a str> + Clone) -> Option<&str> {
+        let has = |w: &str| joints.clone().any(|j| j == w || j.strip_suffix("_r") == Some(w));
+        self.needs.iter().map(|n| n.as_str()).find(|n| !n.split('|').any(has))
     }
 
     /// Of one side, or of both.

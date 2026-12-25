@@ -16,7 +16,7 @@ One animal in a model; more stand in blocks of their own:
 - Size, one of: `height=` metres from the ground to the back over the
   forelegs, `tall=` to the top of all of it as it is posed, `long=` from tail
   to nose. Left out, that of a real one.
-- `pose=stand walk run sit ...`, `at=` `turn=` as for a part.
+- `pose=stand walk run sit ...` (not every kind can do all of them), `at=` `turn=` as for a part.
 - `coat=NAME` takes a `color` of yours for its fur, or without one a tone:
   black brown chestnut golden cream white grey blue. `marks=0` leaves out the
   stripes and patches, `collar=NAME` puts on a collar (the part `collar`).
@@ -49,9 +49,15 @@ at 0; of a leg, the right one's. After a line `marks` come those that
 
 ALL_POSES
 
-`pose head bend=-20` and the like turn single joints further; a tail is
-posed with `pose tail bend=-50` and `pose tail2 bend=-20` (up when below 0),
-`pose tail turn=30` to the side.
+A pose a kind has no joints for is refused, with those it can do. After it
+`turn_JOINT=up,right,roll` turns any joint further, in degrees, and the skin
+bends with it (`_r` or `_l` for one side):
+
+    animal german_shepherd turn_tail=50 turn_tail2=25,20 turn_jaw=-20
+    animal labrador coat=black pose=sit turn_head=10,25 collar=#8a5a30
+
+Up and right are where the joint's end goes, so `turn_jaw=-20` opens a mouth.
+`pose head bend=-20` turns whole parts later, for moves.
 
 ## Proportions
 
@@ -61,9 +67,13 @@ ALL_SETTINGS
 
 Trunk `hips spine chest neck` (`neck2` on long ones) `head nose eye ear`,
 `tail tail2 tail3`; forelegs `arm elbow hand fingers`, hind legs `leg knee
-foot toe`, both `_r` and `_l`; `jaw` on dogs, wolves and crocodiles only, the
-mouths of the others are closed and cannot open. Fins are parts named
-`fins`; their skin and rays have the colours `fin` and `ray`. Put things on them
+foot toe`, both `_r` and `_l`; `jaw` on dogs, wolves, pigs and crocodiles only, the
+mouths of the others are closed and cannot open. Others have joints of
+their own: `flipper flipper2 paddle` a sea turtle, `fin` sharks, whales and
+fish, `claw claw2 walker` to `walker4` a crab, `front side flank rear` (each
+with a second, `front2`) and `mantle` an octopus, `haunch shin arm hand` a
+frog. Fins are parts named `fins`; their skin and rays have the colours
+`fin` and `ray`; a sea turtle's `shell` has `shell` and `plate`. Put things on them
 (`part saddle on spine at=0,0.2,0`), or paint them after `to head` in metres.
 
 A `color` of yours with one of these names replaces the kind's: `coat light

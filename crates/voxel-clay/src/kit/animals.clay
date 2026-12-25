@@ -140,23 +140,43 @@ def lioness "a lioness, or a cougar" like=cat_body height=0.95
   paint ball at=0.0,0.08,0 size=0.07,0.07,0.07 blend=0.003 color=dark
 end
 
-def house_cat "a house cat" like=cat_body height=0.25 bulk=0.85,0.85 trunk=0.88 thick=0.75 head=1.2 muzzle=0.72 leg=0.85 ear=1.3 eye=1.1 tail=1.1 brush=0.9 pupil=1.2,0.6
-  color coat #8a7460 surface=fur length=0.009*animal_long lie=0.97 size=0.005*animal_long
-  color eye #9fb04a rough=0.05
+def house_cat "a tabby cat; coat=black marks=0 for a black one" like=any base=cat height=0.25 look=27 eye=1 pupil=1.0,0.42
+  color coat #94785c surface=fur length=0.007*animal_long lie=0.98 size=0.0035*animal_long
+  color light #efe4d2 surface=fur length=0.008*animal_long lie=0.98 size=0.0035*animal_long
+  color dark #35281f surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long
+  color eye #a9b344 rough=0.04
+  color nose #c07a70 rough=0.4
+  color inner #cf9f8d rough=0.7
+  on head
+  paint ball at=0.992,0.499,0 size=0.018,0.015,0.020 color=nose
+  line 0.991,0.490,0 0.986,0.478,0.004 0.978,0.471,0.016 0.960,0.469,0.030 width=0.003 pair color=lid
+  on ear
+  paint ball at=0.890,0.603,0.060 size=0.024,0.075,0.024 blend=0.004 color=inner
   marks
   on spine hips chest
-  for k 0..3
-    paint ball at=0.22+0.15*k,0.41,0.09 size=0.022,0.2,0.16 turn=6,0,0 pair blend=0.004 color=dark
-    paint ball at=0.27+0.15*k,0.43,0.09 size=0.018,0.2,0.16 turn=-4,0,0 pair blend=0.004 color=dark
+  for k 0..5
+    paint ball at=0.21+0.075*k,0.46,0.12 size=0.020,0.22,0.2 turn=8,0,0 pair blend=0.005 color=dark
   end
-  on spine
-  paint ball at=0.48,0.165,0 size=0.42,0.09,0.13 blend=0.02 color=light
+  on tail tail2 tail3
+  for k 0..4
+    paint ball at=0.04,0.56+0.065*k,0 size=0.1,0.022,0.1 blend=0.004 color=dark
+  end
+  on leg arm knee elbow
+  for k 0..3
+    paint ball at=0.12,0.16+0.055*k,0.12 size=0.2,0.016,0.1 blend=0.004 color=dark
+    paint ball at=0.65,0.15+0.055*k,0.10 size=0.2,0.016,0.1 blend=0.004 color=dark
+  end
   on head
-  paint ball at=0.985,0.315,0.0 size=0.09,0.05,0.09 blend=0.008 color=light
+  paint ball at=0.925,0.590,0.012 size=0.07,0.05,0.007 pair blend=0.002 color=dark
+  paint ball at=0.925,0.585,0.032 size=0.06,0.05,0.007 pair blend=0.002 color=dark
+  paint ball at=0.925,0.515,0.075 size=0.06,0.009,0.05 turn=-12,0,0 pair blend=0.002 color=dark
+  paint ball at=0.970,0.470,0 size=0.075,0.050,0.085 blend=0.006 color=light
+  on neck chest
+  paint ball at=0.80,0.36,0 size=0.16,0.20,0.12 blend=0.012 color=light
   on toe
-  paint ball at=0.33,0.01,0.05 size=0.1,0.07,0.12 blend=0.004 color=light
+  paint ball at=0.15,0.0,0.095 size=0.16,0.09,0.12 blend=0.004 color=light
   on fingers
-  paint ball at=0.715,0.01,0.05 size=0.1,0.07,0.12 blend=0.004 color=light
+  paint ball at=0.69,0.0,0.067 size=0.16,0.09,0.12 blend=0.004 color=light
 end
 
 def lion "a lion with its mane" like=any base=lion height=1.05 look=35 eye=0.8 pupil=1,1
@@ -558,10 +578,17 @@ def boar "a wild boar" like=any base=boar height=0.9 look=70
   paint box at=0.49,0.0,0.06 size=0.12,0.05,0.2 color=hoof
 end
 
-def pig "a pink pig" like=boar height=0.8 bulk=1.15,1.05 leg=0.72 thick=1.15 muzzle=0.75 ear=1.2 tail=0.5
-  color coat #dda695 rough=0.6 surface=pores
-  color nose #cf8d80 rough=0.5
-  color horn #dda695 rough=0.6
+def pig "a pink pig" like=any base=pig height=0.8 look=72 cannot=swim
+  color coat #dfa796 rough=0.65 surface=skin
+  color nose #cd8577 rough=0.45
+  color hoof #6b4f45 rough=0.5
+  color eye #4a3020 rough=0.06
+  on nose
+  paint ball at=1.0,0.405,0 size=0.022,0.13,0.17 blend=0.002 color=nose
+  on toe
+  paint box at=0.18,0.0,0.125 size=0.16,0.06,0.16 color=hoof
+  on fingers
+  paint box at=0.68,0.0,0.115 size=0.16,0.06,0.16 color=hoof
 end
 
 def rhino "a white rhinoceros" like=any base=rhino height=1.7 look=80
@@ -626,7 +653,7 @@ def lizard "a lizard" like=any base=lizard long=0.3 look=78
   paint ball at=0.62,0.0,0 size=0.8,0.05,0.14 blend=0.01 color=light
 end
 
-def turtle "a turtle with a domed shell" like=any base=turtle long=0.35 look=70
+def turtle "a turtle with a domed shell" like=any base=turtle cannot=swim long=0.35 look=70
   color coat #6d7544 surface=skin rough=0.7
   color shell #5a4527 surface=horn rough=0.45
   color rim #8a7440 surface=horn rough=0.5
@@ -723,6 +750,67 @@ def rooster "a rooster" like=any base=rooster tall=0.6 look=80
   paint ball at=0.15,0.62,0 size=0.6,0.7,0.5 blend=0.01 color=dark
 end
 
+def owl "a barn owl, sitting" like=any base=owl tall=0.35 look=12 eye=1 pupil=1.3,1.3 cannot=fly
+  color coat #b98a4e surface=feathers size=0.028*animal_long spots=#6a563f every=0.05*animal_long amount=0.35
+  color light #f4ecdd surface=feathers size=0.022*animal_long
+  color rim #8a5f34 surface=feathers size=0.016*animal_long
+  color horn #d8c8a4 rough=0.4
+  color foot #a58f78 rough=0.7
+  color eye #1a1210 rough=0.04
+  on toe foot
+  paint box at=0.60,0.0,0.095 size=0.5,0.09,0.4 color=foot
+  marks
+  on chest spine hips neck
+  paint ball at=0.86,0.36,0 size=0.42,0.62,0.30 blend=0.02 color=light
+  on leg knee foot
+  paint ball at=0.60,0.18,0.09 size=0.3,0.32,0.3 blend=0.01 color=light
+  on head
+  paint ball at=0.985,0.69,0 size=0.17,0.36,0.34 blend=0.006 color=rim
+  paint ball at=0.99,0.69,0 size=0.17,0.325,0.305 blend=0.006 color=light
+  paint ball at=0.995,0.655,0 size=0.05,0.09,0.035 color=horn
+end
+
+// ---- frogs, snakes, crabs
+
+def frog "a sitting frog, green; the warts of a toad with coat=brown" like=any base=frog long=0.09 look=62 pupil=0.42,1.05
+  color coat #5f8a34 to=#8aa84a along=down surface=skin rough=0.28 spots=#3c5a24 every=0.09*animal_long amount=0.22
+  color light #e9e3bd surface=skin rough=0.35
+  color eye #d9a62e rough=0.04
+  color lip #3f5a24 rough=0.35
+  on head
+  line 0.985,0.232,0.03 0.93,0.236,0.10 0.82,0.232,0.16 0.70,0.222,0.20 width=0.008 pair color=lip
+  marks
+  on head chest spine hips
+  paint ball at=0.62,0.03,0 size=0.95,0.30,0.42 blend=0.02 color=light
+end
+
+def snake "a snake that winds over the ground" like=any base=snake long=1.2 look=65 eye=1.1 pupil=1.1,0.45 cannot=graze
+  color coat #8a7648 surface=scales size=0.009*animal_long depth=0.0004*animal_long rough=0.35 patches=#4a3a22 every=0.055*animal_long amount=0.42
+  color light #d9cda0 surface=scales size=0.012*animal_long depth=0.0003*animal_long rough=0.35
+  color eye #c98a2a rough=0.05
+  color tongue #a8323a rough=0.4
+  on head
+  tube 0.985,0.055,-0.0275 1.015,0.056,-0.0275 r=0.0013 color=tongue
+  tube 1.014,0.056,-0.0275 1.027,0.058,-0.0225 r=0.0009 color=tongue
+  tube 1.014,0.056,-0.0275 1.027,0.058,-0.0325 r=0.0009 color=tongue
+  marks
+  on spine chest hips neck neck2 tail tail2 tail3
+  paint box at=0.5,-0.001,0 size=1.2,0.012,0.5 color=light
+end
+
+def crab "a shore crab with its claws before it" like=any base=crab long=0.12 look=50 eye=1 pupil=1.1,1.1
+  color coat #a4512c surface=skin rough=0.4 spots=#6a2f1c every=0.06*animal_long amount=0.35
+  color light #e3c396 rough=0.45
+  color tip #2a1c18 rough=0.35
+  color eye #17120f rough=0.05
+  marks
+  on claw2
+  paint ball at=1.0,0.25,0.10 size=0.12,0.16,0.10 blend=0.01 color=tip
+  paint ball at=0.89,0.18,0.12 size=0.07,0.14,0.08 blend=0.01 color=tip
+  on spine hips chest
+  paint box at=0.45,0.06,0 size=0.7,0.18,0.60 color=light
+end
+
 // ---- fish
 
 def fish_body like=any look=88 eye=1 pupil=1.0,1.0
@@ -745,8 +833,8 @@ def carp "a carp: long back fin, forked tail, two pairs of feelers" like=fish_bo
   color gill #3d2d16 rough=0.5
   on head
   paint ball at=0.925,0.165,0 size=0.310,0.42,0.4 blend=0.004 color=cheek only=coat
-  line 0.806,0.232,0.04 0.783,0.203,0.065 0.770,0.170,0.075 0.774,0.133,0.07 0.794,0.102,0.05 0.835,0.090,0.04 width=0.006 by=-0.002 color=gill
-  line 0.806,0.232,-0.04 0.783,0.203,-0.065 0.770,0.170,-0.075 0.774,0.133,-0.07 0.794,0.102,-0.05 0.835,0.090,-0.04 width=0.006 by=-0.002 color=gill
+  line 0.789,0.215,0.055 0.778,0.196,0.068 0.770,0.170,0.075 0.774,0.133,0.07 0.794,0.102,0.05 0.835,0.090,0.04 width=0.006 by=-0.002 color=gill
+  line 0.789,0.215,-0.055 0.778,0.196,-0.068 0.770,0.170,-0.075 0.774,0.133,-0.07 0.794,0.102,-0.05 0.835,0.090,-0.04 width=0.006 by=-0.002 color=gill
   paint ball at=0.99,0.148,0 size=0.034,0.030,0.07 blend=0.004 color=lip
   marks
   on spine chest hips head
@@ -771,4 +859,61 @@ def pike "a pike, long and with a flat snout" like=any base=pike long=0.8 look=8
   marks
   on spine
   paint ball at=0.55,0.07,0 size=0.9,0.05,0.12 blend=0.012 color=light
+end
+
+// ---- in the sea
+
+def sea_turtle "a sea turtle with flippers and shell plates; pose=swim" like=any base=seaturtle long=0.9 look=70 eye=1
+  color coat #4c5a3c patches=#d9cfa0 every=0.035*animal_long amount=0.34 rough=0.5
+  color light #e6dcb4 rough=0.55
+  color shell #d9b56a rough=0.4
+  color plate #6a4420 rough=0.28
+  color beak #b9a878 rough=0.35
+  color eye #15110e rough=0.04
+  on nose head
+  line 0.995,0.066,0 0.985,0.066,0.014 0.955,0.071,0.036 0.915,0.073,0.050 width=0.005 pair color=lid
+  marks
+  on spine hips chest
+  paint box at=0.45,0.0,0 size=0.9,0.10,0.5 color=light
+  on neck head
+  paint ball at=0.88,0.045,0 size=0.26,0.06,0.10 blend=0.01 color=light
+end
+
+def shark "a grey reef shark" like=any base=shark long=1.8 look=85 eye=1.1 pupil=1.1,0.4
+  color coat #66737b surface=skin rough=0.35
+  color light #e9ebe8 surface=skin rough=0.35
+  color dark #2e363c rough=0.35
+  color eye #a8a890 rough=0.04
+  marks
+  on spine hips chest head tail tail2
+  paint ball at=0.52,0.028,0 size=1.05,0.115,0.30 blend=0.012 color=light
+end
+
+def dolphin "a bottlenose dolphin" like=any base=dolphin long=2.4 look=85 eye=1.1
+  color coat #69767f rough=0.18
+  color light #e4e4df rough=0.2
+  color eye #2a201a rough=0.04
+  marks
+  on spine hips chest head
+  paint ball at=0.62,0.035,0 size=0.78,0.09,0.16 blend=0.03 color=light
+end
+
+def whale "a humpback whale with long flippers" like=any base=whale long=13 look=85 eye=1.2
+  color coat #2f3a43 rough=0.35 surface=skin size=0.004*animal_long
+  color light #dfe0da rough=0.4
+  color eye #1a1512 rough=0.05
+  marks
+  on spine chest head
+  paint ball at=0.78,0.04,0 size=0.60,0.075,0.17 blend=0.02 color=light
+  on fin
+  paint ball at=0.60,0.0,0.20 size=0.40,0.09,0.30 blend=0.02 color=light
+end
+
+def octopus "an octopus with its arms spread out" like=any base=octopus long=0.6 look=75 pupil=0.35,1.1
+  color coat #b5523c surface=skin size=0.006*animal_long rough=0.35 patches=#8a3528 every=0.05*animal_long amount=0.4
+  color light #ecc6ae rough=0.4
+  color eye #d9b45a rough=0.05
+  marks
+  on front2 side2 flank2 rear2 front side flank rear hips
+  paint box at=0.5,0.0,0 size=1.6,0.026,1.6 blend=0.004 color=light
 end

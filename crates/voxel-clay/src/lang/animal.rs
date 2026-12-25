@@ -84,8 +84,8 @@ struct Fins {
     colours: Vec<usize>,
 }
 
-/// Meshes of a base which are thin sheets.
-const THIN: [&str; 3] = ["fin", "ray", "feeler"];
+/// Meshes of a base which are thin sheets, or plates with fine gaps.
+const THIN: [&str; 5] = ["fin", "ray", "feeler", "shell", "plate"];
 
 impl Reader {
     /// The kind and those it is like, itself last.
@@ -210,6 +210,38 @@ impl Reader {
                 format!("there are: {}", all.join(" ")),
             );
         };
+        let joints = || base.joints.iter().map(|j| j.name.as_str());
+        let cannot = a.word("cannot").unwrap_or_default();
+        let able = |p: &voxel_animal::Pose| cannot.split(',').all(|c| c != p.name) && p.lacks(joints()).is_none();
+        if !able(pose) {
+            let all: Vec<&str> = voxel_animal::poses().iter().filter(|p| able(p)).map(|p| p.name.as_str()).collect();
+            let why = pose
+                .lacks(joints())
+                .map_or(String::new(), |w| format!(": it has no {}", w.replace('|', " or ")));
+            return fault(
+                l,
+                format!("'{name}' cannot do pose={word}{why}"),
+                format!("it can: {}; or turn joints: turn_head=20", all.join(" ")),
+            );
+        }
+        // `turn_tail=40`: joints turned further, the skin bending with them.
+        let mut pose = pose.clone();
+        for k in given.iter().filter_map(|w| Some(w.split_once('=')?.0)) {
+            let Some(j) = k.strip_prefix("turn_") else { continue };
+            if !joints().any(|n| n == j || n.strip_suffix("_r") == Some(j)) {
+                let mut all: Vec<&str> = joints().map(|n| n.trim_end_matches("_r")).filter(|n| !n.ends_with("_l")).collect();
+                all.dedup();
+                return fault(l, format!("{k}: '{name}' has no joint '{j}'"), format!("it has: {}", all.join(" ")));
+            }
+            let v = a.nums(k)?.unwrap_or_default();
+            if v.is_empty() || v.len() > 3 || v.iter().any(|v| v.abs() > 180.0) {
+                return a.bad(k, "degrees: up, to the right, rolled to the right, one to three numbers".into());
+            }
+            let g = |i: usize| v.get(i).copied().unwrap_or(0.0);
+            // Up and right are where its end goes: a tail points back.
+            let back = if j.starts_with("tail") { -1.0 } else { 1.0 };
+            pose.more.insert(j.into(), [g(0) * back, g(1) * back, g(2)]);
+        }
         let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
         let place = Affine3A::from_rotation_translation(turn(a.vec("turn", false)?.unwrap_or(Vec3::ZERO)), at);
         let marks = a.num("marks", 1.0)? != 0.0;
@@ -227,7 +259,7 @@ impl Reader {
         let (coat, collar) = (a.word("coat"), a.word("collar"));
         a.done(false)?;
 
-        let mut body = Body::new(base, &form, pose, size.unwrap_or(Size::Long(1.0)));
+        let mut body = Body::new(base, &form, &pose, size.unwrap_or(Size::Long(1.0)));
         let u = body.unit;
         let mut e = self.globals.clone();
         let numbers = [
@@ -325,12 +357,17 @@ impl Reader {
             };
             let colour = self.colour(l, word, &e)?;
             if fins.iter().all(|f| f.joint != p.joint) {
+                let stem = if matches!(p.mesh.as_str(), "shell" | "plate") {
+                    "shell"
+                } else {
+                    "fins"
+                };
                 let n = if fins.is_empty() {
                     String::new()
                 } else {
                     (fins.len() + 1).to_string()
                 };
-                let part = self.add_part(l, "fins", n, "", Some(first + p.joint), place * body.joints[p.joint].frame)?;
+                let part = self.add_part(l, stem, n, "", Some(first + p.joint), place * body.joints[p.joint].frame)?;
                 spots.push(place * body.joints[p.joint].marks);
                 fins.push(Fins {
                     joint: p.joint,
@@ -354,7 +391,7 @@ impl Reader {
         for f in fins {
             let rgb = |c: &usize| (self.model.colours[*c].rgb * 255.0).round().to_array().map(|v| v as u8);
             let colours = f.colours.iter().map(rgb).collect();
-            let skin = Skin::new(f.points, f.faces, colours, 0.0, 50.0);
+            let skin = Skin::new(f.points, f.faces, colours, 0.0, 50.0).as_sheet();
             let frame = self.model.parts[f.part].frame;
             self.model.items.push(self.skin_item(l, f.part, skin, frame, f.colours[0]));
         }
