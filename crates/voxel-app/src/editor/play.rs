@@ -110,13 +110,9 @@ pub struct PlayUi {
 
 impl PlayUi {
     /// What was done on a Glass screen goes to the game.
-    pub fn did(&mut self, done: super::glass::Done) {
+    pub fn did(&mut self, done: super::glass::Done, shift: bool) {
         if let Some(id) = done.clicks.into_iter().next() {
-            self.ui_click = Some(UiClick {
-                id,
-                right: false,
-                shift: false,
-            });
+            self.ui_click = Some(UiClick { id, right: false, shift });
         }
         self.ui_inputs.extend(done.changes);
     }
@@ -151,22 +147,7 @@ impl PlayUi {
                     .extend(super::screens::type_in(ui, rect, inputs, &mut self.typing, Some(stage)));
             }
         }
-        self.did(done);
-    }
-
-    /// A left click on a Glass screen (0: the game's, 1: the inventory).
-    pub fn glass_click(&mut self, which: usize, at: Option<egui::Pos2>, ppp: f32) {
-        let layers = self.glass.clone();
-        let shown = if which == 0 { &self.screen } else { &self.inventory };
-        let Some((s, v)) = shown.as_ref().and_then(|(l, v)| Some((l.glass.as_ref()?, v))) else {
-            return;
-        };
-        let Some(at) = at else { return };
-        let mut done = super::glass::Done::default();
-        let l = &mut layers.borrow_mut()[which];
-        let p = l.pixel(at, ppp);
-        l.click(s, v, p, &mut done);
-        self.did(done);
+        self.did(done, ui.input(|i| i.modifiers.shift));
     }
 }
 

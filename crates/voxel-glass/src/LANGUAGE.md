@@ -75,7 +75,7 @@ page leave
 - `each=items` repeats a thing for every entry: inside, `{it.name}` and
   `{i}` (from 1); `as=quest` renames `it`. Copies have ids `item.1`, `item.2`.
 - `set=tab:stats` sets a value on this screen only when clicked; a `tab`
-  whose `set` holds is `on`. `go=PAGE` and `go=back` change the page. A click
+  whose `set` holds is `on`, and a row of tabs starts on its first. `go=PAGE` and `go=back` change the page. A click
   is told to the game as well, by id; one written without an id goes by its
   words: "New game" is `new_game`.
 

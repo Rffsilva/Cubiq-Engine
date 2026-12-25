@@ -13,6 +13,9 @@ use crate::{Align, Kind, Layout, Placed, SlotItem};
 
 pub use voxel_glass as lang;
 
+/// Finds a picture by its name: width, height, colours.
+pub type Icons<'a> = &'a mut dyn FnMut(&str) -> Option<(u32, u32, Vec<u8>)>;
+
 type Values = BTreeMap<String, serde_json::Value>;
 
 /// A Glass screen, read.
@@ -153,21 +156,14 @@ impl Screen {
         size: (u32, u32),
         values: &Values,
         focus: Option<&str>,
-        icon: &mut dyn FnMut(&str) -> Option<(u32, u32, Vec<u8>)>,
+        icon: Icons,
     ) -> (Vec<Hit>, Option<String>) {
         self.lay_over(rgba, size, values, 0.0, focus, icon)
     }
 
     /// Draw it over a picture (RGBA, `width` x `height`). `icon` gives the
     /// game's pictures of items, about `ICON` pixels wide.
-    pub fn paint(
-        &self,
-        rgba: &mut Vec<u8>,
-        size: (u32, u32),
-        values: &Values,
-        game_time: f64,
-        icon: &mut dyn FnMut(&str) -> Option<(u32, u32, Vec<u8>)>,
-    ) {
+    pub fn paint(&self, rgba: &mut Vec<u8>, size: (u32, u32), values: &Values, game_time: f64, icon: Icons) {
         self.lay_over(rgba, size, values, game_time, None, icon);
     }
 
@@ -178,7 +174,7 @@ impl Screen {
         values: &Values,
         game_time: f64,
         focus: Option<&str>,
-        icon: &mut dyn FnMut(&str) -> Option<(u32, u32, Vec<u8>)>,
+        icon: Icons,
     ) -> (Vec<Hit>, Option<String>) {
         let mut s = Stage::new(self.fonts.0.clone());
         let mut view = View::still(size.0 as f32, size.1 as f32);

@@ -200,3 +200,20 @@ fn check_finds_what_is_wrong() {
     assert!(bad("glass a\nhud\npanel w=1200 h=700 at=center").contains("middle"));
     assert!(bad("glass a\nhud\ntext \"away\" at=top_right x=300").contains("runs off"));
 }
+
+#[test]
+fn tabs_start_on_the_first_and_turn() {
+    let g = read(
+        "glass t \"t\"\nmenu\nrow at=center\n  tab \"One\" set=tab:one\n  tab \"Two\" set=tab:two\n  button a \"A\" if=tab=one\n  button b \"B\" if=tab=two\n",
+    );
+    let mut s = Stage::new(fonts());
+    let view = View::still(1920.0, 1080.0);
+    // The game never said which tab is open.
+    let none = Default::default();
+    let has = |s: &Stage, id: &str| s.hits.iter().any(|h| h.id == id);
+    s.draw(&g, &none, &view);
+    assert!(has(&s, "a") && !has(&s, "b"));
+    s.click(&g, &none, "two", None);
+    s.draw(&g, &none, &view);
+    assert!(has(&s, "b") && !has(&s, "a"));
+}

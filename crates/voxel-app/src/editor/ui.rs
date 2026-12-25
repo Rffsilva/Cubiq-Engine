@@ -1001,7 +1001,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             {
                 let mut done = super::glass::Done::default();
                 stop = !p.glass.borrow_mut()[0].escape(s, v, &mut done);
-                p.did(done);
+                p.did(done, false);
             }
             let closes = p.screen.as_ref().filter(|s| s.0.glass.is_none()).is_some_and(|(l, v)| {
                 l.place(1920.0, 1080.0, v)
@@ -1303,10 +1303,9 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         }
         if talking {
         } else if p.inventory.is_some() {
-            // The inventory's own pages and tabs.
-            p.glass_click(1, hover.filter(|_| click), ppp);
+            // It has the mouse (`glass_frame`).
         } else if click && !grabbed && button.is_some() && p.screen.as_ref().is_some_and(|s| s.0.glass.is_some()) {
-            p.glass_click(0, hover, ppp);
+            // Done already, by `glass_frame`.
         } else if (click || click2)
             && !grabbed
             && let Some(id) = button

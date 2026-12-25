@@ -24,6 +24,8 @@ pub struct Layer {
     pub size: [f32; 2],
     /// The slider being dragged, and when it last told its value.
     drag: Option<(String, f64)>,
+    /// What the left button went down on.
+    held: Option<String>,
     menu: bool,
 }
 
@@ -110,13 +112,19 @@ impl Layer {
         (s.hits.iter().rev().find(on).map(|h| h.id.clone()), s.catches(p))
     }
 
+    /// The middle of the thing with an id, 0 to 1 across the view.
+    pub fn find(&self, id: &str) -> Option<[f64; 2]> {
+        let h = self.stage.as_ref()?.hits.iter().find(|h| h.id == id)?;
+        Some([0, 1].map(|i| ((h.rect[i] + h.rect[i + 2] * 0.5) / self.size[i].max(1.0)) as f64))
+    }
+
     /// The thing a click at a pixel is on.
     pub fn button(&self, p: [f32; 2]) -> Option<String> {
         self.stage.as_ref()?.at(p).map(|h| h.id.clone())
     }
 
     /// A left click there.
-    pub fn click(&mut self, s: &Screen, values: &Values, p: [f32; 2], done: &mut Done) {
+    fn click(&mut self, s: &Screen, values: &Values, p: [f32; 2], done: &mut Done) {
         let Some(stage) = &mut self.stage else { return };
         let Some((id, what)) = stage.at(p).map(|h| (h.id.clone(), h.what)) else {
             return;
@@ -127,12 +135,23 @@ impl Layer {
         }
     }
 
-    /// Sliders follow the mouse while its button is down.
+    /// Clicks, let go over what they were pressed on however long that
+    /// took, and sliders, which follow the mouse while its button is down.
+    #[allow(clippy::too_many_arguments)]
     pub fn drag(&mut self, s: &Screen, values: &Values, p: Option<[f32; 2]>, pressed: bool, down: bool, now: f64, done: &mut Done) {
+        if pressed {
+            self.held = p.and_then(|p| self.button(p));
+        }
+        if !down
+            && let Some(id) = self.held.take()
+            && let Some(p) = p
+            && self.button(p) == Some(id)
+        {
+            self.click(s, values, p, done);
+        }
         let Some(stage) = &mut self.stage else { return };
         if pressed && let Some(p) = p {
-            let on = stage.at(p).filter(|h| h.what == What::Slider);
-            self.drag = on.map(|h| (h.id.clone(), f64::MIN));
+            self.drag = stage.slider_at(p).map(|id| (id, f64::MIN));
         }
         let (Some((id, last)), Some(p)) = (&mut self.drag, p) else {
             return;

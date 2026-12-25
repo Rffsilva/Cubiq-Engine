@@ -391,6 +391,11 @@ impl Stage {
             self.name = g.name.clone();
         }
         self.sheet.tidy();
+        for (k, v) in &g.starts {
+            if !values.contains_key(k) && !self.own.contains_key(k) {
+                self.own.insert(k.clone(), Value::String(v.clone()));
+            }
+        }
         self.listen(values, view.time);
         let dt = self.last.map_or(0.0, |l| (view.time - l).clamp(0.0, 0.25)) as f32;
         self.last = Some(view.time);
@@ -404,7 +409,7 @@ impl Stage {
         }
         // The pointer takes the focus.
         if let Some(p) = view.pointer
-            && (view.down || self.pointed != view.pointer)
+            && (view.down || self.pointed.is_some_and(|q| q != p))
             && let Some(h) = self.at(p).map(|h| h.id.clone())
         {
             self.focus = Some(h);
@@ -519,6 +524,13 @@ impl Stage {
         }
         self.focus = next(&self.hits, &h, way).map(|h| h.id.clone()).or(self.focus.take());
         vec![]
+    }
+
+    /// The slider whose track is at a pixel; its name beside the track only
+    /// takes the focus.
+    pub fn slider_at(&self, p: [f32; 2]) -> Option<String> {
+        let h = self.at(p).filter(|h| h.what == What::Slider)?;
+        (p[0] >= slider_track(h.rect)[0] - h.rect[3] * 0.4).then(|| h.id.clone())
     }
 
     /// Click a thing by its id: opens pages, sets values, and says what to

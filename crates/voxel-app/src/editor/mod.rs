@@ -1510,6 +1510,9 @@ impl EditorApp {
                 Action::ScreenOpen(name) => {
                     let n = name.clone();
                     match self.handle.call(move |s| s.ui_get(&n)) {
+                        Ok(l) if l.glass.is_some() => Ok(format!(
+                            "'{name}' is written in Glass: change assets/ui/{name}.glass, or ask your agent (glass_get, glass_save, glass_preview)"
+                        )),
                         Ok(l) => {
                             self.st.screens.opened(name, &l);
                             continue;
@@ -2835,7 +2838,9 @@ impl EditorApp {
         // A replay's mouse: moves and clicks as if a person made them.
         if let (Some(r), Some(rect)) = (&mut self.replay, self.st.view_rect) {
             let screen = self.st.play.as_ref().and_then(|p| p.screen.as_ref());
-            let (events, at) = r.mouse(rect, screen);
+            let layers = self.st.play.as_ref().map(|p| p.glass.clone());
+            let find = |id: &str| layers.as_ref()?.borrow().iter().rev().find_map(|l| l.find(id));
+            let (events, at) = r.mouse(rect, screen, &find);
             raw.events.extend(events);
             self.st.replay_pointer = at;
         }

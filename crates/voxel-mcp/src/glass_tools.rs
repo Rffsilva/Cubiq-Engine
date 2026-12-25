@@ -371,6 +371,7 @@ impl VoxelServer {
                 width: vw,
                 height: vh,
                 view: Default::default(),
+                frames: None,
             };
             let (mut imgs, root, dir, renderer) = self.render_world_views(ct.clone(), None, vec![view]).await?;
             let world = if a.plain { im::blank(w, h, [38, 44, 52]) } else { imgs.remove(0) };

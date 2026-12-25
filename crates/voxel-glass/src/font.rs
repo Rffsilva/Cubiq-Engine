@@ -214,8 +214,7 @@ impl Fonts {
             let mut x = 0.0f32;
             let mut last: Option<(Font, u16)> = None;
             let mut word = 0usize; // where the current word starts in `line`
-            let mut chars = para.chars().peekable();
-            while let Some(c) = chars.next() {
+            for c in para.chars() {
                 n += 1;
                 let Some((gf, g)) = self
                     .glyph(f, c)
@@ -418,8 +417,7 @@ impl Sheet {
     fn make(&mut self, fonts: &Fonts, font: Font, glyph: u16) -> Option<Cell> {
         let face = &fonts.faces[font.0 as usize].face;
         let k = EM / face.units_per_em() as f32;
-        let mut o = Outline::default();
-        o.k = k;
+        let mut o = Outline { k, ..Default::default() };
         face.outline_glyph(ttf_parser::GlyphId(glyph), &mut o)?;
         if o.lines.is_empty() {
             return None;

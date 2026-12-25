@@ -4,6 +4,7 @@
 //! out for a player's window, moves it, and says what a click does. What
 //! comes out is one kind of flat shape ([`Prim`]), drawn by the game's
 //! graphics or, without any, by [`Stage::paint`].
+#![allow(clippy::needless_range_loop)]
 
 pub mod data;
 pub mod font;

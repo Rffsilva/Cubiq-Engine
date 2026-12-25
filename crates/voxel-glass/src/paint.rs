@@ -235,7 +235,7 @@ fn distance(p: &Prim, qx: f32, qy: f32, sheets: &dyn Sheets) -> f32 {
             let half = p.part[2] * 0.5;
             let ring = (l - (hw - half)).abs() - half;
             let h = p.part[1] * 0.5;
-            if h > 3.1415 {
+            if h > std::f32::consts::PI - 1e-4 {
                 return ring;
             }
             let (s, c) = (p.part[0] + h).sin_cos();

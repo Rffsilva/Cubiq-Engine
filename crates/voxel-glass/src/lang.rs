@@ -196,6 +196,8 @@ pub struct Glass {
     pub pages: Vec<Page>,
     /// Example values.
     pub preview: BTreeMap<String, serde_json::Value>,
+    /// What tabs start on when the game does not say: the first of each row.
+    pub starts: BTreeMap<String, String>,
 }
 
 /// Settings of a thing that are not style: name, what it takes.
@@ -840,6 +842,7 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
         look: Look::default(),
         nodes: vec![],
         pages: vec![],
+        starts: BTreeMap::new(),
         preview: BTreeMap::new(),
     };
     let mut sort = None;
@@ -961,6 +964,16 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
     if let Some(f) = wrong {
         return Err(f);
     }
+    let mut starts = BTreeMap::new();
+    out.each(&mut |x| {
+        if x.kind.name == "tab"
+            && let Some((k, v)) = x.get("set").and_then(|s| s.split_once(':'))
+            && !v.contains('{')
+        {
+            starts.entry(k.to_string()).or_insert(v.to_string());
+        }
+    });
+    out.starts = starts;
     let mut clicks = false;
     out.each(&mut |x| clicks |= x.kind.what == What::Button && !x.has("key") || x.kind.what == What::Input);
     out.sort = sort.unwrap_or(if clicks { Sort::Menu } else { Sort::Hud });
