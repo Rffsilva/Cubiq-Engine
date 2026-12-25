@@ -270,7 +270,8 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
                 // Only its size counts here, not what is on it.
                 let mut bare = m.clone();
                 bare.weather.clear();
-                bare.items.retain(|i| i.lay == crate::model::Lay::No && i.op != crate::model::Op::Paint);
+                bare.items
+                    .retain(|i| i.lay == crate::model::Lay::No && i.op != crate::model::Op::Paint);
                 let few = Fine {
                     cells: 48.0,
                     ..Fine::default()

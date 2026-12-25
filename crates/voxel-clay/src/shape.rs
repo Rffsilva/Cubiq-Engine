@@ -136,7 +136,16 @@ pub fn tube_around(stops: &[Stop], own: Affine3A, r: f32) -> Vec<Stop> {
     let turned = |s: &Stop| {
         let at = own.transform_point3(s.at);
         let side = Quat::from_rotation_y(-at.z / r) * own.transform_vector3(s.side);
-        (at, Stop { at: around(at, r), side, wide: s.wide * k, thin: s.thin * k, ..*s })
+        (
+            at,
+            Stop {
+                at: around(at, r),
+                side,
+                wide: s.wide * k,
+                thin: s.thin * k,
+                ..*s
+            },
+        )
     };
     let mut out = Vec::new();
     for w in stops.windows(2) {

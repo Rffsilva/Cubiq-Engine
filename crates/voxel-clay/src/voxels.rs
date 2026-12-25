@@ -876,12 +876,7 @@ fn march<'m>(
             x += 1;
             continue;
         }
-        if tidy
-            && slips
-            && d >= 0.0
-            && d < cell * 0.5
-            && !matches!(mark(item), Mark::Rod)
-            && f.model.items[item].shape.letters().is_none()
+        if tidy && slips && d >= 0.0 && d < cell * 0.5 && !matches!(mark(item), Mark::Rod) && f.model.items[item].shape.letters().is_none()
         {
             // How thick it is just here: felt from half a cell inside it.
             let e = (d * 0.5).clamp(cell * 0.03, cell * 0.25);

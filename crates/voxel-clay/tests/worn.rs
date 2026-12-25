@@ -159,8 +159,14 @@ fn a_label_follows_the_round_of_a_bottle() {
         assert!(on(piece, turn, 0.33).x < 0.6, "{turn}");
     }
     // Raised letters stand out all along the round.
-    let m = made(&format!("{can}text \"IIIII\" height=0.05 thick=0.02 at=0,0.2,0 wrap=0.1 color=#ff0000"));
-    let far = m.at.iter().filter(|p| p.y > 0.18 && p.y < 0.22).map(|p| p.x.hypot(p.z)).fold(0.0, f32::max);
+    let m = made(&format!(
+        "{can}text \"IIIII\" height=0.05 thick=0.02 at=0,0.2,0 wrap=0.1 color=#ff0000"
+    ));
+    let far =
+        m.at.iter()
+            .filter(|p| p.y > 0.18 && p.y < 0.22)
+            .map(|p| p.x.hypot(p.z))
+            .fold(0.0, f32::max);
     assert!((far - 0.11).abs() < 0.002, "{far}");
     wrong(&format!("{can}paint ball size=0.1 wrap=0 color=tin"), 3, "radius");
     wrong("def a\n  ball size=1 wrap=1\nend\nuse a wrap=1", 2, "wrapped already");
