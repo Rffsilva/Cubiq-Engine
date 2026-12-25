@@ -1028,8 +1028,9 @@ or here).
   deal the damage yourself. Counts as a voxel edit; at most 256 at once.
 - `game.collapse_check{...}`: the same without doing it: `{falls =
   {brick_red = 90000}, held = {rock = 200}, rubble_m = 0.6, seconds = 2}`.
-  It reads the building at once (some 50 ms for a house), so use it while
-  building the game; the tool `collapse_test` does the same.
+  It reads the building at once: the game stands still for some 50 ms for
+  a house (not counted as your script's time), so use it while building
+  the game; the tool `collapse_test` does the same.
 
 ```lua
 game.on("action", function(player, which, aim, eye)

@@ -2904,11 +2904,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let ask = collapse_of("game.collapse_check", &t)?;
             let a = ac.borrow();
             let bad = |e: voxel_api::ApiError| rt_err(format!("game.collapse_check: {}", e.message));
-            let plan = a
-                .session
-                .collapse_job(&ask.spec, &a.breaking.ready, 0)
-                .and_then(|j| j.run())
-                .map_err(bad)?;
+            let job = a.session.collapse_job(&ask.spec, &a.breaking.ready, 0).map_err(bad)?;
+            let plan = this.untimed(|| job.run()).map_err(bad)?;
             lua.to_value(&a.session.collapse_taken(&plan))
         })?,
     )?;
