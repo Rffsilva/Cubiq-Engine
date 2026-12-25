@@ -944,6 +944,9 @@ pub struct Walk {
     /// last one found no way (see [`RETRY_NODES`]).
     pub search_after: u64,
     pub no_way: bool,
+    /// How fast time runs for the walker (slow motion): it needs less
+    /// progress between checks not to count as stuck.
+    pub slow: f64,
 }
 
 /// How a walk ended, or changed, during a tick.
@@ -977,6 +980,7 @@ impl Walk {
             check_pos: pos,
             check_tick: now,
             stuck: 0,
+            slow: 1.0,
         }
     }
 
@@ -1020,7 +1024,7 @@ impl Walk {
             let moved = (pos - self.check_pos).length();
             self.check_pos = pos;
             self.check_tick = now;
-            if moved < 0.15 {
+            if moved < 0.15 * self.slow.min(1.0) {
                 self.stuck += 1;
                 jump |= c.on_ground;
                 if self.stuck >= GIVE_UP_CHECKS {

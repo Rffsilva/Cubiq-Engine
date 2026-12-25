@@ -327,6 +327,7 @@ impl VoxelServer {
                     width: tw,
                     height: th,
                     view,
+                    frames: None,
                 }
             })
             .collect();

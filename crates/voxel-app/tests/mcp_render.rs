@@ -700,3 +700,42 @@ fn toon_figures_have_a_drawn_line() {
     assert!(left(&toon) > 10, "a blue line round the block: {}", left(&toon));
     assert!(left(&real) == 0);
 }
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn play_film_films_the_game_with_its_sound() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat"}));
+    let root = d.path().join("g");
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]}));
+    c.ok(
+        "script_write",
+        json!({"name": "game", "source": "game.every(0.25, function() game.sound(\"coin\", {x = 0, y = 1, z = 0}, 1) end)"}),
+    );
+    c.ok("play_start", json!({"bots": ["ana"]}));
+    let (f, image) = c.ok(
+        "play_film",
+        json!({"seconds": 1, "fps": 6, "width": 96, "height": 64, "frames": 1,
+               "keys": [{"t": 0, "pos": [4, 2, 4], "look_at": [0, 1, 0]}, {"t": 1, "pos": [-4, 2, 4], "look_at": [0, 1, 0]}],
+               "name": "clip"}),
+    );
+    assert!(image, "the middle picture comes back");
+    assert_eq!(f["pictures"], 6, "{f}");
+    assert_eq!(f["to_tick"].as_u64().unwrap() - f["from_tick"].as_u64().unwrap(), 30, "{f}");
+    assert!(f["sounds"].as_u64().unwrap() >= 3, "the coins are heard: {f}");
+    let dir = root.join(f["dir"].as_str().unwrap());
+    for k in 1..=6 {
+        assert!(dir.join(format!("frame_{k:05}.png")).exists(), "picture {k}");
+    }
+    assert!(dir.join("sound.wav").exists());
+    // The camera flies, so the first and last pictures differ.
+    let read = |k: u32| voxel_mcp::image::decode_png(&std::fs::read(dir.join(format!("frame_{k:05}.png"))).unwrap()).unwrap();
+    assert_ne!(read(1).rgba, read(6).rgba);
+    // Nothing is left in renders: films keep their own pictures.
+    let kept = std::fs::read_dir(root.join(".voxel/renders"))
+        .map(|mut d| d.any(|e| e.unwrap().file_name().to_string_lossy().starts_with("play-")))
+        .unwrap_or(false);
+    assert!(!kept, "play_film keeps no pictures in renders");
+}

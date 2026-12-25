@@ -105,6 +105,10 @@ pub struct Anim {
     /// None: `start`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// While time runs slower for its entity (`game.time_scale`): the
+    /// speed the script gave and the time scale `speed` was made with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slowed: Option<[f64; 2]>,
 }
 
 impl Anim {
@@ -121,6 +125,23 @@ impl Anim {
     /// The tick its speed counts from.
     pub fn since(&self) -> u64 {
         self.since.unwrap_or(self.start)
+    }
+
+    /// The speed a script gave it, before slow motion.
+    pub fn own_speed(&self) -> f64 {
+        self.slowed.map_or(self.speed(), |s| s[0])
+    }
+
+    /// Go on as time runs `scale` times as fast for its entity, from
+    /// what shows at `tick`. Nothing changes when it already does.
+    pub fn slow(&mut self, scale: f64, tick: u64) {
+        let had = self.slowed.map_or(1.0, |s| s[1]);
+        if had == scale {
+            return;
+        }
+        let own = self.own_speed();
+        self.set_speed(own * scale, tick);
+        self.slowed = (scale != 1.0).then_some([own, scale]);
     }
 
     /// Go on at `speed` from what shows at `tick`; 0 holds it.
@@ -207,6 +228,9 @@ pub struct Entity {
     #[serde(skip)]
     #[schemars(skip)]
     pub effects: Vec<crate::controller::MoveEffect>,
+    /// How fast time runs for it this tick (`game.time_scale`; none: 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow: Option<f64>,
     /// Not drawn, for players or in pictures, until this server tick
     /// (`game.hide`); `u64::MAX`: until a script shows it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,6 +319,7 @@ impl Entity {
             projectile: None,
             moves: None,
             effects: Vec::new(),
+            slow: None,
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
@@ -327,6 +352,7 @@ impl Entity {
             projectile: None,
             moves: None,
             effects: Vec::new(),
+            slow: None,
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),

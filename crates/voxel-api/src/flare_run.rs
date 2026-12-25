@@ -633,6 +633,8 @@ struct Running {
     cue: Cue,
     flare: Arc<Flare>,
     play: Play,
+    /// Its own clock in slow motion (see [`Flares::slow`]).
+    warp: Warp,
     /// `here` moves with the part; else it stays where it began.
     live: bool,
     here: Option<Spot>,
@@ -648,6 +650,63 @@ struct Running {
     /// A moment of one part: it faces the way that part flies, not the way
     /// its bone points.
     strike: bool,
+}
+
+/// An effect's own clock while time runs slower or faster for it
+/// (`game.time_scale`): pieces of (clock time a piece begins, the
+/// effect's time then, seconds of effect per second of clock). Before
+/// the first piece both are the same.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Warp(Vec<(f64, f64, f64)>);
+
+/// Pieces a warp keeps: older ones go (a fade adds one every picture
+/// that is far enough from the one before).
+const WARP_PIECES: usize = 24;
+
+impl Warp {
+    /// The effect's time at clock time `t`.
+    fn eff(&self, t: f64) -> f64 {
+        match self.0.iter().rev().find(|p| t >= p.0) {
+            Some(&(t0, e0, k)) => e0 + (t - t0) * k,
+            None => match self.0.first() {
+                Some(&(t0, e0, _)) => e0 - (t0 - t),
+                None => t,
+            },
+        }
+    }
+
+    /// The clock time the effect showed effect time `e` at (the first,
+    /// where it stood still).
+    fn real(&self, e: f64) -> f64 {
+        match self.0.iter().rev().find(|p| e >= p.1) {
+            Some(&(t0, e0, k)) if k > 0.0 => t0 + (e - e0) / k,
+            Some(&(t0, ..)) => t0,
+            None => match self.0.first() {
+                Some(&(t0, e0, _)) => t0 - (e0 - e),
+                None => e,
+            },
+        }
+    }
+
+    fn pace(&self) -> f64 {
+        self.0.last().map_or(1.0, |p| p.2)
+    }
+
+    /// Go on at `pace` from clock time `t`.
+    fn set(&mut self, t: f64, pace: f64) {
+        if pace == self.pace() {
+            return;
+        }
+        let e = self.eff(t);
+        match self.0.last_mut() {
+            // A fade changes it every picture: pieces this short merge.
+            Some(last) if t - last.0 < 0.05 && t >= last.0 => *last = (t, e, pace),
+            _ => self.0.push((t, e, pace)),
+        }
+        if self.0.len() > WARP_PIECES {
+            self.0.remove(0);
+        }
+    }
 }
 
 /// A set on an entity, with its colours worked out.
@@ -796,6 +855,7 @@ impl Flares {
             cue,
             flare,
             play,
+            warp: Warp::default(),
             live,
             here: None,
             line: by.and_then(|m| m.line),
@@ -821,7 +881,8 @@ impl Flares {
     /// Stops an effect; a looping one fades out.
     pub fn stop(&mut self, s: Stop) {
         for r in self.running.iter_mut().filter(|r| r.cue.id == s.id) {
-            r.play.stop = Some(r.play.stop.map_or(secs(s.tick), |t| t.min(secs(s.tick))));
+            let at = r.warp.eff(secs(s.tick));
+            r.play.stop = Some(r.play.stop.map_or(at, |t| t.min(at)));
         }
     }
 
@@ -836,6 +897,7 @@ impl Flares {
             .collect();
         for r in self.running.iter_mut().filter(|r| r.cue.id >= OWN) {
             if r.cue.entity.is_some_and(|e| gone.contains(&e)) {
+                let now = r.warp.eff(now);
                 r.play.stop = Some(r.play.stop.map_or(now, |t| t.min(now)));
             }
         }
@@ -899,6 +961,7 @@ impl Flares {
     /// when the movement breaks off, and lasts longer when it is held.
     pub fn lasting<'a>(&mut self, entity: u32, now: f64, list: impl Iterator<Item = &'a voxel_anim::ClipEvent> + Clone) {
         for r in self.running.iter_mut().filter(|r| r.cue.entity == Some(entity)) {
+            let now = r.warp.eff(now);
             let (Some((name, part)), Some(stop)) = (&r.held, &mut r.play.stop) else {
                 continue;
             };
@@ -920,6 +983,17 @@ impl Flares {
                 .running
                 .iter()
                 .any(|r| about(&r.cue).any(|e| e == entity) || (r.flare.has_backdrop() && about(&r.cue).next().is_none()))
+    }
+
+    /// Slow motion (`game.time_scale`): from clock time `now` each running
+    /// effect goes on at the pace `pace` gives it (1: as made, 0: it
+    /// stands still). Call it before drawing, every picture while time
+    /// is slowed, and once more when it is over.
+    pub fn slow(&mut self, now: f64, pace: impl Fn(&Cue) -> f64) {
+        for r in &mut self.running {
+            let k = pace(&r.cue).max(0.0);
+            r.warp.set(now, k);
+        }
     }
 
     /// Whether anything runs or could start: else there is nothing to do.
@@ -979,7 +1053,7 @@ impl Flares {
 
     /// Forgets what has ended by `now`.
     pub fn tidy(&mut self, now: f64) {
-        self.running.retain(|r| !r.play.done(&r.flare, now));
+        self.running.retain(|r| !r.play.done(&r.flare, r.warp.eff(now)));
         let keep: Vec<u32> = self.past.keys().copied().filter(|e| !self.wants(*e)).collect();
         for e in keep {
             self.past.remove(&e);
@@ -990,8 +1064,8 @@ impl Flares {
     /// who draws seldom calls it often, before the start is forgotten.
     pub fn settle(&mut self, now: f64) {
         for r in &mut self.running {
-            if r.here.is_none() && now >= r.play.start {
-                let mut here = began(&r.cue, &self.past, r.line, r.play.start);
+            if r.here.is_none() && r.warp.eff(now) >= r.play.start {
+                let mut here = began(&r.cue, &self.past, r.line, r.warp.real(r.play.start));
                 if r.blow {
                     let h = here.height as f64;
                     here.pos += DVec3::Y * h * 0.68 + here.dir.as_dvec3() * h * 0.4;
@@ -999,7 +1073,7 @@ impl Flares {
                 if r.strike
                     && let Some(p) = r.cue.entity.and_then(|e| self.past.get(&e))
                 {
-                    let t = r.play.start;
+                    let t = r.warp.real(r.play.start);
                     let part = r.cue.part.as_deref().unwrap_or("body");
                     let way = p.swing(part, r.line, t).or_else(|| Some(p.spot("body", None, t)?.dir));
                     here.dir = way.unwrap_or(here.dir);
@@ -1015,7 +1089,7 @@ impl Flares {
     fn away(&self, r: &Running, now: f64) -> bool {
         let Some(e) = r.cue.entity else { return false };
         let last = self.past.get(&e).and_then(|p| p.0.back()).map(|(t, _)| *t);
-        r.flare.loops && r.play.stop.is_none_or(|s| s > now) && last.is_none_or(|t| t < now - 0.3)
+        r.flare.loops && r.play.stop.is_none_or(|s| s > r.warp.eff(now)) && last.is_none_or(|t| t < now - 0.3)
     }
 
     /// Notes where the viewer is, when nothing is drawn either.
@@ -1066,11 +1140,12 @@ impl Flares {
         self.seen = Some(*view);
         let mut out = Frame::default();
         for r in &self.running {
-            if now < r.play.start || r.play.done(&r.flare, now) || !sees(&r.cue) || self.away(r, now) {
+            let e = r.warp.eff(now);
+            if e < r.play.start || r.play.done(&r.flare, e) || !sees(&r.cue) || self.away(r, now) {
                 continue;
             }
             let stage = On { r, past: &self.past };
-            voxel_flare::play(&r.flare, &r.play, now, view, &stage, &mut out);
+            voxel_flare::play(&r.flare, &r.play, e, view, &stage, &mut out);
         }
         out.finish();
         out
@@ -1158,6 +1233,8 @@ struct On<'a> {
 
 impl Stage for On<'_> {
     fn spot(&self, name: &str, t: f64) -> Option<Spot> {
+        // Bodies were seen by the clock; the effect asks in its own time.
+        let t = self.r.warp.real(t);
         let cue = &self.r.cue;
         let past = cue.entity.and_then(|e| self.past.get(&e));
         match name {
@@ -1218,6 +1295,7 @@ impl Stage for On<'_> {
     }
 
     fn limbs(&self, name: &str, t: f64) -> Vec<Limb> {
+        let t = self.r.warp.real(t);
         let who = match (name, self.r.cue.target) {
             ("target", Some(Target::Entity(e))) => Some(e),
             ("target", _) => None,
@@ -1240,6 +1318,7 @@ impl Stage for On<'_> {
     }
 
     fn bodies(&self, t: f64) -> Vec<Limb> {
+        let t = self.r.warp.real(t);
         self.past
             .values()
             .flat_map(|p| p.limbs(t).into_iter().chain(p.carried(t)))
@@ -1276,6 +1355,22 @@ pub fn shake(s: &Screen, hfov: f32, aspect: f32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_warp_slows_and_maps_back() {
+        let mut w = Warp::default();
+        assert_eq!(w.eff(3.0), 3.0);
+        w.set(10.0, 0.25);
+        assert_eq!(w.eff(9.0), 9.0);
+        assert_eq!(w.eff(14.0), 11.0);
+        assert_eq!(w.real(11.0), 14.0);
+        w.set(14.0, 0.0);
+        assert_eq!(w.eff(20.0), 11.0);
+        w.set(20.0, 1.0);
+        assert_eq!(w.eff(21.0), 12.0);
+        assert_eq!(w.real(12.0), 21.0);
+        assert_eq!(w.real(10.5), 12.0);
+    }
 
     /// Effects by name: `loop*` goes round every second, others last one.
     struct Fake;
