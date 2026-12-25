@@ -161,7 +161,12 @@ pub struct Fx {
 
 impl Fx {
     pub fn add(&mut self, name: &str, pos: DVec3, dir: Option<[f64; 3]>, material: Option<String>, now: f64) {
+        self.add_paced(name, pos, dir, material, now, 1.0);
+    }
+
+    /// [`Fx::add`] `pace` times as fast (slow motion where it happens).
+    pub fn add_paced(&mut self, name: &str, pos: DVec3, dir: Option<[f64; 3]>, material: Option<String>, now: f64, pace: f64) {
         let dir = dir.map(DVec3::from_array).unwrap_or(DVec3::Y);
-        self.emitters.add(name, pos, dir, material, now);
+        self.emitters.add_paced(name, pos, dir, material, now, pace);
     }
 }

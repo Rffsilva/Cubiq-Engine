@@ -108,6 +108,8 @@ pub struct ClientSlot {
     busy_seen: u64,
     /// The sound-loop change (see [`ServerCore::loops`]) this client has.
     loops_seen: u64,
+    /// The slow-motion change (see [`voxel_sim::Slows`]) this client has.
+    time_seen: u64,
     /// The digging switch this client has.
     digging_sent: Option<bool>,
     /// The arm, held thing and block outline of this player.
@@ -1017,6 +1019,7 @@ impl ServerCore {
                 marks_seen: 0,
                 busy_seen: 0,
                 loops_seen: 0,
+                time_seen: 0,
                 flares: Default::default(),
                 flares_told: false,
                 flare_sets_seen: 0,
@@ -1940,6 +1943,7 @@ impl ServerCore {
             marks: (slot.marks_seen != self.marks.changes).then(|| self.marks.for_player(slot.entity)),
             busy: (slot.busy_seen != self.busy.changes).then(|| self.busy.list.clone()),
             loops: (slot.loops_seen != self.loops.changes).then(|| self.loops.for_player(slot.entity)),
+            time: (slot.time_seen != self.sim.slows.changes).then(|| self.sim.slows.list.clone()),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
@@ -1950,6 +1954,7 @@ impl ServerCore {
             s.marks_seen = self.marks.changes;
             s.busy_seen = self.busy.changes;
             s.loops_seen = self.loops.changes;
+            s.time_seen = self.sim.slows.changes;
             s.flare_sets_seen = self.flares.set_changes;
             s.digging_sent = Some(self.digging);
             s.first_person_dirty = false;

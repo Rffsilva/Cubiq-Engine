@@ -277,6 +277,13 @@ impl Mixer {
         }
     }
 
+    /// Change a playing sound's pitch and pace (slow motion).
+    pub fn set_pitch(&mut self, id: VoiceId, pitch: f32) {
+        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
+            v.play.pitch = pitch.max(0.01);
+        }
+    }
+
     /// Change a playing sound's own volume.
     pub fn set_volume(&mut self, id: VoiceId, volume: f32) {
         if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {

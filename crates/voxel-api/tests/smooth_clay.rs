@@ -144,3 +144,18 @@ fn a_film_shows_a_smooth_body() {
     assert!(((lo1 + hi1) - (lo0 + hi0)).x > 0.7, "it walked: {lo0} {hi0} {lo1} {hi1}");
     assert!(hi1.z > hi0.z + 0.3, "the arm went up: {hi0} {hi1}");
 }
+
+#[test]
+fn a_big_model_with_a_moving_part_is_saved() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    // A flat chest 4 m wide with a lid that opens: at 8 mm voxels, the
+    // finest a rig of 4 m gets, it is more voxels than one prefab holds.
+    let text = "model chest\noutput smooth size=256 faces=2000\ncolor a #8a5a30\npart body at=0,0,0\n  box size=4,0.8,4 at=0,0.4,0 color=a\npart lid on body at=0,0.8,-2\n  box size=4,0.2,4 at=0,0.1,2 color=a";
+    let b = clay::build(text, Default::default(), true).unwrap();
+    let saved = s.clay_save("chest", &b, 16, true).unwrap();
+    assert!(saved.rig.is_some(), "{saved:?}");
+}
