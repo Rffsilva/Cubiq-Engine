@@ -164,7 +164,28 @@ fn reach(from: Vec2, to: Vec2, a: f32, b: f32, side: f32) -> (f32, f32) {
     (first, angle(end - knee))
 }
 
+/// The trunk rises no further than forelegs on the ground can reach; neck
+/// and head make up for it.
 fn skeleton(b: &Base, f: &Form, p: &Pose) -> Skeleton {
+    let (mut s, mut gap) = posed(b, f, p);
+    let pitch = p.one("pitch", 0.0);
+    let mut less = 0.0;
+    while gap > 0.004 && less < pitch * 0.9 {
+        less += 2.0;
+        let mut q = p.clone();
+        q.words.insert("pitch".into(), vec![pitch - less]);
+        for k in ["neck", "head"] {
+            let v = q.words.entry(k.into()).or_insert_with(|| vec![0.0]);
+            v[0] += less * 0.5;
+        }
+        (s, gap) = posed(b, f, &q);
+    }
+    s
+}
+
+/// The joints in a pose, and how far a forefoot stays above its place.
+fn posed(b: &Base, f: &Form, p: &Pose) -> (Skeleton, f32) {
+    let mut gap = 0.0f32;
     let n = b.joints.len();
     let mut s = Skeleton {
         at: vec![Vec3::ZERO; n],
@@ -190,7 +211,14 @@ fn skeleton(b: &Base, f: &Form, p: &Pose) -> Skeleton {
         .zip(&b.meshes[0].joint)
         .filter(|(_, j)| trunk(j[0] as usize));
     let belly = belly.fold(f32::MAX, |a, (p, _)| a.min(p.y));
+    // How far the skin of the hips reaches down when they are tipped.
+    let tipped = about(p.one("pitch", 0.0) + tip);
+    let rump = b.meshes[0].points.iter().zip(&b.meshes[0].joint).filter(|(_, j)| j[0] == 0);
+    let rump = rump
+        .map(|(q, _)| -(tipped * (s.form[0] * (*q - b.joints[0].at))).y)
+        .fold(0.0, f32::max);
     let hips = match p.one("belly", 0.0) > 0.0 {
+        _ if p.one("rump", 0.0) > 0.0 => rump * p.one("rump", 1.0),
         true => (b.joints[0].at.y - belly) * f.bulk[1] * p.one("belly", 1.0),
         false => standing * p.one("up", 1.0),
     };
@@ -212,9 +240,20 @@ fn skeleton(b: &Base, f: &Form, p: &Pose) -> Skeleton {
             let g = |i: usize| v.get(i).copied().unwrap_or(0.0).to_radians();
             s.turn[j] = up * Quat::from_rotation_y(-g(1)) * Quat::from_rotation_z(g(0)) * Quat::from_rotation_x(g(2));
         }
-        if ground && name.starts_with("tail") {
-            for _ in 0..60 {
-                if s.put(b, j, k.end).y > 0.03 * f.brush {
+        let own = p.more.get(&format!("{name}{side}")).or_else(|| p.more.get(name));
+        if let Some(v) = own {
+            let g = v.map(f32::to_radians);
+            s.turn[j] = s.turn[j] * Quat::from_rotation_y(-g[1]) * Quat::from_rotation_z(g[0]) * Quat::from_rotation_x(g[2]);
+        }
+        if (ground || still) && own.is_none() && name.starts_with("tail") {
+            // Its outer half with all its hair lies on the ground, not in it.
+            let half = (k.at + k.end) * 0.5;
+            let skin = b.meshes.iter().flat_map(|m| m.points.iter().zip(&m.joint));
+            let skin = skin.filter(|(q, o)| o[0] as usize == j && (**q - half).dot(k.end - k.at) > 0.0);
+            let skin: Vec<Vec3> = skin.map(|(q, _)| *q).collect();
+            for _ in 0..40 {
+                let clear = skin.iter().all(|q| s.put(b, j, *q).y > -0.004);
+                if clear && s.put(b, j, k.end).y > 0.03 * f.brush {
                     break;
                 }
                 s.turn[j] = about(-3.0) * s.turn[j];
@@ -265,19 +304,29 @@ fn skeleton(b: &Base, f: &Form, p: &Pose) -> Skeleton {
                     a += 3.0 * side;
                     c = angle(heel - bent(a));
                 }
+                if foot == "front" {
+                    let end = bent(a) + Vec2::from_angle(c.to_radians()) * bones[1].length();
+                    gap = gap.max(end.y - heel.y);
+                }
                 turns = [turned(a - angle(bones[0])), turned(c - angle(bones[1])), heel_turn, g(3)];
             }
             let mut at = base;
+            let mut more = Quat::IDENTITY;
             for (i, t) in turns.iter().enumerate() {
                 let j = l[i];
                 s.at[j] = at;
                 // Never quite none: it says that this one is done.
                 s.turn[j] = about(if *t == 0.0 { 1e-4 } else { *t });
+                let own = p.more.get(&format!("{}{side}", set[i])).or_else(|| p.more.get(set[i]));
+                if let Some(v) = own {
+                    more = more * Quat::from_rotation_y(-v[1].to_radians()) * about(v[0]) * Quat::from_rotation_x(v[2].to_radians());
+                }
+                s.turn[j] = more * s.turn[j];
                 at = s.put(b, j, b.joints[j].end);
             }
         }
     }
-    s
+    (s, gap)
 }
 
 /// Lengthens the face before the eyes.

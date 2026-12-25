@@ -246,6 +246,21 @@ way round), `seed=` strews them anew (on `use` and `part` of a piece that
 has a `seed` of its own, it goes to the piece). Thousands of one shape cost little,
 as it is worked out once.
 
+Packed into a shape without touching (seeds, corn, roe, beads, stones in a
+jar): a `room` of shapes that are not seen, then things `over=` its name.
+
+    part fruit
+      room pulp apart=0.0085
+        ball size=0.08
+        cut box size=0.004,0.1,0.1
+      end
+      ball size=0.0075,0.0095,0.0075 over=pulp aim=px,py,pz vary=0.1 color=pick(i,red,dark)
+
+`apart=` is how far their middles are from each other at least, `edge=` how
+far from the walls (left out, half of it; 0 lets them sit in a cut face),
+`seed=` packs anew. As many are made as fit, or `copies=` of them. `px py pz`
+is the place of each: `aim=px,py,pz` turns its top away from the middle.
+
 `branches height=5 crown=6,3,6 r=0.27 color=bark` grows a tree: trunk, roots,
 boughs and twigs that fill an egg of size `crown` under the top. `twigs=130`
 how many, `gnarl=0` straight to `1` an old olive, `droop=0.5` hanging (below
@@ -573,7 +588,8 @@ floor. A pattern too fine for faces or voxels fades out there.
   nose and down the legs (that needs a part named `head`; else it hangs down,
   or `run=front`: to the back). Where two colours of fur meet the hairs
   mingle. `size` is the width of a lock, `length=0.03` how long, `lie=0.95`
-  how flat (0 upright). For a ruff, a bushy tail or cheeks paint a colour of
+  how flat (0 upright), `sheen=0.5` how much light runs over it (0 to 1; left
+  out, dark coats get some, so that their form shows). For a ruff, a bushy tail or cheeks paint a colour of
   longer hair there:
 
       color coat #ad6c38 surface=fur

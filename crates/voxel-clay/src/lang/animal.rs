@@ -37,6 +37,18 @@ pub const FORM: &[(&str, f32, f32, &str)] = &[
     ("soft", 0.0, 1.0, "smooths muscles and folds away, for toys; 0 as usual"),
 ];
 
+/// Tones for `coat=` which need no `color` line.
+pub const COATS: [(&str, [u8; 3]); 8] = [
+    ("black", [30, 27, 26]),
+    ("brown", [82, 50, 29]),
+    ("chestnut", [122, 62, 32]),
+    ("golden", [196, 138, 68]),
+    ("cream", [228, 206, 162]),
+    ("white", [236, 232, 222]),
+    ("grey", [122, 120, 116]),
+    ("blue", [84, 92, 102]),
+];
+
 const SIZES: [&str; 3] = ["height", "tall", "long"];
 
 /// For the list of words: every kind, pose and setting.
@@ -62,6 +74,18 @@ pub fn words() -> String {
         .replace("ALL_SETTINGS", &form.join("\n"))
         .replace("ALL_BASES", &bases.join(", "))
 }
+
+/// The fins on one joint, in its frame.
+struct Fins {
+    joint: usize,
+    part: usize,
+    points: Vec<Vec3>,
+    faces: Vec<[(u32, u32); 3]>,
+    colours: Vec<usize>,
+}
+
+/// Meshes of a base which are thin sheets, or plates with fine gaps.
+const THIN: [&str; 5] = ["fin", "ray", "feeler", "shell", "plate"];
 
 impl Reader {
     /// The kind and those it is like, itself last.
@@ -186,6 +210,38 @@ impl Reader {
                 format!("there are: {}", all.join(" ")),
             );
         };
+        let joints = || base.joints.iter().map(|j| j.name.as_str());
+        let cannot = a.word("cannot").unwrap_or_default();
+        let able = |p: &voxel_animal::Pose| cannot.split(',').all(|c| c != p.name) && p.lacks(joints()).is_none();
+        if !able(pose) {
+            let all: Vec<&str> = voxel_animal::poses().iter().filter(|p| able(p)).map(|p| p.name.as_str()).collect();
+            let why = pose
+                .lacks(joints())
+                .map_or(String::new(), |w| format!(": it has no {}", w.replace('|', " or ")));
+            return fault(
+                l,
+                format!("'{name}' cannot do pose={word}{why}"),
+                format!("it can: {}; or turn joints: turn_head=20", all.join(" ")),
+            );
+        }
+        // `turn_tail=40`: joints turned further, the skin bending with them.
+        let mut pose = pose.clone();
+        for k in given.iter().filter_map(|w| Some(w.split_once('=')?.0)) {
+            let Some(j) = k.strip_prefix("turn_") else { continue };
+            if !joints().any(|n| n == j || n.strip_suffix("_r") == Some(j)) {
+                let mut all: Vec<&str> = joints().map(|n| n.trim_end_matches("_r")).filter(|n| !n.ends_with("_l")).collect();
+                all.dedup();
+                return fault(l, format!("{k}: '{name}' has no joint '{j}'"), format!("it has: {}", all.join(" ")));
+            }
+            let v = a.nums(k)?.unwrap_or_default();
+            if v.is_empty() || v.len() > 3 || v.iter().any(|v| v.abs() > 180.0) {
+                return a.bad(k, "degrees: up, to the right, rolled to the right, one to three numbers".into());
+            }
+            let g = |i: usize| v.get(i).copied().unwrap_or(0.0);
+            // Up and right are where its end goes: a tail points back.
+            let back = if j.starts_with("tail") { -1.0 } else { 1.0 };
+            pose.more.insert(j.into(), [g(0) * back, g(1) * back, g(2)]);
+        }
         let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
         let place = Affine3A::from_rotation_translation(turn(a.vec("turn", false)?.unwrap_or(Vec3::ZERO)), at);
         let marks = a.num("marks", 1.0)? != 0.0;
@@ -203,7 +259,7 @@ impl Reader {
         let (coat, collar) = (a.word("coat"), a.word("collar"));
         a.done(false)?;
 
-        let mut body = Body::new(base, &form, pose, size.unwrap_or(Size::Long(1.0)));
+        let mut body = Body::new(base, &form, &pose, size.unwrap_or(Size::Long(1.0)));
         let u = body.unit;
         let mut e = self.globals.clone();
         let numbers = [
@@ -241,8 +297,21 @@ impl Reader {
             }
         }
         if let Some(c) = coat {
-            let k = self.colour(l, &c, env)?;
-            let mut c = self.model.colours[k].clone();
+            let known = self.model.colours.iter().any(|x| x.name == c);
+            let usual = self.model.colours.iter().find(|x| x.name == "coat");
+            let mut c = match (COATS.iter().find(|k| k.0 == c), usual) {
+                // Another tone of the same fur.
+                (Some((_, tone)), Some(usual)) if !known => crate::model::Colour {
+                    rgb: Vec3::from(tone.map(|v| v as f32 / 255.0)),
+                    to: None,
+                    marks: None,
+                    ..usual.clone()
+                },
+                _ => {
+                    let k = self.colour(l, &c, env)?;
+                    self.model.colours[k].clone()
+                }
+            };
             c.name = "coat".into();
             match self.model.colours.iter_mut().find(|x| x.name == "coat") {
                 Some(x) => *x = c,
@@ -274,34 +343,71 @@ impl Reader {
             }
             spots.push(place * j.marks * flip);
         }
-        for p in std::mem::take(&mut body.pieces) {
+        // Fins are too thin to melt into the body: each joint's are a part of
+        // their own, whose faces are kept as they are.
+        let (thin, pieces): (Vec<_>, Vec<_>) = std::mem::take(&mut body.pieces)
+            .into_iter()
+            .partition(|p| THIN.contains(&p.mesh.as_str()));
+        let mut fins: Vec<Fins> = Vec::new();
+        for p in thin {
+            let word = if self.model.colours.iter().any(|c| c.name == p.mesh) {
+                p.mesh.as_str()
+            } else {
+                "coat"
+            };
+            let colour = self.colour(l, word, &e)?;
+            if fins.iter().all(|f| f.joint != p.joint) {
+                let stem = if matches!(p.mesh.as_str(), "shell" | "plate") {
+                    "shell"
+                } else {
+                    "fins"
+                };
+                let n = if fins.is_empty() {
+                    String::new()
+                } else {
+                    (fins.len() + 1).to_string()
+                };
+                let part = self.add_part(l, stem, n, "", Some(first + p.joint), place * body.joints[p.joint].frame)?;
+                spots.push(place * body.joints[p.joint].marks);
+                fins.push(Fins {
+                    joint: p.joint,
+                    part,
+                    points: vec![],
+                    faces: vec![],
+                    colours: vec![],
+                });
+            }
+            let Some(f) = fins.iter_mut().find(|f| f.joint == p.joint) else {
+                continue;
+            };
+            let k = f.colours.iter().position(|c| *c == colour).unwrap_or_else(|| {
+                f.colours.push(colour);
+                f.colours.len() - 1
+            }) as u32;
+            let from = f.points.len() as u32;
+            f.points.extend(p.points.iter().map(|q| p.along.transform_point3(*q)));
+            f.faces.extend(p.faces.iter().map(|t| t.map(|c| (c + from, k))));
+        }
+        for f in fins {
+            let rgb = |c: &usize| (self.model.colours[*c].rgb * 255.0).round().to_array().map(|v| v as u8);
+            let colours = f.colours.iter().map(rgb).collect();
+            let skin = Skin::new(f.points, f.faces, colours, 0.0, 50.0).as_sheet();
+            let frame = self.model.parts[f.part].frame;
+            self.model.items.push(self.skin_item(l, f.part, skin, frame, f.colours[0]));
+        }
+        for p in pieces {
+            // `skin` has the coat; others the colour of their name, if any.
             let word = match p.mesh.as_str() {
                 "skin" => "coat",
-                "horn" => "horn",
+                w if self.model.colours.iter().any(|c| c.name == w) => w,
                 _ => "mane",
             };
             let colour = self.colour(l, word, &e)?;
             let rgb = (self.model.colours[colour].rgb * 255.0).round().to_array().map(|v| v as u8);
             let faces = p.faces.iter().map(|f| f.map(|c| (c, 0))).collect();
             let frame = place * body.joints[p.joint].frame * p.along;
-            let mut item = Item {
-                only: None,
-                part: first + p.joint,
-                op: Op::Add,
-                shape: Shape::Skin(Arc::new(Skin::new(p.points, faces, vec![rgb], 0.0, 180.0))),
-                word: "skin",
-                frame,
-                back: frame,
-                stretch: 1.0,
-                blend: 0.0,
-                hollow: 0.0,
-                colour,
-                lay: Lay::No,
-                within: self.within.clone(),
-                line: l.n,
-            };
-            item.place(frame);
-            self.model.items.push(item);
+            let skin = Skin::new(p.points, faces, vec![rgb], 0.0, 180.0);
+            self.model.items.push(self.skin_item(l, first + p.joint, skin, frame, colour));
         }
 
         // The nose's tip and the eyes are parts too.
@@ -426,6 +532,27 @@ impl Reader {
         }
         here.clear();
         Ok(())
+    }
+
+    fn skin_item(&self, l: &Line, part: usize, skin: Skin, frame: Affine3A, colour: usize) -> Item {
+        let mut item = Item {
+            only: None,
+            part,
+            op: Op::Add,
+            shape: Shape::Skin(Arc::new(skin)),
+            word: "skin",
+            frame,
+            back: frame,
+            stretch: 1.0,
+            blend: 0.0,
+            hollow: 0.0,
+            colour,
+            lay: Lay::No,
+            within: self.within.clone(),
+            line: l.n,
+        };
+        item.place(frame);
+        item
     }
 
     /// Carries out a few lines of our own on one part.

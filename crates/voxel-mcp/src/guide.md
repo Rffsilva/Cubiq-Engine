@@ -1049,12 +1049,16 @@ exactly that, and the engine counts whether it is so.
   hand_l` for the second hand.
 - A real animal is never sculpted either: the line
   `animal tiger height=0.95 pose=walk` puts one in with its coat, eyes and
-  joints as parts (about 40 kinds: cats, dogs, horses, cattle, deer, bears,
-  birds, reptiles, fish). Numbers bend it (`leg neck bulk head ear tail`...),
+  joints as parts (over 50 kinds: cats, dogs, horses, cattle, deer, bears,
+  birds, reptiles, frogs, crabs, fish, sharks, whales, a sea turtle, an
+  octopus). Numbers bend it (`leg neck bulk head ear tail`...),
   so one kind makes many, toys too; `pose=sit`, `run` and `upright` (a
-  statue) are words, `collar=NAME` puts a collar on.
+  statue) are words, `turn_tail=50` or `turn_jaw=-20` turns a joint further,
+  `coat=black` changes the fur, `collar=NAME` puts a collar on.
   `model_language {"example": "animal"}` lists kinds, poses and numbers, and
   shows how to write a kind of your own.
+- Seeds, roe, beads or stones are packed into a shape without touching:
+  `room pulp apart=0.008` with shapes and `end`, then `ball ... over=pulp`.
 - More people in one model, such as a statue group or two who hold hands,
   stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
   clothes, parts and a pose. They stand still; people who move are models

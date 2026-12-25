@@ -85,3 +85,25 @@ fn soft_evens_the_skin_and_keeps_the_joints() {
     assert!(soft.0 < hard.0 * 0.9, "{} {}", soft.0, hard.0);
     assert!(soft.1.distance(hard.1) < 1e-3);
 }
+
+/// The trunk rises only as far as the forelegs reach the ground.
+#[test]
+fn who_sits_has_fore_and_hind_paws_on_the_ground() {
+    for name in ["hound", "shepherd", "cat", "tiger", "bear", "horse", "rabbit"] {
+        let a = Body::new(
+            base(name).unwrap_or_else(|| panic!("{name}")),
+            &Form::default(),
+            pose("sit").unwrap(),
+            Size::Long(1.0),
+        );
+        for paw in ["toe_r", "toe_l", "fingers_r", "fingers_l"] {
+            let j = a.joint(paw).unwrap();
+            let low = a.pieces.iter().filter(|c| c.joint == j).flat_map(|c| {
+                let turn = a.joints[j].frame * c.along;
+                c.points.iter().map(move |q| turn.transform_point3(*q).y)
+            });
+            let low = low.fold(f32::MAX, f32::min);
+            assert!(low < 0.03, "{name} {paw}: {low}");
+        }
+    }
+}

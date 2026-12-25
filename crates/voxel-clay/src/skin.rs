@@ -1,6 +1,10 @@
 //! Exact faces: what the matcher writes where no plain shape fits. Closed
 //! skins are solid; open ones count as thin sheets.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI8, Ordering};
+
 use glam::Vec3;
 
 #[derive(Clone, Debug, Default)]
@@ -15,11 +19,29 @@ pub struct Skin {
     pub half: f32,
     /// Look smooth over edges flatter than this (degrees).
     pub crease: f32,
+    /// How thick it is where it is a closed thin sheet, such as a fin.
+    pub sheet: Option<f32>,
     /// No place inside is farther from the skin than this.
     pub deepest: f32,
     nodes: Vec<Node>,
     order: Vec<u32>,
+    sides: Option<Arc<Sides>>,
 }
+
+/// Which side of the skin a place is on, told from the nearest place of the
+/// skin alone: much faster than going round all of it.
+#[derive(Debug)]
+struct Sides {
+    /// Of each face: the ways out at its corners, at the edges opposite to
+    /// them, and its own.
+    ways: Vec<[Vec3; 7]>,
+    /// How often the skin wraps round the place just outside of each; not
+    /// 0 where parts of the skin run into each other.
+    outside: Vec<[AtomicI8; 7]>,
+}
+
+const UNKNOWN: i8 = i8::MIN;
+const UNCLEAR: i8 = i8::MAX;
 
 #[derive(Clone, Debug)]
 struct Node {
@@ -124,8 +146,10 @@ impl Skin {
             half,
             crease,
             deepest: f32::MAX,
+            sheet: None,
             nodes: Vec::new(),
             order: Vec::new(),
+            sides: None,
         };
         s.closed = s.is_closed();
         if !s.closed {
@@ -136,7 +160,127 @@ impl Skin {
             s.nodes.push(s.leaf(0, s.faces.len()));
             s.grow(0, 0, s.faces.len());
         }
+        if s.closed {
+            s.sides = s.find_sides().map(Arc::new);
+        }
         s
+    }
+
+    /// Says that it is a thin sheet, however wide it is: twice its volume
+    /// over its area is how thick.
+    pub fn as_sheet(mut self) -> Skin {
+        let (mut volume, mut area) = (0.0, 0.0);
+        for f in 0..self.faces.len() {
+            let [a, b, c] = self.corners(f).map(|p| p - self.bounds.0);
+            volume += a.dot(b.cross(c)) / 6.0;
+            area += (b - a).cross(c - a).length() * 0.5;
+        }
+        self.sheet = Some(2.0 * volume.abs() / area.max(1e-12));
+        self
+    }
+
+    /// Places on an edge that has not just two faces going opposite ways get
+    /// no way out: there the slow way decides.
+    fn find_sides(&self) -> Option<Sides> {
+        type Key = [i32; 3];
+        let key = |p: Vec3| -> Key { (p * 1e5).round().as_ivec3().to_array() };
+        let mut corner: HashMap<Key, Vec3> = HashMap::new();
+        let mut edge: HashMap<(Key, Key), (Vec3, i32, i32)> = HashMap::new();
+        let way = |f: usize| {
+            let [a, b, c] = self.corners(f);
+            (b - a).cross(c - a).normalize_or_zero()
+        };
+        for f in 0..self.faces.len() {
+            let (at, n) = (self.corners(f), way(f));
+            let k = at.map(key);
+            for i in 0..3 {
+                let (j, l) = ((i + 1) % 3, (i + 2) % 3);
+                let turn = (at[j] - at[i]).normalize_or_zero().dot((at[l] - at[i]).normalize_or_zero());
+                *corner.entry(k[i]).or_default() += n * turn.clamp(-1.0, 1.0).acos();
+                if k[j] == k[l] {
+                    continue;
+                }
+                let (e, to) = if k[j] < k[l] { ((k[j], k[l]), 1) } else { ((k[l], k[j]), -1) };
+                let e = edge.entry(e).or_default();
+                *e = (e.0 + n, e.1 + to, e.2 + 1);
+            }
+        }
+        let mut torn = 0;
+        for (k, e) in &mut edge {
+            if e.1 != 0 || e.2 != 2 {
+                e.0 = Vec3::ZERO;
+                corner.insert(k.0, Vec3::ZERO);
+                corner.insert(k.1, Vec3::ZERO);
+                torn += 1;
+            }
+        }
+        if torn * 5 > edge.len() {
+            return None;
+        }
+        let ways = (0..self.faces.len()).map(|f| {
+            let k = self.corners(f).map(key);
+            let mut w = [way(f); 7];
+            for i in 0..3 {
+                let (a, b) = (k[(i + 1) % 3], k[(i + 2) % 3]);
+                w[i] = corner[&k[i]];
+                w[3 + i] = edge.get(&(a.min(b), a.max(b))).map_or(Vec3::ZERO, |e| e.0);
+            }
+            w
+        });
+        Some(Sides {
+            ways: ways.collect(),
+            outside: self.faces.iter().map(|_| [UNKNOWN; 7].map(AtomicI8::new)).collect(),
+        })
+    }
+
+    /// Whether a place is inside, given the nearest place of the skin.
+    fn holds(&self, p: Vec3, (d, f, w): (f32, usize, Vec3)) -> bool {
+        let slow = || self.winding(p).abs() > 0.5;
+        let Some(s) = &self.sides else { return slow() };
+        let [a, b, c] = self.corners(f);
+        let to = p - (a * w.x + b * w.y + c * w.z);
+        // On a corner two weights are 0, on an edge the one opposite to it.
+        let none = w.to_array().map(|v| v == 0.0);
+        let k = match none.iter().filter(|n| **n).count() {
+            0 => 6,
+            1 => 3 + none.iter().position(|n| *n).unwrap_or(0),
+            _ => none.iter().position(|n| !*n).unwrap_or(0),
+        };
+        let way = s.ways[f][k].normalize_or_zero();
+        let up = to.dot(way);
+        // Where the skin folds sharply the face and its corner may differ.
+        if up.abs() < d * 0.1 || d < 1e-7 || up * to.dot(s.ways[f][6]) <= 0.0 {
+            return slow();
+        }
+        let mut out = s.outside[f][k].load(Ordering::Relaxed);
+        if out == UNKNOWN {
+            let off = (b - a).cross(c - a).length().sqrt() * 0.02;
+            // The same all over it, or else other faces run through it.
+            let one = [a, b, c];
+            let (x, y) = (one[(k + 1) % 3], one[(k + 2) % 3]);
+            let spread = match k {
+                0..3 => vec![one[k]],
+                3..6 => [0.1, 0.35, 0.65, 0.9].map(|t| x.lerp(y, t)).to_vec(),
+                _ => {
+                    let mid = (a + b + c) / 3.0;
+                    let far = one.map(|q| mid.lerp(q, 0.85));
+                    let half = one.map(|q| mid.lerp(q, 0.45));
+                    let side = one.map(|q| mid.lerp(q, -0.45));
+                    [&[mid][..], &far, &half, &side].concat()
+                }
+            };
+            let first = self.winding(spread[0] + way * off).round();
+            let clear = spread.iter().all(|at| {
+                let (over, under) = [off, -off].map(|o| self.winding(at + way * o)).into();
+                (over - first).abs() < 0.1 && (under - first - 1.0).abs() < 0.1
+            });
+            out = if clear { first.clamp(-100.0, 100.0) as i8 } else { UNCLEAR };
+            s.outside[f][k].store(out, Ordering::Relaxed);
+        }
+        if out == UNCLEAR {
+            return slow();
+        }
+        out + (up < 0.0) as i8 != 0
     }
 
     /// Every edge is shared by two faces going opposite ways.
@@ -284,10 +428,19 @@ impl Skin {
         sum / (4.0 * std::f32::consts::PI)
     }
 
+    fn boxed(&self, p: Vec3) -> bool {
+        p.cmpge(self.bounds.0).all() && p.cmple(self.bounds.1).all()
+    }
+
     pub fn distance(&self, p: Vec3) -> f32 {
-        let Some((d, _, _)) = self.nearest(p) else { return 1e9 };
+        let Some(near) = self.nearest(p) else { return 1e9 };
+        let d = near.0;
         if self.closed {
-            if d <= self.deepest && self.winding(p).abs() > 0.5 { -d } else { d }
+            if d <= self.deepest && self.boxed(p) && self.holds(p, near) {
+                -d
+            } else {
+                d
+            }
         } else {
             d - self.half
         }
@@ -300,10 +453,10 @@ impl Skin {
             return self.nearest_within(p, most + self.half).map_or(most, |n| n.0 - self.half);
         }
         match self.nearest_within(p, most) {
-            Some((d, _, _)) if d <= self.deepest && self.winding(p).abs() > 0.5 => -d,
+            Some(near) if near.0 <= self.deepest && self.boxed(p) && self.holds(p, near) => -near.0,
             Some((d, _, _)) => d,
             // Far from the skin, but it may be deep inside.
-            None if most < self.deepest && self.winding(p).abs() > 0.5 => self.distance(p),
+            None if most < self.deepest && self.boxed(p) && self.winding(p).abs() > 0.5 => self.distance(p),
             None => most,
         }
     }
@@ -329,6 +482,39 @@ mod tests {
             .iter()
             .flat_map(|q: &[u32; 4]| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]].map(|f| f.map(|i| (i, 0))));
         Skin::new(points, faces.collect(), vec![[0; 3]], 0.0, 0.0)
+    }
+
+    /// Two boxes that run into each other, and one with a sharp dent.
+    #[test]
+    fn the_nearest_face_tells_inside_from_outside() {
+        let (a, mut b) = (cube(Vec3::new(1.0, 0.5, 0.6)), cube(Vec3::new(0.4, 1.0, 0.3)));
+        b.points.iter_mut().for_each(|p| *p += Vec3::new(0.37, 0.21, 0.13));
+        let mut points = a.points.clone();
+        points.extend(&b.points);
+        let mut faces = a.faces.clone();
+        faces.extend(b.faces.iter().map(|f| f.map(|c| (c.0 + 8, 0))));
+        let both = Skin::new(points, faces, vec![[0; 3]], 0.0, 0.0);
+        let mut dent = cube(Vec3::ONE);
+        let last = dent.points.len() as u32;
+        // The face on +z sinks to a point near the back.
+        let quad: Vec<_> = dent.faces.drain(2..4).collect();
+        let round = [quad[0][0], quad[0][1], quad[0][2], quad[1][2]];
+        dent.points.push(Vec3::new(0.2, 0.1, -0.8));
+        for k in 0..4 {
+            dent.faces.push([round[k], round[(k + 1) % 4], (last, 0)]);
+        }
+        let dent = Skin::new(dent.points, dent.faces, vec![[0; 3]], 0.0, 0.0);
+        for (n, s) in [both, dent].iter().enumerate() {
+            assert!(s.sides.is_some());
+            for i in 0..20000u32 {
+                let r = |k: u32| (i.wrapping_mul(0x9E37_79B1).rotate_left(k * 9) % 1000) as f32 / 1000.0 - 0.5;
+                let p = Vec3::new(r(0), r(1), r(2)) * 2.6;
+                let near = s.nearest(p).unwrap();
+                if near.0 > 1e-3 {
+                    assert_eq!(s.holds(p, near), s.winding(p).abs() > 0.5, "{n} {p}");
+                }
+            }
+        }
     }
 
     #[test]
