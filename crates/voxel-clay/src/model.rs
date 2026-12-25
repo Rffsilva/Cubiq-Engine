@@ -331,6 +331,11 @@ impl Surface {
         matches!(self, Surface::Wood | Surface::Marble)
     }
 
+    /// Bumps that faces and voxels show.
+    pub fn is_relief(self) -> bool {
+        self != Surface::Smooth && !self.is_deep() && !self.is_flat()
+    }
+
     /// The size of its pattern in metres, when none is given.
     pub fn usual(self) -> f32 {
         match self {

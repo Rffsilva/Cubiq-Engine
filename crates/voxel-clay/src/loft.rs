@@ -56,7 +56,7 @@ fn even(line: &[Vec2], n: usize) -> Vec<Vec2> {
 }
 
 /// Fills a flat outline with triangles, ear by ear.
-fn fill(line: &[Vec2]) -> Vec<[usize; 3]> {
+pub fn fill(line: &[Vec2]) -> Vec<[usize; 3]> {
     let way = area(line).signum();
     let mut left: Vec<usize> = (0..line.len()).collect();
     let mut out = Vec::new();

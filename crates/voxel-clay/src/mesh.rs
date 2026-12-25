@@ -341,6 +341,18 @@ pub fn finest(f: &Field, g: &Group) -> f32 {
     ((g.hi - g.lo).max_element() / (Fine::default().most * g.detail)).max(f.size / 1400.0)
 }
 
+/// Whether a group has a colour with a pattern that lives on its faces.
+fn busy(f: &Field, g: &Group) -> bool {
+    g.items.iter().any(|&i| {
+        let c = &f.model.colours[f.model.items[i].colour];
+        // Things thinner than one bump of the pattern do not show it.
+        c.marks.is_some()
+            || c.surface != crate::model::Surface::Smooth
+                && f.model.style.get("detail") > 0.0
+                && g.thin > c.size * if c.surface.is_deep() { 8.0 } else { 0.7 }
+    })
+}
+
 fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     let m = f.model;
     let st = &m.style;
@@ -425,7 +437,19 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         };
         &pressed
     };
-    let mut mesh = contour(f, g, cells3, turn);
+    // Short enough to show light and colours change along it.
+    let long = if g.thin < f.size / 80.0 { f.size / 18.0 } else { f.size / 45.0 };
+    let busy = busy(f, g);
+    let known = crate::exact::of(f, g, cell, if busy { long.min(cell) } else { long });
+    let exact = known.is_some();
+    let mut mesh = match known {
+        Some((at, faces)) => Mesh {
+            at,
+            faces,
+            ..Mesh::default()
+        },
+        None => contour(f, g, cells3, turn),
+    };
     if mesh.faces.is_empty() {
         return mesh;
     }
@@ -457,17 +481,8 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         }
         return o;
     }
-    // Flat and gently bent stretches need few faces, unless the colour has
-    // a pattern that lives on them.
-    let busy = g.items.iter().any(|&i| {
-        let c = &m.colours[m.items[i].colour];
-        // Things thinner than one bump of the pattern do not show it.
-        c.marks.is_some()
-            || c.surface != crate::model::Surface::Smooth
-                && st.get("detail") > 0.0
-                && g.thin > c.size * if c.surface.is_deep() { 8.0 } else { 0.7 }
-    });
-    if !busy {
+    // Flat and gently bent stretches need few faces.
+    if !busy && (!exact || mesh.faces.len() > 3000) {
         let tint = if g.items.len() > 1 {
             tints(f, g, &mesh)
         } else {
@@ -479,13 +494,12 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             &|a, b| line(tint[a], tint[b]),
             12,
             f.size * if polished { 0.00006 } else { 0.00025 },
-            // Short enough to show light and colours change along it.
-            if g.thin < f.size / 80.0 { f.size / 18.0 } else { f.size / 45.0 },
+            long,
         );
         (mesh.at, mesh.faces) = (p, t);
     }
     if fine.lines {
-        crate::score::score(f, g, &mut mesh.at, &mut mesh.faces, true);
+        crate::score::score(f, g, &mut mesh.at, &mut mesh.faces, !exact);
     }
     let mut normal = vec![Vec3::ZERO; mesh.at.len()];
     for t in 0..mesh.faces.len() {

@@ -389,13 +389,85 @@ impl<'a> Field<'a> {
                 grid: None,
             });
             f.lay();
-            f.divide();
+            f.part_thin();
         }
         let mut all: Vec<usize> = (0..f.groups.len()).collect();
         if !all.is_empty() {
             f.halve(&mut all);
         }
         f
+    }
+
+    /// Thin shapes with faces of their own leave the newest group, with the
+    /// paint and strokes laid on them, when they neither blend with others
+    /// nor are cut. Then what is left is divided.
+    fn part_thin(&mut self) {
+        let last = self.groups.len() - 1;
+        let m = self.model;
+        let g = &self.groups[last];
+        let adds = g.items.iter().filter(|i| m.items[**i].op == Op::Add).count();
+        if adds < 2 || self.round > 0.0 || self.wobble > 0.0 || m.style.get("facets") > 0.0 {
+            return self.divide();
+        }
+        let joins = |i: usize| m.items[i].blend > 0.0 || m.parts[m.items[i].part].melt > 0.0;
+        let meets = |a: usize, b: usize, room: f32| {
+            let (p, q) = (&self.boxes[a], &self.boxes[b]);
+            (p.0 - room).cmple(q.1).all() && (p.1 + room).cmpge(q.0).all()
+        };
+        let mut left = adds;
+        let mut out: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (at, &i) in g.items.iter().enumerate() {
+            if left < 2 || m.items[i].op != Op::Add || joins(i) || !crate::exact::is_thin(&m.items[i]) {
+                continue;
+            }
+            let free = g.items.iter().enumerate().all(|(k, &j)| {
+                let o = &m.items[j];
+                k == at
+                    || match o.op {
+                        Op::Add => !joins(j) || !meets(i, j, o.blend.max(m.parts[o.part].melt)),
+                        Op::Cut => k < at || !meets(i, j, o.blend),
+                        Op::Keep => k < at,
+                        _ => true,
+                    }
+            });
+            if free {
+                let on = g.items[at + 1..]
+                    .iter()
+                    .copied()
+                    .filter(|&j| matches!(m.items[j].op, Op::Paint | Op::Press(_)) && meets(i, j, self.least + m.items[j].blend));
+                out.push((i, std::iter::once(i).chain(on).collect()));
+                left -= 1;
+            }
+        }
+        if out.is_empty() {
+            return self.divide();
+        }
+        let old = self.groups.remove(last);
+        let rest: Vec<usize> = old.items.iter().copied().filter(|i| !out.iter().any(|o| o.0 == *i)).collect();
+        for items in std::iter::once(rest).chain(out.into_iter().map(|o| o.1)) {
+            let (mut a, mut b, mut thin) = (Vec3::MAX, Vec3::MIN, f32::MAX);
+            for &i in items.iter().filter(|i| m.items[**i].op == Op::Add) {
+                a = a.min(self.boxes[i].0);
+                b = b.max(self.boxes[i].1);
+                let it = &m.items[i];
+                thin = thin.min(if it.hollow > 0.0 { it.hollow } else { it.shape.thinnest() * it.stretch });
+            }
+            let adds = || items.iter().map(|i| &m.items[*i]).filter(|i| i.op == Op::Add);
+            let clear = adds().all(|i| m.colours[i.colour].clear > 0.0);
+            let alone = items.iter().all(|i| m.items[*i].part == m.items[items[0]].part);
+            let steps = self.steps(&items);
+            self.groups.push(Group {
+                lo: a - old.pad,
+                hi: b + old.pad,
+                thin,
+                alone,
+                clear,
+                steps,
+                items,
+                ..old.clone()
+            });
+            self.divide();
+        }
     }
 
     /// Lists for each corner of the newest group what can be felt there, so
