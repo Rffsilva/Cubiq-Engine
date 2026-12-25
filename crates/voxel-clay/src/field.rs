@@ -21,6 +21,8 @@ pub struct Paint {
     pub surface: Surface,
     /// Hair on it: how wide a lock is, how long, how flat. No fur: 0.
     pub coat: Vec3,
+    /// The item that gave it, for wear that keeps to some.
+    pub item: u32,
 }
 
 impl Default for Paint {
@@ -33,6 +35,7 @@ impl Default for Paint {
             clear: 0.0,
             surface: Surface::Smooth,
             coat: Vec3::ZERO,
+            item: u32::MAX,
         }
     }
 }
@@ -47,6 +50,7 @@ impl Paint {
             glow: l(self.glow, b.glow),
             clear: l(self.clear, b.clear),
             surface: if t < 0.5 { self.surface } else { b.surface },
+            item: if t < 0.5 { self.item } else { b.item },
             // Fur ends where another surface begins.
             coat: match (self.coat.x > 0.0, b.coat.x > 0.0) {
                 (true, true) => self.coat.lerp(b.coat, t),
@@ -168,6 +172,11 @@ pub struct Around {
     pub corner: f32,
     /// Out on a ridge.
     pub ridge: f32,
+    /// For wear: low between other surfaces, out on an edge, and under a
+    /// ledge that water drips from.
+    pub low: f32,
+    pub out: f32,
+    pub drip: f32,
 }
 
 impl Around {
@@ -177,6 +186,9 @@ impl Around {
             hid: f(|a| a.hid),
             corner: f(|a| a.corner),
             ridge: f(|a| a.ridge),
+            low: f(|a| a.low),
+            out: f(|a| a.out),
+            drip: f(|a| a.drip),
         }
     }
 }
@@ -199,6 +211,8 @@ pub struct Field<'a> {
     coat: crate::coat::Coat,
     /// Strokes laid onto the skin they press, by item.
     laid: Vec<Option<Item>>,
+    /// How thin each shape is, as it lies there.
+    slim: Vec<f32>,
     /// Lines and paint are at least this wide, so that they never break up:
     /// a little more than a voxel, a dot of a picture or a thousandth of
     /// the model.
@@ -208,6 +222,8 @@ pub struct Field<'a> {
     /// Bumps lower than this are left out: they would only make a flat side
     /// of voxels ragged. 0 but for tidy voxels.
     pub calm: f32,
+    /// Size of the voxels that wear is shown in, 0 without.
+    pub grid: f32,
     tree: Vec<Branch>,
     /// Distances on a coarse grid, worked out where they are asked for.
     coarse: std::sync::OnceLock<Vec<AtomicU32>>,
@@ -215,6 +231,33 @@ pub struct Field<'a> {
 
 /// Lines and inlays find a skin this far off, as a share of the model.
 const LINE_REACH: f32 = 0.15;
+
+/// Takes out stops that lie between their neighbours anyway: each one costs
+/// time wherever the line is felt.
+fn few_stops(stops: &mut Vec<crate::shape::Stop>, off: f32) {
+    let old = std::mem::take(stops);
+    let mut from = 0;
+    stops.push(old[0]);
+    while from + 1 < old.len() {
+        let fits = |to: usize| {
+            let (a, b) = (old[from], old[to]);
+            let way = b.at - a.at;
+            old[from + 1..to].iter().all(|s| {
+                let t = (s.at - a.at).dot(way) / way.length_squared().max(1e-12);
+                (0.0..=1.0).contains(&t)
+                    && (a.at + way * t).distance(s.at) < off
+                    && (a.thin + (b.thin - a.thin) * t - s.thin).abs() < s.thin * 0.1
+                    && s.side.dot(a.side) > 0.995
+            }) && b.side.dot(a.side) > 0.995
+        };
+        let mut to = from + 1;
+        while to + 1 < old.len() && fits(to + 1) {
+            to += 1;
+        }
+        stops.push(old[to]);
+        from = to;
+    }
+}
 
 /// Four feelers in a corner-wise star tell a slope.
 const STAR: [Vec3; 4] = [
@@ -231,16 +274,6 @@ fn relief(s: Surface, p: Vec3) -> (f32, f32) {
         Surface::Rough => {
             let n = noise::rough(p, 11);
             (n, n * 0.25)
-        }
-        Surface::Rock => {
-            let (a, b, id) = noise::cells(p * 0.7, 3);
-            let h = ((b - a) * 3.0).min(1.0) * 0.8 + noise::rough(p * 1.7, 5) * 0.3 - 0.5;
-            (h, h * 0.3 + (id - 0.5) * 0.35)
-        }
-        Surface::Bark => {
-            let n = noise::rough(p * Vec3::new(1.6, 0.3, 1.6), 31);
-            let h = 1.0 - (n.abs() * 3.0).min(1.0);
-            (-h, -h * 0.55)
         }
         Surface::Bricks => {
             let row = (p.y * 2.0).floor();
@@ -359,9 +392,11 @@ impl<'a> Field<'a> {
             lie,
             coat,
             laid: vec![None; model.items.len()],
+            slim: model.items.iter().map(|i| i.shape.thinnest()).collect(),
             least,
             soft,
             calm: 0.0,
+            grid: 0.0,
             tree: vec![],
             coarse: Default::default(),
         };
@@ -661,6 +696,7 @@ impl<'a> Field<'a> {
         }
         for (i, new) in done {
             self.boxes[i] = new.bounds();
+            self.slim[i] = new.shape.thinnest();
             self.laid[i] = Some(new);
         }
     }
@@ -743,12 +779,17 @@ impl<'a> Field<'a> {
                 }
             })
             .collect();
+        few_stops(stops, e * 0.3 * k);
         new
     }
 
     /// An inlay moved straight in or out until its middle is on the skin.
     fn sink(&self, bare: &Group, it: &Item) -> Item {
         let mut new = it.clone();
+        if matches!(it.shape, Shape::Wrap(_)) {
+            // It goes through the skin all around already.
+            return new;
+        }
         let (lo, hi) = it.shape.bounds();
         let mid = it.frame.transform_point3((lo + hi) * 0.5);
         let e = self.size * 2e-4;
@@ -790,7 +831,7 @@ impl<'a> Field<'a> {
     /// How wide a stroke or a painted shape is at its thinnest, as shown.
     pub fn width(&self, i: usize) -> f32 {
         let it = self.lies(i);
-        (it.shape.thinnest() * it.stretch).max(self.least)
+        (self.slim[i] * it.stretch).max(self.least)
     }
 
     /// The distance to the edge of a painted shape, as wide as it is shown.
@@ -798,7 +839,7 @@ impl<'a> Field<'a> {
         let it = self.lies(i);
         let d = it.distance(p);
         // Letters that grow into each other cannot be read.
-        if self.least <= 0.0 || it.lay == Lay::Line || matches!(it.shape, Shape::Text(_)) {
+        if self.least <= 0.0 || it.lay == Lay::Line || it.shape.letters().is_some() {
             return d;
         }
         let own = match it.shape {
@@ -810,7 +851,7 @@ impl<'a> Field<'a> {
                 // Whole voxels need no more.
                 ((hi - lo) * long).min_element() * 1.2
             }
-            _ => it.shape.thinnest() * it.stretch,
+            _ => self.slim[i] * it.stretch,
         };
         d - ((self.least - own) * 0.5).max(0.0)
     }
@@ -890,7 +931,7 @@ impl<'a> Field<'a> {
                 it.shape.thickness(it.back.transform_point3(p)) * it.stretch,
                 stops.iter().map(|s| s.wide.min(s.thin)).fold(0.0, f32::max) * it.stretch,
             ),
-            s => (s.thinnest() * 0.5 * it.stretch, 0.0),
+            _ => (self.slim[i] * 0.5 * it.stretch, 0.0),
         };
         let t = (-it.distance(p) / half.max(1e-6)).clamp(0.0, 1.0);
         // Thin ends press less.
@@ -1105,7 +1146,7 @@ impl<'a> Field<'a> {
         d -= soft * 0.35;
         let c = &m.colours[m.items[item].colour];
         let fine = c.surface == Surface::Knit && c.size < g.least * 2.5;
-        if c.surface != Surface::Smooth && !c.surface.is_deep() && !c.surface.is_flat() && !fine && self.detail > 0.0 {
+        if c.is_relief() && !fine && self.detail > 0.0 {
             let size = self.lie[item].size(c).max(self.calm * 5.0);
             let depth = self.lie[item].depth(c) * self.detail * crate::grain::shown(size, g.least);
             if d.abs() < depth * 3.0 && depth >= self.calm {
@@ -1118,6 +1159,16 @@ impl<'a> Field<'a> {
                 };
             }
             d *= 0.8;
+        }
+        if c.surface == Surface::Leather && self.detail > 0.0 {
+            let size = self.folds(c);
+            let depth = size * 0.055 * self.detail.min(1.5);
+            if d.abs() < depth * 3.0 && depth >= self.calm {
+                let it = &m.items[item];
+                let q = it.back.transform_point3(q) * it.stretch;
+                d -= crate::deep::folds(q / size).0 * depth;
+            }
+            d *= 0.9;
         }
         Hit { d, item }
     }
@@ -1286,6 +1337,9 @@ impl<'a> Field<'a> {
                     crate::grain::shown(size, least)
                 };
                 rgb *= 1.0 + relief(c.surface, local / size).1 * much * seen;
+                if c.surface == Surface::Leather {
+                    rgb *= 1.0 + crate::deep::folds(local / self.folds(c)).1 * much;
+                }
             }
         }
         // A pane set into a solid body: there is nothing to see through it
@@ -1303,6 +1357,7 @@ impl<'a> Field<'a> {
             // Styles without fine detail stay plain.
             surface: if self.detail > 0.0 { c.surface } else { Surface::Smooth },
             coat: self.hairs(i),
+            item: i as u32,
         }
     }
 
@@ -1314,6 +1369,11 @@ impl<'a> Field<'a> {
         }
         let size = self.lie[i].size(c).max(self.size / 700.0);
         Vec3::new(size, c.length.unwrap_or(size * 4.5), c.lie)
+    }
+
+    /// How far apart the folds of leather lie: seen on the whole model.
+    pub fn folds(&self, c: &crate::model::Colour) -> f32 {
+        (c.size * 4.0).max(self.size * 0.025).max(self.least * 4.0)
     }
 
     /// How large the pattern of an item's colour is on it.
@@ -1457,6 +1517,12 @@ impl<'a> Field<'a> {
             let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (size * 0.3 * self.detail.min(1.5) / (4.0 * e));
             m = (m - (up - m * up.dot(m))).normalize_or(m);
         }
+        if !self.model.weather.is_empty() {
+            let e = e.max(dot);
+            let h = |p: Vec3| self.eaten(paint.item, p, n, &round);
+            let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() / (4.0 * e);
+            m = (m - (up - m * up.dot(m))).normalize_or(m);
+        }
         let open = (1.0 - round.hid * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
         let mut out = self.finish_with(paint, p, n, round);
         out.rgb = out.rgb.clamp(Vec3::ZERO, Vec3::ONE);
@@ -1497,7 +1563,7 @@ impl<'a> Field<'a> {
                 }
                 Step::Out(k) => {
                     if let Some((e, mine, was, wi, wt, wb)) = outer.pop() {
-                        let kc = (k * 0.1).max(1e-6);
+                        let kc = (k * 0.03).max(1e-6);
                         let t = if e > 1e8 {
                             0.0
                         } else if d > 1e8 {
@@ -1528,7 +1594,8 @@ impl<'a> Field<'a> {
                     }
                     let e = it.distance(p);
                     // Colours meet over a much shorter way than shapes do.
-                    let kc = (k * 0.1).max(1e-6);
+                    // A melted joint keeps a clean line, `blend=` mixes more.
+                    let kc = (it.blend * 0.1).max(k * 0.015).max(1e-6);
                     let t = ((own - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0);
                     let t = if d > 1e8 { 1.0 } else { t };
                     if t > 0.0 {
@@ -1706,12 +1773,110 @@ impl<'a> Field<'a> {
                 * 0.4;
             o.ridge = (ridge + e * 0.3).clamp(0.0, 1.0);
         }
+        self.exposed(p, n, &mut o);
         o
+    }
+
+    /// Whether wear may lie on an item of the model.
+    fn wears(&self, item: u32) -> bool {
+        self.model.items.get(item as usize).is_some_and(|i| i.word != crate::body::WORD)
+    }
+
+    /// What wear asks of a place: is it low, on an edge, under a ledge?
+    fn exposed(&self, p: Vec3, n: Vec3, o: &mut Around) {
+        let all = &self.model.weather;
+        if all.is_empty() {
+            return;
+        }
+        let whole = self.size;
+        let side = n.any_orthonormal_vector();
+        let up = n.cross(side);
+        // Close by: do the sides fall away, or stand up?
+        let h = (whole * 0.007).max(self.grid * 0.8);
+        let round = [side, -side, up, -up, (side + up) * 0.707, (side - up) * -0.707];
+        let falls = |h: f32| {
+            let far = |v: &Vec3| (self.solid(p + *v * h, h) / h).clamp(-1.0, 1.0);
+            round.iter().map(far).sum::<f32>() / 6.0
+        };
+        let mean = falls(h);
+        o.out = (mean * 3.0).clamp(0.0, 1.0);
+        // Knocks reach a little way in from an edge.
+        if all.iter().any(|w| w.kind == "edges") {
+            o.out = o.out.max((falls(h * 3.5) * 3.0).clamp(0.0, 0.75));
+        }
+        // Farther out: how much of the way out is blocked.
+        let reach = all.iter().filter_map(|w| w.reach).fold(0.0, f32::max);
+        let reach = if reach > 0.0 { reach } else { whole * 0.05 }.max(self.grid * 2.5);
+        let mut low = (-mean * 2.0).clamp(0.0, 1.0);
+        for k in [0.2f32, 0.5, 1.0] {
+            let h = reach * k;
+            let d = self.solid(p + n * h, h);
+            low += 0.45 * (1.0 - (d / h).clamp(0.0, 1.0));
+        }
+        o.low = low.min(1.0);
+        if all.iter().any(|w| w.way == crate::weather::Way::Drips) {
+            let flat = Vec3::new(n.x, 0.0, n.z).normalize_or(n);
+            let h = (whole * 0.009).max(self.grid * 0.9);
+            let long = whole * 0.25;
+            // Climbs beside the wall until something hangs over it.
+            let mut t = 0.0;
+            while t < long {
+                let d = self.solid(p + flat * h + Vec3::Y * t, h * 4.0);
+                if d < h * 0.6 {
+                    o.drip = 1.0 - (t / long).sqrt();
+                    break;
+                }
+                t += d.max(h * 0.5);
+            }
+        }
+    }
+
+    /// A colour with the wear of the text laid over it.
+    fn worn(&self, c: &mut Paint, p: Vec3, n: Vec3, round: &Around) {
+        if self.model.weather.is_empty() || !self.wears(c.item) {
+            return;
+        }
+        let i = &self.model.items[c.item as usize];
+        for w in self.model.weather.iter().filter(|w| w.takes(i.colour, i.part)) {
+            w.over(c, p, n, round, self.size, self.grid);
+        }
+    }
+
+    /// How far wear moves a place on an item out or in.
+    pub fn eaten(&self, item: u32, p: Vec3, n: Vec3, round: &Around) -> f32 {
+        if self.model.weather.is_empty() || !self.wears(item) {
+            return 0.0;
+        }
+        let i = &self.model.items[item as usize];
+        let thick = i.shape.thinnest() * i.stretch * 0.2;
+        let on = self.model.weather.iter().filter(|w| w.takes(i.colour, i.part));
+        on.map(|w| w.height(p, n, round, self.size))
+            .sum::<f32>()
+            .clamp(-thick, thick.max(self.size * 0.002))
+    }
+
+    /// The colour of wear alone at a place, and how high it is there.
+    pub fn wear_at(&self, item: u32, p: Vec3, n: Vec3) -> (Vec3, f32) {
+        let mut round = Around::default();
+        self.exposed(p, n, &mut round);
+        let mut c = Paint {
+            rgb: self
+                .model
+                .items
+                .get(item as usize)
+                .map_or(Vec3::splat(0.5), |i| self.model.colours[i.colour].rgb),
+            item,
+            ..Paint::default()
+        };
+        self.worn(&mut c, p, n, &round);
+        (c.rgb, self.eaten(item, p, n, &round))
     }
 
     fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around) -> Paint {
         let s = &self.model.style;
         let mut o = paint;
+        self.worn(&mut o, p, n, &round);
+        o.item = u32::MAX;
         let k = self.size;
         let mut c = o.rgb;
         let mono = s.get("mono") as i32;

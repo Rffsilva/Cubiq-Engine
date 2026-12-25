@@ -185,3 +185,43 @@ fn fine_lines_do_not_swallow_what_they_are_drawn_on() {
     let v = made(text, 0.03);
     assert!(!v.cells.is_empty() && v.cells.iter().all(|c| !red(c.1.rgb)), "{:?}", v.cells.len());
 }
+
+/// How many cells each slice of a model along an axis has.
+fn slices(text: &str, cell: f32, axis: usize) -> Vec<usize> {
+    let v = voxels(&parse(text).unwrap(), cell, true);
+    let mut out = std::collections::BTreeMap::new();
+    for c in &v.cells {
+        *out.entry(c.0[axis]).or_insert(0) += 1;
+    }
+    out.into_values().collect()
+}
+
+#[test]
+fn a_slight_taper_makes_no_steps() {
+    for (text, axis) in [
+        ("cyl 0,0.203,0.01 0.4,0.203,0.01 r=0.02,0.016 color=#808080", 0),
+        ("box size=0.045,0.2,0.04 top=0.8 color=#808080", 1),
+        (
+            "loft 0,0.2,0.1 ellipse=0.036,0.027 0,0.1,0.1 ellipse=0.034,0.028 0,0,0.1 ellipse=0.04,0.032 plane=top color=#808080",
+            1,
+        ),
+        ("tube 0.1,0.2,0.1 0.1,0.1,0.1 0.1,0,0.1 r=0.013,0.017,0.014 flat color=#808080", 1),
+    ] {
+        let all = slices(text, 0.0151, axis);
+        assert!(all.len() > 10 && all.iter().all(|n| *n == all[0]), "{text}: {all:?}");
+    }
+    // A cone stays one.
+    let cone = slices("cyl r=0.04,0.005 height=0.2 color=#808080", 0.0151, 1);
+    assert!(cone[0] > cone[cone.len() - 1] * 3, "{cone:?}");
+}
+
+#[test]
+fn a_tiny_bolt_is_no_white_speck() {
+    let bright = |size: f32| {
+        let text = format!("box size=0.4,0.2,0.1 color=#303030\nball size={size} at=0,0,0.05 color=bolt\n",);
+        let v = voxels(&parse(&format!("color bolt #f0f0f0 metal=0.9\n{text}")).unwrap(), 0.02, false);
+        v.cells.iter().map(|c| c.1.rgb.y).fold(0.0, f32::max)
+    };
+    assert!(bright(0.01) < 0.55, "{}", bright(0.01));
+    assert!(bright(0.05) > 0.85, "{}", bright(0.05));
+}

@@ -54,7 +54,13 @@ fn the_examples_have_what_they_mean() {
 fn piece(line: &str) -> Model {
     let mut colors = String::new();
     for _ in 0..20 {
-        match parse(&format!("model test\n{colors}{line}")) {
+        // Print needs something to be printed on.
+        let under = if line.contains("barcode") || line.contains("small_print") {
+            "box size=0.01,0.1,0.1 color=#ffffff\n"
+        } else {
+            ""
+        };
+        match parse(&format!("model test\n{colors}{under}{line}")) {
             Ok(m) => return m,
             Err(e) => {
                 let e = e.to_string();

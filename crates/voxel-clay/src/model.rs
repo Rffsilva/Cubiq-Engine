@@ -41,6 +41,8 @@ pub struct Model {
     /// to 1, and how many colours there are at most.
     pub clean: f32,
     pub tones: Option<usize>,
+    /// Rust, dirt and wear laid over all of it, in the order of the text.
+    pub weather: Vec<crate::weather::Weather>,
 }
 
 /// A person in a model of something else, or beside another person.
@@ -88,6 +90,7 @@ impl Model {
             smooth_faces: None,
             clean: 1.0,
             tones: None,
+            weather: vec![],
         }
     }
 
@@ -97,6 +100,10 @@ impl Model {
         for (k, f) in self.figures.iter().enumerate() {
             let s = f.stand(self);
             let n = m.colours.len();
+            // People do not rust with the things around them.
+            for w in &mut m.weather {
+                w.off.push(Only::Parts(vec![f.part]));
+            }
             m.colours.extend(s.colours);
             m.items.extend(s.items.into_iter().map(|i| Item {
                 part: f.part,
@@ -335,6 +342,14 @@ pub enum Surface {
     Knit,
     /// Rows of feathers that lie over each other.
     Feathers,
+    /// Old grey wood, split along its grain.
+    Driftwood,
+    /// Stone that broke in layers.
+    Layers,
+    /// Dried plant skin: fibres and long wrinkles.
+    Husk,
+    /// A root's: creases and scars across it.
+    Rings,
 }
 
 impl Surface {
@@ -351,17 +366,21 @@ impl Surface {
         matches!(
             self,
             Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers | Surface::Scales
+        ) || self.is_grown()
+    }
+
+    /// Bark, broken stone and the like: worked out finely, for their form
+    /// is what one sees.
+    pub fn is_grown(self) -> bool {
+        matches!(
+            self,
+            Surface::Bark | Surface::Rock | Surface::Driftwood | Surface::Layers | Surface::Husk | Surface::Rings
         )
     }
 
     /// Only colour, no relief.
     pub fn is_flat(self) -> bool {
         matches!(self, Surface::Wood | Surface::Marble | Surface::Fur)
-    }
-
-    /// Bumps that faces and voxels show.
-    pub fn is_relief(self) -> bool {
-        self != Surface::Smooth && !self.is_deep() && !self.is_flat()
     }
 
     /// The size of its pattern in metres, when none is given.
@@ -378,6 +397,9 @@ impl Surface {
             Surface::Fur => 0.006,
             Surface::Scales => 0.04,
             Surface::Cloth => 0.02,
+            Surface::Driftwood => 0.04,
+            Surface::Rock | Surface::Layers => 0.2,
+            Surface::Husk | Surface::Rings => 0.01,
             _ => 0.08,
         }
     }
@@ -404,6 +426,10 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("marble", Surface::Marble),
     ("knit", Surface::Knit),
     ("feathers", Surface::Feathers),
+    ("driftwood", Surface::Driftwood),
+    ("layers", Surface::Layers),
+    ("husk", Surface::Husk),
+    ("rings", Surface::Rings),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,6 +469,13 @@ pub struct Colour {
 }
 
 impl Colour {
+    /// It has bumps that faces and voxels show. Wood only when the text
+    /// says how deep its grain is.
+    pub fn is_relief(&self) -> bool {
+        let s = self.surface;
+        s != Surface::Smooth && !s.is_deep() && (!s.is_flat() || s == Surface::Wood && self.deep)
+    }
+
     pub fn plain(name: &str, rgb: Vec3) -> Colour {
         Colour {
             name: name.into(),

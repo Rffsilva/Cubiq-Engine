@@ -1,0 +1,133 @@
+//! `animal tiger pose=walk`: real animals' bodies in Clay.
+
+use glam::Vec3;
+use voxel_clay::model::{Model, Op};
+use voxel_clay::{Fine, mesh, parse};
+
+fn read(text: &str) -> Model {
+    parse(text).unwrap_or_else(|e| panic!("{e}\n{text}"))
+}
+
+fn refused(text: &str) -> String {
+    match parse(text) {
+        Ok(_) => panic!("taken: {text}"),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// Lowest and highest place of the skins themselves.
+fn range(m: &Model) -> (Vec3, Vec3) {
+    let skins = m.items.iter().filter(|i| i.op == Op::Add && i.word == "skin");
+    let mut out = (Vec3::MAX, Vec3::MIN);
+    for i in skins {
+        let voxel_clay::shape::Shape::Skin(s) = &i.shape else { continue };
+        for p in &s.points {
+            let p = i.frame.transform_point3(*p);
+            out = (out.0.min(p), out.1.max(p));
+        }
+    }
+    out
+}
+
+fn joint(m: &Model, name: &str) -> Vec3 {
+    let p = m.parts.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no {name}"));
+    p.frame.translation.into()
+}
+
+#[test]
+fn every_kind_reads_and_stands_on_the_ground() {
+    let list = voxel_clay::animal_words();
+    let kinds: Vec<&str> = list
+        .split("## Kinds")
+        .nth(1)
+        .and_then(|t| t.split("What is not here").next())
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.strip_prefix("- `")?.split('`').next())
+        .collect();
+    assert!(kinds.len() >= 35, "{}", kinds.len());
+    for k in kinds {
+        let m = read(&format!("animal {k}\n"));
+        let (lo, hi) = range(&m);
+        assert!(lo.y.abs() < 0.005 * (hi - lo).max_element(), "{k} {lo}");
+        assert!(
+            m.parts.iter().any(|p| p.name == "eye_l") && m.parts.iter().any(|p| p.name == "nose"),
+            "{k}"
+        );
+    }
+}
+
+#[test]
+fn sizes_and_places_are_as_said() {
+    let (lo, hi) = range(&read("animal bear tall=2 pose=upright at=1,0.5,0\n"));
+    assert!((hi.y - lo.y - 2.0).abs() < 0.02 && (lo.y - 0.5).abs() < 0.02, "{lo} {hi}");
+    let (lo, hi) = range(&read("animal crocodile long=4\n"));
+    assert!((hi.x - lo.x - 4.0).abs() < 0.04, "{lo} {hi}");
+    // Twice the neck, the same back.
+    let neck = |t: &str| {
+        let m = read(t);
+        (joint(&m, "neck") - joint(&m, "neck2")).length()
+    };
+    let (one, two) = (neck("animal deer height=1\n"), neck("animal deer height=1 neck=2\n"));
+    assert!((two / one - 2.0).abs() < 0.02, "{one} {two}");
+}
+
+#[test]
+fn a_kind_of_ones_own_takes_the_other_ones_and_changes_them() {
+    let text = "color coat #00ff00\ndef hyena like=wolf height=0.5\n  color light #0000ff\n  on tail3\n    paint ball at=0.03,0.19,0 size=0.1 color=light\nend\nanimal hyena pose=sit collar=#ff0000\npart bell on collar\n  ball size=0.02 color=coat\n";
+    let m = read(text);
+    let c = |n: &str| m.colours.iter().find(|c| c.name == n).unwrap().rgb;
+    // The text's own colour stays, the kind's own replaces the wolf's.
+    assert_eq!(c("coat"), Vec3::Y);
+    assert_eq!(c("light"), Vec3::Z);
+    let up = |t: &str| {
+        let m = read(t);
+        joint(&m, "head").y / range(&m).1.x
+    };
+    assert!(up("animal wolf pose=sit\n") > up("animal wolf\n"));
+}
+
+#[test]
+fn an_animal_can_stand_in_a_block_and_be_posed_further() {
+    let m = read("animal cow\nfigure calf at=0,0,2\n  animal cow height=0.7\nend\npose head bend=-20\n");
+    assert_eq!(m.figures.len(), 1);
+    assert_eq!(m.poses.len(), 1);
+}
+
+#[test]
+fn the_skin_has_no_gaps_and_wears_its_colours() {
+    let m = read("style plain\nanimal horse height=1.6\n");
+    let f = mesh(&m, Fine::default());
+    let mut lo = Vec3::MAX;
+    let mut hi = Vec3::MIN;
+    f.at.iter().for_each(|p| (lo, hi) = (lo.min(*p), hi.max(*p)));
+    assert!(lo.y > -0.02 && lo.y < 0.02 && (1.7..2.1).contains(&hi.y), "{lo} {hi}");
+}
+
+#[test]
+fn mistakes_name_their_line() {
+    for (text, says) in [
+        ("// x\nanimal griffin\n", ["line 2", "no animal 'griffin'"]),
+        ("animal\n", ["line 1", "needs a kind"]),
+        (
+            "animal wolf leg=9\n",
+            [
+                "line 1",
+                "leg: length of the legs; two numbers: hind, fore: 0.3 to 3, 1 is as usual",
+            ],
+        ),
+        ("animal wolf pose=dance\n", ["line 1", "no pose 'dance'"]),
+        ("animal wolf height=1 long=2\n", ["line 1", "give one size"]),
+        ("animal wolf legs=2\n", ["line 1", "does not know 'legs'"]),
+        ("animal wolf\nanimal wolf\n", ["line 2", "there already is a part"]),
+        ("def a like=b\nend\ndef b like=a\nend\nanimal a\n", ["line 5", "like itself"]),
+        (
+            "def a like=wolf\n  on wing\n    ball size=1\nend\nanimal a\n",
+            ["line 2", "no joint 'wing'"],
+        ),
+        ("animal wolf collar=nothing\n", ["line 1", "no colour 'nothing'"]),
+    ] {
+        let e = refused(text);
+        assert!(says.iter().all(|s| e.contains(s)), "{text}: {e}");
+    }
+}

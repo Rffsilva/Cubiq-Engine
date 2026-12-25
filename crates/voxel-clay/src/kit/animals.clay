@@ -1,0 +1,699 @@
+// The kinds of animals. `base=` is one of the bodies of voxel-animal,
+// `like=` takes over all of another kind. First its colours, then marks:
+// `on JOINT` and shapes, whose places are those of the base at rest, one unit
+// long from tail to nose, feet at 0 (a leg's marks are written for the right
+// one). What stands after the line `marks` belongs to the coat and is left
+// out with marks=0. Sizes of a colour's pattern are in metres: animal_long is
+// the length of the animal.
+
+def any look=70 eye=1 pupil=1.1,1.1
+  color coat #9a8a78 surface=fur length=0.006*animal_long lie=1 size=0.004*animal_long
+  color light #e6dccb surface=fur length=0.006*animal_long lie=1 size=0.004*animal_long
+  color dark #2b2420 surface=fur length=0.006*animal_long lie=1 size=0.004*animal_long
+  color mane #3a2e26 surface=hair size=0.004*animal_long
+  color horn #b5a68c surface=horn rough=0.5
+  color nose #2c2627 rough=0.35
+  color hoof #38312c rough=0.55
+  color mouth #6d2f2e rough=0.4
+  color eye #6a4422 rough=0.06
+  color pupil #0e0c0b rough=0.05
+  color shine #ffffff rough=0.05
+  color lid #1c1614 rough=0.5
+end
+
+// ---- cats: the tiger's body
+
+def cat_body like=any base=tiger look=35 eye=0.8 pupil=1,1
+  color coat #b98a55 surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long
+  color light #f1e6d2 surface=fur length=0.006*animal_long lie=1 size=0.0035*animal_long
+  color dark #1d1613 surface=fur length=0.004*animal_long lie=1 size=0.003*animal_long
+  color eye #c99a2e rough=0.06
+  color nose #a85f55 rough=0.4
+  on head
+  paint ball at=0.925,0.40,0.036 size=0.036,0.024,0.026 pair blend=0.002 color=lid
+  paint ball at=0.998,0.372,0 size=0.024,0.024,0.034 blend=0.001 color=nose
+  on nose
+  line 1.0,0.362,0 0.997,0.35,0 width=0.004 color=lid
+  line 0.997,0.35,0 0.985,0.338,0.018 0.955,0.334,0.036 width=0.004 pair color=lid
+end
+
+def tiger "a tiger" like=cat_body height=0.95
+  color coat #cf7422 surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long
+  marks
+  // pale: muzzle, cheeks, over the eyes, throat, belly, the insides of the legs
+  on head
+  paint ball at=0.975,0.325,0.0 size=0.10,0.075,0.10 blend=0.006 color=light
+  paint ball at=0.875,0.345,0.075 size=0.05,0.09,0.05 pair blend=0.006 color=light
+  paint ball at=0.94,0.425,0.03 size=0.026,0.022,0.024 pair blend=0.004 color=light
+  on neck
+  paint ball at=0.84,0.29,0 size=0.2,0.08,0.09 blend=0.01 color=light
+  on chest
+  paint ball at=0.66,0.18,0 size=0.3,0.09,0.12 blend=0.012 color=light
+  on spine
+  paint ball at=0.48,0.165,0 size=0.36,0.09,0.13 blend=0.012 color=light
+  on leg knee
+  paint ball at=0.30,0.17,0.02 size=0.16,0.26,0.05 blend=0.01 color=light
+  on arm elbow
+  paint ball at=0.655,0.16,0.02 size=0.12,0.28,0.05 blend=0.01 color=light
+  // stripes: thin slabs through the skin, pointed at both ends
+  on hips
+  for k 0..3
+    paint ball at=0.215+0.036*k,0.36,0.07 size=0.017,0.20+0.05*odd(k),0.14 turn=8-4*k,0,0 pair color=dark
+    paint ball at=0.232+0.036*k,0.44,0 size=0.013,0.10,0.12 color=dark
+  end
+  on spine
+  for k 0..5
+    paint ball at=0.36+0.036*k,0.36+0.02*odd(k),0.09 size=0.016,0.20+0.05*odd(k),0.15 turn=-6+2*k,0,0 pair color=dark
+    paint ball at=0.378+0.036*k,0.46,0 size=0.012,0.13,0.11 color=dark
+  end
+  on chest
+  for k 0..3
+    paint ball at=0.575+0.038*k,0.38+0.015*odd(k),0.09 size=0.015,0.17,0.14 turn=8,0,0 pair color=dark
+  end
+  on neck
+  for k 0..2
+    paint ball at=0.735+0.036*k,0.39,0.06 size=0.013,0.15,0.13 turn=14,0,0 pair color=dark
+  end
+  on leg
+  for k 0..3
+    paint ball at=0.27+0.012*k,0.31-0.036*k,0.09 size=0.15-0.02*k,0.014,0.09 turn=-22,0,0 color=dark
+  end
+  on knee
+  for k 0..2
+    paint ball at=0.255-0.012*k,0.165-0.03*k,0.08 size=0.10,0.011,0.08 turn=-14,0,0 color=dark
+  end
+  on arm
+  for k 0..2
+    paint ball at=0.655,0.27-0.034*k,0.10 size=0.10,0.012,0.08 turn=12,0,0 color=dark
+  end
+  on elbow
+  for k 0..2
+    paint ball at=0.65,0.165-0.03*k,0.02 size=0.12,0.010,0.09 turn=8,0,0 color=dark
+  end
+  on tail
+  paint ball at=0.155,0.355,0 size=0.09,0.016,0.09 turn=-35,0,0 color=dark
+  paint ball at=0.135,0.31,0 size=0.09,0.016,0.09 turn=-25,0,0 color=dark
+  on tail2
+  for k 0..2
+    paint ball at=0.122-0.012*k,0.265-0.042*k,0 size=0.09,0.017,0.09 turn=-15,0,0 color=dark
+  end
+  on tail3
+  for k 0..1
+    paint ball at=0.082-0.034*k,0.128-0.022*k,0 size=0.017,0.09,0.09 turn=-28,0,0 color=dark
+  end
+  paint ball at=0.0,0.08,0 size=0.05,0.06,0.06 blend=0.003 color=dark
+  on head
+  // forehead, cheeks
+  for k 0..2
+    paint ball at=0.895-0.02*k,0.45,0.02+0.006*k size=0.011,0.06,0.05 turn=0,0,20 pair color=dark
+    paint ball at=0.895-0.018*k,0.365,0.09 size=0.009,0.085,0.10 turn=10,0,0 pair color=dark
+  end
+  paint ball at=0.915,0.45,0 size=0.05,0.05,0.007 color=dark
+  on ear
+  paint ball at=0.850,0.435,0.055 size=0.028,0.06,0.07 blend=0.003 color=dark
+  paint ball at=0.848,0.44,0.075 size=0.03,0.022,0.022 blend=0.002 color=light
+end
+
+def leopard "a leopard" like=cat_body height=0.65 bulk=0.92 thick=0.9 head=0.92 tail=1.15
+  color coat #cc9a55 surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long spots=#2a1d14 every=0.03*animal_long amount=0.42
+  marks
+  on spine
+  paint ball at=0.48,0.165,0 size=0.42,0.09,0.13 blend=0.012 color=light
+  on head
+  paint ball at=0.975,0.325,0.0 size=0.10,0.075,0.10 blend=0.006 color=light
+end
+
+def panther "a black panther" like=leopard
+  color coat #17151a surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long
+  color light #1c1a1f surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long
+  color nose #221c1e rough=0.35
+end
+
+def lioness "a lioness, or a cougar" like=cat_body height=0.95
+  color coat #b88f5c surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long
+  marks
+  on spine
+  paint ball at=0.48,0.165,0 size=0.42,0.09,0.13 blend=0.02 color=light
+  on head
+  paint ball at=0.985,0.315,0.0 size=0.09,0.05,0.09 blend=0.008 color=light
+  on tail3
+  paint ball at=0.0,0.08,0 size=0.07,0.07,0.07 blend=0.003 color=dark
+end
+
+def house_cat "a house cat" like=cat_body height=0.25 bulk=0.85,0.85 trunk=0.88 thick=0.75 head=1.2 muzzle=0.72 leg=0.85 ear=1.3 eye=1.1 tail=1.1 brush=0.9 pupil=1.2,0.6
+  color coat #8a7460 surface=fur length=0.009*animal_long lie=0.97 size=0.005*animal_long
+  color eye #9fb04a rough=0.05
+  marks
+  on spine hips chest
+  for k 0..3
+    paint ball at=0.22+0.15*k,0.41,0.09 size=0.022,0.2,0.16 turn=6,0,0 pair blend=0.004 color=dark
+    paint ball at=0.27+0.15*k,0.43,0.09 size=0.018,0.2,0.16 turn=-4,0,0 pair blend=0.004 color=dark
+  end
+  on spine
+  paint ball at=0.48,0.165,0 size=0.42,0.09,0.13 blend=0.02 color=light
+  on head
+  paint ball at=0.985,0.315,0.0 size=0.09,0.05,0.09 blend=0.008 color=light
+  on toe
+  paint ball at=0.33,0.01,0.05 size=0.1,0.07,0.12 blend=0.004 color=light
+  on fingers
+  paint ball at=0.715,0.01,0.05 size=0.1,0.07,0.12 blend=0.004 color=light
+end
+
+def lion "a lion with its mane" like=any base=lion height=1.05 look=35 eye=0.8 pupil=1,1
+  color coat #b98d58 surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long
+  color light #dcc3a0 surface=fur length=0.005*animal_long lie=1 size=0.0035*animal_long
+  color mane #6e4526 surface=fur length=0.02*animal_long lie=1 size=0.006*animal_long
+  color eye #c08a2a rough=0.06
+  color nose #4a3330 rough=0.4
+  on head
+  paint ball at=0.80,0.38,0 size=0.21,0.36,0.44 blend=0.008 color=mane
+  paint ball at=0.86,0.29,0 size=0.22,0.17,0.30 blend=0.008 color=mane
+  paint ball at=0.945,0.41,0 size=0.17,0.15,0.13 blend=0.008 color=coat
+  paint ball at=0.915,0.435,0.043 size=0.036,0.024,0.026 pair blend=0.002 color=lid
+  paint ball at=0.998,0.418,0 size=0.03,0.024,0.04 blend=0.001 color=nose
+  on tail3
+  paint ball at=0.0,0.08,0 size=0.09,0.09,0.09 blend=0.004 color=mane
+end
+
+// ---- dogs
+
+def dog "a slim smooth-coated dog, white and brown" like=any base=hound height=0.45 look=62
+  color coat #ebe3d5 rough=0.75
+  color patch #7d4a28 rough=0.75
+  on nose
+  paint ball at=0.995,0.635,0 size=0.03,0.032,0.034 blend=0.001 color=nose
+  line 1.0,0.60,0.004 0.95,0.588,0.026 0.90,0.588,0.036 width=0.004 pair color=lid
+  on head
+  paint ball at=0.872,0.683,0.049 size=0.034,0.022,0.024 pair blend=0.002 color=lid
+  marks
+  on head
+  paint ball at=0.83,0.67,0.07 size=0.15,0.17,0.10 pair blend=0.004 color=patch
+  on hips
+  paint ball at=0.16,0.50,0.02 size=0.26,0.20,0.22 blend=0.005 color=patch
+end
+
+def greyhound "a greyhound" like=dog height=0.7 bulk=0.78,0.95 thick=0.85 leg=1.15 neck=1.15 muzzle=1.2 ear=0.7 tail=1.8 brush=0.7
+  color coat #8b8580 surface=fur length=0.003*animal_long lie=1 size=0.003*animal_long
+  color patch #8b8580 surface=fur length=0.003*animal_long lie=1 size=0.003*animal_long
+end
+
+def labrador "a yellow labrador" like=dog height=0.58 bulk=1.15,1.05 thick=1.25 leg=0.95 head=1.12 muzzle=0.85 tail=1.2 brush=1.5
+  color coat #d2ac74 surface=fur length=0.006*animal_long lie=1 size=0.004*animal_long
+  color patch #cda56b surface=fur length=0.006*animal_long lie=1 size=0.004*animal_long
+end
+
+def dachshund "a dachshund" like=dog height=0.25 leg=0.42 trunk=1.3 thick=1.2 bulk=0.95,0.9 ear=1.3 muzzle=1.1 tail=1.4
+  color coat #6e3a1e surface=fur length=0.004*animal_long lie=1 size=0.003*animal_long
+  color patch #5d2f18 surface=fur length=0.004*animal_long lie=1 size=0.003*animal_long
+end
+
+def bulldog "a bulldog, brown and white" like=any base=bulldog height=0.38 look=28 eye=1 pupil=1.3,1.3
+  color coat #ece3d6 rough=0.8
+  color patch #96592f rough=0.8
+  color pink #c58d84 rough=0.6
+  on head
+  paint ball at=0.90,0.582,0.074 size=0.06,0.054,0.064 pair blend=0.002 color=lid
+  paint ball at=0.968,0.548,0 size=0.06,0.05,0.078 blend=0.002 color=nose
+  line 0.985,0.50,0 0.975,0.485,0.03 0.955,0.45,0.07 0.92,0.42,0.095 0.87,0.395,0.11 width=0.007 pair color=lid
+  on ear
+  paint ball at=0.775,0.645,0.12 size=0.04,0.03,0.03 blend=0.006 color=pink
+  marks
+  on head
+  paint ball at=0.80,0.62,0.12 size=0.26,0.20,0.19 pair blend=0.005 color=patch
+  on spine
+  paint ball at=0.33,0.50,0.04 size=0.32,0.24,0.34 blend=0.006 color=patch
+  on hips
+  paint ball at=0.05,0.44,-0.06 size=0.18,0.2,0.24 blend=0.006 color=patch
+end
+
+def pug "a pug" like=bulldog height=0.3 bulk=0.85,0.9 thick=0.75 leg=1.1 head=0.95 muzzle=0.5 eye=1.4
+  color coat #cdb48e rough=0.8
+  color patch #cdb48e rough=0.8
+  color dark #2b2420 rough=0.8
+  on nose
+  paint ball at=0.95,0.50,0 size=0.17,0.2,0.22 blend=0.01 color=dark
+  on ear
+  paint ball at=0.73,0.65,0.11 size=0.07,0.1,0.07 blend=0.004 color=dark
+end
+
+def wolf "a grey wolf" like=any base=wolf height=0.8 look=45 eye=0.85
+  color coat #7d766c surface=fur length=0.014*animal_long lie=0.97 size=0.005*animal_long
+  color light #d8d0c2 surface=fur length=0.014*animal_long lie=0.97 size=0.005*animal_long
+  color dark #3a3632 surface=fur length=0.012*animal_long lie=0.97 size=0.005*animal_long
+  color eye #c39a3a rough=0.06
+  on nose
+  paint ball at=0.997,0.492,0 size=0.028,0.03,0.034 blend=0.001 color=nose
+  on head
+  paint ball at=0.905,0.565,0.044 size=0.036,0.022,0.024 pair blend=0.002 color=lid
+  on jaw
+  paint ball at=0.935,0.483,0 size=0.10,0.022,0.045 blend=0.002 color=mouth
+  marks
+  on head
+  paint ball at=0.94,0.475,0 size=0.14,0.05,0.09 blend=0.008 color=light
+  paint ball at=0.86,0.50,0.075 size=0.09,0.10,0.07 pair blend=0.01 color=light
+  on chest
+  paint ball at=0.68,0.31,0 size=0.26,0.16,0.14 blend=0.015 color=light
+  on spine
+  paint ball at=0.46,0.27,0 size=0.36,0.07,0.16 blend=0.015 color=light
+  paint ball at=0.46,0.62,0 size=0.62,0.10,0.13 blend=0.02 color=dark
+  on knee foot
+  paint ball at=0.17,0.14,0.05 size=0.16,0.34,0.16 blend=0.03 color=light
+  on elbow hand
+  paint ball at=0.70,0.13,0.05 size=0.22,0.34,0.16 blend=0.03 color=light
+  on tail3
+  paint ball at=0.03,0.19,0 size=0.1,0.1,0.1 blend=0.01 color=dark
+end
+
+def fox "a red fox" like=wolf height=0.38 bulk=0.8,0.85 thick=0.72 leg=0.85 head=1.0 muzzle=0.95 ear=1.6 tail=1.15 brush=1.5
+  color coat #b85a22 surface=fur length=0.014*animal_long lie=0.97 size=0.005*animal_long
+  color light #f0e8da surface=fur length=0.014*animal_long lie=0.97 size=0.005*animal_long
+  marks
+  on spine
+  paint ball at=0.46,0.62,0 size=0.8,0.14,0.2 blend=0.02 color=coat
+  paint ball at=0.66,0.40,0.13 size=0.3,0.3,0.16 pair blend=0.01 color=coat
+  on foot toe knee
+  paint ball at=0.19,0.06,0.05 size=0.2,0.24,0.2 blend=0.012 color=dark
+  on hand fingers elbow
+  paint ball at=0.73,0.06,0.05 size=0.2,0.24,0.2 blend=0.012 color=dark
+  on ear
+  paint ball at=0.825,0.66,0.062 size=0.02,0.09,0.06 blend=0.003 color=dark
+  on tail3
+  paint ball at=0.03,0.19,0 size=0.12,0.10,0.12 blend=0.006 color=light
+end
+
+def german_shepherd "a sheepdog, black and tan" like=wolf height=0.62 bulk=0.9 ear=1.35 tail=1.05
+  color coat #a8713c surface=fur length=0.01*animal_long lie=0.98 size=0.004*animal_long
+  color light #b98548 surface=fur length=0.01*animal_long lie=0.98 size=0.004*animal_long
+  color dark #1e1a18 surface=fur length=0.01*animal_long lie=0.98 size=0.004*animal_long
+  color eye #5a3818 rough=0.06
+  marks
+  on spine
+  paint ball at=0.42,0.58,0 size=0.62,0.26,0.4 blend=0.012 color=dark
+  on nose
+  paint ball at=0.96,0.50,0 size=0.12,0.12,0.12 blend=0.008 color=dark
+end
+
+// ---- horses
+
+def horse "a brown horse" like=any base=horse height=1.6 look=78
+  color coat #7a4524 rough=0.62
+  color light #efe7da rough=0.62
+  color mane #241a15 surface=hair size=0.003*animal_long
+  on toe
+  paint box at=0.20,0.015,0.08 size=0.2,0.045,0.2 color=hoof
+  on fingers
+  paint box at=0.525,0.015,0.08 size=0.16,0.045,0.2 color=hoof
+  on head
+  paint ball at=0.925,0.605,0.044 size=0.036,0.024,0.024 pair blend=0.002 color=lid
+  on nose
+  paint ball at=0.975,0.46,0 size=0.06,0.06,0.10 blend=0.02 color=dark
+  marks
+  on nose head
+  paint ball at=0.965,0.57,0 size=0.05,0.18,0.026 turn=22,0,0 blend=0.002 color=light
+  on foot
+  paint box at=0.17,0.062,0.08 size=0.16,0.06,0.2 blend=0.004 color=light
+end
+
+def zebra "a zebra" like=horse height=1.3 leg=0.9 head=1.05 neck=0.9 ear=1.3
+  color coat #f0ece2 rough=0.62 stripes=#1b1816 every=0.036*animal_long amount=0.48
+  color mane #1b1816 surface=hair size=0.003*animal_long
+  marks
+  on nose head
+  paint ball at=0.965,0.57,0 size=0.06,0.2,0.04 turn=22,0,0 color=coat
+  on foot
+  paint box at=0.17,0.062,0.08 size=0.2,0.08,0.24 color=coat
+end
+
+def donkey "a donkey" like=horse height=1.1 leg=0.85 head=1.2 neck=0.8 ear=2.2 bulk=0.95
+  color coat #8d8379 surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long
+  marks
+  on nose
+  paint ball at=0.97,0.48,0 size=0.10,0.10,0.14 blend=0.012 color=light
+  on nose head
+  paint ball at=0.955,0.60,0 size=0.05,0.14,0.05 turn=22,0,0 color=coat
+  on foot
+  paint box at=0.17,0.062,0.08 size=0.2,0.08,0.24 color=coat
+end
+
+def pony "a small shaggy horse" like=horse height=1.05 leg=0.72 bulk=1.15,1.05 thick=1.15 head=1.12 neck=0.85
+  color coat #a9743f surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long
+  color mane #e4d3b4 surface=hair size=0.003*animal_long
+end
+
+// ---- cattle, deer, antelopes, camels
+
+def cow "a black and white cow" like=any base=cow height=1.45 look=75
+  color coat #f1ece2 rough=0.62
+  color dark #1f1b1a rough=0.62
+  color skin_pink #cf9c90 rough=0.55
+  on toe
+  paint box at=0.11,0.01,0.08 size=0.2,0.05,0.2 color=hoof
+  on fingers
+  paint box at=0.645,0.01,0.08 size=0.2,0.05,0.2 color=hoof
+  on head
+  paint ball at=0.885,0.525,0.058 size=0.036,0.022,0.024 pair blend=0.002 color=lid
+  paint ball at=0.885,0.605,0.10 size=0.10,0.075,0.12 pair blend=0.003 color=horn
+  on nose
+  paint ball at=0.995,0.445,0 size=0.05,0.06,0.09 blend=0.004 color=skin_pink
+  on hips
+  paint ball at=0.185,0.245,0 size=0.13,0.09,0.12 blend=0.006 color=skin_pink
+  marks
+  on spine
+  paint ball at=0.36,0.52,0.10 size=0.26,0.28,0.2 blend=0.004 color=dark
+  paint ball at=0.42,0.40,-0.13 size=0.2,0.24,0.16 blend=0.004 color=dark
+  on hips
+  paint ball at=0.08,0.50,-0.07 size=0.22,0.2,0.2 blend=0.004 color=dark
+  paint ball at=0.12,0.36,0.14 size=0.13,0.15,0.1 blend=0.004 color=dark
+  on chest
+  paint ball at=0.60,0.52,-0.08 size=0.17,0.26,0.2 blend=0.004 color=dark
+  on head
+  paint ball at=0.86,0.50,0.085 size=0.14,0.17,0.12 pair blend=0.004 color=dark
+end
+
+def bull "a brown bull" like=cow height=1.6 bulk=1.12,1.05 thick=1.1 neck=0.9 head=1.05 marks=0
+  color coat #5a2f1c rough=0.62
+  color skin_pink #5e4238 rough=0.55
+end
+
+def deer "a doe" like=any base=doe height=0.95 look=75 eye=1.05
+  color coat #9a6a40 surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long
+  color light #eadfcb surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long
+  on nose
+  paint ball at=0.995,0.755,0 size=0.03,0.03,0.04 blend=0.001 color=nose
+  on toe
+  paint ball at=0.135,0.005,0.05 size=0.11,0.07,0.12 color=hoof
+  on fingers
+  paint ball at=0.555,0.005,0.05 size=0.11,0.07,0.12 color=hoof
+  marks
+  on spine
+  paint ball at=0.35,0.37,0 size=0.36,0.07,0.12 blend=0.015 color=light
+  on hips
+  paint ball at=0.03,0.55,0 size=0.09,0.17,0.13 blend=0.01 color=light
+  on neck2
+  paint ball at=0.82,0.70,0 size=0.10,0.10,0.06 blend=0.01 color=light
+  on nose
+  paint ball at=0.95,0.715,0 size=0.12,0.03,0.06 blend=0.006 color=light
+end
+
+def fawn "a young deer with white spots" like=deer height=0.5 bulk=0.85 head=1.25 leg=1.1 neck=0.75 muzzle=0.75 eye=1.3 ear=1.2
+  color coat #a86f3f surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long spots=#f0e6d2 every=0.05*animal_long amount=0.28
+end
+
+def stag "a stag with antlers" like=any base=stag height=1.3 look=75
+  color coat #7d5233 surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long
+  color light #cdb995 surface=fur length=0.006*animal_long lie=1 size=0.003*animal_long
+  color horn #8f7a5c surface=horn rough=0.6
+  on nose
+  paint ball at=0.995,0.765,0 size=0.03,0.03,0.045 blend=0.001 color=nose
+  on toe
+  paint ball at=0.075,0.005,0.05 size=0.12,0.06,0.12 color=hoof
+  on fingers
+  paint ball at=0.60,0.005,0.05 size=0.12,0.06,0.12 color=hoof
+  marks
+  on hips
+  paint ball at=0.01,0.52,0 size=0.09,0.2,0.14 blend=0.01 color=light
+  on neck neck2
+  paint ball at=0.80,0.62,0 size=0.26,0.24,0.24 blend=0.04 color=dark
+end
+
+def antelope "an oryx with long straight horns" like=any base=oryx height=1.2 look=78
+  color coat #b3a08a surface=fur length=0.003*animal_long lie=1 size=0.002*animal_long
+  color light #f1ebe0 surface=fur length=0.003*animal_long lie=1 size=0.002*animal_long
+  color horn #3b332d surface=horn rough=0.45
+  on toe
+  paint box at=0.04,0.01,0.05 size=0.14,0.05,0.2 color=hoof
+  on fingers
+  paint box at=0.63,0.01,0.05 size=0.14,0.05,0.2 color=hoof
+  on head
+  paint ball at=0.76,0.92,0.05 size=0.05,0.34,0.10 turn=36,0,0 pair color=horn
+  marks
+  on nose head
+  paint ball at=0.98,0.61,0 size=0.10,0.08,0.10 blend=0.004 color=light
+  paint ball at=0.94,0.70,0 size=0.08,0.10,0.05 turn=35,0,0 blend=0.003 color=dark
+  paint ball at=0.915,0.69,0.04 size=0.035,0.14,0.05 turn=25,0,0 pair blend=0.003 color=dark
+  on spine
+  paint ball at=0.40,0.335,0 size=0.42,0.08,0.2 blend=0.003 color=light
+  paint ball at=0.42,0.39,0.12 size=0.42,0.025,0.1 pair blend=0.002 color=dark
+  on elbow
+  paint ball at=0.605,0.36,0.05 size=0.10,0.12,0.14 blend=0.003 color=dark
+  on foot
+  paint box at=0.03,0.13,0.05 size=0.14,0.2,0.2 blend=0.01 color=light
+  on hand
+  paint box at=0.60,0.13,0.05 size=0.14,0.2,0.2 blend=0.01 color=light
+  on tail2 tail3
+  paint ball at=0.03,0.38,0 size=0.08,0.2,0.08 blend=0.004 color=dark
+end
+
+def camel "a camel with one hump" like=any base=camel height=1.9 look=78
+  color coat #b98f5e surface=fur length=0.005*animal_long lie=1 size=0.003*animal_long
+  color nose #6b5240 rough=0.6
+  on head
+  paint ball at=0.878,0.722,0.029 size=0.03,0.020,0.022 pair blend=0.002 color=lid
+end
+
+// ---- heavy ones
+
+def bear "a brown bear" like=any base=bear height=1.0 look=45 eye=0.9
+  color coat #5b3d28 surface=fur length=0.018*animal_long lie=0.95 size=0.006*animal_long
+  color light #8a6a49 surface=fur length=0.01*animal_long lie=0.97 size=0.005*animal_long
+  color claw #2a2320 rough=0.4
+  on nose
+  paint ball at=0.995,0.25,0 size=0.04,0.045,0.055 blend=0.002 color=nose
+  marks
+  on nose
+  paint ball at=0.97,0.225,0 size=0.10,0.10,0.11 blend=0.015 color=light
+end
+
+def polar_bear "a polar bear" like=bear height=1.3 neck=1.25 head=0.92
+  color coat #ece7da surface=fur length=0.014*animal_long lie=0.96 size=0.006*animal_long
+  color light #ece7da surface=fur length=0.01*animal_long lie=0.97 size=0.005*animal_long
+end
+
+def panda "a giant panda" like=bear height=0.75 bulk=1.12 head=1.25 muzzle=0.75 leg=0.9 ear=1.2
+  color coat #ece8df surface=fur length=0.016*animal_long lie=0.96 size=0.006*animal_long
+  color light #ece8df surface=fur length=0.01*animal_long lie=0.97 size=0.005*animal_long
+  color dark #1b1919 surface=fur length=0.016*animal_long lie=0.96 size=0.006*animal_long
+  marks
+  on head
+  paint ball at=0.92,0.29,0.06 size=0.06,0.05,0.05 turn=-30,0,0 pair blend=0.004 color=dark
+  on ear
+  paint ball at=0.86,0.37,0.085 size=0.07,0.08,0.07 blend=0.003 color=dark
+  on arm elbow hand fingers
+  paint ball at=0.59,0.14,0.11 size=0.26,0.52,0.26 blend=0.01 color=dark
+  on chest
+  paint ball at=0.59,0.40,0 size=0.16,0.34,0.5 blend=0.01 color=dark
+  on knee foot toe
+  paint ball at=0.16,0.06,0.10 size=0.3,0.32,0.24 blend=0.01 color=dark
+end
+
+def boar "a wild boar" like=any base=boar height=0.9 look=70
+  color coat #4a3a2e surface=fur length=0.016*animal_long lie=0.95 size=0.005*animal_long
+  color nose #6a4c46 rough=0.5
+  color horn #e8dfc8 rough=0.3
+  on nose
+  paint ball at=1.0,0.255,0 size=0.03,0.07,0.09 blend=0.003 color=nose
+  paint ball at=0.962,0.29,0.055 size=0.03,0.05,0.04 pair color=horn
+  on toe
+  paint box at=0.17,0.0,0.06 size=0.12,0.07,0.2 color=hoof
+  on fingers
+  paint box at=0.49,0.0,0.06 size=0.12,0.05,0.2 color=hoof
+end
+
+def pig "a pink pig" like=boar height=0.8 bulk=1.15,1.05 leg=0.72 thick=1.15 muzzle=0.75 ear=1.2 tail=0.5
+  color coat #dda695 rough=0.6 surface=pores
+  color nose #cf8d80 rough=0.5
+  color horn #dda695 rough=0.6
+end
+
+def rhino "a white rhinoceros" like=any base=rhino height=1.7 look=80
+  color coat #827c74 surface=skin rough=0.8
+  color horn #5f564b surface=horn rough=0.6
+  on nose head
+  paint ball at=0.965,0.25,0 size=0.12,0.15,0.09 blend=0.006 color=horn
+  paint ball at=0.875,0.275,0 size=0.05,0.06,0.06 blend=0.006 color=horn
+end
+
+// ---- small ones
+
+def rabbit "a brown rabbit or hare" like=any base=rabbit height=0.2 look=78
+  color coat #8c6d4f surface=fur length=0.012*animal_long lie=0.97 size=0.005*animal_long
+  color light #efe6d8 surface=fur length=0.012*animal_long lie=0.97 size=0.005*animal_long
+  color nose #b07a70 rough=0.5
+  color inner #c99a8a rough=0.7
+  on nose
+  paint ball at=0.995,0.47,0 size=0.02,0.022,0.028 blend=0.002 color=nose
+  marks
+  on tail tail2
+  paint ball at=0.0,0.45,0 size=0.07,0.2,0.12 blend=0.006 color=light
+  on spine
+  paint ball at=0.42,0.23,0 size=0.42,0.08,0.18 blend=0.015 color=light
+  on nose
+  paint ball at=0.97,0.40,0 size=0.10,0.05,0.10 blend=0.01 color=light
+end
+
+def mouse "a grey mouse or rat" like=any base=mouse height=0.035 look=72 pupil=1.6,1.6
+  color coat #857c74 surface=fur length=0.008*animal_long lie=0.97 size=0.004*animal_long
+  color inner #d3a398 rough=0.6
+  color nose #cf938a rough=0.5
+  on nose
+  paint ball at=0.995,0.03,0 size=0.03,0.03,0.03 blend=0.002 color=nose
+  on tail tail2 tail3
+  paint ball at=0.17,0.03,0 size=0.44,0.10,0.06 blend=0.004 color=inner
+  on fingers hand
+  paint ball at=0.49,0.0,0.05 size=0.09,0.05,0.09 blend=0.004 color=inner
+  paint ball at=0.77,0.0,0.05 size=0.08,0.05,0.09 blend=0.004 color=inner
+end
+
+// ---- reptiles
+
+def crocodile "a crocodile with its mouth open" like=any base=croc height=0.45 look=80 pupil=1.4,0.4
+  color coat #5a5f42 surface=scales size=0.007*animal_long rough=0.7
+  color light #b9b48c surface=scales size=0.007*animal_long rough=0.7
+  color mouth #c98f7c rough=0.5
+  color tooth #efe8d2 rough=0.3
+  color eye #b79a35 rough=0.06
+  on jaw head
+  paint hull 0.86,0.115,0.05 0.86,0.115,-0.05 1.0,0.155,0.012 1.0,0.155,-0.012 1.0,0.085,0.012 1.0,0.085,-0.012 0.86,0.10,0.05 0.86,0.10,-0.05 color=mouth
+  marks
+  on spine
+  paint ball at=0.60,0.045,0 size=0.6,0.05,0.2 blend=0.01 color=light
+end
+
+def lizard "a lizard" like=any base=lizard long=0.3 look=78
+  color coat #6f7d3a surface=scales size=0.006*animal_long rough=0.6
+  color light #c9c48e surface=scales size=0.006*animal_long rough=0.6
+  marks
+  on spine
+  paint ball at=0.62,0.0,0 size=0.8,0.05,0.14 blend=0.01 color=light
+end
+
+def turtle "a turtle with a domed shell" like=any base=turtle long=0.35 look=70
+  color coat #6d7544 surface=skin rough=0.7
+  color shell #5a4527 surface=horn rough=0.45
+  color rim #8a7440 surface=horn rough=0.5
+  on spine
+  paint hull 0.09,0.125,0 0.2,0.106,0.22 0.2,0.106,-0.22 0.48,0.088,0.30 0.48,0.088,-0.30 0.75,0.104,0.2 0.75,0.104,-0.2 0.865,0.128,0 0.1,0.4,0 0.86,0.4,0 0.48,0.4,0.3 0.48,0.4,-0.3 color=shell
+  paint hull 0.09,0.125,0 0.2,0.106,0.22 0.2,0.106,-0.22 0.48,0.088,0.30 0.48,0.088,-0.30 0.75,0.104,0.2 0.75,0.104,-0.2 0.865,0.128,0 0.09,0.148,0 0.48,0.12,0.3 0.48,0.12,-0.3 0.86,0.150,0 color=rim
+end
+
+def softshell_turtle "a turtle with a flat smooth shell and a long neck" like=any base=softshell long=0.6 look=65 eye=0.9
+  color coat #868155 surface=skin rough=0.55
+  color shell #6b5a36 surface=skin rough=0.5
+  color rim #a3935f surface=skin rough=0.5
+  color spot #3d3018 surface=skin rough=0.5
+  color light #d3c89a surface=skin rough=0.55
+  color eye #c9b24a rough=0.06
+  on spine
+  paint hull 0.063,0.088,0 0.141,0.075,0.155 0.141,0.075,-0.155 0.339,0.062,0.215 0.339,0.062,-0.215 0.53,0.073,0.145 0.53,0.073,-0.145 0.61,0.09,0 0.07,0.3,0 0.607,0.3,0 0.339,0.3,0.215 0.339,0.3,-0.215 color=rim
+  paint ball at=0.335,0.12,0 size=0.49,0.16,0.38 blend=0.012 color=shell
+  marks
+  on spine
+  for k 0..34
+    paint ball at=0.335+0.24*sqrt((k+0.5)/35)*cos(k*137.5),0.13,0.19*sqrt((k+0.5)/35)*sin(k*137.5) size=0.016+0.009*odd(k),0.2,0.018 blend=0.004 color=spot
+  end
+  on neck neck2
+  paint ball at=0.70,0.03,0 size=0.36,0.07,0.09 blend=0.012 color=light
+  on head
+  line 0.955,0.112,0.016 0.90,0.119,0.036 0.86,0.115,0.041 0.80,0.105,0.034 width=0.007 pair color=spot
+end
+
+// ---- birds
+
+def pigeon "a pigeon or dove" like=any base=pigeon long=0.33 look=80
+  color coat #8b919b surface=feathers size=0.03*animal_long
+  color dark #3b4048 surface=feathers size=0.03*animal_long
+  color neck_green #4f6e62 surface=feathers size=0.025*animal_long rough=0.4
+  color horn #4a4140 rough=0.4
+  color foot #b0554a rough=0.6
+  color eye #d2742a rough=0.06
+  on nose
+  paint ball at=0.985,0.632,0 size=0.05,0.05,0.05 color=horn
+  on knee foot toe
+  paint box at=0.60,0.04,0.08 size=0.4,0.10,0.3 color=foot
+  marks
+  on neck
+  paint ball at=0.84,0.50,0 size=0.22,0.14,0.26 blend=0.02 color=neck_green
+  on hips
+  paint ball at=0.42,0.34,0.13 size=0.035,0.24,0.14 turn=30,0,0 pair blend=0.004 color=dark
+  paint ball at=0.50,0.38,0.13 size=0.03,0.2,0.14 turn=30,0,0 pair blend=0.004 color=dark
+  on tail2
+  paint ball at=0.04,0.12,0 size=0.12,0.14,0.2 blend=0.006 color=dark
+end
+
+def raven "a raven with spread wings" like=any base=raven long=0.6 look=80
+  color coat #1d1e24 surface=feathers size=0.03*animal_long rough=0.45
+  color horn #17161a rough=0.35
+  on nose
+  paint ball at=0.96,0.60,0 size=0.12,0.08,0.08 color=horn
+  on knee foot toe
+  paint box at=0.62,0.05,0.08 size=0.5,0.20,0.3 color=horn
+end
+
+def eagle "an eagle with spread wings, brown with a white head" like=raven long=0.9 bulk=1.1 thick=1.5 head=0.95
+  color coat #4a3324 surface=feathers size=0.035*animal_long
+  color light #f1ece0 surface=feathers size=0.03*animal_long
+  color horn #e2ab2e rough=0.35
+  color eye #e3bf4a rough=0.06
+  marks
+  on head
+  paint ball at=0.83,0.62,0 size=0.24,0.24,0.24 blend=0.006 color=light
+  paint ball at=0.96,0.60,0 size=0.12,0.08,0.08 color=horn
+  on tail2
+  paint ball at=0.06,0.06,0 size=0.26,0.2,0.3 turn=-40,0,0 blend=0.006 color=light
+end
+
+def rooster "a rooster" like=any base=rooster tall=0.6 look=80
+  color coat #a8481e surface=feathers size=0.03*animal_long
+  color dark #1f2a26 surface=feathers size=0.035*animal_long rough=0.4
+  color gold #d99432 surface=feathers size=0.03*animal_long
+  color comb #c02a22 rough=0.5
+  color horn #d9b060 rough=0.4
+  on head
+  paint ball at=0.91,1.13,0 size=0.2,0.13,0.08 color=comb
+  paint ball at=0.94,0.965,0 size=0.07,0.12,0.12 color=comb
+  on nose
+  paint ball at=0.985,1.03,0 size=0.05,0.05,0.05 color=horn
+  on knee foot toe
+  paint box at=0.65,0.08,0.08 size=0.4,0.22,0.3 color=horn
+  marks
+  on neck
+  paint ball at=0.80,0.86,0 size=0.34,0.40,0.34 blend=0.02 color=gold
+  on spine
+  paint ball at=0.68,0.40,0 size=0.6,0.36,0.6 blend=0.02 color=dark
+  on tail
+  paint ball at=0.15,0.62,0 size=0.6,0.7,0.5 blend=0.01 color=dark
+end
+
+// ---- fish
+
+def carp "a carp, or any fish of that build" like=any base=carp long=0.45 look=88 eye=0.8
+  color coat #8c8a55 surface=scales size=0.022*animal_long rough=0.35
+  color light #e2d8b0 surface=scales size=0.022*animal_long rough=0.35
+  color fin_red #a8542c rough=0.5
+  color eye #d8b64a rough=0.06
+  on tail2 tail3
+  paint ball at=0.04,0.23,0 size=0.22,0.5,0.1 blend=0.01 color=fin_red
+  on hips
+  paint ball at=0.32,0.10,0 size=0.22,0.19,0.1 blend=0.01 color=fin_red
+  on spine
+  paint ball at=0.42,0.51,0 size=0.3,0.18,0.1 blend=0.01 color=fin_red
+  paint ball at=0.57,0.04,0 size=0.2,0.18,0.2 blend=0.01 color=fin_red
+  marks
+  on spine
+  paint ball at=0.60,0.16,0 size=0.7,0.12,0.2 blend=0.03 color=light
+end
+
+def goldfish "a goldfish" like=carp long=0.12 bulk=1.25,1.05 eye=1.2
+  color coat #e8761c surface=scales size=0.022*animal_long rough=0.3
+  color light #f6c57e surface=scales size=0.022*animal_long rough=0.3
+  color fin_red #f0a04a rough=0.45
+end
+
+def pike "a pike, long and with a flat snout" like=any base=pike long=0.8 look=85 eye=0.85
+  color coat #5f6b3c surface=scales size=0.012*animal_long rough=0.35 spots=#b9b878 every=0.03*animal_long amount=0.3
+  color light #ddd6b0 surface=scales size=0.012*animal_long rough=0.35
+  color eye #d8b64a rough=0.06
+  marks
+  on spine
+  paint ball at=0.55,0.07,0 size=0.9,0.05,0.12 blend=0.012 color=light
+end

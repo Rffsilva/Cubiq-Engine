@@ -1,0 +1,65 @@
+// The poses of animals. All angles are in degrees, nose up or leg forward
+// when above 0. A word is of both sides, or with _l or _r of one.
+//
+// up=0.6            height of the hips, 1 as standing
+// pitch=50          the whole body turned about the hips
+// spine=10 chest= neck= neck2= head= jaw= tail= tail2= tail3= ear= wing= ...
+//                   a joint against the one before it: bend, or bend,yaw,roll
+//                   (yaw to the right, roll to the right)
+// back=0.1,0,20     a hind foot on the ground: how far ahead of where it
+//                   stands and how high, in lengths of the leg, and the turn
+//                   of its lowest long bone; a fourth number tips the toes
+// front=            the same for a forefoot
+// free_back=a,b,c,d a leg in the air: the turn of each of its bones, thigh
+//                   first, from where it hangs when standing
+// free_front=       the same for a foreleg
+// flat_back=1       lays the lowest long bone on the ground (0 to 1), in
+//                   place of the third number of back=
+// belly=1           the hips as low as the belly allows, in place of up=;
+//                   less than 1 is lower, for a pitch with the nose up
+// float=1           does not stand on the ground
+// A tail that would reach into the ground lies on it.
+
+pose stand "as it stands"
+
+pose walk "a quiet step"
+  back_r=0.24,0,14 back_l=-0.22,0.05,-28,-25 front_r=-0.22,0,-16,0 front_l=0.2,0.10,-30,-30
+  neck=-4 head=2 tail=6 tail2=6
+
+pose run "a stretched gallop"
+  up=1.02 pitch=3 spine=4 chest=-3 neck=-12 neck2=-4 head=8
+  back_r=-0.55,0.26,-55,-50 back_l=-0.42,0.16,-50,-40 front_r=0.72,0.42,38,10 front_l=0.5,0.30,20,0
+  tail=-38 tail2=-10 tail3=-6 ear=-20
+
+pose sit "on its haunches, forelegs straight"
+  up=0.36 pitch=46 spine=8 chest=-4 neck=-16 neck2=-8 head=-28
+  back=0.18,0 flat_back=1 front=0.02,0,0,0 tail2=-10 tail3=-10
+
+pose lie "on its belly, forelegs in front"
+  belly=0.85 pitch=8 spine=2 neck=4 head=-8
+  back=0.22,0 flat_back=1 front=0.5,0.02 flat_front=1 tail2=-10
+
+pose upright "standing on its hind legs, forelegs raised"
+  up=0.92 pitch=76 spine=4 chest=-6 neck=-26 neck2=-10 head=-42
+  back_r=0.16,0,-6,0 back_l=-0.02,0,-4,0
+  free_front_r=78,122,132,118 free_front_l=48,92,108,92 tail=-46 tail2=8 tail3=30
+
+pose rear "rearing up on bent hind legs"
+  up=0.80 pitch=46 spine=3 chest=2 neck=-14 neck2=-6 head=-20
+  back_r=0.36,0,-14,0 back_l=0.22,0,-14,0
+  free_front_r=78,14,-36,-50 free_front_l=52,-14,-60,-70 tail=-20 tail2=-10
+
+pose graze "head down to the ground"
+  neck=-46 neck2=-28 head=-12 front_r=0.14,0,6 front_l=-0.08,0,-6
+
+pose crouch "low and tense, ready to spring"
+  up=0.66 pitch=-6 neck=4 head=8 back=0.1,0,-26,0 front=0.14,0,14,0 tail=12 tail2=14
+
+pose swim "a bend through the body, off the ground"
+  spine=0,8,0 chest=0,8,0 neck=0,4,0 head=0,4,0 tail=0,14,0 tail2=0,16,0 tail3=0,16,0 float=1
+
+pose fly "legs drawn up, off the ground"
+  free_back=-70,-95,-70,-60 neck=-6 head=6 float=1
+
+pose look "head raised and turned to the side"
+  neck=8,18,0 neck2=4,14,0 head=-6,28,0

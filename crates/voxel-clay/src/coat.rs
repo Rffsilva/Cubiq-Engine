@@ -223,14 +223,18 @@ fn lock(f: &Field, g: &Group, mesh: &Mesh, t: usize, k: u32, coat: Vec3, larger:
     if f.solid(tip, long) < -size * 0.6 || f.solid(mid, long) < -size * 0.6 {
         return None;
     }
-    let half = side * size * (0.32 + luck(6) * 0.2);
+    // Short hair lies close: slim locks of nearly one tone. Wide ones with
+    // light and dark ends would look like flakes. So would locks that stand
+    // for many.
+    let calm = ((coat.y / coat.x.max(1e-6)) / 6.0).clamp(0.15, 1.0) / larger;
+    let half = side * (size * (0.32 + luck(6) * 0.2)).min(long * 0.17);
     let low = n * size * 0.16;
     let v = mesh.faces[t].map(|i| mesh.paint[i as usize]);
     let base = v[0].mix(v[1], a / (1.0 - b).max(1e-6)).mix(v[2], b);
-    let shade = 1.0 + (luck(7) - 0.5) * 0.16;
+    let shade = 1.0 + (luck(7) - 0.5) * 0.16 * calm;
     let tone = |k: f32| {
         let mut c = base;
-        c.rgb = (c.rgb * shade * k).clamp(Vec3::ZERO, Vec3::ONE);
+        c.rgb = (c.rgb * shade * (1.0 + (k - 1.0) * calm)).clamp(Vec3::ZERO, Vec3::ONE);
         c
     };
     Some(Lock {
@@ -238,7 +242,7 @@ fn lock(f: &Field, g: &Group, mesh: &Mesh, t: usize, k: u32, coat: Vec3, larger:
         paint: [tone(0.86), tone(0.98), tone(1.09), tone(0.98)],
         part: it.part as u32,
         // Lit as the skin is, each a little its own way.
-        way: (n + side * (luck(8) - 0.5) * 0.7 + way * (luck(9) - 0.3) * 0.25).normalize(),
+        way: (n + (side * (luck(8) - 0.5) * 0.7 + way * (luck(9) - 0.3) * 0.25) * calm).normalize(),
     })
 }
 

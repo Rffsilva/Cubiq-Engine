@@ -81,6 +81,9 @@ impl Figure {
         let plain = corners.clone();
         define(b, &mut corners, p);
         fit(b, &plain, &mut corners);
+        if p.heels > 0.0 {
+            on_heels(b, &mut corners, p.heels);
+        }
         let smooth = normals(b, &corners);
         let at: Vec<Vec3> = b
             .corner
@@ -256,13 +259,13 @@ fn used(b: &Base, part: &str) -> Vec<usize> {
 /// `at`), and lies close over the shoulders: there it stands off the most,
 /// and would puff up.
 fn fit(b: &Base, from: &[Vec3], at: &mut [Vec3]) {
-    // Which corner of the skin is under each corner of the tights: the same
-    // for everybody.
+    // Which corner of the skin is under each corner of the tights, on
+    // the plain body: the same for everybody, whoever is made first.
     static UNDER: std::sync::OnceLock<Vec<(usize, usize)>> = std::sync::OnceLock::new();
     let under = UNDER.get_or_init(|| {
         let skin = used(b, "skin");
         let near = |i: usize| {
-            let far = |s: &usize| (from[*s] - from[i]).length_squared();
+            let far = |s: &usize| (b.corners[*s] - b.corners[i]).length_squared();
             skin.iter().copied().min_by(|p, q| far(p).total_cmp(&far(q)))
         };
         used(b, "tights").into_iter().filter_map(|i| Some((i, near(i)?))).collect()
@@ -363,6 +366,37 @@ fn tangents(at: &[Vec3], normal: &[Vec3], uv: &[Vec2], parts: &[Part]) -> Vec<Ve
 }
 
 /// The joints, set to hang and stand straight.
+/// Raises the heels off the floor: each foot turns on its ball, the toes
+/// stay flat, and all above the ankles is lifted.
+fn on_heels(b: &Base, at: &mut [Vec3], high: f32) {
+    let joint = |n: &str| {
+        b.joints
+            .iter()
+            .find(|j| j.name == n)
+            .map_or(Vec3::ZERO, |j| Base::middle(at, &j.cube))
+    };
+    let (ankle, ball) = (joint("foot_r"), joint("toe_r"));
+    let soft = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        v * v * (3.0 - 2.0 * v)
+    };
+    let back = b.parts[0].levels[0].iter().flatten().map(|i| at[b.corner[*i as usize] as usize]);
+    let back = back.filter(|c| c.y < 0.03).map(|c| c.x).fold(f32::MAX, f32::min);
+    let mid = Vec2::new(ball.x, 0.012);
+    let whole = (high / (mid.x - back - 0.02).max(0.05)).clamp(0.0, 0.85).asin();
+    let turned = |p: Vec3, by: f32| {
+        let v = Vec2::from_angle(-by).rotate(Vec2::new(p.x, p.y) - mid) + mid;
+        Vec3::new(v.x, v.y, p.z)
+    };
+    let up = turned(ankle, whole) - ankle;
+    for c in at.iter_mut() {
+        let foot = turned(*c, whole * soft((ball.x + 0.022 - c.x) / 0.044));
+        let leg = soft((c.y - ankle.y + 0.02) / 0.055);
+        // The body stays over the place where it was.
+        *c = foot.lerp(*c + up, leg) - Vec3::X * up.x;
+    }
+}
+
 fn joints(b: &Base, at: &[Vec3]) -> Vec<Joint> {
     let p: Vec<Vec3> = b.joints.iter().map(|j| Base::middle(at, &j.cube)).collect();
     let find = |n: &str| b.joints.iter().position(|j| j.name == n).expect("the base has this joint");

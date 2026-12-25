@@ -147,7 +147,7 @@ pub fn of(f: &Field, g: &Group, cell: f32, long: f32) -> Option<Faces> {
     }
     let it = &m.items[one];
     let (mut at, mut tri) = faces(it)?;
-    let relief = m.style.get("detail") > 0.0 && m.colours[it.colour].surface.is_relief();
+    let relief = m.style.get("detail") > 0.0 && m.colours[it.colour].is_relief();
     // Wide strokes and soft paint need corners to show on.
     let soft: Vec<(Vec3, Vec3)> = g
         .items

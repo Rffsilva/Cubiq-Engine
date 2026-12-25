@@ -4846,6 +4846,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-animal"
+version = "0.14.0"
+dependencies = [
+ "flate2",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "voxel-api"
 version = "0.14.0"
 dependencies = [
@@ -4964,6 +4974,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "voxel-animal",
  "voxel-human",
  "voxel-mesh",
 ]

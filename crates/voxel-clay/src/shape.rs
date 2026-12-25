@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use glam::{DVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{Affine3A, DVec3, Quat, Vec2, Vec3, Vec3Swizzles};
 
 use crate::letters::Letters;
 use crate::loft::Form;
@@ -57,6 +57,115 @@ pub enum Shape {
     Loft { form: Arc<Form>, plane: Plane },
     /// Block letters.
     Text(Arc<Letters>),
+    /// A flat thing bent around the up axis.
+    Wrap(Box<Wrap>),
+}
+
+/// Laid out flat, right is the way around, up stays up, and forward is the
+/// way out from the round face it lies on.
+#[derive(Clone, Debug)]
+pub struct Wrap {
+    pub what: Shape,
+    /// From the flat sheet to the shape.
+    pub back: Affine3A,
+    /// The shortest stretch of the way there.
+    pub stretch: f32,
+    pub r: f32,
+    /// It goes through the skin however far off that is: paint.
+    pub deep: bool,
+}
+
+impl Wrap {
+    fn distance(&self, p: Vec3, most: f32) -> f32 {
+        let out = p.x.hypot(p.z);
+        let mut x = out - self.r;
+        if self.deep {
+            x = x.signum() * (x.abs() - self.r * 0.4).max(0.0);
+        }
+        let around = p.z.atan2(p.x) * self.r;
+        // Nearer to the axis everything is narrower than on the sheet.
+        let k = (out / self.r).clamp(0.2, 1.0) * self.stretch;
+        let most = if most < f32::MAX * 0.1 { most / k } else { most };
+        let at = |z: f32| {
+            let q = self.back.transform_point3(Vec3::new(x, p.y, z));
+            self.what.distance_within(q, most)
+        };
+        let mut d = at(around);
+        if around.abs() > self.r {
+            d = d.min(at(around - around.signum() * std::f32::consts::TAU * self.r));
+        }
+        d * k
+    }
+
+    /// Corners all around where it lies.
+    fn corners(&self) -> Vec<Vec3> {
+        let (a, b) = self.what.bounds();
+        let there = self.back.inverse();
+        let (lo, hi) = (0..8).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), i| {
+            let c = Vec3::new([a.x, b.x][i & 1], [a.y, b.y][i >> 1 & 1], [a.z, b.z][i >> 2]);
+            let q = there.transform_point3(c);
+            (lo.min(q), hi.max(q))
+        });
+        let more = if self.deep { self.r * 0.4 } else { 0.0 };
+        let (from, to) = ((self.r + lo.x - more).max(0.0), self.r + hi.x + more);
+        let n = 32;
+        // Outside the corners, so that the round between them is inside.
+        let to = to / (((hi.z - lo.z) / self.r / n as f32).min(1.0) * 0.5).cos();
+        let mut out = Vec::new();
+        for i in 0..=n {
+            let z = lo.z + (hi.z - lo.z) * i as f32 / n as f32;
+            for r in [from, to] {
+                for y in [lo.y, hi.y] {
+                    out.push(around(Vec3::new(r - self.r, y, z), self.r));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Where a place on the flat sheet comes to lie around the up axis.
+pub fn around(p: Vec3, r: f32) -> Vec3 {
+    let (s, c) = (p.z / r).sin_cos();
+    Vec3::new((r + p.x) * c, p.y, (r + p.x) * s)
+}
+
+/// A tube on the flat sheet, bent around with it.
+pub fn tube_around(stops: &[Stop], own: Affine3A, r: f32) -> Vec<Stop> {
+    let k = own.matrix3.x_axis.length();
+    let turned = |s: &Stop| {
+        let at = own.transform_point3(s.at);
+        let side = Quat::from_rotation_y(-at.z / r) * own.transform_vector3(s.side);
+        (
+            at,
+            Stop {
+                at: around(at, r),
+                side,
+                wide: s.wide * k,
+                thin: s.thin * k,
+            },
+        )
+    };
+    let mut out = Vec::new();
+    for w in stops.windows(2) {
+        let (a, b) = (own.transform_point3(w[0].at), own.transform_point3(w[1].at));
+        let n = ((b.z - a.z).abs() / r / 0.15).ceil().clamp(1.0, 200.0) as usize;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            let mix = |a: f32, b: f32| a + (b - a) * t;
+            out.push(
+                turned(&Stop {
+                    at: w[0].at.lerp(w[1].at, t),
+                    side: w[0].side.lerp(w[1].side, t),
+                    wide: mix(w[0].wide, w[1].wide),
+                    thin: mix(w[0].thin, w[1].thin),
+                })
+                .1,
+            );
+        }
+    }
+    out.extend(stops.last().map(|s| turned(s).1));
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,18 +303,12 @@ impl Shape {
                 }
                 (k0 - 1.0) * wide.min(*tall)
             }
-            Shape::Hull { planes, round, .. } => {
-                let flat = |p: Vec3| planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max);
-                let d = flat(p);
-                if *round <= 0.0 || d <= 0.0 {
-                    return d - round;
-                }
-                (p - nearest_inside(planes, p)).length().max(d) - round
-            }
-            Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
+            Shape::Hull { .. } => self.distance_within(p, f32::MAX),
+            Shape::Many(all) => all.iter().fold(f32::MAX, |best, s| best.min(s.distance_within(p, best))),
             Shape::Skin(s) => s.distance(p),
             Shape::Loft { form, .. } => form.skin.distance(p),
             Shape::Text(t) => t.distance(p, f32::MAX),
+            Shape::Wrap(w) => w.distance(p, f32::MAX),
         }
     }
 
@@ -213,14 +316,30 @@ impl Shape {
     /// nearer than that.
     pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
         match self {
+            Shape::Hull { planes, round, .. } => {
+                let (mut d, mut out) = (f32::MIN, Vec3::Y);
+                for (n, e) in planes {
+                    let v = n.dot(p) - e;
+                    if v > d {
+                        (d, out) = (v, *n);
+                    }
+                }
+                if *round <= 0.0 || d <= 0.0 || d - round >= most {
+                    return d - round;
+                }
+                // Straight over a side there is nothing more to find.
+                let q = p - out * d;
+                if planes.iter().all(|(n, e)| n.dot(q) - e <= 1e-6) {
+                    return d - round;
+                }
+                (p - nearest_inside(planes, p)).length().max(d) - round
+            }
+            Shape::Many(all) => all.iter().fold(most, |best, s| best.min(s.distance_within(p, best))),
             Shape::Tube { stops, flat } => tube(p, stops, *flat, most),
             Shape::Text(t) => t.distance(p, most),
+            Shape::Wrap(w) => w.distance(p, most),
             Shape::Skin(s) => s.distance_within(p, most),
             Shape::Loft { form, .. } => form.skin.distance_within(p, most),
-            Shape::Hull { planes, round, .. } => {
-                let d = planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round;
-                if d >= most { d } else { self.distance(p) }
-            }
             _ => self.distance(p),
         }
     }
@@ -269,13 +388,25 @@ impl Shape {
             Shape::Skin(s) => s.bounds,
             Shape::Loft { form, .. } => form.skin.bounds,
             Shape::Text(t) => t.bounds(),
+            Shape::Wrap(w) => w.corners().iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p))),
+        }
+    }
+
+    /// The letters it is made of, if it is.
+    pub fn letters(&self) -> Option<&Arc<Letters>> {
+        match self {
+            Shape::Text(t) => Some(t),
+            Shape::Wrap(w) => w.what.letters(),
+            _ => None,
         }
     }
 
     /// About how thin its thinnest bit is.
     pub fn thinnest(&self) -> f32 {
-        let (a, b) = self.bounds();
-        let all = (b - a).min_element();
+        let all = || {
+            let (a, b) = self.bounds();
+            (b - a).min_element()
+        };
         match self {
             Shape::Tube { stops, .. } => {
                 // The thinnest typical place, not the point it ends in.
@@ -285,11 +416,13 @@ impl Shape {
             }
             Shape::Many(s) => s.iter().map(Shape::thinnest).fold(0.0, f32::max),
             Shape::Plate { half, .. } => 2.0 * half,
-            Shape::Loft { form, .. } => form.thin.min(all),
+            Shape::Loft { form, .. } => form.thin.min(all()),
             Shape::Text(t) => 2.0 * t.half.min(t.deep),
+            Shape::Wrap(w) => w.what.thinnest() * w.stretch,
             Shape::Ring { wide, tall, .. } => 2.0 * wide.min(*tall),
             Shape::Lathe { line } => {
                 // Walls: the smallest gap between far apart bits of the line.
+                let all = all();
                 let mut m = all;
                 for i in 0..line.len() {
                     for j in i + 2..line.len() {
@@ -301,7 +434,7 @@ impl Shape {
                 }
                 m
             }
-            _ => all,
+            _ => all(),
         }
     }
 }
