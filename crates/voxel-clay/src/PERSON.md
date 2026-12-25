@@ -14,6 +14,10 @@ After `man` or `woman` come any of:
 - `slim` `athletic` `strong` `heavy` `young` `old`
 - a face: `smile` `frown` `laugh` `shout`, or `smile=-1..1` and
   `mouth_open=0..1`; calm when nothing is said
+- `soft=0..1`: small chin, jaw and nose, full lips, high brows. A woman has 1
+  and a man 0 when nothing is said
+- `heels=0..0.12` (metres): stands on raised heels; `wear heels` and other
+  shoes with `high=` do it by themselves
 - `bust`: only head, neck and shoulders, on a flat closed end
 - `age=18..90`, `height=1.3..2.3` (metres), `muscle=0..1`, `weight=0..1`,
   `proportions=0..1` (0.5 is average), `female=0..1`

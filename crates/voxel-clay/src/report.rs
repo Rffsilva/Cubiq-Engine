@@ -214,6 +214,7 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
         buried(&mut r, model, big);
         thin(&mut r, model, big);
         clashes(&mut r, m, model, big);
+        under_cloth(&mut r, model);
         contrast(&mut r, model);
         proportions(&mut r, model);
         stands(&mut r, m, model);
@@ -423,6 +424,11 @@ fn floating(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
             i = s[i];
         }
         i
+    }
+    // A real body is one, also where cloth hides its skin.
+    let mut body = (0..n).filter(|p| by[*p].iter().any(|k| m.items[*k].word == crate::body::WORD));
+    if let Some(first) = body.next() {
+        body.for_each(|p| set[p] = first);
     }
     for (a, b, d) in &far {
         if *d < gap {
@@ -843,6 +849,118 @@ fn loose(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
 }
 
 /// Parts that run through others they do not hang on.
+/// Things made from shapes on somebody's body that the clothes hide or cut
+/// through: plates over a thigh or a shoulder, badges.
+fn under_cloth(r: &mut Report, model: &Model) {
+    let posed = model.posed();
+    let m = &posed;
+    let Some(body) = &m.body else { return };
+    let cloths = body.soft_cloths(m);
+    if cloths.is_empty() {
+        return;
+    }
+    for (layer, name, line) in body.outfit.iter().flat_map(|o| &o.plates) {
+        let (share, deep) = body.plate_under(m, *layer, &cloths);
+        // Wholly covered is a plate under a coat.
+        if (0.10..0.85).contains(&share) {
+            r.problems.push(Problem {
+                weight: Weight::Check,
+                kind: "under cloth",
+                text: format!(
+                    "cloth cuts through the plate on the {name}: {:.0}% of it is under the cloth, up to {deep:.3} m deep. Write the cloth after the plate to hang it over, or make it closer or shorter (cut=tight, flare=, length=).",
+                    share * 100.0
+                ),
+                line: *line,
+            });
+        }
+    }
+    let real: Vec<bool> = (0..m.parts.len())
+        .map(|p| m.items.iter().any(|i| i.part == p && i.word == crate::body::WORD))
+        .collect();
+    // What is held stands clear or not as the hand does.
+    let on_body = |mut p: usize| loop {
+        if m.parts[p].cling || m.parts[p].stem == "hand" {
+            return false;
+        }
+        if real[p] {
+            return true;
+        }
+        match m.parts[p].parent {
+            Some(up) => p = up,
+            None => return false,
+        }
+    };
+    // By part: places on the outside of its shapes, how many are under the
+    // cloth, how deep, and the first line.
+    let mut found: BTreeMap<usize, (usize, usize, f32, usize)> = BTreeMap::new();
+    let list: Vec<&Item> = m
+        .items
+        .iter()
+        .filter(|i| i.op == Op::Add && i.word != crate::body::WORD && on_body(i.part))
+        .collect();
+    let places = body.figure.posed(&body.moves(m)).0;
+    let skins = body.skins(m, &places);
+    let skin = |k: usize, p: Vec3| {
+        let near = skins[k].1.nearest_within(p, 0.10);
+        near.map_or(1.0, |(d, f, _)| {
+            let v = skins[k].0[f].map(|i| places[i as usize]);
+            let out = (v[1] - v[0]).cross(v[2] - v[0]);
+            if (p - v[0]).dot(out) < 0.0 { -d } else { d }
+        })
+    };
+    let all = spread(list, |i| {
+        let k = crate::body::limb(m, i.part);
+        let mut out = (0, 0, 0.0f32);
+        for p in skin_of(i) {
+            // Only the side that looks away from the body, under the piece
+            // that hides it most.
+            let Some(away) = crate::body::away(&skins[k], &places, p) else {
+                continue;
+            };
+            if i.distance(p + away * 0.004) <= 0.0 {
+                continue;
+            }
+            let over = cloths.iter().filter_map(|c| c.1.lies(k, p, away, 0.05));
+            let Some(up) = over.reduce(f32::min) else { continue };
+            // What is sunk in the body itself is meant to be.
+            if skin(k, p) < -0.004 {
+                continue;
+            }
+            out.0 += 1;
+            if up < -0.002 {
+                out.1 += 1;
+                out.2 = out.2.max(-up);
+            }
+        }
+        (i.part, i.line, out)
+    });
+    for (part, line, (n, under, deep)) in all {
+        let e = found.entry(part).or_insert((0, 0, 0.0, line));
+        (e.0, e.1, e.2) = (e.0 + n, e.1 + under, e.2.max(deep));
+    }
+    for (part, (n, under, deep, line)) in found {
+        let share = under as f32 / n.max(1) as f32;
+        if under < 3 || share < 0.15 {
+            continue;
+        }
+        let name = &m.parts[part].name;
+        let how = if share > 0.85 {
+            format!("'{name}' is almost all under the clothes")
+        } else {
+            format!("cloth cuts through '{name}': {:.0}% of its outside is under it", share * 100.0)
+        };
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "under cloth",
+            text: format!(
+                "{how}, up to {:.3} m deep. Move it out by that much, write `cling` after its part to lay it on the cloth, or make the cloth closer (loose=, cut=tight).",
+                deep
+            ),
+            line,
+        });
+    }
+}
+
 fn clashes(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
     let by = shapes_of(m);
     let n = m.parts.len();

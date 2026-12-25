@@ -40,6 +40,7 @@ pub mod score;
 pub mod shape;
 pub mod skin;
 pub mod smooth;
+mod stance;
 pub mod style;
 pub mod tidy;
 pub mod typical;

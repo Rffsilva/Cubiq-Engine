@@ -861,6 +861,26 @@ fn pick(text: &str, env: &Env) -> Result<Option<String>, String> {
     }))
 }
 
+/// How high the shoes are that somebody wears: of the last such line.
+fn heels(nodes: &[Node], env: &Env) -> Option<f32> {
+    let mut high = None;
+    for n in nodes {
+        let Node::Line(l) = n else { continue };
+        let kind = l.words.get(1).map(String::as_str);
+        if l.words[0] != "wear" || !matches!(kind, Some("heels" | "boots" | "sandals")) {
+            continue;
+        }
+        let said = l.words.iter().find_map(|w| w.strip_prefix("high="));
+        // What is wrong with the number is said at its own line.
+        let said = said.and_then(|v| number(v, env).ok()).map(|v| v.clamp(0.0, 0.12));
+        high = said.or((kind == Some("heels")).then_some(HEELS)).or(high);
+    }
+    high.filter(|h| *h > 0.0)
+}
+
+/// Metres, of `wear heels`.
+pub const HEELS: f32 = 0.07;
+
 impl Reader {
     fn colour(&mut self, line: &Line, name: &str, env: &Env) -> Res<usize> {
         let picked = pick(name, env).or_else(|e| fault(line, e, "for example: color=pick(i,red,white,blue)"))?;
@@ -1453,6 +1473,15 @@ impl Reader {
                     self.run(if ok { yes } else { no }, env, scope, here)?;
                 }
                 Node::Figure(l, body) => self.figure(l, body, env, scope, here)?,
+                // A body on heels stands higher, which the parts need to know.
+                Node::Line(l) if l.words[0] == "person" => match heels(nodes, env) {
+                    Some(h) if !l.words.iter().any(|w| w.starts_with("heels=")) => {
+                        let mut l = l.clone();
+                        l.words.push(format!("heels={h}"));
+                        self.line(&l, env, scope, here)?;
+                    }
+                    _ => self.line(l, env, scope, here)?,
+                },
                 Node::Line(l) => self.line(l, env, scope, here)?,
             }
         }
@@ -1547,6 +1576,37 @@ impl Reader {
                         );
                     }
                 };
+            }
+            "reach" => self.reach(l, env, scope)?,
+            "aim" => self.aim(l, env)?,
+            "grab" => self.grab(l, env, scope)?,
+            "pose" if l.words.get(1).is_some_and(|w| crate::stance::WORDS.iter().any(|k| k.0 == w)) => {
+                if self.model.body.is_none() {
+                    return fault(
+                        l,
+                        format!("`pose {}` is for a person", l.words[1]),
+                        "write it below a line like: person woman age=30",
+                    );
+                }
+                let a = Args::new(l, 2, env);
+                let side = match a.word("side").as_deref() {
+                    None => None,
+                    Some("left") => Some(0),
+                    Some("right") => Some(1),
+                    Some(w) => return fault(l, format!("side={w}: it is left or right"), "for example: pose relaxed side=left"),
+                };
+                a.done(false)?;
+                self.limbs.stance.words.push((l.words[1].clone(), side, l.n));
+            }
+            "pose" if l.words.len() == 2 && self.find(&l.words[1], scope).is_empty() => {
+                return fault(
+                    l,
+                    format!("a person cannot stand '{}'", l.words[1]),
+                    format!(
+                        "pose sit, or one of: {}; or a joint and its turn: pose arm_r swing=30",
+                        crate::stance::words()
+                    ),
+                );
             }
             "pose" => {
                 if l.words.len() < 3 {
@@ -2054,6 +2114,108 @@ impl Reader {
         self.held(l, part, hand)
     }
 
+    fn one_hand(&self, l: &Line, word: Option<&String>, example: &str) -> Res<usize> {
+        let Some(w) = word else {
+            return fault(l, "which hand?", example);
+        };
+        match self.which(l, w)?[..] {
+            [k] if self.limbs.stance.reach.iter().any(|r| r.hand == k) => {
+                fault(l, "this hand goes somewhere already", "one reach, aim or grab for each hand")
+            }
+            [k] => Ok(k),
+            _ => fault(l, "one hand at a time", example),
+        }
+    }
+
+    /// `reach hand_r at=0.4,1.2,0.1 up=front+up`.
+    fn reach(&mut self, l: &Line, env: &Env, _: &Scope) -> Res<()> {
+        let example = "for example: reach hand_r at=0.4,1.2,0.1 up=front+up";
+        let hand = self.one_hand(l, l.words.get(1), example)?;
+        let a = Args::new(l, 2, env);
+        let Some(at) = a.vec("at", false)? else {
+            return fault(l, "reach where?", example);
+        };
+        let up = direction(&a, "up")?.unwrap_or(Vec3::Y);
+        let elbow = direction(&a, "elbow")?;
+        a.done(false)?;
+        let to = crate::stance::To::At { at, up };
+        self.limbs.stance.reach.push(crate::stance::Reach {
+            hand,
+            to,
+            elbow,
+            line: l.n,
+        });
+        Ok(())
+    }
+
+    /// `aim hand_r at=5,1.4,0`: what it holds points there.
+    fn aim(&mut self, l: &Line, env: &Env) -> Res<()> {
+        let example = "for example: aim hand_r at=5,1.4,0";
+        let hand = self.one_hand(l, l.words.get(1), example)?;
+        let a = Args::new(l, 2, env);
+        let Some(at) = a.vec("at", false)? else {
+            return fault(l, "aim at what place?", example);
+        };
+        let front = match a.word("with").as_deref() {
+            None => None,
+            Some("top") => Some(false),
+            Some("front") => Some(true),
+            Some(w) => {
+                return fault(
+                    l,
+                    format!("with={w}: the top of the thing points there, or its front"),
+                    "with=top or with=front",
+                );
+            }
+        };
+        let elbow = direction(&a, "elbow")?;
+        a.done(false)?;
+        let to = crate::stance::To::Aim { at, front };
+        self.limbs.stance.reach.push(crate::stance::Reach {
+            hand,
+            to,
+            elbow,
+            line: l.n,
+        });
+        Ok(())
+    }
+
+    /// `grab staff with hand_l at=0,0.4,0`: a second hand on a thing.
+    fn grab(&mut self, l: &Line, env: &Env, scope: &Scope) -> Res<()> {
+        let example = "for example: grab staff with hand_l at=0,0.4,0";
+        let (Some(name), Some("with")) = (l.words.get(1), l.words.get(2).map(String::as_str)) else {
+            return fault(l, "grab what, with which hand?", example);
+        };
+        let hand = self.one_hand(l, l.words.get(3), example)?;
+        let part = match self.find(name, scope)[..] {
+            [p] => p,
+            [] => {
+                return fault(
+                    l,
+                    format!("there is no part '{name}' to grab"),
+                    "write its `part` lines above this one",
+                );
+            }
+            _ => return fault(l, format!("there are several parts '{name}'"), "name one of them, such as staff1"),
+        };
+        if self.limbs.held.iter().any(|h| h.0 == part && h.1 == hand) {
+            return fault(l, format!("this hand holds '{name}' already"), "grab it with the other hand");
+        }
+        let a = Args::new(l, 4, env);
+        let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
+        let down = a.flag("down");
+        let elbow = direction(&a, "elbow")?;
+        a.done(false)?;
+        let to = crate::stance::To::Grab { part, at, down };
+        self.limbs.stance.reach.push(crate::stance::Reach {
+            hand,
+            to,
+            elbow,
+            line: l.n,
+        });
+        Ok(())
+    }
+
     fn held(&mut self, l: &Line, part: usize, hand: usize) -> Res<()> {
         if self.limbs.held.iter().any(|h| h.1 == hand) {
             return fault(l, "this hand holds something already", "one thing for each hand");
@@ -2095,10 +2257,12 @@ impl Reader {
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         let person = voxel_human::parse(&words).or_else(|e| fault(l, e, "model_language {\"example\": \"person\"} lists every word"))?;
         let figure = voxel_human::Figure::new(&person);
-        // A bust is measured as the whole person it is of.
-        let whole = person.bust.map(|_| {
+        // A bust is measured as the whole person it is of, and everybody
+        // without heels.
+        let whole = (person.bust.is_some() || person.heels > 0.0).then(|| {
             voxel_human::Figure::new(&voxel_human::Person {
                 bust: None,
+                heels: 0.0,
                 ..person.clone()
             })
         });
