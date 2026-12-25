@@ -37,7 +37,7 @@ takes one of a list by number, from 0). `let h = 1.8` names a number.
 | `ball` | `size=` (one number or three) or `r=` |
 | `box` | `size=` `round=` edges; `top=0.5` a smaller top, `top=1,0` a ridge |
 | `cyl` | `r=0.2 height=1`, `r=0.2,0` a cone, or two places: `cyl 0,0,0 0,1,0 r=0.1`; `round=` |
-| `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin: the first is half the width and runs along `wide=` (`wide=up`, else right), the second half the thickness; `straight` `closed` `flat` (square ends); `round=0.05` bends the corners of a `straight` one like a pipe |
+| `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin: the first is half the width and runs along `wide=` (`wide=up`, else right), the second half the thickness; `straight` `closed` `flat` (square ends); `round=0.05` bends the corners of a `straight` one like a pipe; `open=0.004` see below |
 | `lathe` | an outline `radius,height` turned round the up axis: cups, vases, bells; `smooth`; trace the inside too for a hollow one; `oval=0.6` makes it narrower to the sides |
 | `plate` | a flat outline (points, `ellipse=` or `rect=`, see `loft`) with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
 | `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` leaves a part of it, half to each side of the front (`turn=0,0,90` brings its middle to the right); two sizes make an oval: `r=0.3,0.2` is forward,right |
@@ -78,6 +78,8 @@ How shapes meet in a part:
   a mask: press in the fold beside the nose, the lines of a frown.
 - `line`, `seam` and `inlay` lie on the skin: see below.
 - `hollow=0.02` leaves a wall that thick.
+- `open=0.004` on a `tube` or `cyl` makes it a pipe: open at both ends, with
+  a wall that thick; `inside=NAME` colours the bore. Exhausts, barrels, hoses.
 - `sides=6` on a ball, cyl or tube gives it that many flat sides, with a
   corner at every place of the tube: clean low-poly forms. A flat side, not
   a corner, looks forward: the corners lie at `30+i*60` degrees for
@@ -100,12 +102,15 @@ around that place; then the next place with its points, and so on:
   from the first place to the last. The example goes up, so its points are
   forward,right.
 - `smooth` rounds the outlines. From place to place it bends softly;
-  `straight` goes without a bend. Point 1 runs to point 1, so give the
+  `straight` goes without a bend, `taut` like pulled sheet metal: a curve that
+  never swings out beyond the outlines (car bodies, hulls). Point 1 runs to point 1, so give the
   outlines the same number of points, from the same corner on.
 - An outline may be a word in place of points: `ellipse=0.3,0.2` (full
   sizes, in the order of `plane`), `rect=0.3,0.2,0.03` (the last rounds the
   corners). `loft 0,0,0 rect=0.3,0.3 0,1,0 ellipse=0.1,0.1` goes from
   square to round.
+- `round=0.05` rounds the corners, or one number for each point you write:
+  `round=0.3,0.02,0.1`. The flat stretches between them stay flat.
 - `mirror`: write half of each outline, from one point on the middle to
   another; the rest is its twin. The middle is where right is 0, with
   `plane=side` where up is 0.
@@ -134,6 +139,13 @@ around that place; then the next place with its points, and so on:
   `bow=0.05` bends rays sideways in the skin (below 0: the other way), and
   `wave=0.003` ripples the edge, in metres.
 - The kit's `wing_bat` and `wing_real` are made of it.
+- With more than one `to` it is a sheet through all these lines, soft both
+  ways: draped cloth, a sail, a flag. Give each line the same number of
+  places, and put the folds into the places. Of the words above it takes only
+  `thick=` and `straight`:
+
+      fin 0,1,-0.5 0,1,0 0,1,0.5 to 0.3,1,-0.5 0.3,1,0 0.3,1,0.5 to \
+        0.36,0.4,-0.5 0.3,0.4,0 0.36,0.4,0.5 thick=0.008 color=canvas
 
 ### Lines, seams and inlays: thin things on the skin
 
@@ -145,9 +157,15 @@ around that place; then the next place with its points, and so on:
 - `line` goes softly through its places (`straight`: with corners;
   `closed`: back to the start) and slides onto the nearest skin of its
   part, so places a little off it will do (up to a seventh of the model). `width=` is its
-  full width and stays the same everywhere; it does not break into dashes
-  at any size. With `color=` it is painted, `by=0.004` raises it, `by=-0.004`
+  full width; it does not break into dashes at any size. (On a thin sheet
+  put the places on the side they should be seen from.) With `color=` it is painted, `by=0.004` raises it, `by=-0.004`
   presses it in. Trim, panel gaps, stitches, pinstripes, mouths, cracks.
+- `width=0.004,0.012,0.004` changes along the line. `taper=0.05` runs both
+  ends out to a point over 5 cm, `taper=0,0.05` only the last one: cracks,
+  scratches, veins, lightning, brush strokes. `forks=5` grows that many side
+  branches, `fork=0.4,40` says how long (a share of the line) and how far
+  they turn off in degrees, `seed=` picks others.
+- Where lines of one depth cross they are pressed in once, not twice.
 - `seam` is a pressed line that needs no colour: nearly half as deep as it
   is wide, and dark inside.
 - `inlay SHAPE ...` sets a pane, a lamp, a badge or a sticker into the skin
@@ -155,6 +173,21 @@ around that place; then the next place with its points, and so on:
   is how far it stands out, or lies deeper when below 0. A `plate` finds
   the skin by itself on the side it is nearest to. Glass laid on a solid
   body is dark and shines, as a car's window does.
+- `inlay use NAME ...` lays a whole drawing onto a bent skin: a `def` or kit
+  piece of flat shapes (`plate`, `tube`, `ball`, `text`...), an emblem, a
+  vine, a word. Draw it as seen from the front (right,up), and put `at=` on
+  the skin where its middle belongs. It looks forward; `turn=0,0,90` lays it
+  on the right side, `0,0,180` on the back, `turn=-90,0,0` on top.
+  `by=0.003` raises it, below 0 presses it in; `plain` leaves the colour as
+  it was; `deep=` is how far in and out it looks for the skin (else 0.4 of
+  its size): more on a strong bend, less on something thin.
+
+      def star
+        plate 0,0.05 0.012,0.016 0.048,0.016 0.019,-0.006 0.03,-0.04 0,-0.02 \
+          -0.03,-0.04 -0.019,-0.006 -0.048,0.016 -0.012,0.016 plane=front thick=0.01 color=gold
+      end
+      ball size=0.6 at=0,0.3,0 color=red
+      inlay use star at=0.3,0.3,0 by=0.004
 - Write them after the shapes they lie on. All three take `pair`, `copies`
   and `along`.
 
@@ -213,6 +246,21 @@ way round), `seed=` strews them anew (on `use` and `part` of a piece that
 has a `seed` of its own, it goes to the piece). Thousands of one shape cost little,
 as it is worked out once.
 
+Packed into a shape without touching (seeds, corn, roe, beads, stones in a
+jar): a `room` of shapes that are not seen, then things `over=` its name.
+
+    part fruit
+      room pulp apart=0.0085
+        ball size=0.08
+        cut box size=0.004,0.1,0.1
+      end
+      ball size=0.0075,0.0095,0.0075 over=pulp aim=px,py,pz vary=0.1 color=pick(i,red,dark)
+
+`apart=` is how far their middles are from each other at least, `edge=` how
+far from the walls (left out, half of it; 0 lets them sit in a cut face),
+`seed=` packs anew. As many are made as fit, or `copies=` of them. `px py pz`
+is the place of each: `aim=px,py,pz` turns its top away from the middle.
+
 `branches height=5 crown=6,3,6 r=0.27 color=bark` grows a tree: trunk, roots,
 boughs and twigs that fill an egg of size `crown` under the top. `twigs=130`
 how many, `gnarl=0` straight to `1` an old olive, `droop=0.5` hanging (below
@@ -235,7 +283,8 @@ number, `side` is 1 right, -1 left. A line that makes copies refuses a
 `let` of your own named `n`, `i` or `side`: call it something else.
 
 Good to know: without `on` a part stands on the model itself, whatever is
-indented under it (indenting is only for the eye; the body made by `body`
+indented under it (indenting is only for the eye, and the report notes a part
+that looks as if it lacks its `on`; the body made by `body`
 is the exception: say `on chest`). Shapes before any `part` go in a part
 called `main`. `scale=0.8` makes a part and all on it smaller, `detail=2`
 works it out twice as fine (small faces, jewels). `care=2` gives a part
@@ -345,9 +394,11 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   and `beard_color`: `hair afro #1c1410 beard=goatee`.
 - `wear` one line for each piece, in the order they are put on, each over
   the last: top jacket coat dress skirt trousers jumpsuit overalls belt socks
-  shoes boots trainers heels flats sandals sleeves gloves hood plate helmet. All take `stuff`
+  shoes boots trainers heels flats sandals sleeves gloves hood plate helmet vest
+  backpack cape. All take `stuff`
   (cloth silk leather metal), `trim` (a second colour), `loose` (metres off the
-  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints
+  skin), `creases` (0 to 1: folds at elbow, knee, waist and
+  ankle, deeper where the pose bends them; 0 is flat). `low`: metres a top goes below the hip joints
   (0.1 the hips, 0.45 the knees), or how high a belt is. A top listed before
   the trousers is tucked in.
   `arms` and `legs` say how far down it reaches, 1 = wrist or ankle; `neck`
@@ -358,7 +409,13 @@ line. Colours are `#rrggbb` or the name of a `color` above.
 - Printed cloth: `stripes=#colour`, `chevron=#colour` or `check=#colour`,
   with `every` (metres from line to line, 0.06), `amount` (how much of the
   cloth the lines take, 0.5) and, for stripes, `run=up` (they go round when
-  nothing is said). The name of a `color` with stripes does the same.
+  nothing is said). The name of a `color` with stripes, spots or patches
+  does the same.
+- Camouflage: `camo=woodland`, `jungle`, `desert`, `urban` or `snow`, or up to
+  four colours of your own over the piece's colour, `camo=#4a5a33,#3a2c1e`.
+  `pixels=0.012` makes it digital: squares that large, in metres.
+  `spots=#colour` and `flowers=#colour` are prints too. `every` is how large
+  the pattern is. Collars, pockets and helmets with `face=combat` take it.
 - `pockets` of trousers: 2 in front, 4 with two behind, 6 with two on the
   thighs.
 - What has sleeves also takes `front` (plain buttons zip open), `gap`
@@ -405,12 +462,23 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   #colour face=nasal`: `face` is open, nasal (a bar over the nose), cheeks or
   closed (a slit for the eyes). `wear gloves #colour` take `cuffs` (metres up
   the arm). List them after the clothes.
+- A soldier's things fit any body: `wear vest #colour pouches=3` (0 to 4 in
+  front), `wear belt ... pouches=4`, `wear backpack #colour size=1 roll=#colour`
+  (a rolled mat on top), `wear helmet ... face=combat` (a cloth cover, a rim
+  and a chin strap; no hair comes through). Boots, shoes and trainers have
+  soles, seams, tongue and laces; `buttons=` colours the laces.
+- `wear cape #colour length=1.1 folds=8 flare=0.1`: from the neck over the
+  shoulders, `length` metres down; `buttons=` colours its clasp.
+
+      wear trousers #6b6d45 camo=woodland pockets=6
+      wear vest #55573a pouches=3
+      wear helmet #6b6d45 camo=woodland face=combat
 
       wear plate chest shoulders #a8b0ba trim=#c09040
       wear helmet #a8b0ba face=nasal
 - No `wear` line: everyday clothes. `wear none`: a plain suit. Hips, and a
   woman's chest, are never bare.
-- Other armour, hats and capes are shapes like any other, in a part on
+- Other armour and hats are shapes like any other, in a part on
   the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
   `cling` after such a part lays it on the cloth, whatever is worn: badges,
   buckles, pads. `paint` and `inlay` on a joint that has cloth over it colour
@@ -460,8 +528,11 @@ shape the skin, not the cloth over it.
 
 - `pose WORD`: relaxed (weight on one leg), walk (in the middle of a step),
   ready (to fight), lunge (a long step, low), folded (arms folded), on_hip (a
-  hand on the hip; both without `side`). `side=left` or `right` is the leg
+  hand on the hip; both without `side`), ride (astride, reins in the hands). `side=left` or `right` is the leg
   that bears the weight or is in front, or the hand. Feet stay on the floor.
+  A rider: `animal horse height=1.5 pose=walk`, `use tack height=1.5
+  blanket=#8e2a2a` (saddle, stirrups, bridle, reins), then `figure man
+  at=-0.3,0.6,0` with a `person` 1.8 tall and `pose ride`.
   Words may be combined: `pose relaxed`, then `pose on_hip side=left`.
 - They only turn joints. A line of your own for a joint (`pose head
   twist=12`) wins over the word, wherever it stands; one for the hips or a
@@ -508,7 +579,7 @@ people who walk about by themselves make a model of each. At most 24;
 
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock layers scales fur bark driftwood husk rings planks
-bricks hammered cloth wood marble knit feathers, with `size` of one bump and `depth`. `size` is in
+bricks corrugated hammered cloth wood marble knit feathers, with `size` of one bump and `depth`. `size` is in
 metres on the finished model: `scale=` does not change it. Leave `size` and
 `depth` out and they suit the piece: a small foot gets a finer grain than a
 floor. A pattern too fine for faces or voxels fades out there.
@@ -517,7 +588,8 @@ floor. A pattern too fine for faces or voxels fades out there.
   nose and down the legs (that needs a part named `head`; else it hangs down,
   or `run=front`: to the back). Where two colours of fur meet the hairs
   mingle. `size` is the width of a lock, `length=0.03` how long, `lie=0.95`
-  how flat (0 upright). For a ruff, a bushy tail or cheeks paint a colour of
+  how flat (0 upright), `sheen=0.5` how much light runs over it (0 to 1; left
+  out, dark coats get some, so that their form shows). For a ruff, a bushy tail or cheeks paint a colour of
   longer hair there:
 
       color coat #ad6c38 surface=fur
@@ -541,6 +613,9 @@ floor. A pattern too fine for faces or voxels fades out there.
 - `planks`: boards side by side along the piece, whole ones that fit its
   width; staves around a cyl. Their ends meet only on something much longer
   than a board is wide. For one board use `wood`.
+- `corrugated`: waves of bent sheet metal, `size` from one to the next,
+  `run=` the way they go. A thin `plate` bends as a whole, so both sides show
+  it: roofs, sheds, containers.
 - `marble`: soft clouds and thin veins. `knit`: rows of stitches.
 - `feathers`: rows that lie over each other and hang down; with
   `run=front` they point to the back. `size` is the width of one.
@@ -664,6 +739,17 @@ shapes to the part you are in.
 
 KIT_TABLE
 
+`part NAME is=car kind=saloon` is a whole car on its wheels, with lamps, glass,
+seams, mirrors and plates: kind sports, saloon, wagon, van or offroad. Any
+number left at 0 is the kind's own: `length width height wheelbase`, `wheel`
+(radius), `ground` (free room below), `waist` (height of the belt line),
+`nose` and `tail` (how long the bonnet and the boot are), `screen` and `back`
+(how far the front and rear windows lean back, in metres), `doors` (2 or 4),
+`spokes`. `paint trim glass metal brake` are colours
+of yours; `wing=1 rack=1 spare=1` add a spoiler, roof rails and a spare wheel;
+`mirror=0 plates=0` leave those off, `plate="AB 12"` writes your own.
+`car_wheel` is one wheel for any other vehicle.
+
 `body human` also sets numbers to place things with: `head_size`,
 `body_unit`, `arm_thick`, `chest_up chest_front chest_back` (on the chest
 part), `shoulder`, `hip_side`, `leg_long`. Its head's joint is at the chin:
@@ -674,7 +760,10 @@ Your own pieces: `def NAME a=1 b=0.5` ... `end`, used like a kit piece.
 anywhere else. A piece may
 `cut`, `keep`, `paint`, `raise`, `dent`, `line` and `inlay` too. In a piece
 with shapes that works on those above it and never on what is around the
-piece. What stands before its first shape, or in a piece without any, works
+piece. `refuse "kind={kind} is not one of a b"` stops with your own message
+at the line that used the piece: put it in an `if`. In a part with `copies`,
+`i` counts them from 0, also in a `let` and in what `use` is given.
+What stands before its first shape, or in a piece without any, works
 on the part that uses it: a badge, a row of stitches, a scar.
 
 For clothes and armour: put them in a part of their own on the joint they
@@ -693,6 +782,7 @@ note says which lines are only too fine for voxels.
 `buried`: a shape lies wholly inside others and cannot be seen (eyes, lamps
 sunk too deep): move it out or make it an `inlay`. `misses`: a `cut`, `dent`,
 `raise`, `paint`, `line` or `inlay` touches nothing.
+`torn`: a `cut` goes on through a second wall, or comes out on the far side.
 `under cloth`: clothes cut through a plate, a pad or a badge on somebody's
 body, or hide it; it says how deep. Write a skirt or coat after the plates
 it should hang over.

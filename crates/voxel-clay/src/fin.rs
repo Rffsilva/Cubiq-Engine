@@ -133,54 +133,7 @@ impl Fin {
                     .collect()
             })
             .collect();
-        let normal = |i: usize, j: usize| {
-            let (a, b) = (grid[i.saturating_sub(1)][j], grid[(i + 1).min(columns)][j]);
-            let (c, d) = (grid[i][j.saturating_sub(1)], grid[i][(j + 1).min(rows)]);
-            (b - a).cross(d - c).normalize_or_zero()
-        };
-        let point = self.root.len() < 2;
-        let whole = (0..=columns).map(|i| normal(i, rows / 2)).sum::<Vec3>().normalize_or(Vec3::X);
-        let mut points = Vec::new();
-        for side in [1.0f32, -1.0] {
-            for i in 0..=columns {
-                for j in 0..=rows {
-                    let n = if point && j == 0 { whole } else { normal(i, j).normalize_or(whole) };
-                    let t = self.thick.0 + (self.thick.1 - self.thick.0) * j as f32 / rows as f32;
-                    points.push(grid[i][j] + n * (t * 0.5 * side));
-                }
-            }
-        }
-        let per = (rows + 1) as u32;
-        let back = (columns as u32 + 1) * per;
-        let id = |i: usize, j: usize| i as u32 * per + j as u32;
-        let mut faces: Vec<[u32; 3]> = Vec::new();
-        let mut quad = |a: u32, b: u32, c: u32, d: u32| faces.extend([[a, b, c], [a, c, d]]);
-        for i in 0..columns {
-            for j in 0..rows {
-                let (a, b, c, d) = (id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1));
-                quad(a, b, c, d);
-                quad(a + back, d + back, c + back, b + back);
-            }
-            for (j, turned) in [(0, false), (rows, true)] {
-                let (a, b) = (id(i, j), id(i + 1, j));
-                if turned {
-                    quad(b, b + back, a + back, a)
-                } else {
-                    quad(a, a + back, b + back, b)
-                }
-            }
-        }
-        for j in 0..rows {
-            for (i, turned) in [(0, true), (columns, false)] {
-                let (a, b) = (id(i, j), id(i, j + 1));
-                if turned {
-                    quad(b, b + back, a + back, a)
-                } else {
-                    quad(a, a + back, b + back, b)
-                }
-            }
-        }
-        close(points, faces, self.thick.0.max(self.thick.1))
+        closed(&grid, self.thick, self.root.len() < 2)
     }
 
     /// The rays, round and tapering, along the skin.
@@ -222,6 +175,90 @@ impl Fin {
         }
         close(points, faces, ray.0.max(ray.1))
     }
+}
+
+/// A sheet through several lines, one after the other, soft both ways.
+pub fn sheet_through(lines: &[Vec<Vec3>], thick: (f32, f32), straight: bool) -> Option<Form> {
+    let places = lines[0].len();
+    let alike = places > 1 && lines.iter().all(|l| l.len() == places);
+    let steps = if straight { 1 } else { 4 };
+    // Place meets place where all lines have as many, else share meets share.
+    let across: Vec<Vec<Vec3>> = lines
+        .iter()
+        .map(|l| {
+            if alike {
+                soft(l, steps)
+            } else {
+                let c = curve(l, straight);
+                (0..=64).map(|i| on(&c, i as f32 / 64.0)).collect()
+            }
+        })
+        .collect();
+    let grid: Vec<Vec<Vec3>> = (0..across[0].len())
+        .map(|i| soft(&across.iter().map(|l| l[i]).collect::<Vec<_>>(), steps))
+        .collect();
+    closed(&grid, thick, false)
+}
+
+/// The line softly through its places, `steps` from each to the next.
+fn soft(l: &[Vec3], steps: usize) -> Vec<Vec3> {
+    if steps < 2 || l.len() < 3 {
+        return l.to_vec();
+    }
+    smooth_line(l, steps, false).into_iter().map(|p| p.0).collect()
+}
+
+/// A grid of places as a skin with two sides, closed all around. `point`: the
+/// first places of all its columns are one and the same.
+fn closed(grid: &[Vec<Vec3>], thick: (f32, f32), point: bool) -> Option<Form> {
+    let (columns, rows) = (grid.len() - 1, grid[0].len() - 1);
+    let normal = |i: usize, j: usize| {
+        let (a, b) = (grid[i.saturating_sub(1)][j], grid[(i + 1).min(columns)][j]);
+        let (c, d) = (grid[i][j.saturating_sub(1)], grid[i][(j + 1).min(rows)]);
+        (b - a).cross(d - c).normalize_or_zero()
+    };
+    let whole = (0..=columns).map(|i| normal(i, rows / 2)).sum::<Vec3>().normalize_or(Vec3::X);
+    let mut points = Vec::new();
+    for side in [1.0f32, -1.0] {
+        for i in 0..=columns {
+            for j in 0..=rows {
+                let n = if point && j == 0 { whole } else { normal(i, j).normalize_or(whole) };
+                let t = thick.0 + (thick.1 - thick.0) * j as f32 / rows as f32;
+                points.push(grid[i][j] + n * (t * 0.5 * side));
+            }
+        }
+    }
+    let per = (rows + 1) as u32;
+    let back = (columns as u32 + 1) * per;
+    let id = |i: usize, j: usize| i as u32 * per + j as u32;
+    let mut faces: Vec<[u32; 3]> = Vec::new();
+    let mut quad = |a: u32, b: u32, c: u32, d: u32| faces.extend([[a, b, c], [a, c, d]]);
+    for i in 0..columns {
+        for j in 0..rows {
+            let (a, b, c, d) = (id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1));
+            quad(a, b, c, d);
+            quad(a + back, d + back, c + back, b + back);
+        }
+        for (j, turned) in [(0, false), (rows, true)] {
+            let (a, b) = (id(i, j), id(i + 1, j));
+            if turned {
+                quad(b, b + back, a + back, a)
+            } else {
+                quad(a, a + back, b + back, b)
+            }
+        }
+    }
+    for j in 0..rows {
+        for (i, turned) in [(0, true), (columns, false)] {
+            let (a, b) = (id(i, j), id(i, j + 1));
+            if turned {
+                quad(b, b + back, a + back, a)
+            } else {
+                quad(a, a + back, b + back, b)
+            }
+        }
+    }
+    close(points, faces, thick.0.max(thick.1))
 }
 
 /// Turned outward, without faces that have no size.

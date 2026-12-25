@@ -9,13 +9,14 @@ use crate::lang::turn;
 use crate::model::{Item, Model, Op};
 
 /// The words, what they are and whether they have a side.
-pub const WORDS: [(&str, &str); 6] = [
+pub const WORDS: [(&str, &str); 7] = [
     ("relaxed", "weight on one leg"),
     ("walk", "in the middle of a step"),
     ("ready", "ready to fight"),
     ("lunge", "a long step, low"),
     ("folded", "arms folded"),
     ("on_hip", "a hand on the hip"),
+    ("ride", "astride a horse, the reins in both hands"),
 ];
 
 pub fn words() -> String {
@@ -481,6 +482,18 @@ fn arms(b: &mut Bones, word: &str, side: Option<usize>) {
             hang(b, 1 - k, Vec3::new(48.0, 18.0, 0.0), 72.0);
             b.fingers(0, "fist");
             b.fingers(1, "fist");
+        }
+        "ride" => {
+            b.turn("spine", Vec3::new(3.0, 0.0, 0.0));
+            for hand in [0, 1] {
+                let s = ["_l", "_r"][hand];
+                // Thighs round the horse, shins down, heels low.
+                b.turn(&format!("leg{s}"), Vec3::new(-54.0, -33.0, 0.0));
+                b.turn(&format!("knee{s}"), Vec3::new(68.0, 0.0, 0.0));
+                b.turn(&format!("foot{s}"), Vec3::new(-14.0, 0.0, 0.0));
+                hang(b, hand, Vec3::new(14.0, 8.0, 14.0), 62.0);
+                b.fingers(hand, "fist");
+            }
         }
         "on_hip" => {
             let waist = at(b, "hips").lerp(at(b, "spine"), 0.55);

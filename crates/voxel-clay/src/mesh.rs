@@ -364,8 +364,9 @@ fn busy(f: &Field, g: &Group) -> Option<f32> {
         let c = &f.model.colours[f.model.items[i].colour];
         let marks = c.marks.map(|(_, _, every, _)| every / 25.0);
         // Things thinner than one bump of the pattern do not show it.
-        let seen =
-            c.surface != crate::model::Surface::Smooth && grain && g.thin > f.pattern(i) * if c.surface.is_deep() { 8.0 } else { 0.7 };
+        let waves = c.surface == crate::model::Surface::Corrugated && grain;
+        let seen = waves
+            || c.surface != crate::model::Surface::Smooth && grain && g.thin > f.pattern(i) * if c.surface.is_deep() { 8.0 } else { 0.7 };
         let bumps = seen.then(|| f.pattern(i) / 8.0);
         marks.into_iter().chain(bumps).reduce(f32::min)
     };
@@ -568,7 +569,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     if g.items.len() > 1 {
         apart(f, g, &mut mesh, &mut raw, &mut normal);
     }
-    // How far the thin strokes move each corner, out or in.
+    // How far
     let mut lift = crate::score::lift(f, g, &mesh.at, fine.lines);
     let done = |p: Paint, at: Vec3, n: Vec3| if fine.finish { f.finish(p, at, n.normalize_or(Vec3::Y)) } else { p };
     let each: Vec<usize> = (0..raw.len()).collect();
@@ -751,35 +752,36 @@ fn apart(f: &Field, g: &Group, mesh: &mut Mesh, raw: &mut Vec<(Paint, usize)>, n
         }
     }
     let mut kinds: HashMap<u32, Vec<u32>> = HashMap::new();
-    for t in 0..mesh.faces.len() {
-        let c = mesh.corners(t);
-        let mid = (c[0] + c[1] + c[2]) / 3.0;
-        for k in 0..3 {
-            let i = mesh.faces[t][k];
-            if !edge[i as usize] {
-                continue;
+    let at: Vec<(usize, usize)> = (0..mesh.faces.len())
+        .flat_map(|t| (0..3).map(move |k| (t, k)))
+        .filter(|(t, k)| edge[mesh.faces[*t][*k] as usize])
+        .collect();
+    // Felt a little inside the face.
+    let felt = |(t, k): &(usize, usize)| {
+        let c = mesh.corners(*t);
+        f.paint(g, c[*k].lerp((c[0] + c[1] + c[2]) / 3.0, 0.2))
+    };
+    let owns = spread(at.chunks(1000).collect(), |c| c.iter().map(felt).collect::<Vec<_>>()).concat();
+    for ((t, k), own) in at.into_iter().zip(owns) {
+        let i = mesh.faces[t][k];
+        let kinds = kinds.entry(i).or_default();
+        let known = kinds.iter().find(|j| line(raw[**j as usize].0.rgb, own.0.rgb) == 0.0);
+        mesh.faces[t][k] = match known {
+            Some(j) => *j,
+            None if kinds.is_empty() => {
+                raw[i as usize] = own;
+                kinds.push(i);
+                i
             }
-            // Felt a little inside the face.
-            let own = f.paint(g, c[k].lerp(mid, 0.2));
-            let kinds = kinds.entry(i).or_default();
-            let known = kinds.iter().find(|j| line(raw[**j as usize].0.rgb, own.0.rgb) == 0.0);
-            mesh.faces[t][k] = match known {
-                Some(j) => *j,
-                None if kinds.is_empty() => {
-                    raw[i as usize] = own;
-                    kinds.push(i);
-                    i
-                }
-                None => {
-                    let j = mesh.at.len() as u32;
-                    mesh.at.push(c[k]);
-                    normal.push(normal[i as usize]);
-                    raw.push(own);
-                    kinds.push(j);
-                    j
-                }
-            };
-        }
+            None => {
+                let j = mesh.at.len() as u32;
+                mesh.at.push(mesh.at[i as usize]);
+                normal.push(normal[i as usize]);
+                raw.push(own);
+                kinds.push(j);
+                j
+            }
+        };
     }
 }
 

@@ -1044,17 +1044,21 @@ exactly that, and the engine counts whether it is so.
   Armour that fits (`wear plate chest`), printed cloth, fists and things
   held in them (`part staff in hand_r`), `pose sit`, smiles and busts are
   words too: see "Real people" in the language. Nobody has to stand like a
-  doll: `pose relaxed` (or walk ready lunge folded on_hip), `reach hand_r
+  doll: `pose relaxed` (or walk ready lunge folded on_hip ride), `reach hand_r
   at=...`, `aim hand_r at=...` for a held sword or gun and `grab sword with
   hand_l` for the second hand.
 - A real animal is never sculpted either: the line
   `animal tiger height=0.95 pose=walk` puts one in with its coat, eyes and
-  joints as parts (about 40 kinds: cats, dogs, horses, cattle, deer, bears,
-  birds, reptiles, fish). Numbers bend it (`leg neck bulk head ear tail`...),
+  joints as parts (over 50 kinds: cats, dogs, horses, cattle, deer, bears,
+  birds, reptiles, frogs, crabs, fish, sharks, whales, a sea turtle, an
+  octopus). Numbers bend it (`leg neck bulk head ear tail`...),
   so one kind makes many, toys too; `pose=sit`, `run` and `upright` (a
-  statue) are words, `collar=NAME` puts a collar on.
+  statue) are words, `turn_tail=50` or `turn_jaw=-20` turns a joint further,
+  `coat=black` changes the fur, `collar=NAME` puts a collar on.
   `model_language {"example": "animal"}` lists kinds, poses and numbers, and
   shows how to write a kind of your own.
+- Seeds, roe, beads or stones are packed into a shape without touching:
+  `room pulp apart=0.008` with shapes and `end`, then `ball ... over=pulp`.
 - More people in one model, such as a statue group or two who hold hands,
   stand in blocks `figure NAME at=... ` ... `end`, each with a `person`,
   clothes, parts and a pose. They stand still; people who move are models
@@ -1069,14 +1073,20 @@ exactly that, and the engine counts whether it is so.
   colour with `clear=0.7` for glass, water and wings (see-through voxels in
   the game). `line` and `seam` lay thin trim and panel gaps on the skin,
   `inlay` sets panes, lamps and badges into it, `along=` stands copies on a
-  curve and `path NAME helix` winds one (stairs, springs). Chrome is
+  curve and `path NAME helix` winds one (stairs, springs).
+  `part car1 is=car kind=saloon paint=red` is a whole car (sports saloon
+  wagon van offroad, every measure can be changed), `scroll` and `vine` are
+  ironwork and gold ornament, `inlay use NAME` lays a drawing of yours onto a
+  bent skin, `line ... taper=0.05 forks=5` draws cracks and lightning,
+  `open=0.004` makes a tube a pipe and `surface=corrugated` sheet metal. Chrome is
   `metal=1 rough=0.05`, car paint `rough=0.1`. The report names shapes that
   are `buried` and strokes that touch nothing (`misses`).
 - Dress a person in the same text: `skin #c99474 freckles=0.5`,
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,
   `wear top #35503a neck=high`, `wear skirt ...`; also dress, heels, flats,
-  sandals, hood, and `seams=` on a tight suit). Make-up, partings, fringes and
+  sandals, hood, vest, backpack, cape, and `seams=` on a tight suit; cloth
+  takes `camo=woodland`, stripes, spots). `use tack` saddles an `animal horse`. Make-up, partings, fringes and
   waves are words there too. Armour, hats and swords
   are ordinary shapes in parts on the joints. With `output smooth`,
   `model_write` saves who it is as `assets/people/<name>.json` and the

@@ -50,16 +50,41 @@ pub fn faces(it: &Item) -> Option<Faces> {
             plane,
             mid,
             reach,
-        } if *bevel <= 0.0 => {
-            let (flat, ears) = sheet(line)?;
+        } if *bevel <= 0.0 || inset(line, *bevel).is_some() => {
+            let (flat, ears) = match inset(line, *bevel) {
+                Some(inner) if *bevel > 0.0 => sheet(&inner)?,
+                _ => sheet(line)?,
+            };
             let n = flat.len() as u32;
             let mut at: Vec<Vec3> = flat.iter().map(|p| p.extend(-half)).collect();
             at.extend(flat.iter().map(|p| p.extend(*half)));
             let mut tri: Vec<[u32; 3]> = ears.iter().map(|t| t.map(|i| i + n)).collect();
             tri.extend(ears.iter().map(|t| [t[0], t[2], t[1]]));
-            for i in 0..n {
-                let j = (i + 1) % n;
-                tri.extend([[i, j, j + n], [i, j + n, i + n]]);
+            // Around the rim: straight up, or over a round edge below and above.
+            let mut rows: Vec<u32> = vec![0];
+            if *bevel > 0.0 {
+                let out: Vec<Vec2> = inset(&flat, -*bevel)?;
+                let steps = 5;
+                for k in 1..steps * 2 {
+                    let (up, k) = if k < steps { (-1.0, k) } else { (1.0, steps * 2 - 1 - k) };
+                    let (s, c) = (k as f32 / (steps - 1) as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+                    if k == 0 {
+                        continue;
+                    }
+                    rows.push(at.len() as u32);
+                    at.extend(
+                        flat.iter()
+                            .zip(&out)
+                            .map(|(p, q)| p.lerp(*q, s).extend(up * (half - bevel * (1.0 - c)))),
+                    );
+                }
+            }
+            rows.push(n);
+            for r in rows.windows(2) {
+                for i in 0..n {
+                    let j = (i + 1) % n;
+                    tri.extend([[r[0] + i, r[0] + j, r[1] + j], [r[0] + i, r[1] + j, r[1] + i]]);
+                }
             }
             if *curve != 0.0 {
                 let long = reach / 14.0;
@@ -85,6 +110,35 @@ pub fn faces(it: &Item) -> Option<Faces> {
         tri.iter_mut().for_each(|t| t.swap(1, 2));
     }
     Some((at, tri))
+}
+
+/// An outline drawn in by `by` all around, or let out when it is below 0.
+/// None where it would cross itself.
+fn inset(line: &[Vec2], by: f32) -> Option<Vec<Vec2>> {
+    let mut flat: Vec<Vec2> = line.to_vec();
+    flat.dedup_by(|a, b| a.distance(*b) < 1e-7);
+    if flat.len() > 1 && flat[0].distance(flat[flat.len() - 1]) < 1e-7 {
+        flat.pop();
+    }
+    let n = flat.len();
+    if n < 3 {
+        return None;
+    }
+    let whole: f32 = (0..n).map(|i| flat[i].perp_dot(flat[(i + 1) % n])).sum();
+    let in_from = |a: Vec2, b: Vec2| (b - a).normalize_or_zero().perp() * whole.signum();
+    let new: Vec<Vec2> = (0..n)
+        .map(|i| {
+            let (a, p, b) = (flat[(i + n - 1) % n], flat[i], flat[(i + 1) % n]);
+            let (u, v) = (in_from(a, p), in_from(p, b));
+            p + (u + v) * by / (1.0 + u.dot(v)).max(0.25)
+        })
+        .collect();
+    let kept = (0..n).all(|i| {
+        let j = (i + 1) % n;
+        // Each side still runs its way, and each corner is as far in.
+        (new[j] - new[i]).dot(flat[j] - flat[i]) > 0.0 && (by <= 0.0 || crate::shape::outline(new[i], &flat, false) < -by * 0.8)
+    });
+    kept.then_some(new)
 }
 
 /// A flat outline, turned to the left, and the triangles that fill it. None
@@ -172,13 +226,23 @@ pub fn of(f: &Field, g: &Group, cell: f32, long: f32) -> Option<Faces> {
             let n = (c[1] - c[0]).cross(c[2] - c[0]);
             t.iter().for_each(|i| way[*i as usize] += n);
         }
+        // Both sides of a corrugated sheet go the same way.
+        let waves = relief && f.waved(one, at[0], g.least).is_some();
+        if waves {
+            at.iter_mut().for_each(|p| *p += f.waved(one, *p, g.least).unwrap_or_default());
+            if !pressed {
+                return Some((at, tri));
+            }
+        }
+        let relief = relief && !waves;
         let most = it.shape.thinnest() * it.stretch;
+        let out = most * 0.4;
         let up = crate::mesh::spread(at.chunks(2000).collect(), |c| {
             c.iter().map(|p| f.at(g, *p).d / if relief { 0.8 } else { 1.0 }).collect::<Vec<_>>()
         })
         .concat();
         for ((p, n), d) in at.iter_mut().zip(way).zip(up) {
-            *p -= n.normalize_or_zero() * d.clamp(-most, most * 0.4);
+            *p -= n.normalize_or_zero() * d.clamp(-most, out);
         }
     }
     Some((at, tri))
@@ -189,7 +253,7 @@ pub fn is_thin(it: &Item) -> bool {
     let known = match &it.shape {
         Shape::Loft { form, .. } => form.skin.closed,
         Shape::Hull { round, .. } | Shape::Box { round, .. } => *round <= 0.0,
-        Shape::Plate { bevel, .. } => *bevel <= 0.0,
+        Shape::Plate { bevel, line, .. } => *bevel <= 0.0 || inset(line, *bevel).is_some(),
         _ => false,
     };
     let (a, b) = it.shape.bounds();

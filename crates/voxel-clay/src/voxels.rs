@@ -119,15 +119,15 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
         g.least = cell;
     }
     let mut layers = model.body.as_ref().map_or(Vec::new(), |b| b.layers(model));
-    if layers.contains(&crate::body::FINE) {
-        let keep: Vec<bool> = layers.iter().map(|l| *l != crate::body::FINE).collect();
+    if layers.iter().any(|l| *l >= crate::body::LOOSE) {
+        let keep: Vec<bool> = layers.iter().map(|l| *l < crate::body::LOOSE).collect();
         let mut on = keep.iter();
         worn.faces.retain(|_| *on.next().unwrap_or(&true));
         let mut on = keep.iter();
         worn.part.retain(|_| *on.next().unwrap_or(&true));
         let mut on = keep.iter();
         worn.crease.retain(|_| *on.next().unwrap_or(&true));
-        layers.retain(|l| *l != crate::body::FINE);
+        layers.retain(|l| *l < crate::body::LOOSE);
     }
     let (lo, hi) = worn.bounds();
     let lo = (f.lo.min(lo) / cell).floor().as_ivec3() - IVec3::ONE;
@@ -260,7 +260,11 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
     };
     let up = |k: u32| model.parts[k as usize].parent;
     let body = |a: u32, b: u32| (a == b || up(a) == Some(b as usize) || up(b) == Some(a as usize)) && bare(a);
-    sheets(body, (&worn, &layers), cell, lo, within, &mut cells);
+    let outfit = model.body.as_ref().and_then(|b| b.outfit.as_ref());
+    let cloth = outfit.map_or(0, |o| o.cloth);
+    // In large voxels a sole is one row of them, whatever its thickness.
+    let soles = outfit.filter(|_| cell > 0.012).map_or(&[][..], |o| &o.soles);
+    sheets(body, (&worn, &layers, cloth, soles), cell, lo, within, &mut cells);
     if let Some(fit) = &fitted {
         for (i, was) in bare_colours.iter().enumerate() {
             if cells[i].1.rgb != *was {
@@ -336,12 +340,18 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
     }
 }
 
+/// One colour, only lighter or darker.
+fn alike(a: Vec3, b: Vec3) -> bool {
+    let of = |c: Vec3| c / c.max_element().max(1e-3);
+    (of(a) - of(b)).abs().max_element() < 0.12
+}
+
 /// Fills every cell that clothes and hair go through: over what is there,
 /// for they are outside. Cloth is two cells thick where there is room, so
 /// that a slope is closed from every side, from far away too.
 fn sheets(
     body: impl Fn(u32, u32) -> bool,
-    (worn, layers): (&Mesh, &[u32]),
+    (worn, layers, cloth, soles): (&Mesh, &[u32], u32, &[u32]),
     cell: f32,
     lo: IVec3,
     within: &[(Vec3, Vec3)],
@@ -354,13 +364,22 @@ fn sheets(
     // corner and face.
     let mut own: HashMap<IVec3, ((u32, f32), usize, usize)> = HashMap::new();
     let mut lining: HashMap<IVec3, (usize, usize, IVec3)> = HashMap::new();
+    // How light a colour is by cell and piece, the sum of all in it: single
+    // hairs and folds are too fine to show.
+    let mut light: HashMap<(IVec3, u32), Vec<(Vec3, f32, f32)>> = HashMap::new();
+    let taken: HashSet<IVec3> = cells.iter().map(|c| c.0).collect();
     let wanted = |c: IVec3| {
         let mid = (c.as_vec3() + 0.5) * cell;
         within.is_empty() || within.iter().any(|(l, h)| l.cmple(mid).all() && mid.cmple(*h).all())
     };
+    let mut under: HashMap<IVec3, (usize, usize)> = HashMap::new();
     for t in 0..worn.faces.len() {
         let at = worn.corners(t);
         let out = (at[1] - at[0]).cross(at[2] - at[0]).normalize_or_zero();
+        let sole = layers.get(t).is_some_and(|l| soles.contains(l));
+        if sole && out.y > -0.5 {
+            continue;
+        }
         let long = at[0].distance(at[1]).max(at[1].distance(at[2])).max(at[2].distance(at[0]));
         let n = ((long / (cell * 0.6)).ceil() as i32).clamp(1, 4096);
         for a in 0..=n {
@@ -368,7 +387,22 @@ fn sheets(
                 let w = Vec3::new((n - a - b) as f32, a as f32, b as f32) / n as f32;
                 let p = at[0] * w.x + at[1] * w.y + at[2] * w.z;
                 let near = w.max_position();
-                let c = (p / cell).floor().as_ivec3();
+                if sole {
+                    let c = (p / cell + Vec3::Y * 0.5).floor().as_ivec3();
+                    under.entry(c).or_insert((near, t));
+                    continue;
+                }
+                let mut c = (p / cell).floor().as_ivec3();
+                // A cell that the cloth only grazes is outside of it: the one
+                // behind shows the cloth, or everything would be swollen.
+                let depth = (p - (c.as_vec3() + 0.5) * cell).dot(out);
+                if depth < -0.12 * cell {
+                    let behind = ((p - out * (cell * 0.75)) / cell).floor().as_ivec3();
+                    // Hair does not grow into a cheek.
+                    if layers.get(t).is_none_or(|l| *l < cloth) || !taken.contains(&(behind - lo)) {
+                        c = behind;
+                    }
+                }
                 let from = c;
                 if wanted(c) {
                     // The outermost, and of one sheet what goes through the
@@ -376,6 +410,12 @@ fn sheets(
                     let v = p - (c.as_vec3() + 0.5) * cell;
                     let up = v.dot(out);
                     let far = (layers.get(t).copied().unwrap_or(0), up - (v - out * up).length());
+                    let rgb = worn.paint[worn.faces[t][near] as usize].rgb;
+                    let sums = light.entry((c, far.0)).or_default();
+                    match sums.iter_mut().find(|s| alike(s.0, rgb)) {
+                        Some(s) => (s.1, s.2) = (s.1 + rgb.max_element(), s.2 + 1.0),
+                        None => sums.push((rgb, rgb.max_element(), 1.0)),
+                    }
                     let seen = own.entry(c).or_insert((far, near, t));
                     if far > seen.0 {
                         *seen = (far, near, t);
@@ -395,7 +435,14 @@ fn sheets(
     };
     lining.retain(|_, (_, t, from)| own.get(from).is_none_or(|o| o.2 == *t || way(o.2).dot(way(*t)) > 0.0));
     let mut full: HashMap<IVec3, usize> = cells.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
-    let new = |c: IVec3, near: usize, t: usize| (c - lo, worn.paint[worn.faces[t][near] as usize], worn.part[t]);
+    let new = |c: IVec3, near: usize, t: usize| {
+        let mut paint = worn.paint[worn.faces[t][near] as usize];
+        let sums = light.get(&(c, layers.get(t).copied().unwrap_or(0)));
+        if let Some(s) = sums.and_then(|s| s.iter().find(|s| alike(s.0, paint.rgb))) {
+            paint.rgb = (paint.rgb * (s.1 / s.2 / paint.rgb.max_element().max(1e-3))).min(Vec3::ONE);
+        }
+        (c - lo, paint, worn.part[t])
+    };
     // The solid body bends in stiff pieces and may stand out through cloth
     // that bends softly: what is just outside a cell of cloth becomes cloth.
     // So does what a piece lies over.
@@ -418,6 +465,14 @@ fn sheets(
             }
         }
     }
+    // What lies between two pieces has the colour of the inner one: a shoe
+    // reaches down to its sole.
+    for (c, (near, t, from)) in &mut lining {
+        let layer = |t: usize| layers.get(t).copied().unwrap_or(0);
+        if let Some(o) = own.get(&(*c * 2 - *from)).filter(|o| *c != *from && layer(o.2) != layer(*t)) {
+            (*near, *t) = (o.1, o.2);
+        }
+    }
     let mut own: Vec<_> = own.into_iter().collect();
     own.sort_unstable_by_key(|o| o.0.to_array());
     for (c, (_, near, t)) in own {
@@ -432,6 +487,40 @@ fn sheets(
     let mut lining: Vec<_> = lining.into_iter().filter(|(c, _)| !full.contains_key(&(*c - lo))).collect();
     lining.sort_unstable_by_key(|o| o.0.to_array());
     cells.extend(lining.into_iter().map(|(c, (near, t, _))| new(c, near, t)));
+    if under.is_empty() {
+        return;
+    }
+    // The row on the ground is sole, right to the edge of the shoe over it.
+    let under_at: HashSet<IVec3> = under.keys().copied().collect();
+    let mut list: Vec<_> = under.into_iter().filter(|(c, _)| wanted(*c)).collect();
+    list.sort_unstable_by_key(|o| o.0.to_array());
+    // Nothing hangs out below it.
+    let low = |c: IVec3| {
+        let q = c + lo;
+        let sole = |k: IVec3| under_at.contains(&k);
+        let round = [IVec3::ZERO, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        !sole(q) && round.iter().any(|s| sole(q + *s + IVec3::Y) || sole(q + *s + IVec3::Y * 2)) && !sole(q - IVec3::Y)
+    };
+    let low: Vec<bool> = cells.iter().map(|c| low(c.0)).collect();
+    let mut gone = low.iter();
+    cells.retain(|_| !*gone.next().unwrap_or(&false));
+    let mut full: HashMap<IVec3, usize> = cells.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
+    for (c, (near, t)) in &list {
+        match full.entry(*c - lo) {
+            Entry::Occupied(e) => cells[*e.get()] = new(*c, *near, *t),
+            Entry::Vacant(e) => {
+                e.insert(cells.len());
+                cells.push(new(*c, *near, *t));
+            }
+        }
+    }
+    for (c, (near, t)) in &list {
+        for side in (0..9).map(|k| IVec3::new(k % 3 - 1, 0, k / 3 - 1)) {
+            if let Some(i) = full.get(&(*c + side - lo)) {
+                cells[*i] = new(*c + side, *near, *t);
+            }
+        }
+    }
 }
 
 /// A cell of a row that a group fills.

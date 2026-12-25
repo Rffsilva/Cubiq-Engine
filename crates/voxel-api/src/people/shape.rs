@@ -177,6 +177,74 @@ impl Shell {
         self.faces = faces;
     }
 
+    /// Divides edges where `at` says so (a share of the way from the first
+    /// to the second), on both sides at once, so that no gap opens.
+    fn divide(&mut self, at: impl Fn(&Corner, &Corner) -> Option<f32>) -> bool {
+        let mut made: HashMap<(u32, u32), Option<u32>> = HashMap::new();
+        let mut out = Vec::with_capacity(self.faces.len() * 2);
+        for f in std::mem::take(&mut self.faces) {
+            let m = [0, 1, 2].map(|k| {
+                let key = (f[k].min(f[(k + 1) % 3]), f[k].max(f[(k + 1) % 3]));
+                *made.entry(key).or_insert_with(|| {
+                    let (a, b) = (self.corners[key.0 as usize], self.corners[key.1 as usize]);
+                    at(&a, &b).map(|t| {
+                        self.corners.push(Corner::between(&a, &b, t));
+                        self.corners.len() as u32 - 1
+                    })
+                })
+            });
+            match m {
+                [None, None, None] => out.push(f),
+                [Some(a), Some(b), Some(c)] => out.extend([[f[0], a, c], [a, f[1], b], [c, b, f[2]], [a, b, c]]),
+                _ => {
+                    // Turned so that the first edge is divided and the last
+                    // is not.
+                    let k = (0..3).find(|k| m[*k].is_some() && m[(k + 2) % 3].is_none()).unwrap_or(0);
+                    let v = [f[k], f[(k + 1) % 3], f[(k + 2) % 3]];
+                    let Some(a) = m[k] else { continue };
+                    match m[(k + 1) % 3] {
+                        Some(b) => out.extend([[a, v[1], b], [v[0], a, b], [v[0], b, v[2]]]),
+                        None => out.extend([[v[0], a, v[2]], [a, v[1], v[2]]]),
+                    }
+                }
+            }
+        }
+        self.faces = out;
+        made.values().any(Option::is_some)
+    }
+
+    /// Halves the edges that are longer than `most` says of the places on
+    /// them. Stops at `faces`.
+    pub fn finer_to(&mut self, most: impl Fn(&Corner) -> f32, faces: usize) {
+        for _ in 0..4 {
+            let more = self.divide(|a, b| {
+                let least = most(&Corner::between(a, b, 0.5)).min(most(a)).min(most(b));
+                (a.at.distance(b.at) > least * 1.4).then_some(0.5)
+            });
+            if !more || self.faces.len() > faces {
+                return;
+            }
+        }
+    }
+
+    /// Divides triangles where `value` goes through a whole number. An edge
+    /// over which it jumps by more than `most` is left alone.
+    pub fn score(&mut self, value: impl Fn(&Corner) -> f32, most: f32) {
+        self.divide(|a, b| {
+            let (x, y) = (value(a), value(b));
+            let line = ((x + y) * 0.5).round();
+            let (lo, hi) = (x.min(y), x.max(y));
+            let line = if (lo..hi).contains(&line) {
+                line
+            } else if lo.ceil() < hi {
+                lo.ceil()
+            } else {
+                return None;
+            };
+            (hi - lo < most && line - lo > 0.03 && hi - line > 0.03).then_some((line - x) / (y - x))
+        });
+    }
+
     pub fn beside(&self) -> Vec<Vec<u32>> {
         let mut out = vec![Vec::new(); self.corners.len()];
         for f in &self.faces {

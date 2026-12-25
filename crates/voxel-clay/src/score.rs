@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use crate::field::{Field, Group};
 use crate::mesh::spread;
@@ -41,9 +41,14 @@ pub fn lift(f: &Field, g: &Group, at: &[Vec3], lines: bool) -> Vec<Vec3> {
     }
     let one = |p: &Vec3| {
         let mut by = 0.0;
+        let mut pressed = crate::field::Pressed::default();
         for &i in &g.skip {
-            if let Op::Press(b) = f.model.items[i].op {
-                by += b * f.felt(i, *p);
+            let it = &f.model.items[i];
+            if let Op::Press(b) = it.op {
+                let felt = f.felt(i, *p);
+                if felt > 0.0 {
+                    by += pressed.more(it.lay, b * felt);
+                }
             }
         }
         if by == 0.0 {
@@ -72,6 +77,10 @@ struct Rim {
     /// Its thinnest, and how long faces may be along it.
     wide: f32,
     long: f32,
+    /// Along the straight sides of an outline faces may be this long.
+    side: f32,
+    /// The corners of a flat outline.
+    corners: Vec<Vec2>,
     press: bool,
     /// How far in from its rim faces must be small too.
     band: f32,
@@ -80,14 +89,39 @@ struct Rim {
 }
 
 impl Rim {
+    /// How long faces may be that reach `r` around a place.
+    fn long(&self, f: &Field, p: Vec3, r: f32) -> f32 {
+        let it = f.lies(self.item);
+        let Shape::Plate { plane, .. } = &it.shape else { return self.long };
+        let q = plane.flat(it.back.transform_point3(p)).0;
+        let near = (r * 1.2 + self.band) / it.stretch.max(1e-9);
+        if self.corners.iter().any(|c| c.distance_squared(q) < near * near) {
+            self.long
+        } else {
+            self.side
+        }
+    }
+
     /// More than 0 inside the cut of a step.
-    fn side(&self, f: &Field, step: f32, p: Vec3) -> f32 {
+    fn inside(&self, f: &Field, step: f32, p: Vec3) -> f32 {
         if self.press {
             f.depth(self.item, p) - step
         } else {
             -f.edge(self.item, p)
         }
     }
+}
+
+/// The corners of an outline that turn by more than a little.
+fn sharp(line: &[Vec2]) -> Vec<Vec2> {
+    let n = line.len();
+    (0..n)
+        .filter(|i| {
+            let (a, p, b) = (line[(i + n - 1) % n], line[*i], line[(i + 1) % n]);
+            (p - a).normalize_or_zero().dot((b - p).normalize_or_zero()) < 0.9
+        })
+        .map(|i| line[i])
+        .collect()
 }
 
 fn rims(f: &Field, g: &Group) -> Vec<Rim> {
@@ -115,7 +149,21 @@ fn rims(f: &Field, g: &Group) -> Vec<Rim> {
         } else {
             (wide * 0.7).max(f.size / 700.0)
         };
+        // What is pressed in or out is painted to the same rim.
+        let twin = |j: &usize| {
+            let o = &f.model.items[*j];
+            matches!(o.op, Op::Press(_)) && o.lay == it.lay && o.line == it.line && o.frame == it.frame && o.within == it.within
+        };
+        if !press && it.lay != Lay::No && i > 0 && g.skip.contains(&(i - 1)) && twin(&(i - 1)) {
+            continue;
+        }
+        let (corners, side) = match &it.shape {
+            Shape::Plate { line, .. } if press => (sharp(line), (wide * 0.7).min(long * 5.0).max(long)),
+            _ => (Vec::new(), long),
+        };
         out.push(Rim {
+            side,
+            corners,
             item: i,
             lo: lo - room,
             hi: hi + room,
@@ -123,12 +171,12 @@ fn rims(f: &Field, g: &Group) -> Vec<Rim> {
             long,
             press,
             band: match it.op {
-                Op::Press(by) if it.lay == Lay::Inlay => by.abs(),
+                Op::Press(by) if it.lay.is_pane() => by.abs(),
                 Op::Press(_) => wide,
                 _ => 0.0,
             },
             steps: match it.lay {
-                Lay::Inlay if press => &[0.0, 1.0],
+                Lay::Inlay | Lay::Stamp if press => &[0.0, 1.0],
                 _ if press => &[0.0, 0.5, 0.84],
                 _ => &[0.0],
             },
@@ -243,7 +291,7 @@ pub fn score(f: &Field, g: &Group, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 3]>
             rims.iter().any(|k| {
                 l > k.long && meets(&b, k) && {
                     let d = f.edge(k.item, mid);
-                    d < r * 1.3 && d > -r * 1.3 - k.band
+                    d < r * 1.3 && d > -r * 1.3 - k.band && l > k.long(f, mid, r)
                 }
             })
         };
@@ -286,11 +334,18 @@ fn cut(f: &Field, r: &Rim, step: f32, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 
         })
         .collect();
     let mut corner: HashMap<u32, bool> = HashMap::new();
+    // How far outside of the shape each corner is.
+    let mut off: HashMap<u32, f32> = HashMap::new();
     let mut sides: Vec<Edge> = Vec::new();
     for t in &near {
         let v = faces[*t];
         for k in 0..3 {
-            corner.entry(v[k]).or_insert_with(|| r.side(f, step, at[v[k] as usize]) > 0.0);
+            corner.entry(v[k]).or_insert_with(|| {
+                let p = at[v[k] as usize];
+                let d = f.edge(r.item, p);
+                off.insert(v[k], d);
+                d < 0.0 && r.inside(f, step, p) > 0.0
+            });
             sides.push(edge(v[k], v[(k + 1) % 3]));
         }
     }
@@ -301,18 +356,23 @@ fn cut(f: &Field, r: &Rim, step: f32, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 
     // Where each side crosses the line, from its first corner on.
     let cross = |e: &Edge| -> Vec<Vec3> {
         let (a, b) = (at[e.0 as usize], at[e.1 as usize]);
-        let n = (a.distance(b) / gap).ceil().clamp(2.0, 60.0) as usize;
+        let long = a.distance(b);
+        // Too far off, both of them, for the line to come between.
+        if off[&e.0].min(off[&e.1]) > 0.0 && off[&e.0] + off[&e.1] > long * 1.2 {
+            return Vec::new();
+        }
+        let n = (long / gap).ceil().clamp(2.0, 60.0) as usize;
         let last = corner[&e.1];
         let mut was = (0.0f32, corner[&e.0]);
         let mut out = Vec::new();
         for i in 1..=n {
             let t = i as f32 / n as f32;
-            let now = if i == n { last } else { r.side(f, step, a.lerp(b, t)) > 0.0 };
+            let now = if i == n { last } else { r.inside(f, step, a.lerp(b, t)) > 0.0 };
             if now != was.1 {
                 let (mut lo, mut hi) = (was.0, t);
                 for _ in 0..9 {
                     let mid = (lo + hi) * 0.5;
-                    if (r.side(f, step, a.lerp(b, mid)) > 0.0) == was.1 {
+                    if (r.inside(f, step, a.lerp(b, mid)) > 0.0) == was.1 {
                         lo = mid;
                     } else {
                         hi = mid;
@@ -357,7 +417,7 @@ fn cut(f: &Field, r: &Rim, step: f32, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 
         ring.rotate_left(first);
         let all: Vec<Vec3> = ring.iter().filter(|r| r.1.is_none()).map(|r| at[r.0 as usize]).collect();
         let heart = all.iter().sum::<Vec3>() / all.len() as f32;
-        let inner = r.side(f, step, heart) > 0.0;
+        let inner = r.inside(f, step, heart) > 0.0;
         // What lies on the other side than the middle is cut off.
         let mut core = Vec::new();
         let mut out: Vec<[u32; 3]> = Vec::new();

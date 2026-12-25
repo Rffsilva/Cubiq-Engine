@@ -49,6 +49,8 @@ struct Line {
     /// From the kit, not from the text.
     kit: bool,
     words: Vec<String>,
+    /// How far in it stands.
+    deep: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -57,6 +59,7 @@ enum Node {
     For(Line, Vec<Node>),
     If(Line, Vec<Node>, Vec<Node>),
     Figure(Line, Vec<Node>),
+    Room(Line, Vec<Node>),
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +80,8 @@ struct Here {
     of: f32,
     /// 1 on the right, -1 on the left, 0 in the middle.
     side: f32,
+    /// What a `let` in this part works out for this copy alone.
+    own: Vec<(String, Val)>,
 }
 
 struct Scope {
@@ -107,6 +112,20 @@ struct Reader {
     twigs: Vec<(Vec3, Vec3)>,
     /// What the person's hands do, and whether they sit.
     limbs: crate::limbs::Said,
+    /// The part line before this one: its name, how far in it stands, and
+    /// inside how many pieces.
+    last: Option<(String, usize, usize)>,
+    /// The piece being carried out is a drawing to be laid onto the skin.
+    stamp: Option<Stamp>,
+}
+
+/// How a drawing is laid on: `inlay use emblem by=0.003`.
+#[derive(Clone, Copy)]
+struct Stamp {
+    by: f32,
+    /// How far it reaches in and out to find the skin.
+    deep: Option<f32>,
+    painted: bool,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -163,6 +182,7 @@ fn lines(text: &str, kit: bool) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     let mut joined = false;
     for (i, l) in text.lines().enumerate() {
+        let deep = l.len() - l.trim_start().len();
         let l = strip_comment(l).trim();
         let (l, more) = match l.strip_suffix('\\') {
             Some(l) => (l, true),
@@ -181,7 +201,12 @@ fn lines(text: &str, kit: bool) -> Vec<Line> {
             }
             match out.last_mut() {
                 Some(last) if joined && k == 0 => last.words.extend(w),
-                _ => out.push(Line { n: i + 1, kit, words: w }),
+                _ => out.push(Line {
+                    n: i + 1,
+                    kit,
+                    words: w,
+                    deep,
+                }),
             }
         }
         joined = more;
@@ -209,6 +234,10 @@ fn tree(all: &[Line], i: &mut usize, defs: &mut Vec<Def>, inside: Option<&Line>)
             "figure" => {
                 let (b, _) = tree(all, i, defs, Some(l))?;
                 out.push(Node::Figure(l.clone(), b));
+            }
+            "room" => {
+                let (b, _) = tree(all, i, defs, Some(l))?;
+                out.push(Node::Room(l.clone(), b));
             }
             "if" => {
                 let (a, other) = tree(all, i, defs, Some(l))?;
@@ -249,6 +278,7 @@ const KIT: &[&str] = &[
     include_str!("kit/bodies.clay"),
     include_str!("kit/bits.clay"),
     include_str!("kit/things.clay"),
+    include_str!("kit/cars.clay"),
 ];
 
 /// The ready-made pieces, written in Clay.
@@ -515,6 +545,67 @@ struct Copy {
 /// long as the branches are fine.
 type Twigs = [(Vec3, Vec3)];
 
+/// The places in the room that `over=NAME` names.
+fn room<'a>(a: &'a Args) -> Option<&'a [String]> {
+    match a.env.get(&format!("room {}", a.raw("over")?)) {
+        Some(Val::Path(all)) => Some(all),
+        _ => None,
+    }
+}
+
+fn place(text: &str) -> Vec3 {
+    let v: Vec<f32> = text.split(',').filter_map(|v| v.parse().ok()).collect();
+    if let [x, y, z] = v[..] { Vec3::new(x, y, z) } else { Vec3::ZERO }
+}
+
+/// Sets `px py pz` for thing `k` of `n` in a room.
+fn put_place(held: Option<&[String]>, e: &mut Env, k: usize, n: usize) {
+    if let Some(p) = held.and_then(|h| h.get(k * h.len() / n.max(1))) {
+        let p = place(p);
+        for (k, v) in [("px", p.x), ("py", p.y), ("pz", p.z)] {
+            e.insert(k.into(), Val::Num(v));
+        }
+    }
+}
+
+/// Places in a room at least `apart` from each other and `edge` from its
+/// walls, packed closely: each new one lies next to those before it.
+fn packed(inside: impl Fn(Vec3) -> f32, (lo, hi): (Vec3, Vec3), apart: f32, edge: f32, seed: u32) -> Vec<Vec3> {
+    let size = (hi - lo).max(Vec3::splat(1e-6));
+    // Places to choose from, about 7 along `apart`.
+    let step = (size.element_product() / 400_000.0).cbrt().max(apart / 7.0);
+    let n = (size / step).ceil().as_ivec3().max(glam::IVec3::ONE);
+    let mut all: Vec<(Vec3, f32)> = Vec::new();
+    for x in 0..n.x {
+        for y in 0..n.y {
+            for z in 0..n.z {
+                let off = |c: i32| crate::noise::hash3(x * 811 + c, y, z, seed);
+                let p = lo + (Vec3::new(x as f32, y as f32, z as f32) + Vec3::new(off(1), off(2), off(3))) * size / n.as_vec3();
+                if inside(p) >= edge {
+                    all.push((p, f32::MAX));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut next = all
+        .iter()
+        .map(|p| p.0)
+        .min_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap_or(std::cmp::Ordering::Equal));
+    while let Some(p) = next {
+        out.push(p);
+        if out.len() > MAX_COPIES {
+            break;
+        }
+        all.retain_mut(|q| {
+            q.1 = q.1.min(q.0.distance(p));
+            q.1 >= apart
+        });
+        next = all.iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|q| q.0);
+    }
+    out
+}
+
 /// Where copy `k` of `n` lies when they are strewn about: beside `at`,
 /// turned, and how large.
 fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat, f32)>> {
@@ -528,6 +619,18 @@ fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat
         Some([b, l, t]) => Vec3::new(*b, *l, *t),
         Some(_) => return a.bad("wild", "give one number, or three: bend,lean,twist".into()),
     };
+    if let Some(all) = room(a) {
+        let given = a.raw("wild").is_some();
+        let own = |c: i32| crate::noise::hash3(k as i32, c, 401, seed) * 2.0 - 1.0;
+        let spin = if given {
+            turn(wild * Vec3::new(own(5), own(6), own(7)))
+        } else {
+            Quat::IDENTITY
+        };
+        // Fewer than fit are spread over all of it.
+        let p = place(&all[k * all.len() / n.max(1)]);
+        return Ok(Some((p, spin, 1.0 + vary * own(4))));
+    }
     let Some(over) = a.raw("over") else {
         if round || shell {
             return a.bad("over", "`round` and `shell` need a size: over=4,2,4".into());
@@ -551,8 +654,13 @@ fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat
     let half = match numbers(over, a.env) {
         Ok(v) if v.len() == 3 => Vec3::new(v[0], v[1], v[2]) * 0.5,
         Ok(v) if v.len() == 1 => Vec3::splat(v[0] * 0.5),
-        Ok(_) => return a.bad("over", "give three sizes: forward,up,right, or `twigs`".into()),
-        Err(e) => return a.bad("over", e),
+        Ok(_) => {
+            return a.bad(
+                "over",
+                "give three sizes: forward,up,right, or `twigs`, or the name of a `room`".into(),
+            );
+        }
+        Err(e) => return a.bad("over", format!("{e}; there is no room of that name before this line either")),
     };
     // Steps that never bunch up nor line up.
     let g = 1.220_744_1_f32;
@@ -694,7 +802,14 @@ fn placing(a: &Args, twigs: &Twigs, one: Option<usize>) -> Res<(Vec<Copy>, usize
     if scale.min_element() <= 0.0 {
         return a.bad("scale", "must be more than 0".into());
     }
-    let copies = a.num("copies", 1.0)?;
+    let held = room(a).map_or(1, <[String]>::len);
+    let copies = a.num("copies", held as f32)?;
+    if room(a).is_some() && copies > held as f32 {
+        return a.bad(
+            "copies",
+            format!("the room holds {held} places: ask for fewer, or make `apart=` smaller"),
+        );
+    }
     let ring = a.num("ring", 0.0)?;
     let most = 0.0..=MAX_COPIES as f32;
     if !most.contains(&copies) || !most.contains(&ring) {
@@ -785,6 +900,9 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
     for (k, v) in [("i", 0.0), ("n", 1.0)] {
         first.entry(k.into()).or_insert(Val::Num(v));
     }
+    let whole = Args::new(line, from, env);
+    let held = room(&whole);
+    put_place(held, &mut first, 0, 1);
     let a = Args::new(line, from, &first);
     let (all, count) = placing(&a, twigs, None)?;
     a.used.borrow_mut().extend(known.iter().map(|k| k.to_string()));
@@ -816,6 +934,7 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
         if paired {
             e.insert("side".into(), Val::Num(c.side));
         }
+        put_place(held, &mut e, c.n - 1, count);
         let (v, _) = placing(&Args::new(line, from, &e), twigs, Some(c.n - 1))?;
         if let Some(c) = v.into_iter().nth(if paired { at % 2 } else { 0 }) {
             out.push(c);
@@ -970,9 +1089,12 @@ impl Reader {
         c.size = a.num("size", c.surface.usual())?.max(2e-4);
         c.deep = a.raw("depth").is_some();
         c.depth = a.num("depth", c.size * 0.12)?.max(0.0);
-        for key in ["length", "lie"] {
+        for key in ["length", "lie", "sheen"] {
             if a.raw(key).is_some() && c.surface != Surface::Fur {
-                return a.bad(key, "goes with surface=fur: how long its hairs are, and how flat they lie".into());
+                return a.bad(
+                    key,
+                    "goes with surface=fur: how long its hairs are, how flat they lie, and how much they shine".into(),
+                );
             }
         }
         if a.raw("length").is_some() {
@@ -984,6 +1106,12 @@ impl Reader {
         c.lie = a.num("lie", c.lie)?;
         if !(0.0..=1.0).contains(&c.lie) {
             return a.bad("lie", "from 0, upright, to 1, flat on the skin".into());
+        }
+        if a.raw("sheen").is_some() {
+            c.sheen = Some(a.num("sheen", 0.0)?);
+            if !c.sheen.is_some_and(|s| (0.0..=1.0).contains(&s)) {
+                return a.bad("sheen", "from 0, dull, to 1, a glossy coat".into());
+            }
         }
         for (word, kind) in [("spots", Marks::Spots), ("stripes", Marks::Stripes), ("patches", Marks::Patches)] {
             if let Some(m) = a.word(word) {
@@ -1162,6 +1290,26 @@ impl Reader {
             }
             None => vec![scope.base],
         };
+        if !line.kit {
+            if let (None, Some((before, deep, inside))) = (a.raw("on"), &self.last)
+                && *inside == self.depth
+                && line.deep > *deep
+                && before != name
+            {
+                let on = scope
+                    .base
+                    .map_or("the model itself".into(), |b| format!("'{}'", self.model.parts[b].name));
+                let note = format!(
+                    "line {}: part '{name}' is written under '{before}' but has no `on`, so it hangs on {on}. If it belongs to '{before}': part {name} on {before} ...",
+                    line.n
+                );
+                if !self.model.notes.contains(&note) {
+                    self.model.notes.push(note);
+                }
+            } else {
+                self.last = Some((name.clone(), line.deep, self.depth));
+            }
+        }
         let stem = full_name(name, scope);
         let mut out = Vec::new();
         for (pi, parent) in parents.iter().enumerate() {
@@ -1257,6 +1405,7 @@ impl Reader {
                             _ => 0.0,
                         }
                     },
+                    own: vec![],
                 });
             }
         }
@@ -1373,6 +1522,7 @@ impl Reader {
             n: 1.0,
             of: 1.0,
             side: 0.0,
+            own: vec![],
         }];
         if let Some(Val::Num(s)) = env.get("side") {
             here[0].side = *s;
@@ -1439,6 +1589,7 @@ impl Reader {
         for n in nodes {
             self.steps += 1;
             match n {
+                Node::Room(l, body) => self.room(l, body, env, scope, here)?,
                 Node::For(l, body) => {
                     // for i 1..6
                     let (Some(v), Some((a, b))) = (l.words.get(1), l.words.get(2).and_then(|r| r.split_once(".."))) else {
@@ -1450,9 +1601,14 @@ impl Reader {
                         return fault(l, format!("more than {MAX_COPIES} rounds"), "");
                     }
                     let before = env.get(v).cloned();
+                    let mark = format!("for {v}");
+                    let outer = env.insert(mark.clone(), Val::Num(1.0));
                     for i in a..=b {
                         env.insert(v.clone(), Val::Num(i as f32));
                         self.run(body, env, scope, here)?;
+                    }
+                    if outer.is_none() {
+                        env.remove(&mark);
                     }
                     match before {
                         Some(x) => env.insert(v.clone(), x),
@@ -1488,6 +1644,81 @@ impl Reader {
         Ok(())
     }
 
+    /// `room NAME apart=0.01` with shapes, then `end`: places to pack things
+    /// into. The shapes themselves are not seen.
+    fn room(&mut self, l: &Line, body: &[Node], env: &mut Env, scope: &Scope, here: &[Here]) -> Res<()> {
+        let eg = "for example: room pulp apart=0.01 / ball size=0.1 / end, and then: ball size=0.009 over=pulp";
+        let Some(name) = l.words.get(1).filter(|w| !w.contains('=')) else {
+            return fault(l, "a room needs a name", eg);
+        };
+        let Some(h) = here.first().cloned() else {
+            return fault(l, "a room belongs to a part", "write it below the `part` line whose shapes fill it");
+        };
+        let a = Args::new(l, 2, env);
+        let apart = a.num("apart", 0.0)?;
+        if apart <= 0.0 {
+            return a.bad(
+                "apart",
+                format!("metres from the middle of one thing to the next, more than 0; {eg}"),
+            );
+        }
+        let edge = a.num("edge", apart * 0.5)?;
+        let seed = a.num("seed", 1.0)? as i32 as u32;
+        a.done(false)?;
+        let (first, parts) = (self.model.items.len(), self.model.parts.len());
+        let (part, frame) = (h.part, h.frame);
+        self.run(body, &mut env.clone(), scope, &mut vec![h])?;
+        let items = self.model.items.split_off(first);
+        if self.model.parts.len() > parts
+            || items
+                .iter()
+                .any(|i| i.part != part || !matches!(i.op, Op::Add | Op::Cut | Op::Keep))
+        {
+            return fault(l, "a room is made of shapes, `cut` and `keep` alone", eg);
+        }
+        let solid = items.iter().filter(|i| i.op == Op::Add);
+        let (lo, hi) = solid
+            .map(|i| i.bounds())
+            .fold((Vec3::MAX, Vec3::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        if lo.x > hi.x {
+            return fault(l, format!("room '{name}' has no shape in it"), eg);
+        }
+        let inside = |p: Vec3| {
+            -items.iter().fold(f32::MAX, |d, i| match i.op {
+                Op::Add => d.min(i.distance(p)),
+                Op::Cut => d.max(-i.distance(p)),
+                _ => d.max(i.distance(p)),
+            })
+        };
+        let all = packed(
+            inside,
+            (lo, hi),
+            apart * frame.matrix3.x_axis.length(),
+            edge * frame.matrix3.x_axis.length(),
+            seed,
+        );
+        if all.is_empty() || all.len() > MAX_COPIES {
+            let what = if all.is_empty() {
+                "nothing fits into".into()
+            } else {
+                format!("more than {MAX_COPIES} places in")
+            };
+            let hint = if all.is_empty() {
+                "make `apart=` or `edge=` (how far from its walls) smaller"
+            } else {
+                "make `apart=` larger"
+            };
+            return fault(l, format!("{what} room '{name}'"), hint);
+        }
+        let back = frame.inverse();
+        let text = |p: &Vec3| {
+            let p = back.transform_point3(*p);
+            format!("{},{},{}", p.x, p.y, p.z)
+        };
+        env.insert(format!("room {name}"), Val::Path(all.iter().map(text).collect()));
+        Ok(())
+    }
+
     fn line(&mut self, l: &Line, env: &mut Env, scope: &Scope, here: &mut Vec<Here>) -> Res<()> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
@@ -1515,18 +1746,36 @@ impl Reader {
                 let Some((k, v)) = joined.split_once('=') else {
                     return fault(l, "a let needs a name and a value", "for example: let h = 1.8");
                 };
-                let picked = if v.starts_with("pick(") {
-                    pick(v, env).or_else(|e| fault(l, e, "for example: let c = pick(i,red,white,blue)"))?
-                } else {
-                    None
+                let work = |env: &Env| -> Res<Val> {
+                    let picked = if v.starts_with("pick(") {
+                        pick(v, env).or_else(|e| fault(l, e, "for example: let c = pick(i,red,white,blue)"))?
+                    } else {
+                        None
+                    };
+                    let v = picked.as_deref().unwrap_or(v);
+                    Ok(match number(v, env) {
+                        Ok(n) => Val::Num(n),
+                        Err(_) if v.starts_with('#') || self.model.colours.iter().any(|c| c.name == v) => Val::Word(v.into()),
+                        Err(_) if matches!(env.get(v), Some(Val::Word(_))) => env[v].clone(),
+                        Err(e) => return fault(l, e, ""),
+                    })
                 };
-                let v = picked.as_deref().unwrap_or(v);
-                let v = match number(v, env) {
-                    Ok(n) => Val::Num(n),
-                    Err(_) if v.starts_with('#') || self.model.colours.iter().any(|c| c.name == v) => Val::Word(v.into()),
-                    Err(_) if matches!(env.get(v), Some(Val::Word(_))) => env[v].clone(),
-                    Err(e) => return fault(l, e, ""),
+                // In a part with copies each copy works it out for itself.
+                let mut each = Vec::new();
+                for h in here.iter() {
+                    each.push(work(&with_here(env, h))?);
+                }
+                let v = match each.first() {
+                    Some(v) => v.clone(),
+                    None => work(env)?,
                 };
+                let differ = each.iter().any(|w| *w != v);
+                for (h, v) in here.iter_mut().zip(each) {
+                    h.own.retain(|o| o.0 != k);
+                    if differ {
+                        h.own.push((k.into(), v));
+                    }
+                }
                 env.insert(k.into(), v.clone());
                 let own = matches!(k, "n" | "of" | "side" | "i");
                 if own {
@@ -1538,6 +1787,23 @@ impl Reader {
                     }
                     self.globals.insert(k.into(), v);
                 }
+            }
+            "refuse" => {
+                // A piece says no to settings that cannot work.
+                let mut said = l.words[1..].join(" ").trim_matches('"').to_string();
+                for (k, v) in env.iter() {
+                    let v = match v {
+                        Val::Num(n) => n.to_string(),
+                        Val::Word(w) => w.clone(),
+                        Val::Path(_) => continue,
+                    };
+                    said = said.replace(&format!("{{{k}}}"), &v);
+                }
+                return Err(Fault {
+                    line: if l.kit || self.depth > 0 { 0 } else { l.n },
+                    message: if said.is_empty() { "refused".into() } else { said },
+                    hint: String::new(),
+                });
             }
             "path" => {
                 let (name, places) = path(l, env)?;
@@ -1633,6 +1899,7 @@ impl Reader {
                         n: 1.0,
                         of: 1.0,
                         side,
+                        own: vec![],
                     };
                     let e = with_here(env, &h);
                     let a = Args::new(l, 2, &e);
@@ -1815,6 +2082,7 @@ impl Reader {
                                 "l" => -1.0,
                                 _ => 0.0,
                             },
+                            own: vec![],
                         }
                     })
                     .collect();
@@ -1866,8 +2134,11 @@ impl Reader {
                     }
                     for c in places {
                         let mut h2 = h.clone();
-                        h2.n = c.n as f32;
-                        h2.of = of as f32;
+                        // A single one keeps the number of the part it is in.
+                        if of > 1 {
+                            h2.n = c.n as f32;
+                            h2.of = of as f32;
+                        }
                         if c.side != 0.0 {
                             h2.side = c.side;
                         }
@@ -1880,9 +2151,15 @@ impl Reader {
                         let bend = wrap_of(&Args::new(&place, 1, &e), self.wrap)?;
                         let was = self.wrap;
                         self.wrap = bend.map(|r| (h.frame, r)).or(was);
+                        let first = self.model.items.len();
+                        let stamp = self.stamp.take();
                         let done = self.call(l, name, p, h.part, h.frame * c.frame, self.model.parts[h.part].stem.clone());
                         self.wrap = was;
                         done?;
+                        if let Some(s) = stamp {
+                            self.stamped(l, s, first, h.part, h.frame * c.frame)?;
+                            self.stamp = stamp;
+                        }
                     }
                 }
             }
@@ -1902,6 +2179,26 @@ impl Reader {
                     "inlay" => (Op::Paint, 1),
                     _ => (Op::Add, 0),
                 };
+                if w == "inlay" && l.words.get(1).is_some_and(|w| w == "use") {
+                    // `inlay use emblem at=... by=0.003`
+                    let taken = |w: &str| w == "plain" || w.starts_with("by=") || w.starts_with("deep=");
+                    let (mine, rest): (Vec<String>, Vec<String>) = l.words[1..].iter().cloned().partition(|w| taken(w));
+                    let mine = Line { words: mine, ..l.clone() };
+                    let a = Args::new(&mine, 0, env);
+                    let (by, plain) = (a.num("by", 0.0)?, a.flag("plain"));
+                    if by == 0.0 && plain {
+                        return fault(
+                            l,
+                            "nothing would show of this drawing",
+                            "give it by=0.002 to raise it, or leave `plain` out to paint it",
+                        );
+                    }
+                    let deep = a.nums("deep")?.map(|d| d[0].max(1e-4));
+                    self.stamp = Some(Stamp { by, deep, painted: !plain });
+                    let done = self.line(&Line { words: rest, ..l.clone() }, env, scope, here);
+                    self.stamp = None;
+                    return done;
+                }
                 let Some(kind) = l.words.get(k) else {
                     return fault(l, format!("'{w}' needs a shape"), format!("shapes: {}", SHAPES.join(" ")));
                 };
@@ -1971,13 +2268,16 @@ impl Reader {
                 Ok(n) => Value::Numbers(n),
                 // Not a sum: words, or a colour.
                 Err(_) if v.starts_with('#') || v.split(',').all(|w| w.starts_with(|c: char| c.is_ascii_alphabetic())) => {
-                    Value::Words(v.split(',').map(|w| colour(w).unwrap_or_else(|| w.to_string())).collect())
+                    // `stuff=leather` is leather, also when a colour has that name.
+                    let of = |w: &str| colour(w).filter(|_| k != "stuff").unwrap_or_else(|| w.to_string());
+                    Value::Words(v.split(',').map(of).collect())
                 }
                 Err(e) => return fault(l, format!("{k}: {e}"), ""),
             };
             said.values.push((k.into(), value));
         }
         // A colour with a pattern, or of metal, gives it to the cloth.
+        const PRINTS: [&str; 6] = ["stripes", "chevron", "check", "spots", "flowers", "camo"];
         if what == "wear" {
             let named = |w: &String| {
                 let w = match env.get(w) {
@@ -1990,15 +2290,16 @@ impl Reader {
                 let has = |k: &str| said.values.iter().any(|v| v.0 == k);
                 let mut more = Vec::new();
                 match &c.marks {
-                    Some((Marks::Stripes, rgb, every, amount)) if !["stripes", "chevron", "check"].iter().any(|k| has(k)) => {
-                        more.push(("stripes", Value::Words(vec![crate::model::to_hex(*rgb)])));
-                        more.push(("every", Value::Numbers(vec![every.clamp(0.015, 1.0)])));
+                    Some((kind, rgb, every, amount)) if !PRINTS.iter().any(|k| has(k)) => {
+                        let (word, from) = match kind {
+                            Marks::Stripes => ("stripes", 0.015),
+                            Marks::Spots => ("spots", 0.015),
+                            _ => ("camo", 0.05),
+                        };
+                        more.push((word, Value::Words(vec![crate::model::to_hex(*rgb)])));
+                        more.push(("every", Value::Numbers(vec![every.clamp(from, 1.0)])));
                         more.push(("amount", Value::Numbers(vec![amount.clamp(0.05, 0.95)])));
                     }
-                    Some((Marks::Spots | Marks::Patches, ..)) => self.model.notes.push(format!(
-                        "line {}: cloth shows no spots or patches: `wear` takes stripes=, chevron= or check= and a colour",
-                        l.n
-                    )),
                     _ => {}
                 }
                 if c.metal > 0.0 {
@@ -2392,6 +2693,8 @@ impl Reader {
                 at: 0,
                 twigs: vec![],
                 limbs: Default::default(),
+                last: None,
+                stamp: None,
             };
             let mut e = with_here(env, &h);
             e.entry("i".into()).or_insert(Val::Num(0.0));
@@ -2559,6 +2862,7 @@ impl Reader {
                 n: 1.0,
                 of: 1.0,
                 side: 0.0,
+                own: vec![],
             });
         }
         Ok(())
@@ -2612,6 +2916,7 @@ impl Reader {
         let mut e0 = e.clone();
         e0.insert("i".into(), e.get("i").cloned().unwrap_or(Val::Num(0.0)));
         let n = Args { env: &e0, ..probe };
+        let held = room(&n);
         let count = if n.keys.iter().any(|k| k.0 == "copies" || k.0 == "ring") {
             let ring = n.num("ring", 0.0)?;
             let c = if ring >= 1.0 { ring } else { n.num("copies", 1.0)? };
@@ -2620,7 +2925,7 @@ impl Reader {
             }
             c.round() as usize
         } else {
-            1
+            held.map_or(1, <[String]>::len)
         };
         if count == 0 {
             return Ok(());
@@ -2651,6 +2956,7 @@ impl Reader {
                 ei.insert("i".into(), Val::Num(i as f32));
             }
             ei.entry("i".into()).or_insert(Val::Num(0.0));
+            put_place(held, &mut ei, i, count);
             let a = Args::new(l, from, &ei);
             let (places, _) = placing(&a, &twigs, Some(i))?;
             let own = if word == RAYS { a.raw("ray_color") } else { None };
@@ -2695,7 +3001,11 @@ impl Reader {
             // Lines and inlays may both press and paint.
             let mut ops = vec![op];
             if lay != Lay::No {
-                let usual = if word == "seam" { -a.num("width", 0.0)? * 0.45 } else { 0.0 };
+                let usual = if word == "seam" {
+                    -a.nums("width")?.unwrap_or_default().into_iter().fold(0.0, f32::max) * 0.45
+                } else {
+                    0.0
+                };
                 let by = a.num("by", usual)?;
                 let painted = a.keys.iter().any(|k| k.0 == "color" || k.0 == "colour");
                 if by == 0.0 && !painted {
@@ -2721,7 +3031,52 @@ impl Reader {
                 Some(name) => Some(self.only(l, &name, h.part)?),
             };
             let bend = wrap_of(&a, self.wrap)?;
+            let forks = if word == "line" || word == "seam" {
+                a.num("forks", 0.0)?
+            } else {
+                0.0
+            };
+            if !(0.0..=40.0).contains(&forks) {
+                return a.bad("forks", "0 to 40 side branches".into());
+            }
+            let fork = a.nums("fork").and_then(|f| match f.as_deref() {
+                _ if forks == 0.0 => Ok((0.4, 40.0)),
+                None => Ok((0.4, 40.0)),
+                Some([l]) if (0.0..=2.0).contains(l) => Ok((*l, 40.0)),
+                Some([l, t]) if (0.0..=2.0).contains(l) && (0.0..=90.0).contains(t) => Ok((*l, *t)),
+                _ => a.bad(
+                    "fork",
+                    "how long a branch is as a share of the line, and how far it turns off in degrees: fork=0.4,40".into(),
+                ),
+            })?;
+            let seed = if forks > 0.0 { a.num("seed", 1.0)? } else { 1.0 };
+            // A pipe: a wall this thick, its ends open.
+            let open = if matches!(word, "tube" | "cyl") { a.num("open", 0.0)? } else { 0.0 };
+            let mut bore = None;
+            if open != 0.0 {
+                if op != Op::Add {
+                    return a.bad("open", "is for a shape that is added, not for one that cuts or paints".into());
+                }
+                if !(open > 0.0 && open < shape.thinnest() * 0.5) {
+                    return a.bad("open", "how thick the wall is, less than half as thick as the whole".into());
+                }
+                let inside = match a.raw("inside") {
+                    Some(c) => self.colour(l, c, &ei)?,
+                    None => colour,
+                };
+                bore = shape.bored(open).map(|b| (b, inside));
+                if let Shape::Tube { flat, .. } = &mut shape {
+                    *flat = true;
+                }
+            }
             a.done(true)?;
+            let within = if bore.is_some() {
+                // Its bore cuts nothing else.
+                self.pieces += 1;
+                [&self.within[..], &[self.pieces]].concat()
+            } else {
+                self.within.clone()
+            };
             for (c, op) in places
                 .into_iter()
                 .flat_map(|c| ops.iter().map(move |o| (c.clone(), *o)).collect::<Vec<_>>())
@@ -2729,7 +3084,7 @@ impl Reader {
                 if self.model.items.len() + new.len() >= MAX_ITEMS {
                     return fault(l, format!("more than {MAX_ITEMS} shapes"), "use fewer copies");
                 }
-                new.push(Item {
+                let item = Item {
                     part: h.part,
                     op,
                     shape: shape.clone(),
@@ -2741,12 +3096,32 @@ impl Reader {
                     hollow,
                     colour,
                     lay,
-                    within: self.within.clone(),
+                    within: within.clone(),
                     only: only.clone().filter(|_| op == Op::Paint),
                     line: if l.kit { self.at } else { l.n },
-                });
-                spots.push((c, own));
-                bends.push(bend.map(|r| (h.frame, r)).or(self.wrap));
+                };
+                let mut all = Vec::new();
+                if forks > 0.0 {
+                    let up = self.skin_way(h.part, h.frame * c.frame * own);
+                    for shape in forked(&shape, forks as usize, fork, seed + i as f32 * 3.7, &up) {
+                        all.push(Item { shape, ..item.clone() });
+                    }
+                }
+                if let Some((shape, colour)) = &bore {
+                    all.push(Item {
+                        shape: shape.clone(),
+                        colour: *colour,
+                        op: Op::Cut,
+                        blend: 0.0,
+                        ..item.clone()
+                    });
+                }
+                all.insert(0, item);
+                for item in all {
+                    new.push(item);
+                    spots.push((c.clone(), own));
+                    bends.push(bend.map(|r| (h.frame, r)).or(self.wrap));
+                }
             }
         }
         let (mut places, own): (Vec<Copy>, Vec<Affine3A>) = spots.into_iter().unzip();
@@ -2770,6 +3145,84 @@ impl Reader {
                 self.bend_along(&mut item);
             }
             self.model.items.push(item);
+        }
+        Ok(())
+    }
+
+    /// Which way the skin of a part looks near a place, both in `frame`.
+    fn skin_way(&self, part: usize, frame: Affine3A) -> impl Fn(Vec3) -> Vec3 + use<> {
+        let solid: Vec<Item> = self
+            .model
+            .items
+            .iter()
+            .filter(|i| i.part == part && i.op == Op::Add)
+            .cloned()
+            .collect();
+        let back = frame.inverse();
+        move |p| {
+            let p = frame.transform_point3(p);
+            let near = solid.iter().min_by(|a, b| a.distance(p).abs().total_cmp(&b.distance(p).abs()));
+            let Some(it) = near else { return Vec3::Y };
+            let (lo, hi) = it.bounds();
+            let e = (hi - lo).max_element() * 1e-3;
+            let d = |v: Vec3| it.distance(p + v * e) - it.distance(p - v * e);
+            back.transform_vector3(Vec3::new(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)))
+                .normalize_or(Vec3::Y)
+        }
+    }
+
+    /// Turns the shapes a drawing added, from `first` on, into panes pressed
+    /// and painted onto the skin of the part. `sheet` is the frame it was
+    /// drawn in: it looks forward.
+    fn stamped(&mut self, l: &Line, s: Stamp, first: usize, part: usize, sheet: Affine3A) -> Res<()> {
+        let drawn = self.model.items.split_off(first);
+        if let Some(i) = drawn
+            .iter()
+            .find(|i| i.part != part || !matches!(i.op, Op::Add | Op::Paint) || i.lay != Lay::No)
+        {
+            return fault(
+                l,
+                format!(
+                    "a drawing to be laid on is made of plain shapes and paint, without parts, cuts and lines (this one has a {})",
+                    i.word
+                ),
+                "put those into a line of their own: use NAME",
+            );
+        }
+        let back = sheet.inverse();
+        let flat: Vec<(Affine3A, Vec3, Vec3)> = drawn
+            .iter()
+            .map(|i| {
+                let mut i = i.clone();
+                let own = back * i.frame;
+                i.place(own);
+                let (lo, hi) = i.bounds();
+                (own, lo, hi)
+            })
+            .collect();
+        let (lo, hi) = flat.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), f| (a.min(f.1), b.max(f.2)));
+        let deep = s.deep.unwrap_or((hi - lo).y.max((hi - lo).z) * 0.4);
+        let grown = sheet.matrix3.x_axis.length();
+        for (mut i, (own, lo, hi)) in drawn.into_iter().zip(flat) {
+            // Drawn out through the skin, whatever its depth was.
+            let k = deep / ((hi.x - lo.x) * 0.5).max(1e-6);
+            let out = Affine3A::from_scale(Vec3::new(k, 1.0, 1.0)) * Affine3A::from_translation(Vec3::X * -(lo.x + hi.x) * 0.5);
+            i.place(sheet * out * own);
+            i.lay = Lay::Stamp;
+            i.within = self.within.clone();
+            i.blend = 0.0;
+            i.hollow = 0.0;
+            if i.op == Op::Add && s.by != 0.0 {
+                self.model.items.push(Item {
+                    op: Op::Press(s.by * grown),
+                    only: None,
+                    ..i.clone()
+                });
+            }
+            if s.painted {
+                i.op = Op::Paint;
+                self.model.items.push(i);
+            }
         }
         Ok(())
     }
@@ -3008,6 +3461,49 @@ impl Reader {
 /// A part's name inside a kit piece: "tip" in "wing" is "wing_tip". With a
 /// ~ it stands beside it instead: "~elbow" in "arm2" is "elbow2".
 /// Whether a `fin` line asks for rays.
+/// Side branches of a line, thinner and running to a point, to its two sides
+/// in turn. `up` tells which way the skin looks.
+fn forked(line: &Shape, n: usize, (long, turn): (f32, f32), seed: f32, up: &impl Fn(Vec3) -> Vec3) -> Vec<Shape> {
+    let Shape::Tube { stops, .. } = line else { return vec![] };
+    let mut far = vec![0.0f32];
+    for w in stops.windows(2) {
+        far.push(far[far.len() - 1] + w[0].at.distance(w[1].at));
+    }
+    let all = far[far.len() - 1];
+    let by_chance = |k: usize, m: f32| crate::noise::hash1(seed * 17.3 + k as f32 * 5.1 + m);
+    (0..n)
+        .map(|k| {
+            let t = (k as f32 + 0.6 + (by_chance(k, 0.1) - 0.5) * 0.6) / (n as f32 + 0.4) * 0.92;
+            let i = far.iter().position(|f| *f >= t * all).unwrap_or(1).clamp(1, stops.len() - 1);
+            let s = stops[i];
+            let mut way = (stops[i].at - stops[i - 1].at).normalize_or(Vec3::X);
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let up = up(s.at);
+            way = Quat::from_axis_angle(up, (side * turn * (0.75 + 0.5 * by_chance(k, 0.2))).to_radians()) * way;
+            let length = long * all * (1.0 - t * 0.6) * (0.65 + 0.6 * by_chance(k, 0.3));
+            let steps = 12;
+            let mut at = s.at;
+            let stops = (0..=steps)
+                .map(|j| {
+                    let u = j as f32 / steps as f32;
+                    let stop = Stop {
+                        at,
+                        wide: (s.wide * 0.8 * (1.0 - u * u)).max(1e-6),
+                        thin: (s.thin * 0.8 * (1.0 - u * u)).max(1e-6),
+                        side: s.side,
+                    };
+                    // It bends back towards the way of the line, and wanders.
+                    let bend = -side * turn * 0.75 / steps as f32 + (by_chance(k * 31 + j, 0.4) - 0.5) * 14.0;
+                    way = Quat::from_axis_angle(up, bend.to_radians()) * way;
+                    at += way * length / steps as f32;
+                    stop
+                })
+                .collect();
+            Shape::Tube { stops, flat: false }
+        })
+        .collect()
+}
+
 fn rayed(l: &Line, env: &Env) -> bool {
     l.words.iter().any(|w| {
         w.strip_prefix("rays=")
@@ -3039,6 +3535,13 @@ fn with_here(env: &Env, h: &Here) -> Env {
         if !env.contains_key(&format!("let {k}")) {
             e.insert(k.into(), Val::Num(v));
         }
+    }
+    // `i` counts copies from 0, but for a `let i` or a round of `for i`.
+    if h.of > 1.0 && !env.contains_key("let i") && !env.contains_key("for i") {
+        e.insert("i".into(), Val::Num(h.n - 1.0));
+    }
+    for (k, v) in &h.own {
+        e.insert(k.clone(), v.clone());
     }
     e
 }
@@ -3351,7 +3854,22 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             if a.raw("width").is_none() {
                 return need("width", "in metres, for example: width=0.004").map(|_| unreachable());
             }
-            let half = positive("width", a.num("width", 0.0)?)? * 0.5;
+            let widths = a.nums("width")?.unwrap_or_default();
+            if widths.iter().any(|w| *w < 0.0) {
+                return a.bad("width", "must not be below 0".into());
+            }
+            positive("width", widths.iter().copied().fold(0.0, f32::max))?;
+            let taper = match a.nums("taper")?.as_deref() {
+                None => (0.0, 0.0),
+                Some([t]) if *t >= 0.0 => (*t, *t),
+                Some([t, u]) if *t >= 0.0 && *u >= 0.0 => (*t, *u),
+                _ => {
+                    return a.bad(
+                        "taper",
+                        "metres over which an end runs to a point: one number, or two for start and end".into(),
+                    );
+                }
+            };
             let closed = a.flag("closed") && pts.len() > 2;
             // Close together, so that each bit of it finds the skin.
             let spans = pts.len() - 1 + closed as usize;
@@ -3369,16 +3887,29 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             };
             if closed {
                 line.push(pts[0]);
+                if taper != (0.0, 0.0) {
+                    return a.bad("taper", "a closed line has no ends".into());
+                }
             }
-            let stop = |at: Vec3| Stop {
-                at,
-                wide: half,
-                thin: half,
-                side: Vec3::Z,
+            let widths: Vec<(f32, f32)> = widths.into_iter().map(|w| (w, w)).collect();
+            let mut far = vec![0.0f32];
+            for w in line.windows(2) {
+                far.push(far[far.len() - 1] + w[0].distance(w[1]));
+            }
+            let long = far[far.len() - 1].max(1e-9);
+            let stop = |(at, far): (Vec3, f32)| {
+                let end = |t: f32, d: f32| if t > 0.0 { (d / t).min(1.0) } else { 1.0 };
+                let half = spread_radius(&widths, far / long).0 * 0.5 * end(taper.0, far).min(end(taper.1, long - far));
+                Stop {
+                    at,
+                    wide: half.max(1e-6),
+                    thin: half.max(1e-6),
+                    side: Vec3::Z,
+                }
             };
             Ok((
                 Shape::Tube {
-                    stops: line.into_iter().map(stop).collect(),
+                    stops: line.into_iter().zip(far.iter().copied()).map(stop).collect(),
                     flat: false,
                 },
                 none,
@@ -3647,6 +4178,16 @@ fn mirrored(line: &mut Vec<Vec2>, side: usize) {
     line.extend(other);
 }
 
+/// One number for each corner of an outline; the twins of a mirrored one
+/// have those of their first half.
+fn corner_list(r: &[f32], line: &[Vec2], side: usize) -> Vec<f32> {
+    let twin = |p: Vec2| (0..r.len()).find(|j| (line[*j][side] + p[side]).abs() < 1e-5 && (line[*j][1 - side] - p[1 - side]).abs() < 1e-5);
+    let of = |i: usize| r.get(i).copied().or_else(|| twin(line[i]).map(|j| r[j]));
+    (0..line.len())
+        .map(|i| if r.len() == 1 { r[0] } else { of(i).unwrap_or(0.0) })
+        .collect()
+}
+
 /// `loft 0,0,0 -1,0 0,0.2 1,0 0,-0.2 0,1,0 ...`: a place of three numbers,
 /// then the points of the outline there, two numbers each, or its name with
 /// sizes. A place without points has the outline before it.
@@ -3705,6 +4246,7 @@ fn loft_shape(a: &Args) -> Res<Shape> {
         None => [Plane::Front, Plane::Top, Plane::Side][way.max_position()],
     };
     let mirror = a.flag("mirror");
+    let given = stops.iter().map(|s| s.line.len()).max().unwrap_or(0);
     for i in 0..stops.len() {
         match stops[i].line.len() {
             0 if i > 0 => {
@@ -3739,6 +4281,22 @@ fn loft_shape(a: &Args) -> Res<Shape> {
     }
     let end = (stops.len() - 1) as f32;
     let straight = a.flag("straight");
+    let taut = a.flag("taut");
+    if taut && (straight || follow) {
+        return a.bad("taut", "goes with neither `straight` nor `follow`".into());
+    }
+    let round = a.nums("round")?;
+    if let Some(r) = &round {
+        if r.iter().any(|r| *r < 0.0) || r.len() > 1 && r.len() != given {
+            return a.bad(
+                "round",
+                format!("how round the corners are, in metres: one number, or one for each of the {given} points of an outline"),
+            );
+        }
+        if a.flag("smooth") {
+            return a.bad("round", "`smooth` rounds all of it already".into());
+        }
+    }
     let form = |line: &mut [Vec2], t: f32| {
         let k = spread_radius(&sizes, t).0;
         let turn = Vec2::from_angle(spread_radius(&twists, t).0.to_radians());
@@ -3753,9 +4311,18 @@ fn loft_shape(a: &Args) -> Res<Shape> {
         loft::follow(&stops, plane, a.flag("smooth"), straight, form)
     } else {
         for (i, s) in stops.iter_mut().enumerate() {
+            let round = round.as_ref().map(|r| corner_list(r, &s.line, (plane != Plane::Front) as usize));
             form(&mut s.line, i as f32 / end);
+            if let Some(r) = round {
+                s.line = loft::rounded(&s.line, &r);
+            }
         }
-        loft::loft(&stops, plane, a.flag("smooth"), straight)
+        let way = match (straight, taut) {
+            (true, _) => loft::Way::Straight,
+            (_, true) => loft::Way::Taut,
+            _ => loft::Way::Soft,
+        };
+        loft::loft(&stops, plane, a.flag("smooth"), way)
     };
     match made {
         Some(f) => Ok(Shape::Loft {
@@ -3774,10 +4341,10 @@ fn fin_shape(a: &Args, rays: Option<()>) -> Res<Shape> {
     let example = "for example: fin 0,0.1,0 -0.2,0.1,0 to 0.02,0.2,0 -0.1,0.24,0 -0.24,0.18,0 rays=9 ray=0.003";
     // `to` stands between the places: count those before it.
     let mut n = 0;
-    let mut before = None;
+    let mut ends = Vec::new();
     for w in &a.line.words {
         if w == "to" {
-            before = Some(n);
+            ends.push(n);
         } else if let Some(Val::Path(p)) = a.env.get(w) {
             n += p.len();
         } else if w.contains(',') && !w.contains('=') && !w.starts_with('"') {
@@ -3786,7 +4353,7 @@ fn fin_shape(a: &Args, rays: Option<()>) -> Res<Shape> {
     }
     a.flag("to");
     let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<Vec3>>>()?;
-    let Some(before) = before.filter(|b| *b >= 1 && pts.len() >= b + 2) else {
+    let Some(before) = ends.first().copied().filter(|b| *b >= 1 && pts.len() >= b + 2) else {
         return fault(
             a.line,
             "a fin needs one or more places it is held at, `to`, and two or more places of its free edge",
@@ -3834,6 +4401,48 @@ fn fin_shape(a: &Args, rays: Option<()>) -> Res<Shape> {
             _ => a.bad(key, "say how far and which way, forward,up,right in metres: 0.1,0,0".into()),
         }
     };
+    if ends.len() > 1 {
+        const LONE: [&str; 11] = [
+            "rays",
+            "ray",
+            "ray_color",
+            "sag",
+            "notch",
+            "spines",
+            "torn",
+            "belly",
+            "wave",
+            "bow",
+            "arch",
+        ];
+        if let Some(k) = LONE.iter().find(|k| a.raw(k).is_some()) {
+            return a.bad(
+                k,
+                "goes with one `to`: a sheet through several lines has its folds in their places".into(),
+            );
+        }
+        ends.push(pts.len());
+        let mut from = 0;
+        let mut lines = Vec::new();
+        for (i, end) in ends.iter().enumerate() {
+            if end - from < 2 {
+                return fault(
+                    a.line,
+                    format!("line {} of this sheet needs two or more places", i + 1),
+                    "for example: fin 0,1,-1 0,1,1 to 0.3,1,-1 0.3,1,1 to 0.4,0,-1 0.3,0,0 0.4,0,1",
+                );
+            }
+            lines.push(pts[from..*end].to_vec());
+            from = *end;
+        }
+        return match crate::fin::sheet_through(&lines, thick, a.flag("straight")) {
+            Some(form) => Ok(Shape::Loft {
+                form: std::sync::Arc::new(form),
+                plane: Plane::Side,
+            }),
+            None => fault(a.line, "there is nothing between these places", example),
+        };
+    }
     let rayed = count >= 1.0;
     if !rayed
         && let Some(k) = ["ray", "ray_color", "sag", "notch", "spines", "torn"]
@@ -3968,12 +4577,15 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         at: 0,
         twigs: vec![],
         limbs: Default::default(),
+        last: None,
+        stamp: None,
     };
     r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
     let plain = Line {
         n: 0,
         kit: true,
         words: vec!["style".into()],
+        deep: 0,
     };
     r.set_style(&plain, &Env::new())?;
     let mut env = r.globals.clone();

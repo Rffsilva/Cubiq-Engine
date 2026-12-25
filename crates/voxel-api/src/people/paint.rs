@@ -82,6 +82,9 @@ fn mask(uv: Vec2) -> Vec3 {
     g(0, 0).lerp(g(1, 0), f.x).lerp(g(0, 1).lerp(g(1, 1), f.x), f.y)
 }
 
+/// Inside an open mouth.
+pub const THROAT: Vec3 = Vec3::new(0.10, 0.02, 0.02);
+
 /// The colour of the skin at each corner, for pictures without a texture:
 /// lips, nails, warmer cheeks and nose, a shaved beard.
 pub fn complexion(f: &Figure, all: &[Corner], skin: Vec3, p: &Person) -> Result<Vec<Vec3>, String> {
@@ -127,7 +130,7 @@ pub fn complexion(f: &Figure, all: &[Corner], skin: Vec3, p: &Person) -> Result<
             v = made_up(v, q, shadow, p.blush, nose, &eyes);
             let to = c.at - mouth;
             if open && to.abs().cmple(half).all() && to.normalize_or_zero().dot(c.normal) < -0.1 && m.x < 0.3 {
-                return Vec3::new(0.10, 0.02, 0.02);
+                return THROAT;
             }
             v = v.lerp(lips, ((m.x - 0.12) * 1.35).clamp(0.0, 1.0) * 0.85);
             v.lerp(skin * Vec3::new(1.10, 0.92, 0.88) + 0.02, m.y * 0.75)

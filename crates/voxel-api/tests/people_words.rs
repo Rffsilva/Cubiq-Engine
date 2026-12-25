@@ -362,3 +362,134 @@ fn cloth_that_cuts_through_plates_is_told() {
     let none = knight("wear belt #503020", plate);
     assert!(none.is_empty(), "{none:?}");
 }
+
+/// How many corners of each colour there are.
+fn dyes(o: &Outfit) -> std::collections::BTreeMap<[u8; 3], usize> {
+    let mut n = std::collections::BTreeMap::new();
+    for c in &o.paint {
+        *n.entry(c.rgb.to_array().map(|v| (v * 255.0).round() as u8)).or_insert(0) += 1;
+    }
+    n
+}
+
+#[test]
+fn camouflage_has_all_its_colours_in_fair_shares() {
+    let bare = "person man\nhair none\nwear trousers #101010 creases=0\n";
+    let of = |line: &str| {
+        dyes(&outfit(&format!(
+            "{bare}wear jacket #ff0000 front=plain neck=round pockets=0 creases=0 {line}"
+        )))
+    };
+    for line in ["camo=#00ff00,#0000ff,#ff00ff", "camo=#00ff00,#0000ff,#ff00ff pixels=0.015"] {
+        let all = of(line);
+        let four = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 0, 255]].map(|c| all.get(&c).copied().unwrap_or(0));
+        let sum: usize = four.iter().sum();
+        assert!(four.iter().all(|n| *n * 20 > sum), "{line}: {four:?}");
+    }
+    assert!(!of("").contains_key(&[0, 255, 0]));
+    // One with a name brings its colours, also that of the cloth.
+    assert!(dyes(&outfit(&format!("{bare}wear jacket camo=desert creases=0"))).len() >= 5);
+    for (line, says) in [
+        ("wear jacket #ff0000 camo=pink", "there is no camo 'pink'"),
+        ("wear jacket #ff0000 pixels=0.01", "about a pattern"),
+        ("wear jacket #ff0000 pouches=2", "a vest or a belt"),
+        ("wear vest #ff0000 length=1", "vest"),
+        ("wear cape", "needs a colour"),
+    ] {
+        let e = fault(line);
+        assert!(e.contains(says) && e.contains("line 3"), "{line}: {e}");
+    }
+}
+
+#[test]
+fn cloth_folds_where_the_pose_bends_it_and_not_at_all_when_told() {
+    let made = |rest: &str| {
+        outfit(&format!(
+            "person man\nhair none\nwear jacket #808080 front=plain neck=round pockets=0 {rest}"
+        ))
+    };
+    let shades = |o: &Outfit| {
+        let grey = o.paint.iter().filter(|c| (c.rgb.x - c.rgb.z).abs() < 0.004);
+        let all: std::collections::BTreeSet<u8> = grey.map(|c| (c.rgb.y * 255.0) as u8).collect();
+        all.len()
+    };
+    let (flat, still, bent) = (made("creases=0"), made(""), made("\npose elbow_r bend=100"));
+    assert!(shades(&flat) < 8 && shades(&still) > 24, "{} {}", shades(&flat), shades(&still));
+    // The right sleeve folds more, nothing else changes.
+    assert_eq!(still.at.len(), bent.at.len());
+    let moved: Vec<Vec3> = (0..still.at.len())
+        .filter(|i| still.at[*i].distance(bent.at[*i]) > 0.002)
+        .map(|i| still.at[i])
+        .collect();
+    assert!(moved.len() > 100 && moved.iter().all(|p| p.z > 0.15), "{}", moved.len());
+}
+
+#[test]
+fn a_cape_hangs_as_long_as_it_is_told() {
+    let low = |length: f32| {
+        let m = read(&format!("person man height=1.8\nhair none\nwear cape #ff0000 length={length}"));
+        let o = m.body.as_ref().and_then(|b| b.outfit.clone()).expect("dressed");
+        let red = |i: &usize| o.paint[*i].rgb.x > 5.0 * o.paint[*i].rgb.y + 0.05;
+        let at = stands(&m);
+        (0..at.len()).filter(red).map(|i| at[i].y).fold(f32::MAX, f32::min)
+    };
+    let by = low(0.6) - low(1.0);
+    assert!((by - 0.4).abs() < 0.03, "{by}");
+}
+
+#[test]
+fn a_rider_sits_astride_with_the_hands_before_the_belly() {
+    let m = read("person man height=1.8\npose ride").posed();
+    let (hips, hand) = (joint(&m, "hips"), joint(&m, "hand_r"));
+    let (l, r) = (joint(&m, "knee_l"), joint(&m, "knee_r"));
+    assert!(r.z - l.z > 0.45 && r.x > hips.x + 0.2, "{l} {r} {hips}");
+    assert!(hand.x > hips.x + 0.2 && (hand.y - hips.y).abs() < 0.3, "{hand} {hips}");
+}
+
+#[test]
+fn no_hair_comes_out_of_a_helmet_over_the_brow() {
+    let m = read("person man\nhair crop #00ff00\nwear top #202020\nwear helmet #404040 face=combat");
+    let (o, eye) = (m.body.as_ref().and_then(|b| b.outfit.clone()).expect("dressed"), joint(&m, "eye_r"));
+    let at = stands(&m);
+    // Of the hair and not the brows, which are thin and lower.
+    let hair = |i: &usize| o.paint[*i].rgb.y > 0.2 && o.paint[*i].rgb.x < 0.05;
+    let out = (0..at.len())
+        .filter(hair)
+        .filter(|i| at[*i].x > eye.x - 0.02 && at[*i].y > eye.y + 0.035 && at[*i].z.abs() < 0.04);
+    assert_eq!(out.count(), 0);
+}
+
+#[test]
+fn in_voxels_a_shoe_stands_on_one_row_of_sole_and_the_face_is_free() {
+    let cell = 0.026;
+    let m = read(
+        "output voxels\nperson woman height=1.68\nskin #e0b090\nhair long #ffe000 length=0.5\nwear dress #0000ff length=knee\nwear flats #ff0000",
+    );
+    let v = voxel_clay::voxels::voxels(&m, cell, false);
+    let low = v.cells.iter().map(|c| c.0.y).min().expect("cells");
+    let rows = |k: i32, f: &dyn Fn(Vec3) -> bool| v.cells.iter().filter(|c| c.0.y == low + k).filter(|c| f(c.1.rgb)).count();
+    let (dark, red) = (|c: Vec3| c.max_element() < 0.3, |c: Vec3| c.x > 0.3 && c.y < 0.2);
+    let ground: Vec<_> = v
+        .cells
+        .iter()
+        .filter(|c| c.0.y == low && !dark(c.1.rgb))
+        .map(|c| (c.0, c.1.rgb))
+        .collect();
+    assert!(ground.is_empty(), "only sole on the ground: {ground:?}");
+    assert!(rows(0, &dark) > 20 && rows(1, &red) > 20, "{} {}", rows(0, &dark), rows(1, &red));
+    assert_eq!(rows(1, &dark), 0);
+    // Seen from the front, at the height of the nose: four cells of skin.
+    let eye = joint(&m, "eye_r");
+    let y = ((eye.y - 0.03) / cell).floor() as i32;
+    let at = |c: glam::IVec3| (v.origin / cell).round().as_ivec3() + c;
+    let mut front = std::collections::BTreeMap::new();
+    for c in v.cells.iter().filter(|c| at(c.0).y == y) {
+        let p = at(c.0);
+        let e = front.entry(p.z).or_insert((p.x, c.1.rgb));
+        if p.x > e.0 {
+            *e = (p.x, c.1.rgb);
+        }
+    }
+    let skin = front.values().filter(|c| c.1.z > 0.3).count();
+    assert!(skin >= 4, "{front:?}");
+}

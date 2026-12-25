@@ -243,3 +243,40 @@ def wing_angel "a great angel's wing, feather over feather, spreading to the rig
       tube 0,0,0 s*0.006,-s*0.022,s*0.026 s*0.004,-s*0.040,s*0.052 r=s*0.008x0.004*s,s*0.014x0.005*s,s*0.004x0.003*s at=s*0.026*(1-0.7*i/m)*sin(q),s*(0.03*sin(180*i/m))+s*0.022*(1-0.7*i/m)*cos(q),s*0.3*(i+0.5*(j%2))/m copies=m color=small
     end
 end
+
+def scroll "a scroll of wrought iron standing in the middle, seen from the front; kind=s or c; grow more on it with copies, turn it with turn=0,0,90" height=0.4 round=0.25 r=0.01 turns=1.4 kind=s ends=1 color=iron
+  color iron #30343a rough=0.4 metal=0.6
+  // how large each curl is, and how far its middle is from the middle of all
+  let q = height*round
+  let c = height/2-q
+  if kind==s
+    tube 0,c+q*(0.16)*sin(180-turns*360*1.0),q*(0.16)*cos(180-turns*360*1.0) 0,c+q*(0.219)*sin(180-turns*360*0.9),q*(0.219)*cos(180-turns*360*0.9) 0,c+q*(0.292)*sin(180-turns*360*0.8),q*(0.292)*cos(180-turns*360*0.8) 0,c+q*(0.37)*sin(180-turns*360*0.7),q*(0.37)*cos(180-turns*360*0.7) 0,c+q*(0.453)*sin(180-turns*360*0.6),q*(0.453)*cos(180-turns*360*0.6) 0,c+q*(0.539)*sin(180-turns*360*0.5),q*(0.539)*cos(180-turns*360*0.5) 0,c+q*(0.627)*sin(180-turns*360*0.4),q*(0.627)*cos(180-turns*360*0.4) 0,c+q*(0.717)*sin(180-turns*360*0.3),q*(0.717)*cos(180-turns*360*0.3) 0,c+q*(0.81)*sin(180-turns*360*0.2),q*(0.81)*cos(180-turns*360*0.2) 0,c+q*(0.904)*sin(180-turns*360*0.1),q*(0.904)*cos(180-turns*360*0.1) 0,c+q*(1.0)*sin(180-turns*360*0.0),q*(1.0)*cos(180-turns*360*0.0) 0,0,0 0,-(c+q*(1.0)*sin(180-turns*360*0.0)),-(q*(1.0)*cos(180-turns*360*0.0)) 0,-(c+q*(0.904)*sin(180-turns*360*0.1)),-(q*(0.904)*cos(180-turns*360*0.1)) 0,-(c+q*(0.81)*sin(180-turns*360*0.2)),-(q*(0.81)*cos(180-turns*360*0.2)) 0,-(c+q*(0.717)*sin(180-turns*360*0.3)),-(q*(0.717)*cos(180-turns*360*0.3)) 0,-(c+q*(0.627)*sin(180-turns*360*0.4)),-(q*(0.627)*cos(180-turns*360*0.4)) 0,-(c+q*(0.539)*sin(180-turns*360*0.5)),-(q*(0.539)*cos(180-turns*360*0.5)) 0,-(c+q*(0.453)*sin(180-turns*360*0.6)),-(q*(0.453)*cos(180-turns*360*0.6)) 0,-(c+q*(0.37)*sin(180-turns*360*0.7)),-(q*(0.37)*cos(180-turns*360*0.7)) 0,-(c+q*(0.292)*sin(180-turns*360*0.8)),-(q*(0.292)*cos(180-turns*360*0.8)) 0,-(c+q*(0.219)*sin(180-turns*360*0.9)),-(q*(0.219)*cos(180-turns*360*0.9)) 0,-(c+q*(0.16)*sin(180-turns*360*1.0)),-(q*(0.16)*cos(180-turns*360*1.0)) r=r*0.75,r,r*1.15,r,r*0.75 color=color
+  else
+    tube 0,c+q*(0.16)*sin(180-turns*360*1.0),q*(0.16)*cos(180-turns*360*1.0) 0,c+q*(0.219)*sin(180-turns*360*0.9),q*(0.219)*cos(180-turns*360*0.9) 0,c+q*(0.292)*sin(180-turns*360*0.8),q*(0.292)*cos(180-turns*360*0.8) 0,c+q*(0.37)*sin(180-turns*360*0.7),q*(0.37)*cos(180-turns*360*0.7) 0,c+q*(0.453)*sin(180-turns*360*0.6),q*(0.453)*cos(180-turns*360*0.6) 0,c+q*(0.539)*sin(180-turns*360*0.5),q*(0.539)*cos(180-turns*360*0.5) 0,c+q*(0.627)*sin(180-turns*360*0.4),q*(0.627)*cos(180-turns*360*0.4) 0,c+q*(0.717)*sin(180-turns*360*0.3),q*(0.717)*cos(180-turns*360*0.3) 0,c+q*(0.81)*sin(180-turns*360*0.2),q*(0.81)*cos(180-turns*360*0.2) 0,c+q*(0.904)*sin(180-turns*360*0.1),q*(0.904)*cos(180-turns*360*0.1) 0,c+q*(1.0)*sin(180-turns*360*0.0),q*(1.0)*cos(180-turns*360*0.0) 0,0,-q*1.08 0,-(c+q*(1.0)*sin(180-turns*360*0.0)),q*(1.0)*cos(180-turns*360*0.0) 0,-(c+q*(0.904)*sin(180-turns*360*0.1)),q*(0.904)*cos(180-turns*360*0.1) 0,-(c+q*(0.81)*sin(180-turns*360*0.2)),q*(0.81)*cos(180-turns*360*0.2) 0,-(c+q*(0.717)*sin(180-turns*360*0.3)),q*(0.717)*cos(180-turns*360*0.3) 0,-(c+q*(0.627)*sin(180-turns*360*0.4)),q*(0.627)*cos(180-turns*360*0.4) 0,-(c+q*(0.539)*sin(180-turns*360*0.5)),q*(0.539)*cos(180-turns*360*0.5) 0,-(c+q*(0.453)*sin(180-turns*360*0.6)),q*(0.453)*cos(180-turns*360*0.6) 0,-(c+q*(0.37)*sin(180-turns*360*0.7)),q*(0.37)*cos(180-turns*360*0.7) 0,-(c+q*(0.292)*sin(180-turns*360*0.8)),q*(0.292)*cos(180-turns*360*0.8) 0,-(c+q*(0.219)*sin(180-turns*360*0.9)),q*(0.219)*cos(180-turns*360*0.9) 0,-(c+q*(0.16)*sin(180-turns*360*1.0)),q*(0.16)*cos(180-turns*360*1.0) r=r*0.75,r,r*1.15,r,r*0.75 color=color
+  end
+  if ends>0
+    let x = q*0.16*cos(180-turns*360)
+    let y = c+q*0.16*sin(180-turns*360)
+    ball at=0,y,x r=r*1.7 color=color
+    if kind==s
+      ball at=0,-y,-x r=r*1.7 color=color
+    else
+      ball at=0,-y,x r=r*1.7 color=color
+    end
+  end
+end
+
+def vine "a stem with curling side shoots and leaves, to lay on a body: inlay use vine by=0.002, or to stand as it is; seen from the front, growing up" height=0.4 wide=0.2 r=0.004 shoots=4 color=gold leaf=gold
+  color gold #d8a842 rough=0.25 metal=0.8
+  let h = height
+  tube 0,-h*0.5,0 0,-h*0.25,wide*0.16 0,0,-wide*0.1 0,h*0.25,wide*0.12 0,h*0.5,0 r=r*1.3,r,r*0.5 color=color
+  for j 1..shoots
+    let s = 1-2*odd(j)
+    let y = h*(j/(shoots+0.6)-0.5)
+    let q = wide*(0.36-0.03*j)
+    tube 0,y-h*0.06,0 0,y+q*0.1,s*q*0.6 0,y+q*0.65,s*q*1.12 0,y+q*1.15,s*q*0.85 0,y+q*1.1,s*q*0.42 0,y+q*0.75,s*q*0.42 0,y+q*0.72,s*q*0.7 r=r,r*0.8,r*0.4 color=color
+    ball at=0,y+q*0.74,s*q*0.66 r=r*1.6 color=color
+    plate 0,0 r*4,r*5 r*3,r*11 0,r*15 -r*3,r*11 -r*4,r*5 smooth plane=front thick=r at=0,y+q*0.25,s*q*0.9 turn=0,s*75,0 color=leaf
+    plate 0,0 r*3,r*4 r*2,r*9 0,r*12 -r*2,r*9 -r*3,r*4 smooth plane=front thick=r at=0,y-h*0.02,-s*wide*0.03 turn=0,-s*50,0 color=leaf
+  end
+end

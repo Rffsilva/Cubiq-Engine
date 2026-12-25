@@ -176,3 +176,32 @@ def flame "a burning flame, standing on its joint; each seed is another" height=
   tube w*0.35*cos(i*72+seed*50),h*0.04,w*0.35*sin(i*72+seed*50) w*0.72*cos(i*72+seed*50),h*0.2,w*0.72*sin(i*72+seed*50) w*0.62*cos(i*72+seed*50+25),h*(0.3+0.15*rnd(seed*7+i)),w*0.62*sin(i*72+seed*50+25) w*0.8*cos(i*72+seed*50+10),h*(0.45+0.35*rnd(seed*7+i)),w*0.8*sin(i*72+seed*50+10) r=w*0.3,w*0.4,w*0.24,w*0.01 copies=5 blend=w*0.2 color=outer
   paint ball size=w*2.3,h*0.44,w*2.3 at=0,h*0.12,0 blend=h*0.12 color=inner
 end
+
+def tack "blanket, saddle, stirrups, bridle and reins for `animal horse`: give the horse's height" height=1.5 color=hide blanket=cloth trim=gold metal=brass reins=1
+  color hide #5a3218 surface=leather rough=0.5
+  color cloth #8e2a2a rough=0.9
+  color gold #cfa24a rough=0.5
+  color brass #c9a044 rough=0.28 metal=0.9
+  let k = height/1.5
+  part bridle on head at=0,0,0
+    tube 0.335*k,-0.17*k,0 0.315*k,-0.175*k,0.05*k 0.23*k,-0.2*k,0.082*k 0.13*k,-0.235*k,0.06*k 0.1*k,-0.24*k,0 0.13*k,-0.235*k,-0.06*k 0.23*k,-0.2*k,-0.082*k 0.315*k,-0.175*k,-0.05*k closed r=0.014*kx0.005*k wide=up color=color
+    tube 0.2*k,-0.3*k,0.066*k 0.18*k,-0.2*k,0.084*k 0.12*k,-0.08*k,0.117*k 0.06*k,0.05*k,0.115*k 0.03*k,0.14*k,0.07*k 0.03*k,0.16*k,0 r=0.012*kx0.005*k wide=front color=color pair
+    tube 0.06*k,0.04*k,0.115*k 0.14*k,0.07*k,0.105*k 0.21*k,0.075*k,0.05*k 0.225*k,0.075*k,0 r=0.012*kx0.005*k wide=up color=color pair
+    ring r=0.024*k thick=0.006*k at=0.2*k,-0.3*k,0.074*k aim=right pair color=metal
+  part blanket on spine at=0.18*k,-0.19*k,0
+    tube 0,-0.1*k,0.365*k 0,0.1*k,0.375*k 0,0.27*k,0.3*k 0,0.365*k,0.16*k 0,0.385*k,0 0,0.365*k,-0.16*k 0,0.27*k,-0.3*k 0,0.1*k,-0.375*k 0,-0.1*k,-0.365*k r=0.35*kx0.012*k wide=front flat color=trim
+    paint box at=0,0.2*k,0 size=0.62*k,0.55*k,2*k color=blanket
+  part saddle on spine at=0.18*k,0.2*k,0
+    tube -0.27*k,0.16*k,0 -0.235*k,0.07*k,0 -0.12*k,0.03*k,0 0.08*k,0.035*k,0 0.2*k,0.08*k,0 0.24*k,0.17*k,0 r=0.12*kx0.02*k,0.17*kx0.03*k,0.17*kx0.03*k,0.15*kx0.03*k,0.12*kx0.03*k,0.05*kx0.025*k wide=right flat color=color
+    plate -0.16*k,0 0.17*k,0 0.2*k,-0.2*k 0.1*k,-0.34*k -0.06*k,-0.3*k -0.16*k,-0.14*k plane=side thick=0.016*k smooth at=0,-0.03*k,0.345*k turn=0,-14,0 pair color=color
+    ball at=0.245*k,0.175*k,0 size=0.05*k,0.05*k,0.08*k color=metal
+  part stirrup on spine at=0.2*k,-0.02*k,0 pair
+    tube 0,0,0.375*k 0.08*k,-0.14*k,0.43*k 0.17*k,-0.255*k,0.47*k r=0.014*kx0.004*k wide=front color=color
+    tube 0.17*k,-0.255*k,0.47*k 0.23*k,-0.315*k,0.49*k 0.24*k,-0.385*k,0.50*k 0.11*k,-0.385*k,0.50*k 0.11*k,-0.315*k,0.49*k closed r=0.007*kx0.022*k wide=right color=metal
+  part breast_strap on chest at=0,0,0
+    tube -0.05*k,0.0,0.3*k 0.1*k,-0.03*k,0.29*k 0.27*k,-0.06*k,0.2*k 0.36*k,-0.07*k,0 0.27*k,-0.06*k,-0.2*k 0.1*k,-0.03*k,-0.255*k -0.05*k,0.0,-0.3*k r=0.02*kx0.007*k wide=up color=color
+  if reins>0
+    part reins on bridle at=-0.85*k,-1.46*k,0
+      tube 1.05*k,1.16*k,0.08*k 0.8*k,1.27*k,0.19*k 0.45*k,1.42*k,0.21*k 0.2*k,1.54*k,0.19*k 0.11*k,1.63*k,0.13*k 0.15*k,1.57*k,0.05*k 0.15*k,1.57*k,-0.05*k 0.11*k,1.63*k,-0.13*k 0.2*k,1.54*k,-0.19*k 0.45*k,1.42*k,-0.21*k 0.8*k,1.27*k,-0.19*k 1.05*k,1.16*k,-0.08*k r=0.008*k color=color
+  end
+end

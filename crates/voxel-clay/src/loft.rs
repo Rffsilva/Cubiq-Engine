@@ -22,7 +22,18 @@ pub struct Made {
     pub stops: Vec<Stop>,
     pub plane: Plane,
     pub smooth: bool,
-    pub straight: bool,
+    pub way: Way,
+}
+
+/// How a form runs from outline to outline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// A soft curve through all of them.
+    Soft,
+    /// Flat from one to the next.
+    Straight,
+    /// As pulled sheet metal: a curve that never swings out beyond them.
+    Taut,
 }
 
 impl std::fmt::Debug for Form {
@@ -129,21 +140,100 @@ fn alike(stops: &[Stop], smooth: bool) -> Option<Vec<Vec<Vec2>>> {
     Some(lines)
 }
 
-/// `smooth` rounds the outlines; `straight` goes from one to the next
-/// without a curve.
-pub fn loft(stops: &[Stop], plane: Plane, smooth: bool, straight: bool) -> Option<Form> {
+/// An outline with its corners rounded, each by its own radius. Every corner
+/// gets as many points, so that corners still go to corners.
+pub fn rounded(line: &[Vec2], round: &[f32]) -> Vec<Vec2> {
+    let n = line.len();
+    let steps = 6;
+    let mut out = Vec::with_capacity(n * (steps + 1));
+    for i in 0..n {
+        let (a, p, b) = (line[(i + n - 1) % n], line[i], line[(i + 1) % n]);
+        let (u, v) = ((a - p).normalize_or_zero(), (b - p).normalize_or_zero());
+        // How far from the corner the round begins, at most half a side.
+        let half = (u.angle_to(v).abs() * 0.5).max(1e-3);
+        let far = (round[i.min(round.len() - 1)] / half.tan())
+            .min(a.distance(p) * 0.49)
+            .min(b.distance(p) * 0.49);
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            // Close to a circle, and it meets both sides without a kink.
+            let (q, r) = (p + u * far, p + v * far);
+            let w = half.sin();
+            let (c0, c1, c2) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t) * w, t * t);
+            out.push((q * c0 + p * c1 + r * c2) / (c0 + c1 + c2));
+        }
+    }
+    out
+}
+
+/// A curve through values at `x` that turns only where they turn.
+fn taut(x: &[f32], y: &[Vec3], each: usize) -> Vec<Vec3> {
+    let n = x.len();
+    let rise: Vec<Vec3> = (0..n - 1).map(|i| (y[i + 1] - y[i]) / (x[i + 1] - x[i])).collect();
+    let slope = |i: usize| -> Vec3 {
+        if i == 0 || i == n - 1 {
+            // An end goes on as the curve beside it bends.
+            let k = if i == 0 { 0 } else { n - 2 };
+            let (j, near, far) = if i == 0 {
+                (1, x[1] - x[0], x[2] - x[1])
+            } else {
+                (n - 3, x[n - 1] - x[n - 2], x[n - 2] - x[n - 3])
+            };
+            let mut out = rise[k];
+            for a in 0..3 {
+                let s = rise[k][a] + (rise[k][a] - rise[j][a]) * near / (near + far);
+                out[a] = if s * rise[k][a] <= 0.0 {
+                    0.0
+                } else {
+                    s.clamp(-3.0 * rise[k][a].abs(), 3.0 * rise[k][a].abs())
+                };
+            }
+            return out;
+        }
+        let (h0, h1) = (x[i] - x[i - 1], x[i + 1] - x[i]);
+        let (w0, w1) = (2.0 * h1 + h0, h1 + 2.0 * h0);
+        let mut out = Vec3::ZERO;
+        for a in 0..3 {
+            let (p, q) = (rise[i - 1][a], rise[i][a]);
+            if p * q > 0.0 {
+                out[a] = (w0 + w1) / (w0 / p + w1 / q);
+            }
+        }
+        out
+    };
+    let slopes: Vec<Vec3> = (0..n).map(slope).collect();
+    let mut out = Vec::with_capacity((n - 1) * each + 1);
+    for i in 0..n - 1 {
+        let h = x[i + 1] - x[i];
+        for k in 0..each {
+            let t = k as f32 / each as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            out.push(
+                y[i] * (2.0 * t3 - 3.0 * t2 + 1.0)
+                    + slopes[i] * h * (t3 - 2.0 * t2 + t)
+                    + y[i + 1] * (3.0 * t2 - 2.0 * t3)
+                    + slopes[i + 1] * h * (t3 - t2),
+            );
+        }
+    }
+    out.push(y[n - 1]);
+    out
+}
+
+/// `smooth` rounds the outlines; `way` says how it goes from one to the next.
+pub fn loft(stops: &[Stop], plane: Plane, smooth: bool, way: Way) -> Option<Form> {
     let lines = alike(stops, smooth)?;
     let rows = lines
         .iter()
         .zip(stops)
         .map(|(l, s)| l.iter().map(|p| s.at + plane.back(*p, 0.0)).collect::<Vec<Vec3>>())
         .collect();
-    let mut form = skin(lines, rows, straight)?;
+    let mut form = skin(lines, rows, way)?;
     form.made = Some(Made {
         stops: stops.to_vec(),
         plane,
         smooth,
-        straight,
+        way,
     });
     Some(form)
 }
@@ -196,19 +286,26 @@ pub fn follow(stops: &[Stop], plane: Plane, smooth: bool, straight: bool, form: 
         );
         done.push(line);
     }
-    skin(done, rows, true)
+    skin(done, rows, Way::Straight)
 }
 
 /// Closed faces over rows of points; `lines` are the same rows, flat.
-fn skin(lines: Vec<Vec<Vec2>>, rows: Vec<Vec<Vec3>>, straight: bool) -> Option<Form> {
+fn skin(lines: Vec<Vec<Vec2>>, rows: Vec<Vec<Vec3>>, way: Way) -> Option<Form> {
     let n = lines[0].len();
+    // How far it is from row to row, on the whole.
+    let mut far = vec![0.0f32];
+    for r in rows.windows(2) {
+        let step = r[0].iter().zip(&r[1]).map(|(a, b)| a.distance(*b)).sum::<f32>() / n as f32;
+        far.push(far[far.len() - 1] + step.max(1e-6));
+    }
     let columns: Vec<Vec<Vec3>> = (0..n)
         .map(|k| {
             let c: Vec<Vec3> = rows.iter().map(|r| r[k]).collect();
-            if straight {
-                return c;
+            match way {
+                Way::Taut if c.len() > 2 => taut(&far, &c, 8),
+                Way::Soft => smooth_line(&c, 6, false).into_iter().map(|p| p.0).collect(),
+                _ => c,
             }
-            smooth_line(&c, 6, false).into_iter().map(|p| p.0).collect()
         })
         .collect();
     let m = columns[0].len();
@@ -266,7 +363,7 @@ mod tests {
     fn a_square_loft_is_a_box_and_a_bent_outline_stays_hollow() {
         let sq = |r: f32| vec![Vec2::new(-r, -r), Vec2::new(r, -r), Vec2::new(r, r), Vec2::new(-r, r)];
         let at = |y: f32, line: Vec<Vec2>| Stop { at: Vec3::Y * y, line };
-        let f = loft(&[at(0.0, sq(0.5)), at(2.0, sq(0.5))], Plane::Top, false, false).unwrap();
+        let f = loft(&[at(0.0, sq(0.5)), at(2.0, sq(0.5))], Plane::Top, false, Way::Soft).unwrap();
         assert!(f.skin.closed);
         assert!((f.skin.distance(Vec3::new(0.0, 1.0, 0.0)) + 0.5).abs() < 1e-3);
         assert!((f.skin.distance(Vec3::new(1.5, 1.0, 0.0)) - 1.0).abs() < 1e-3);
@@ -283,10 +380,30 @@ mod tests {
         ]
         .map(|p| Vec2::new(p.0, p.1))
         .to_vec();
-        let f = loft(&[at(0.0, u.clone()), at(1.0, u)], Plane::Top, false, false).unwrap();
+        let f = loft(&[at(0.0, u.clone()), at(1.0, u)], Plane::Top, false, Way::Soft).unwrap();
         assert!(f.skin.closed);
         assert!((f.skin.distance(Vec3::new(0.0, 0.0, 1.0)) - 0.8).abs() < 1e-3);
         assert!(f.skin.distance(Vec3::new(0.0, 0.5, 0.1)) < 0.0);
+    }
+
+    #[test]
+    fn a_taut_form_never_swings_out_and_round_corners_keep_their_radius() {
+        let sq = |r: f32| vec![Vec2::new(-r, -r), Vec2::new(r, -r), Vec2::new(r, r), Vec2::new(-r, r)];
+        let at = |y: f32, r: f32| Stop {
+            at: Vec3::Y * y,
+            line: sq(r),
+        };
+        // Wide, wide, then suddenly narrow: a soft curve bulges, a taut one not.
+        let s = [at(0.0, 1.0), at(2.0, 1.0), at(2.2, 0.4), at(3.0, 0.3)];
+        let wide = |w: Way| loft(&s, Plane::Top, false, w).unwrap().skin.bounds.1.x;
+        assert!(wide(Way::Soft) > 1.02);
+        assert_eq!(wide(Way::Taut), 1.0);
+        let r = rounded(&sq(1.0), &[0.2, 0.0, 0.2, 0.2]);
+        assert_eq!(r.len(), 28);
+        // A right corner of radius 0.2 comes 0.2 * (sqrt 2 - 1) short of its point.
+        let near = |p: Vec2| r.iter().map(|q| q.distance(p)).fold(f32::MAX, f32::min);
+        assert!((near(Vec2::splat(1.0)) - 0.0828).abs() < 2e-3);
+        assert!(near(Vec2::new(1.0, -1.0)) < 1e-6);
     }
 
     #[test]
@@ -300,7 +417,7 @@ mod tests {
             at: Vec3::Y * y,
             line: ring(r),
         });
-        let f = loft(&s, Plane::Top, false, true).unwrap();
+        let f = loft(&s, Plane::Top, false, Way::Straight).unwrap();
         assert!(f.skin.closed);
         assert!(f.skin.distance(Vec3::new(0.0, 0.9, 0.0)) < 0.0 && f.skin.distance(Vec3::new(0.0, 1.1, 0.0)) > 0.09);
     }
