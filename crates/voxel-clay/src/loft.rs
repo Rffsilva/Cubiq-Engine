@@ -22,6 +22,16 @@ impl std::fmt::Debug for Form {
     }
 }
 
+impl Form {
+    pub fn of(skin: Skin, thin: f32) -> Form {
+        let mut id = 0xcbf2_9ce4_8422_2325u64;
+        for v in skin.points.iter().flat_map(|p| p.to_array()) {
+            id = (id ^ v.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Form { skin, thin, id }
+    }
+}
+
 /// An outline and where its 0,0 lies.
 #[derive(Clone, Debug)]
 pub struct Stop {
@@ -223,16 +233,8 @@ fn skin(lines: Vec<Vec<Vec2>>, rows: Vec<Vec<Vec3>>, straight: bool) -> Option<F
     let mut thin: Vec<f32> = lines.iter().map(|l| 2.0 * area(l).abs() / around(l).max(1e-9)).collect();
     thin.sort_by(f32::total_cmp);
     let thin = thin[thin.len() / 4].max(thin[thin.len() - 1] * 0.2) * 1.2;
-    let mut id = 0xcbf2_9ce4_8422_2325u64;
-    for v in points.iter().flat_map(|p| p.to_array()) {
-        id = (id ^ v.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    }
     let faces = faces.into_iter().map(|f| f.map(|i| (i, 0))).collect();
-    Some(Form {
-        skin: Skin::new(points, faces, vec![[0; 3]], 0.0, 40.0),
-        thin,
-        id,
-    })
+    Some(Form::of(Skin::new(points, faces, vec![[0; 3]], 0.0, 40.0), thin))
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ pub mod dress;
 mod exact;
 pub mod expr;
 pub mod field;
+mod fin;
 pub mod glb;
 pub mod grain;
 pub mod lang;

@@ -791,7 +791,7 @@ const PLACE_KEYS: &[&str] = &[
 ];
 
 pub const SHAPES: &[&str] = &[
-    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "text", "skin", "line", "seam",
+    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "fin", "text", "skin", "line", "seam",
 ];
 
 /// `pick(2,red,white,blue)` is blue: a name by its number from a list, from
@@ -1725,6 +1725,10 @@ impl Reader {
                 };
                 self.start(l, scope, here)?;
                 for h in here.clone() {
+                    // Rays are a shape of their own, under the skin's.
+                    if *word == "fin" && op == Op::Add && rayed(l, env) {
+                        self.shape(l, k + 1, op, RAYS, env, &h)?;
+                    }
                     self.shape(l, k + 1, op, word, env, &h)?;
                 }
             }
@@ -2228,7 +2232,8 @@ impl Reader {
             ei.entry("i".into()).or_insert(Val::Num(0.0));
             let a = Args::new(l, from, &ei);
             let (places, _) = placing(&a, &twigs, Some(i))?;
-            let colour = match a.raw("color").or(a.raw("colour")) {
+            let own = if word == RAYS { a.raw("ray_color") } else { None };
+            let colour = match own.or(a.raw("color")).or(a.raw("colour")) {
                 Some(c) => self.colour(l, c, &ei)?,
                 None => match self.model.items.iter().rev().find(|x| x.part == h.part && x.op == Op::Add) {
                     Some(x) => x.colour,
@@ -2529,6 +2534,14 @@ impl Reader {
 
 /// A part's name inside a kit piece: "tip" in "wing" is "wing_tip". With a
 /// ~ it stands beside it instead: "~elbow" in "arm2" is "elbow2".
+/// Whether a `fin` line asks for rays.
+fn rayed(l: &Line, env: &Env) -> bool {
+    l.words.iter().any(|w| {
+        w.strip_prefix("rays=")
+            .is_some_and(|v| v == "tips" || number(v, env).map_or(true, |n| n >= 1.0))
+    })
+}
+
 fn full_name(name: &str, scope: &Scope) -> String {
     match name.strip_prefix('~') {
         Some(n) => format!("{n}{}", scope.prefix.trim_start_matches(|c: char| !c.is_ascii_digit())),
@@ -2898,6 +2911,8 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 none,
             ))
         }
+        "fin" => Ok((fin_shape(a, None)?, none)),
+        RAYS => Ok((fin_shape(a, Some(()))?, none)),
         "loft" => loft_shape(a).map(|s| (s, none)),
         "text" => {
             let said = a.flags.iter().find_map(|f| match a.env.get(*f) {
@@ -3206,6 +3221,93 @@ fn loft_shape(a: &Args) -> Res<Shape> {
             plane,
         }),
         None => a.bad("loft", "there is nothing inside these outlines".into()),
+    }
+}
+
+/// The rays of a `fin`, a shape with a colour of its own.
+const RAYS: &str = "fin rays";
+
+/// `fin ROOT... to EDGE... rays=9 ray=0.003`: a thin skin between two lines.
+fn fin_shape(a: &Args, rays: Option<()>) -> Res<Shape> {
+    let example = "for example: fin 0,0.1,0 -0.2,0.1,0 to 0.02,0.2,0 -0.1,0.24,0 -0.24,0.18,0 rays=9 ray=0.003";
+    // `to` stands between the places: count those before it.
+    let mut n = 0;
+    let mut before = None;
+    for w in &a.line.words {
+        if w == "to" {
+            before = Some(n);
+        } else if let Some(Val::Path(p)) = a.env.get(w) {
+            n += p.len();
+        } else if w.contains(',') && !w.contains('=') && !w.starts_with('"') {
+            n += 1;
+        }
+    }
+    a.flag("to");
+    let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<Vec3>>>()?;
+    let Some(before) = before.filter(|b| *b >= 1 && pts.len() >= b + 2) else {
+        return fault(
+            a.line,
+            "a fin needs one or more places it is held at, `to`, and two or more places of its free edge",
+            example,
+        );
+    };
+    let (root, edge) = (pts[..before].to_vec(), pts[before..].to_vec());
+    let two = |key: &str, plain: (f32, f32), taper: f32| -> Res<(f32, f32)> {
+        let v = match a.nums(key)?.as_deref() {
+            None => plain,
+            Some([x]) => (*x, x * taper),
+            Some([x, y]) => (*x, *y),
+            _ => return a.bad(key, "one number, or two: at the root and at the edge".into()),
+        };
+        if v.0 <= 0.0 || v.1 <= 0.0 { a.bad(key, "must be more than 0".into()) } else { Ok(v) }
+    };
+    let long = root.iter().chain(&edge).fold((Vec3::MAX, Vec3::MIN), |(x, y), p| (x.min(*p), y.max(*p)));
+    let long = (long.1 - long.0).max_element();
+    let thick = two("thick", (long * 0.01, long * 0.004), 0.5)?;
+    let ray = two("ray", (long * 0.02, long * 0.006), 0.35)?;
+    let tips = a.word("rays").as_deref() == Some("tips");
+    let count = if tips { edge.len() as f32 } else { a.num("rays", 0.0)? };
+    if !(0.0..=200.0).contains(&count) {
+        return a.bad("rays", "0 to 200, or rays=tips for one to each place of the edge".into());
+    }
+    let share = |key: &str, plain: f32| -> Res<f32> {
+        let v = a.num(key, plain)?;
+        if (0.0..=0.9).contains(&v) { Ok(v) } else { a.bad(key, "a share of the length of the rays, 0 to 0.9".into()) }
+    };
+    let far = |key: &str| -> Res<Vec3> {
+        match a.nums(key)?.as_deref() {
+            None => Ok(Vec3::ZERO),
+            Some([x, y, z]) => Ok(Vec3::new(*x, *y, *z)),
+            _ => a.bad(key, "say how far and which way, forward,up,right in metres: 0.1,0,0".into()),
+        }
+    };
+    let rayed = count >= 1.0;
+    if !rayed && let Some(k) = ["ray", "ray_color", "sag", "notch", "spines", "torn"].iter().find(|k| a.raw(k).is_some()) {
+        return a.bad(k, "goes with rays=: say how many".into());
+    }
+    let f = crate::fin::Fin {
+        root,
+        edge,
+        straight: a.flag("straight"),
+        rays: count.round() as usize,
+        tips,
+        thick,
+        notch: share("notch", if tips { 0.2 } else if rayed { 0.04 } else { 0.0 })?,
+        spines: share("spines", 0.0)?,
+        belly: far("belly")?,
+        sag: far("sag")?,
+        wave: a.num("wave", 0.0)?,
+        bow: a.num("bow", 0.0)?,
+        arch: far("arch")?,
+        torn: share("torn", 0.0)?,
+    };
+    a.raw("ray_color");
+    match if rays.is_some() { f.rays(ray) } else { f.skin() } {
+        Some(form) => Ok(Shape::Loft {
+            form: std::sync::Arc::new(form),
+            plane: Plane::Side,
+        }),
+        None => fault(a.line, "there is nothing between these places", example),
     }
 }
 

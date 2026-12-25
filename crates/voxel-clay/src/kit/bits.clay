@@ -6,7 +6,10 @@ def wing_bat "a bat or demon wing spreading to the right and up; joints wing, wi
   let s = span
   tube 0,0,0 -s*0.03,s*0.16,s*0.14 -s*0.02,s*0.2,s*0.3 r=s*0.036,s*0.028,s*0.024 color=bone
   tube -s*0.02,s*0.2,s*0.3 -s*0.05,s*0.36,s*0.36 -s*0.03,s*0.55,s*0.46 r=s*0.026,s*0.022,s*0.02 color=bone
-  plate 0,0 0.14*s,0.16*s 0.3*s,0.2*s 0.36*s,0.36*s 0.46*s,0.55*s 0.40*s,0.2*s 0.36*s,-0.12*s 0.3*s,-0.30*s 0.24*s,-0.17*s 0.13*s,-0.15*s 0.02*s,-0.2*s plane=front thick=s*0.008 at=-s*0.02,0,0 color=skin
+  // the skin between the arm, the last finger and the body
+  fin 0,0,0 -s*0.03,s*0.16,s*0.14 -s*0.02,s*0.2,s*0.3 -s*0.05,s*0.36,s*0.36 -s*0.03,s*0.55,s*0.46 \
+    to -s*0.02,-s*0.2,s*0.02 -s*0.04,-s*0.1,s*0.13 -s*0.055,-s*0.09,s*0.25 -s*0.06,s*(0.55-0.72*sin(98)),s*(0.46+0.72*cos(98)) \
+    thick=s*0.009,s*0.005 belly=-s*0.03,0,0 bow=-0.05 arch=s*0.02,0,0 color=skin
   part tip at=-s*0.03,s*0.55,s*0.46
     // the fingers fan out from the wrist, skin between them
     let n = fingers
@@ -15,10 +18,9 @@ def wing_bat "a bat or demon wing spreading to the right and up; joints wing, wi
       let b = 14-f*(112/(n-1))
       let r = s*(0.62+0.06*sin((f-1)*180/(n-1))+0.1*(f/n))
       let r2 = s*(0.62+0.06*sin(f*180/(n-1))+0.1*((f+1)/n))
-      tube 0,0,0 s*0.02,r*0.5*sin(a+7),r*0.5*cos(a+7) -s*0.03,r*sin(a),r*cos(a) r=s*0.016,s*0.011,s*0.003 color=bone
       if f<n
-        let m = (a+b)/2
-        plate 0,0 r*0.5*cos(a+7),r*0.5*sin(a+7) r*cos(a),r*sin(a) r*0.86*cos(a-8),r*0.86*sin(a-8) r*0.74*cos(m),r*0.74*sin(m) r2*0.86*cos(b+8),r2*0.86*sin(b+8) r2*cos(b),r2*sin(b) r2*0.5*cos(b+7),r2*0.5*sin(b+7) plane=front thick=s*0.007 at=-s*0.004,0,0 color=skin
+        fin 0,0,0 to -s*0.03,r2*sin(b),r2*cos(b) -s*0.03,r*sin(a),r*cos(a) rays=tips ray=s*0.03,s*0.006 thick=s*0.009,s*0.005 \
+          notch=0.2 torn=torn*0.5 sag=-s*0.025,0,0 bow=-0.05 arch=s*0.02,0,0 color=skin ray_color=bone
       end
     end
     if claw>0
@@ -147,10 +149,12 @@ def wing_real "a big bat's wing with muscle, jointed fingers and thin skin; join
   tube -s*0.02,s*0.22,s*0.3 -s*0.05,s*0.38,s*0.355 -s*0.03,s*0.55,s*0.46 r=s*0.03,s*0.022,s*0.02 blend=k color=bone
   tube -s*0.0,s*0.22,s*0.31 -s*0.02,s*0.33,s*0.35 -s*0.03,s*0.47,s*0.41 r=s*0.014,s*0.024,s*0.008 blend=k color=bone
   tube -s*0.02,s*0.22,s*0.3 -s*0.055,s*0.3,s*0.24 -s*0.03,s*0.55,s*0.46 r=s*0.012,s*0.005,s*0.012 color=bone
-  tube -s*0.03,s*0.21,s*0.29 -s*0.075,s*0.02,s*0.27 -s*0.045,-s*0.2,s*0.27 r=s*0.008,s*0.005,s*0.002 blend=s*0.01 color=bone
+  tube -s*0.03,s*0.21,s*0.29 -s*0.085,s*0.08,s*0.265 -s*0.085,-s*0.05,s*0.25 r=s*0.008,s*0.005,s*0.002 blend=s*0.01 color=bone
   part fold at=0,0,0
     // the skin behind the arm, down to the body
-    plate 0,0 0.12*s,0.15*s 0.29*s,0.21*s 0.35*s,0.38*s 0.46*s,0.55*s 0.44*s,0.3*s 0.4*s,0.08*s 0.37*s,-0.12*s 0.32*s,-0.29*s 0.28*s,-0.17*s 0.22*s,-0.09*s 0.15*s,-0.045*s 0.07*s,-0.04*s 0.01*s,-0.07*s plane=front thick=s*0.009 curve=-s*0.05 at=-s*0.025,0,0 color=skin
+    fin -s*0.02,0,0 -s*0.035,s*0.17,s*0.13 -s*0.03,s*0.22,s*0.3 -s*0.05,s*0.38,s*0.355 -s*0.03,s*0.55,s*0.46 \
+      to -s*0.02,-s*0.12,s*0.01 -s*0.06,-s*0.05,s*0.13 -s*0.08,-s*0.08,s*0.24 -s*0.08,s*(0.55-0.76*sin(98)),s*(0.46+0.76*cos(98)) \
+      thick=s*0.01,s*0.005 belly=-s*0.05,0,0 bow=-0.056 arch=s*0.05,0,0 color=skin
   part tip at=-s*0.03,s*0.55,s*0.46 melt=k
     let n = fingers
     ball at=0,0,0 size=s*0.06,s*0.065,s*0.065 color=bone
@@ -170,18 +174,8 @@ def wing_real "a big bat's wing with muscle, jointed fingers and thin skin; join
       let r = s*(0.66+0.07*sin((f-1)*180/(n-1))+0.1*(f/n))
       let r2 = s*(0.66+0.07*sin(f*180/(n-1))+0.1*((f+1)/n))
       if f<n
-        let d = b-a
-        // the free edge hangs in a bow between two finger tips
-        let q1 = r*0.88
-        let q2 = r*0.78
-        let q3 = (r+r2)*0.5*0.735
-        let q4 = r2*0.78
-        let q5 = r2*0.88
-        let j = 0.04*torn
-        plate 0,0 r*0.46*cos(a+7),r*0.46*sin(a+7) r*0.75*cos(a+4),r*0.75*sin(a+4) r*cos(a),r*sin(a) \
-          q1*(1+j*sin(f*50))*cos(a+d*0.09),q1*(1+j*sin(f*50))*sin(a+d*0.09) q2*(1-j)*cos(a+d*0.24),q2*(1-j)*sin(a+d*0.24) q2*(1+j*0.6)*cos(a+d*0.31),q2*(1+j*0.6)*sin(a+d*0.31) \
-          q3*(1-j*1.6*(f%2))*cos(a+d*0.47),q3*(1-j*1.6*(f%2))*sin(a+d*0.47) q3*(1+j)*cos(a+d*0.56),q3*(1+j)*sin(a+d*0.56) q4*(1-j)*cos(a+d*0.73),q4*(1-j)*sin(a+d*0.73) q4*(1+j)*cos(a+d*0.8),q4*(1+j)*sin(a+d*0.8) q5*cos(a+d*0.92),q5*sin(a+d*0.92) \
-          r2*cos(b),r2*sin(b) r2*0.75*cos(b+4),r2*0.75*sin(b+4) r2*0.46*cos(b+7),r2*0.46*sin(b+7) plane=front thick=s*0.008 curve=-s*0.045 at=s*0.002,0,0 color=skin
+        fin 0,0,0 to -s*0.05,r2*sin(b),r2*cos(b) -s*0.05,r*sin(a),r*cos(a) rays=tips ray=s*0.004,s*0.002 thick=s*0.01,s*0.005 \
+          notch=0.24 torn=torn*0.6 sag=-s*0.04,0,0 bow=-0.056 arch=s*0.05,0,0 color=skin ray_color=bone
       end
     end
 end

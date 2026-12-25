@@ -313,7 +313,12 @@ fn march(
     row: &mut Vec<Filled>,
 ) {
     // Thin things may slip between the middles of cells.
-    let more = if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
+    let more = if g.thin < cell * 1.2 {
+        // Very thin ones are made about a cell thick, or they have holes.
+        ((cell - g.thin) * 0.5).max(cell * 0.35)
+    } else {
+        0.0
+    };
     let from = at(0).x;
     let mut x = (((g.lo.x - from) / cell).floor() as i32 - 1).max(0);
     let end = (((g.hi.x - from) / cell).ceil() as i32 + 2).min(end);

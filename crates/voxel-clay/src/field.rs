@@ -1252,7 +1252,9 @@ impl<'a> Field<'a> {
                 );
                 rgb *= 1.0 + tint * much;
             } else if c.surface == Surface::Fur {
-                let size = self.lie[i].size(c).max(least * 1.3);
+                // Pictures show single hairs, faces only locks.
+                let size = self.lie[i].size(c);
+                let size = if least > 0.0 { size.max(least * 1.3) } else { size * 0.5 };
                 rgb *= 1.0
                     + (crate::coat::strands(p, self.coat.way(self.model, i, p), size) * 0.13 + noise::rough(p / size * 0.05, 1203) * 0.06)
                         * much;
@@ -1419,7 +1421,7 @@ impl<'a> Field<'a> {
             rise = crate::deep::deep(c.surface, spot(p), c.size, Some(&mut paint));
         }
         if c.surface == Surface::Fur && self.detail > 0.0 {
-            let (way, size) = (self.coat.way(self.model, i, p), self.lie[i].size(c).max(dot * 1.5));
+            let (way, size) = (self.coat.way(self.model, i, p), (self.lie[i].size(c) * 0.5).max(dot * 1.3));
             let e = e.max(size * 0.3);
             let h = |p: Vec3| crate::coat::strands(p, way, size);
             let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (size * 0.3 * self.detail.min(1.5) / (4.0 * e));
@@ -1502,7 +1504,8 @@ impl<'a> Field<'a> {
                 }
                 Op::Paint => {
                     // Hairs of one colour lie over the next.
-                    let hair = self.hairs(i);
+                    let mut hair = self.hairs(i);
+                    hair.y = hair.y.min(it.shape.thinnest() * it.stretch * 0.6);
                     let soft = it.blend.max(self.soft).max(hair.y * 0.3);
                     if far > soft * 0.5 + self.least + hair.y * 0.4 {
                         continue;
