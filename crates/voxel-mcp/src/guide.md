@@ -1546,6 +1546,8 @@ itself, so it is sharp at any size and costs the server one message.
   look at the picture, change the text, send it back with `flare_write`.
   Nature is lifelike and fights are drawn unless the words (`anime`,
   `realistic`) or `look` say otherwise. Give one look to a whole game.
+  Large lifelike clouds, fires and falls cost the most: on weak machines
+  the engine draws them a little softer to hold the frame rate.
 - `flare_language` has the whole language and the ready effects and sets.
   Read it before writing one; `flare_source` shows how a ready one is
   written, and is the best start for your own.

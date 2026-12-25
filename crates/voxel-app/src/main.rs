@@ -126,6 +126,10 @@ pub struct Common {
     /// denser (m4). Default: the preset's.
     #[arg(long, global = true)]
     pub strands: Option<u32>,
+    /// What lifelike effects may cost a frame before they are drawn
+    /// coarser: 4 on m1, 12 on m4. Default: the preset's.
+    #[arg(long, global = true)]
+    pub effects_work: Option<f32>,
 }
 
 #[derive(Args, Debug)]
@@ -816,6 +820,9 @@ impl Common {
         }
         if let Some(q) = self.strands {
             s.strand_quality = q.min(2);
+        }
+        if let Some(w) = self.effects_work {
+            s.effects_work = w.clamp(0.5, 100.0);
         }
         s
     }
