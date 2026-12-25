@@ -122,6 +122,8 @@ pub struct ClientCore {
     pub busy: Vec<crate::proto::BusyLine>,
     /// Looping sounds this player hears (`game.loop`).
     pub loops: Vec<crate::loops::LoopView>,
+    /// Slow motion now (`game.time_scale`); see [`ClientCore::time_scale_for`].
+    pub slows: voxel_sim::Slows,
     /// May this player dig and build with their clicks?
     pub digging: bool,
     /// The arm, held thing and block outline scripts gave this player.
@@ -233,6 +235,7 @@ impl ClientCore {
             marks: Vec::new(),
             busy: Vec::new(),
             loops: Vec::new(),
+            slows: Default::default(),
             digging: true,
             first_person: Default::default(),
             held_sent: Default::default(),
@@ -503,6 +506,10 @@ impl ClientCore {
         }
         if let Some(l) = &s.loops {
             self.loops = l.clone();
+        }
+        if let Some(t) = &s.time {
+            self.slows.list = t.clone();
+            self.slows.changes += 1;
         }
         if let Some(l) = &s.light {
             self.light = Some(l.clone());
@@ -954,6 +961,18 @@ impl ClientCore {
                     .collect()
             }
         }
+    }
+
+    /// How fast time runs, at local time `now`, for entity `id` (none: a
+    /// sound or effect of no entity) at `pos`: 1 without slow motion
+    /// (`game.time_scale`). Sounds play at this pitch and effects at this
+    /// pace.
+    pub fn time_scale_for(&self, now: f64, id: Option<u32>, pos: DVec3) -> f64 {
+        if self.slows.is_empty() {
+            return 1.0;
+        }
+        let tick = self.view_time(now).map_or(self.predicted_tick as f64, |t| t / DT);
+        self.slows.scale_for_time(id, pos, tick)
     }
 
     /// Server game time (seconds) that `view(now)` shows.

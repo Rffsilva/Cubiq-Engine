@@ -2,7 +2,7 @@
 //! (lavapipe is enough), so it only runs when asked:
 //! `WGPU_BACKEND=vulkan cargo test -p voxel-render --test flare -- --ignored`
 
-use glam::{DQuat, DVec3, IVec3, Vec3};
+use glam::{DMat3, DQuat, DVec3, IVec3, Vec3};
 use voxel_core::settings::Preset;
 use voxel_core::{Settings, WorldPos};
 use voxel_flare::{Frame, ON_TOP, Painting, Quad, Screen, Shape, View};
@@ -190,7 +190,7 @@ fn a_backdrop_hides_the_sky_but_not_who_stays() {
         position: DVec3::new(5.0, 50.0, 0.0),
         rotation: DQuat::IDENTITY,
         voxel_size: 0.125,
-        warp: glam::DMat3::IDENTITY,
+        warp: DMat3::IDENTITY,
     }]);
     let mut draw = |backdrop: Option<Painting>| {
         r.frame_index = 0;

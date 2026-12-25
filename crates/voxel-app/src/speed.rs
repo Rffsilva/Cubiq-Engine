@@ -285,7 +285,15 @@ impl Bench<'_> {
     ) -> Time {
         use glam::{DAffine3, DQuat, DVec3, Quat, Vec3};
         let (frames, mut ms, mut meshes) = (self.args.frames, Vec::new(), Vec::new());
-        let toon = std::mem::replace(&mut self.eng.renderer.light.toon, if drawn { 1.0 } else { 0.0 });
+        // The drawn look as a game gets it, with the soft shadows under feet.
+        let look = voxel_api::lighting::Lighting {
+            figure_light: voxel_api::lighting::FigureLight::Toon,
+            ..Default::default()
+        };
+        let drawn_as = look.params().expect("the default drawn look");
+        let light = &mut self.eng.renderer.light;
+        let before = (light.toon, light.contact);
+        (light.toon, light.contact) = if drawn { (1.0, drawn_as.contact_shadow) } else { (0.0, 0.0) };
         self.eng.renderer.split_passes = passes.is_some();
         let mut view = 0;
         self.views(scale, Toggles::default(), |b| {
@@ -327,7 +335,8 @@ impl Bench<'_> {
         });
         self.eng.renderer.split_passes = false;
         crate::people_draw::show(&mut self.eng.renderer, &[], &mut meshes);
-        self.eng.renderer.light.toon = toon;
+        let light = &mut self.eng.renderer.light;
+        (light.toon, light.contact) = before;
         Time::of(ms)
     }
 
