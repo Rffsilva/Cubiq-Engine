@@ -158,8 +158,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // Which figure this is, for its rods and light: drawn with the pixel,
     // as balls of figures that stand on each other overlap.
-    let drawn = tag / 8u;
-    let who = select(-1, i32(drawn), drawn < people.count);
+    let figure = tag / 8u;
+    let who = select(-1, i32(figure), figure < people.count);
     let sun = frame.sun;
     let rnd = gi_random(gid.x, gid.y, 91u);
     let texel = select(0.004, people.figures[max(who, 0)].tile.w, who >= 0);
