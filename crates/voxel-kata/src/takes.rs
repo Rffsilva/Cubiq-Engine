@@ -560,8 +560,21 @@ pub fn terms(text: &str) -> Vec<String> {
     once
 }
 
+/// The words of a text without their endings, no word standing for another.
+fn said(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !EMPTY.contains(w))
+        .map(shortest)
+        .collect()
+}
+
 /// A word without its ending: "clapping", "claps" and "clap" are one.
 fn shortest(w: &str) -> String {
+    // What is mixed in a bowl has nothing to do with a bat.
+    if w == "batter" {
+        return w.into();
+    }
     if let Some(s) = w.strip_suffix("ies") {
         return format!("{s}y");
     }
@@ -702,6 +715,7 @@ impl Pack {
             })
             .collect();
         let all: f64 = ask.iter().map(|a| a.1).sum();
+        let own: Vec<String> = said(words).into_iter().filter(|w| ask.iter().any(|a| a.0 == kind(w))).collect();
         let mut out: Vec<(f64, usize)> = has
             .iter()
             .enumerate()
@@ -726,6 +740,15 @@ impl Pack {
                     } else {
                         1.0
                     };
+                    // Of two words for one thing, the one that was said.
+                    let text = self
+                        .head
+                        .takes
+                        .get(i)
+                        .map_or_else(|| &named[i - self.head.takes.len()].1, |t| &t.words);
+                    let has = said(text);
+                    let same = own.iter().filter(|w| has.contains(w)).count() as f64 / own.len().max(1) as f64;
+                    let order = order * (1.0 + 0.08 * same);
                     (got / all * drawn * order / (1.0 + 0.06 * more) * (0.9 + 0.1 * real / 100.0), i)
                 })
             })
