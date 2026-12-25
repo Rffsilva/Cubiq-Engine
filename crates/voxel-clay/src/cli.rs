@@ -13,7 +13,7 @@ clay like IN.clay PICTURE OUT.png           how like a picture a model looks (ou
 clay show MODEL.glb OUT.png                 a real model from four sides
 clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
-clay glb IN.clay OUT.glb [pose=true]         for other programs; pose=true: as its pose lines say
+clay glb IN.clay OUT.glb [pose=true] [cells=64 | voxel=0.0156]   for other programs; pose=true: as its pose lines say; cells: as voxels
 clay smooth IN.clay OUT.glb [faces=N] [size=N]   one bending skin (default: by the model's size) with joints and fine pictures
 clay bake IN.clay OUT [size=2048] [faces=60000] [see=all@20,head@30]    fine detail as pictures; draws the views asked for
 clay web IN.clay|MODEL.glb OUT.json [faces=30000] [fine=88]";
@@ -263,7 +263,19 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
             if setting(args, "pose", false) {
                 m = m.posed();
             }
-            std::fs::write(&args[2], glb::glb(&mesh(&m, Fine::default()), &m)).map_err(|e| e.to_string())
+            // `cells=64`: voxels, so many along its longest side.
+            let cells = setting(args, "cells", 0.0f32);
+            let mut cell = setting(args, "voxel", 0.0f32);
+            if cells > 0.0 {
+                let (lo, hi) = mesh(&m, Fine::default()).bounds();
+                cell = (hi - lo).max_element() / cells;
+            }
+            let me = if cell > 0.0 {
+                voxels::cubes(&m, cell, true)
+            } else {
+                mesh(&m, Fine::default())
+            };
+            std::fs::write(&args[2], glb::glb(&me, &m)).map_err(|e| e.to_string())
         }
         // One jointed skin with fine pictures, the body too.
         Some("smooth") if args.len() >= 3 => {
