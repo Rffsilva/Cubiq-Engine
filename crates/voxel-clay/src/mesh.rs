@@ -19,6 +19,9 @@ pub struct Mesh {
     pub part: Vec<u32>,
     /// Look smooth over edges flatter than this, degrees, per face.
     pub crease: Vec<f32>,
+    /// Which way faces are lit that say so themselves, as hair does; others
+    /// have 0 or none.
+    pub way: Vec<Vec3>,
 }
 
 impl Mesh {
@@ -33,6 +36,11 @@ impl Mesh {
         self.faces.extend(m.faces.iter().map(|f| f.map(|i| i + n)));
         self.part.extend(&m.part);
         self.crease.extend(&m.crease);
+        if !m.way.is_empty() {
+            self.way.resize(self.faces.len() - m.faces.len(), Vec3::ZERO);
+            self.way.extend(&m.way);
+            self.way.resize(self.faces.len(), Vec3::ZERO);
+        }
     }
 
     pub fn corners(&self, f: usize) -> [Vec3; 3] {
@@ -50,7 +58,8 @@ impl Mesh {
         let (lo, hi) = self.bounds();
         let k = 1e5 / (hi - lo).max_element().max(1e-9);
         let key = |i: u32| ((self.at[i as usize] - lo) * k).round().as_ivec3().to_array();
-        for (f, c) in self.faces.iter().enumerate() {
+        let told = |f: usize| self.way.get(f).copied().filter(|w| *w != Vec3::ZERO);
+        for (f, c) in self.faces.iter().enumerate().filter(|f| told(f.0).is_none()) {
             for i in c {
                 around.entry(key(*i)).or_default().push(f as u32);
             }
@@ -59,6 +68,9 @@ impl Mesh {
         let unit: Vec<Vec3> = flat.iter().map(|n| n.normalize_or_zero()).collect();
         (0..self.faces.len())
             .map(|f| {
+                if let Some(w) = told(f) {
+                    return [w; 3];
+                }
                 let lim = self.crease[f].to_radians().cos();
                 self.faces[f].map(|i| {
                     let mut n = Vec3::ZERO;
@@ -323,6 +335,8 @@ pub struct Fine {
     /// Cut faces along lines and paint, and press thin strokes into them.
     /// Off where pictures with that detail are laid on the faces.
     pub lines: bool,
+    /// Locks of hair stand on furry faces.
+    pub fur: bool,
 }
 
 impl Default for Fine {
@@ -332,6 +346,7 @@ impl Default for Fine {
             most: 360.0,
             finish: true,
             lines: true,
+            fur: true,
         }
     }
 }
@@ -339,6 +354,22 @@ impl Default for Fine {
 /// The smallest faces a group of shapes may get.
 pub fn finest(f: &Field, g: &Group) -> f32 {
     ((g.hi - g.lo).max_element() / (Fine::default().most * g.detail)).max(f.size / 1400.0)
+}
+
+/// How long faces may be for the finest pattern a group's colours show on
+/// them, if any does.
+fn busy(f: &Field, g: &Group) -> Option<f32> {
+    let grain = f.model.style.get("detail") > 0.0;
+    let of = |&i: &usize| {
+        let c = &f.model.colours[f.model.items[i].colour];
+        let marks = c.marks.map(|(_, _, every, _)| every / 25.0);
+        // Things thinner than one bump of the pattern do not show it.
+        let seen =
+            c.surface != crate::model::Surface::Smooth && grain && g.thin > f.pattern(i) * if c.surface.is_deep() { 8.0 } else { 0.7 };
+        let bumps = seen.then(|| f.pattern(i) / 8.0);
+        marks.into_iter().chain(bumps).reduce(f32::min)
+    };
+    g.items.iter().filter_map(of).reduce(f32::min)
 }
 
 fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
@@ -358,7 +389,20 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     let share = (ext / f.size).clamp(0.0, 1.0);
     // Small things get fewer cells: they are small in the picture too.
     let grainy = st.get("detail") > 0.0 && g.items.iter().any(|&i| m.colours[m.items[i].colour].surface.is_grain());
-    let cells = fine.cells * share.powf(0.35) * g.detail * if grainy { 1.5 } else { 1.0 };
+    let scaly = grainy
+        && g.items
+            .iter()
+            .any(|&i| m.colours[m.items[i].colour].surface == crate::model::Surface::Scales);
+    let cells = fine.cells
+        * share.powf(0.35)
+        * g.detail
+        * if scaly {
+            1.8
+        } else if grainy {
+            1.5
+        } else {
+            1.0
+        };
     let mut cell = ext / cells;
     // Letters need faces as fine as their strokes.
     for i in &g.items {
@@ -402,7 +446,8 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     }
     // Wood, veins and stitches as fine as these faces can show.
     let own;
-    let g = if grainy {
+    let patterned = |i: &usize| m.colours[m.items[*i].colour].surface != crate::model::Surface::Smooth;
+    let g = if st.get("detail") > 0.0 && g.items.iter().any(patterned) {
         own = {
             let mut own = g.clone();
             own.least = cell;
@@ -425,7 +470,19 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         };
         &pressed
     };
-    let mut mesh = contour(f, g, cells3, turn);
+    // Short enough to show light and colours change along it.
+    let long = if g.thin < f.size / 80.0 { f.size / 18.0 } else { f.size / 45.0 };
+    let busy = busy(f, g);
+    let known = crate::exact::of(f, g, cell, busy.map_or(long, |b| long.min(cell.max(b))));
+    let exact = known.is_some();
+    let mut mesh = match known {
+        Some((at, faces)) => Mesh {
+            at,
+            faces,
+            ..Mesh::default()
+        },
+        None => contour(f, g, cells3, turn),
+    };
     if mesh.faces.is_empty() {
         return mesh;
     }
@@ -457,17 +514,8 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         }
         return o;
     }
-    // Flat and gently bent stretches need few faces, unless the colour has
-    // a pattern that lives on them.
-    let busy = g.items.iter().any(|&i| {
-        let c = &m.colours[m.items[i].colour];
-        // Things thinner than one bump of the pattern do not show it.
-        c.marks.is_some()
-            || c.surface != crate::model::Surface::Smooth
-                && st.get("detail") > 0.0
-                && g.thin > c.size * if c.surface.is_deep() { 8.0 } else { 0.7 }
-    });
-    if !busy {
+    // Flat and gently bent stretches need few faces.
+    if busy.is_none() && (!exact || mesh.faces.len() > 3000) {
         let tint = if g.items.len() > 1 {
             tints(f, g, &mesh)
         } else {
@@ -479,13 +527,12 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             &|a, b| line(tint[a], tint[b]),
             12,
             f.size * if polished { 0.00006 } else { 0.00025 },
-            // Short enough to show light and colours change along it.
-            if g.thin < f.size / 80.0 { f.size / 18.0 } else { f.size / 45.0 },
+            long,
         );
         (mesh.at, mesh.faces) = (p, t);
     }
     if fine.lines {
-        crate::score::score(f, g, &mut mesh.at, &mut mesh.faces, true);
+        crate::score::score(f, g, &mut mesh.at, &mut mesh.faces, !exact);
     }
     let mut normal = vec![Vec3::ZERO; mesh.at.len()];
     for t in 0..mesh.faces.len() {
@@ -582,6 +629,10 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             *p += *l;
         }
     }
+    if fine.fur && fine.lines && fine.finish && crate::coat::any(f, g) {
+        let hair = crate::coat::grow(f, g, &mesh);
+        mesh.add(&hair);
+    }
     mesh
 }
 
@@ -668,6 +719,7 @@ fn skin(f: &Field, i: usize, s: &crate::skin::Skin, fine: Fine) -> Mesh {
                     glow: c.glow,
                     clear: c.clear,
                     surface: c.surface,
+                    coat: Vec3::ZERO,
                 });
                 o.at.len() as u32 - 1
             })

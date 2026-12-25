@@ -13,6 +13,7 @@ use crate::field::Field;
 use crate::mesh::{Mesh, spread};
 use crate::model::{Item, Model, Op, to_hex};
 use crate::shape::Shape;
+use crate::typical;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Weight {
@@ -206,6 +207,7 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
     let flat = model.map(Model::flat);
     if let Some(model) = flat.as_ref() {
         counts(&mut r, model);
+        like_real(&mut r, m, model);
         floating(&mut r, m, model, big);
         loose(&mut r, m, model, big);
         hidden(&mut r, model);
@@ -226,6 +228,35 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
     }
     r.problems.sort_by_key(|p| p.weight);
     r
+}
+
+/// Where it differs from real things of its kind: the kind the text names
+/// with `meant kind=`, or the one that the model is called after.
+fn like_real(r: &mut Report, m: &Mesh, model: &Model) {
+    let kind = match &model.kind {
+        Some(k) => typical::kind(k),
+        // A person's proportions come from a real body already.
+        None if model.body.is_some() || !model.figures.is_empty() => None,
+        None => typical::kind(&model.name),
+    };
+    let Some((kind, me)) = kind.and_then(|k| Some((k, typical::measure(m)?))) else {
+        return;
+    };
+    let off = kind.unlike(&me);
+    if off.is_empty() {
+        r.facts.push(format!("measures like {} real models of: {}", kind.models, kind.name));
+        return;
+    }
+    let (weight, end) = match model.kind {
+        Some(_) => (Weight::Check, ""),
+        None => (Weight::Note, " Fine if that is meant."),
+    };
+    r.problems.push(Problem {
+        weight,
+        kind: "proportions",
+        text: format!("unlike {} real models of '{}': {}.{end}", kind.models, kind.name, off.join("; ")),
+        line: 0,
+    });
 }
 
 /// "arm3" is one more arm, "head_jaw" is a jaw, "wheel_rear" a wheel.
@@ -521,9 +552,9 @@ fn buried(r: &mut Report, m: &Model, big: f32) {
     }
     let f = Field::new(m);
     let deep = big * 5e-4;
-    let mut group = vec![usize::MAX; m.items.len()];
+    let mut group = vec![vec![]; m.items.len()];
     for (g, x) in f.groups.iter().enumerate() {
-        x.items.iter().for_each(|i| group[*i] = g);
+        x.items.iter().for_each(|i| group[*i].push(g));
     }
     let body = |t: &Item| t.word == crate::body::WORD;
     let list: Vec<usize> = (0..m.items.len()).filter(|i| !body(&m.items[*i])).collect();
@@ -555,7 +586,7 @@ fn buried(r: &mut Report, m: &Model, big: f32) {
             }
             Op::Keep => false,
             _ if person(t) => false,
-            _ => group[i] == usize::MAX || !f.reaches(&f.groups[group[i]], i),
+            _ => !group[i].iter().any(|g| f.reaches(&f.groups[*g], i)),
         }
     });
     let mut lines: BTreeMap<(usize, bool), (usize, usize)> = BTreeMap::new();
@@ -916,7 +947,9 @@ fn proportions(r: &mut Report, m: &Model) {
 /// Would it stand on its own?
 fn stands(r: &mut Report, mesh: &Mesh, m: &Model) {
     let (lo, hi) = mesh.bounds();
-    let v = crate::voxels::voxels(m, (hi - lo).max_element() / 40.0, false);
+    let mut m = m.clone();
+    m.clean = 0.0;
+    let v = crate::voxels::voxels(&m, (hi - lo).max_element() / 40.0, false);
     if v.cells.is_empty() {
         return;
     }

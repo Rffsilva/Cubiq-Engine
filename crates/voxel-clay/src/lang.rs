@@ -749,6 +749,32 @@ fn placing(a: &Args, twigs: &Twigs, one: Option<usize>) -> Res<(Vec<Copy>, usize
     Ok((out, count))
 }
 
+/// In a line with copies `n` and `i` are the number of the copy: a `let` of
+/// the same name would be lost without a word.
+fn own_number(line: &Line, env: &Env, name: &str) -> Res<()> {
+    let used = |w: &String| {
+        let v = match w.split_once('=') {
+            Some(("copies" | "ring", _)) if name == "n" => return false,
+            Some((_, v)) => v,
+            None => w,
+        };
+        !w.starts_with('"') && v.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|t| t == name)
+    };
+    if !env.contains_key(&format!("let {name}")) || !line.words.iter().skip(1).any(used) {
+        return Ok(());
+    }
+    let what = if name == "side" {
+        "the side, 1 or -1"
+    } else {
+        "the number of the copy"
+    };
+    fault(
+        line,
+        format!("'{name}' is {what} in a line that makes several, but the text also has `let {name}`"),
+        format!("give your own number another name, for example: let my_{name} = 5"),
+    )
+}
+
 /// Like [`placing`], with `i` (from 0), `n` (from 1) and `side` worked out
 /// anew for every copy.
 fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twigs) -> Res<(Vec<Copy>, usize)> {
@@ -764,12 +790,22 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twi
     if count < 2 && !paired {
         return Ok((all, count));
     }
+    if count > 1 {
+        own_number(line, env, "n")?;
+        own_number(line, env, "i")?;
+    }
+    if paired {
+        own_number(line, env, "side")?;
+    }
+    let mine = env.contains_key("let n");
     let mut out = Vec::with_capacity(all.len());
     for (at, c) in all.iter().enumerate() {
         let mut e = env.clone();
         if count > 1 {
             e.insert("i".into(), Val::Num(c.n as f32 - 1.0));
-            e.insert("n".into(), Val::Num(c.n as f32));
+            if !mine {
+                e.insert("n".into(), Val::Num(c.n as f32));
+            }
         } else {
             e.entry("n".into()).or_insert(Val::Num(1.0));
             e.entry("i".into()).or_insert(Val::Num(0.0));
@@ -791,7 +827,7 @@ const PLACE_KEYS: &[&str] = &[
 ];
 
 pub const SHAPES: &[&str] = &[
-    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "text", "skin", "line", "seam",
+    "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "loft", "fin", "text", "skin", "line", "seam",
 ];
 
 /// `pick(2,red,white,blue)` is blue: a name by its number from a list, from
@@ -909,7 +945,23 @@ impl Reader {
         }
         c.sized = a.raw("size").is_some();
         c.size = a.num("size", c.surface.usual())?.max(2e-4);
+        c.deep = a.raw("depth").is_some();
         c.depth = a.num("depth", c.size * 0.12)?.max(0.0);
+        for key in ["length", "lie"] {
+            if a.raw(key).is_some() && c.surface != Surface::Fur {
+                return a.bad(key, "goes with surface=fur: how long its hairs are, and how flat they lie".into());
+            }
+        }
+        if a.raw("length").is_some() {
+            c.length = Some(a.num("length", 0.0)?).filter(|l| *l > 0.0);
+            if c.length.is_none() {
+                return a.bad("length", "of a hair in metres, more than 0: length=0.02".into());
+            }
+        }
+        c.lie = a.num("lie", c.lie)?;
+        if !(0.0..=1.0).contains(&c.lie) {
+            return a.bad("lie", "from 0, upright, to 1, flat on the skin".into());
+        }
         for (word, kind) in [("spots", Marks::Spots), ("stripes", Marks::Stripes), ("patches", Marks::Patches)] {
             if let Some(m) = a.word(word) {
                 c.marks = Some((
@@ -1218,6 +1270,12 @@ impl Reader {
     fn params(&self, line: &Line, call: &Line, name: &str, env: &Env) -> Res<Env> {
         let def = self.def(line, name)?;
         let mut out = self.globals.clone();
+        if matches!(def.body.first(), Some(Node::Line(l) | Node::For(l, _) | Node::If(l, ..) | Node::Figure(l, _)) if l.kit) {
+            // The kit counts its own copies.
+            for k in ["n", "of", "side", "i"] {
+                out.remove(&format!("let {k}"));
+            }
+        }
         for k in ["n", "of", "side"] {
             if let Some(v) = env.get(k) {
                 out.insert(k.into(), v.clone());
@@ -1305,12 +1363,53 @@ impl Reader {
         if !line.kit {
             self.at = line.n;
         }
+        let first = self.model.items.len();
         let r = self.run(&def.body, &mut env, &scope, &mut here);
         self.at = was;
-        self.within.pop();
+        if let Some(piece) = self.within.pop() {
+            self.let_out(line, name, &def, first, piece);
+        }
         self.depth -= 1;
         // Say where in the text it was called, not where in the kit.
         r.map_err(|e| if e.line == 0 && !line.kit { Fault { line: line.n, ..e } } else { e })
+    }
+
+    /// Paint, lines and strokes of a piece work on its own shapes. Those
+    /// that stand before any shape of it have none to work on: they go onto
+    /// the skin of the part that uses the piece.
+    fn let_out(&mut self, line: &Line, name: &str, def: &Def, first: usize, piece: u32) {
+        let first = first.min(self.model.items.len());
+        let mine = &mut self.model.items[first..];
+        let mut solid: Vec<usize> = Vec::new();
+        let mut lost = None;
+        for k in 0..mine.len() {
+            if mine[k].op == Op::Add {
+                solid.push(mine[k].part);
+            } else if !solid.contains(&mine[k].part) {
+                mine[k].within.retain(|w| *w != piece);
+            } else if lost.is_none() {
+                let (a, b) = mine[k].bounds();
+                let room = (b - a).max_element() * 0.1;
+                let part = mine[k].part;
+                let meets = |o: &Item| {
+                    let (c, d) = o.bounds();
+                    o.op == Op::Add && o.part == part && (a - room).cmple(d).all() && (b + room).cmpge(c).all()
+                };
+                if !mine[..k].iter().any(meets) {
+                    lost = Some(mine[k].line);
+                }
+            }
+        }
+        let kit = matches!(def.body.first(), Some(Node::Line(l) | Node::For(l, _) | Node::If(l, ..) | Node::Figure(l, _)) if l.kit);
+        if let (Some(n), false) = (lost, kit) {
+            let note = format!(
+                "line {n}: this touches none of the shapes above it in '{name}' (used in line {}), and in a piece with shapes it works on those alone. Write it before the first shape of the piece, or in a `def` without shapes: then it works on the part that uses it",
+                line.n
+            );
+            if !self.model.notes.contains(&note) {
+                self.model.notes.push(note);
+            }
+        }
     }
 
     fn run(&mut self, nodes: &[Node], env: &mut Env, scope: &Scope, here: &mut Vec<Here>) -> Res<()> {
@@ -1397,10 +1496,14 @@ impl Reader {
                     Err(e) => return fault(l, e, ""),
                 };
                 env.insert(k.into(), v.clone());
-                if matches!(k, "n" | "of" | "side") {
+                let own = matches!(k, "n" | "of" | "side" | "i");
+                if own {
                     env.insert(format!("let {k}"), Val::Num(1.0));
                 }
                 if !l.kit && scope.base.is_none() {
+                    if own {
+                        self.globals.insert(format!("let {k}"), Val::Num(1.0));
+                    }
                     self.globals.insert(k.into(), v);
                 }
             }
@@ -1495,6 +1598,18 @@ impl Reader {
                     let Some((k, v)) = w.split_once('=') else {
                         return fault(l, format!("'{w}' should say how many"), "for example: meant wing=6 arm=3");
                     };
+                    if k == "kind" {
+                        if crate::typical::kind(v).is_none() {
+                            let near = crate::typical::near(v);
+                            let hint = match near.is_empty() {
+                                true => "leave it out".to_string(),
+                                false => format!("measured are: {}", near.join(", ")),
+                            };
+                            return fault(l, format!("no real '{v}' was measured"), hint);
+                        }
+                        self.model.kind = Some(v.into());
+                        continue;
+                    }
                     let v = number(v, env).or_else(|e| fault(l, e, ""))?;
                     self.model.meant.push((k.into(), v.round().max(0.0) as usize));
                 }
@@ -1539,11 +1654,46 @@ impl Reader {
                     Some("voxels") => false,
                     _ => return fault(l, "output is `smooth` or `voxels`", "for example: output smooth"),
                 };
-                if !self.model.smooth && l.words.len() > 2 {
-                    return fault(l, "size= and faces= are for output smooth", "for example: output smooth size=1024");
-                }
                 for w in &l.words[2..] {
                     let (k, v) = w.split_once('=').unwrap_or((w, ""));
+                    match k {
+                        "clean" | "colours" if self.model.smooth => {
+                            return fault(
+                                l,
+                                "clean= and colours= are for output voxels",
+                                "for example: output voxels clean=0.5 colours=12",
+                            );
+                        }
+                        "clean" => {
+                            let Some(c) = v.parse::<f32>().ok().filter(|c| (0.0..=1.0).contains(c)) else {
+                                return fault(
+                                    l,
+                                    "clean is 0 (every detail as it falls) to 1 (tidied, the default)",
+                                    "for example: output voxels clean=0.5",
+                                );
+                            };
+                            self.model.clean = c;
+                            continue;
+                        }
+                        "colours" => {
+                            let Some(n) = v.parse::<usize>().ok().filter(|n| (2..=128).contains(n)) else {
+                                return fault(l, "colours is 2 to 128", "for example: output voxels colours=12");
+                            };
+                            self.model.tones = Some(n);
+                            continue;
+                        }
+                        "size" | "faces" if !self.model.smooth => {
+                            return fault(l, "size= and faces= are for output smooth", "for example: output smooth size=1024");
+                        }
+                        _ if !self.model.smooth => {
+                            return fault(
+                                l,
+                                format!("output voxels knows clean= and colours=, not '{w}'"),
+                                "for example: output voxels clean=0.5 colours=12",
+                            );
+                        }
+                        _ => {}
+                    }
                     let n: Option<usize> = v.parse().ok();
                     match (k, n) {
                         ("size", Some(n)) if self.model.smooth && crate::smooth::SMOOTH_SIZES.contains(&n) => {
@@ -1697,6 +1847,10 @@ impl Reader {
                 };
                 self.start(l, scope, here)?;
                 for h in here.clone() {
+                    // Rays are a shape of their own, under the skin's.
+                    if *word == "fin" && op == Op::Add && rayed(l, env) {
+                        self.shape(l, k + 1, op, RAYS, env, &h)?;
+                    }
                     self.shape(l, k + 1, op, word, env, &h)?;
                 }
             }
@@ -1990,6 +2144,7 @@ impl Reader {
         let solid: Vec<usize> = pieces.iter().map(|p| p.0).collect();
         for (j, colour, shape) in pieces {
             let mut item = Item {
+                only: None,
                 part: part[j].unwrap_or(0),
                 op: Op::Add,
                 shape,
@@ -2134,6 +2289,10 @@ impl Reader {
         m.items.retain(|i| !dead[i.part]);
         for i in &mut m.items {
             i.part = map[i.part];
+            if let Some(Only::Parts(p)) = &mut i.only {
+                p.retain(|p| !dead[*p]);
+                p.iter_mut().for_each(|p| *p = map[*p]);
+            }
         }
         let mut k = 0;
         m.parts.retain(|_| {
@@ -2188,6 +2347,9 @@ impl Reader {
             ("inlay", _) => Lay::Inlay,
             _ => Lay::No,
         };
+        if count > 1 {
+            own_number(l, &e, "i")?;
+        }
         let twigs = self.twigs_in(h.frame);
         let land = self.landing(&n)?;
         let mut new: Vec<Item> = Vec::new();
@@ -2200,7 +2362,8 @@ impl Reader {
             ei.entry("i".into()).or_insert(Val::Num(0.0));
             let a = Args::new(l, from, &ei);
             let (places, _) = placing(&a, &twigs, Some(i))?;
-            let colour = match a.raw("color").or(a.raw("colour")) {
+            let own = if word == RAYS { a.raw("ray_color") } else { None };
+            let colour = match own.or(a.raw("color")).or(a.raw("colour")) {
                 Some(c) => self.colour(l, c, &ei)?,
                 None => match self.model.items.iter().rev().find(|x| x.part == h.part && x.op == Op::Add) {
                     Some(x) => x.colour,
@@ -2259,6 +2422,13 @@ impl Reader {
                     ops.push(Op::Paint);
                 }
             }
+            let only = match a.word("only") {
+                None => None,
+                Some(_) if !ops.contains(&Op::Paint) => {
+                    return a.bad("only", "is for what colours: paint, or a line or inlay with color=".into());
+                }
+                Some(name) => Some(self.only(l, &name, h.part)?),
+            };
             a.done(true)?;
             for (c, op) in places
                 .into_iter()
@@ -2280,6 +2450,7 @@ impl Reader {
                     colour,
                     lay,
                     within: self.within.clone(),
+                    only: only.clone().filter(|_| op == Op::Paint),
                     line: if l.kit { self.at } else { l.n },
                 });
                 spots.push((c, own));
@@ -2302,6 +2473,41 @@ impl Reader {
             self.model.items.push(item);
         }
         Ok(())
+    }
+
+    /// `only=NAME`: the colour or the parts that paint keeps to.
+    fn only(&self, l: &Line, name: &str, part: usize) -> Res<Only> {
+        let m = &self.model;
+        if m.items.iter().any(|i| i.part == part && i.word == crate::body::WORD) {
+            return fault(
+                l,
+                "only= does not work on a person's own body",
+                "place the paint so that it meets only what it should",
+            );
+        }
+        if let Some(c) = m.colours.iter().position(|c| c.name == name) {
+            return Ok(Only::Colour(c));
+        }
+        let parts: Vec<usize> = (0..m.parts.len()).filter(|i| matches(&m.parts[*i], name)).collect();
+        if parts.is_empty() {
+            return fault(
+                l,
+                format!("only={name} is neither a colour nor a part above this line"),
+                "for example: paint ball ... color=white only=fur",
+            );
+        }
+        let near: Vec<usize> = parts.into_iter().filter(|p| m.melted(*p) == m.melted(part)).collect();
+        if near.is_empty() {
+            return fault(
+                l,
+                format!(
+                    "paint on '{}' does not come to the part '{name}', which stands on its own",
+                    m.parts[part].name
+                ),
+                format!("write `to {name}` above it, or let the parts run together with melt="),
+            );
+        }
+        Ok(Only::Parts(near))
     }
 
     /// A plate that paints or cuts a curved plate and has the same `curve=`
@@ -2477,6 +2683,7 @@ impl Reader {
                 // Thick ones flow into each other; thin ones just touch.
                 let thick = b.r[0] > r * 0.16 && sides == 0;
                 let mut item = Item {
+                    only: None,
                     part: h.part,
                     op: Op::Add,
                     shape,
@@ -2501,6 +2708,14 @@ impl Reader {
 
 /// A part's name inside a kit piece: "tip" in "wing" is "wing_tip". With a
 /// ~ it stands beside it instead: "~elbow" in "arm2" is "elbow2".
+/// Whether a `fin` line asks for rays.
+fn rayed(l: &Line, env: &Env) -> bool {
+    l.words.iter().any(|w| {
+        w.strip_prefix("rays=")
+            .is_some_and(|v| v == "tips" || number(v, env).map_or(true, |n| n >= 1.0))
+    })
+}
+
 fn full_name(name: &str, scope: &Scope) -> String {
     match name.strip_prefix('~') {
         Some(n) => format!("{n}{}", scope.prefix.trim_start_matches(|c: char| !c.is_ascii_digit())),
@@ -2870,6 +3085,8 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 none,
             ))
         }
+        "fin" => Ok((fin_shape(a, None)?, none)),
+        RAYS => Ok((fin_shape(a, Some(()))?, none)),
         "loft" => loft_shape(a).map(|s| (s, none)),
         "text" => {
             let said = a.flags.iter().find_map(|f| match a.env.get(*f) {
@@ -3178,6 +3395,117 @@ fn loft_shape(a: &Args) -> Res<Shape> {
             plane,
         }),
         None => a.bad("loft", "there is nothing inside these outlines".into()),
+    }
+}
+
+/// The rays of a `fin`, a shape with a colour of its own.
+const RAYS: &str = "fin rays";
+
+/// `fin ROOT... to EDGE... rays=9 ray=0.003`: a thin skin between two lines.
+fn fin_shape(a: &Args, rays: Option<()>) -> Res<Shape> {
+    let example = "for example: fin 0,0.1,0 -0.2,0.1,0 to 0.02,0.2,0 -0.1,0.24,0 -0.24,0.18,0 rays=9 ray=0.003";
+    // `to` stands between the places: count those before it.
+    let mut n = 0;
+    let mut before = None;
+    for w in &a.line.words {
+        if w == "to" {
+            before = Some(n);
+        } else if let Some(Val::Path(p)) = a.env.get(w) {
+            n += p.len();
+        } else if w.contains(',') && !w.contains('=') && !w.starts_with('"') {
+            n += 1;
+        }
+    }
+    a.flag("to");
+    let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<Vec3>>>()?;
+    let Some(before) = before.filter(|b| *b >= 1 && pts.len() >= b + 2) else {
+        return fault(
+            a.line,
+            "a fin needs one or more places it is held at, `to`, and two or more places of its free edge",
+            example,
+        );
+    };
+    let (root, edge) = (pts[..before].to_vec(), pts[before..].to_vec());
+    let two = |key: &str, plain: (f32, f32), taper: f32| -> Res<(f32, f32)> {
+        let v = match a.nums(key)?.as_deref() {
+            None => plain,
+            Some([x]) => (*x, x * taper),
+            Some([x, y]) => (*x, *y),
+            _ => return a.bad(key, "one number, or two: at the root and at the edge".into()),
+        };
+        if v.0 <= 0.0 || v.1 <= 0.0 {
+            a.bad(key, "must be more than 0".into())
+        } else {
+            Ok(v)
+        }
+    };
+    let long = root
+        .iter()
+        .chain(&edge)
+        .fold((Vec3::MAX, Vec3::MIN), |(x, y), p| (x.min(*p), y.max(*p)));
+    let long = (long.1 - long.0).max_element();
+    let thick = two("thick", (long * 0.01, long * 0.004), 0.5)?;
+    let ray = two("ray", (long * 0.02, long * 0.006), 0.35)?;
+    let tips = a.word("rays").as_deref() == Some("tips");
+    let count = if tips { edge.len() as f32 } else { a.num("rays", 0.0)? };
+    if !(0.0..=200.0).contains(&count) {
+        return a.bad("rays", "0 to 200, or rays=tips for one to each place of the edge".into());
+    }
+    let share = |key: &str, plain: f32| -> Res<f32> {
+        let v = a.num(key, plain)?;
+        if (0.0..=0.9).contains(&v) {
+            Ok(v)
+        } else {
+            a.bad(key, "a share of the length of the rays, 0 to 0.9".into())
+        }
+    };
+    let far = |key: &str| -> Res<Vec3> {
+        match a.nums(key)?.as_deref() {
+            None => Ok(Vec3::ZERO),
+            Some([x, y, z]) => Ok(Vec3::new(*x, *y, *z)),
+            _ => a.bad(key, "say how far and which way, forward,up,right in metres: 0.1,0,0".into()),
+        }
+    };
+    let rayed = count >= 1.0;
+    if !rayed
+        && let Some(k) = ["ray", "ray_color", "sag", "notch", "spines", "torn"]
+            .iter()
+            .find(|k| a.raw(k).is_some())
+    {
+        return a.bad(k, "goes with rays=: say how many".into());
+    }
+    let f = crate::fin::Fin {
+        root,
+        edge,
+        straight: a.flag("straight"),
+        rays: count.round() as usize,
+        tips,
+        thick,
+        notch: share(
+            "notch",
+            if tips {
+                0.2
+            } else if rayed {
+                0.04
+            } else {
+                0.0
+            },
+        )?,
+        spines: share("spines", 0.0)?,
+        belly: far("belly")?,
+        sag: far("sag")?,
+        wave: a.num("wave", 0.0)?,
+        bow: a.num("bow", 0.0)?,
+        arch: far("arch")?,
+        torn: share("torn", 0.0)?,
+    };
+    a.raw("ray_color");
+    match if rays.is_some() { f.rays(ray) } else { f.skin() } {
+        Some(form) => Ok(Shape::Loft {
+            form: std::sync::Arc::new(form),
+            plane: Plane::Side,
+        }),
+        None => fault(a.line, "there is nothing between these places", example),
     }
 }
 

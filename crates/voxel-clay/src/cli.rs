@@ -7,6 +7,7 @@ use crate::*;
 pub const HELP: &str = "\
 clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [look=PART] [fine=88] [voxel=0.015625]
 clay look IN.clay|MODEL.glb [parts=true] [letters=true]    what it is, in words
+clay typical THING                          what real ones measure, such as: typical office chair
 clay picture PICTURE                        a picture's colours, outline and style, in words
 clay like IN.clay PICTURE OUT.png           how like a picture a model looks (ours left)
 clay show MODEL.glb OUT.png                 a real model from four sides
@@ -73,13 +74,15 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
     match args.first().map(|s| s.as_str()) {
         Some("draw") if args.len() >= 3 => {
             let t = std::time::Instant::now();
-            let m = load(&args[1], args, read)?.posed();
+            let mut m = load(&args[1], args, read)?.posed();
             let fine = Fine {
                 cells: setting(args, "fine", 88.0),
                 ..Fine::default()
             };
             let cell = setting(args, "voxel", 0.0f32);
             let me = if cell > 0.0 {
+                // As it would stand in a game that shows it in voxels.
+                m.smooth = false;
                 voxels::cubes(&m, cell, true)
             } else {
                 mesh(&m, fine)
@@ -123,6 +126,12 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
                 report::report(&o.mesh, &o.names, None)
             };
             println!("{}", r.text(parts, letters));
+            Ok(())
+        }
+        Some("typical") if args.len() >= 2 => {
+            let words = args[1..].join(" ");
+            let k = typical::kind(&words).ok_or_else(|| typical::none(&words))?;
+            println!("{}", k.text());
             Ok(())
         }
         Some("picture") if args.len() >= 2 => {

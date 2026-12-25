@@ -15,6 +15,8 @@ pub struct Skin {
     pub half: f32,
     /// Look smooth over edges flatter than this (degrees).
     pub crease: f32,
+    /// No place inside is farther from the skin than this.
+    pub deepest: f32,
     nodes: Vec<Node>,
     order: Vec<u32>,
 }
@@ -71,6 +73,30 @@ pub fn closest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, Vec3) {
     (a + ab * v + ac * w, Vec3::new(1.0 - v - w, v, w))
 }
 
+/// Boxes still to look at. Each split halves the faces, so one way down
+/// leaves at most one box a level; a list on the heap makes threads wait
+/// for each other.
+struct Todo<T> {
+    all: [T; 40],
+    n: usize,
+}
+
+impl<T: Copy> Todo<T> {
+    fn new(first: T) -> Todo<T> {
+        Todo { all: [first; 40], n: 1 }
+    }
+
+    fn push(&mut self, t: T) {
+        self.all[self.n] = t;
+        self.n += 1;
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        self.n = self.n.checked_sub(1)?;
+        Some(self.all[self.n])
+    }
+}
+
 fn box_distance2(p: Vec3, lo: Vec3, hi: Vec3) -> f32 {
     (lo - p).max(p - hi).max(Vec3::ZERO).length_squared()
 }
@@ -86,6 +112,7 @@ impl Skin {
             closed: false,
             half,
             crease,
+            deepest: f32::MAX,
             nodes: Vec::new(),
             order: Vec::new(),
         };
@@ -179,11 +206,18 @@ impl Skin {
 
     /// Nearest place on the skin: distance, face and corner weights.
     pub fn nearest(&self, p: Vec3) -> Option<(f32, usize, Vec3)> {
-        let mut best = (f32::MAX, 0usize, Vec3::X);
+        self.nearest_within(p, f32::MAX)
+    }
+
+    /// The same, or nothing when all of it is farther off than `most`.
+    pub fn nearest_within(&self, p: Vec3, most: f32) -> Option<(f32, usize, Vec3)> {
+        let none = usize::MAX;
+        let limit = if most < 1e9 { most * most } else { f32::MAX };
+        let mut best = (limit, none, Vec3::X);
         if self.nodes.is_empty() {
             return None;
         }
-        let mut stack = vec![(0usize, 0.0f32)];
+        let mut stack = Todo::new((0usize, 0.0f32));
         while let Some((i, d)) = stack.pop() {
             if d >= best.0 {
                 continue;
@@ -211,13 +245,13 @@ impl Skin {
                 }
             }
         }
-        Some((best.0.sqrt(), best.1, best.2))
+        (best.1 != none).then(|| (best.0.sqrt(), best.1, best.2))
     }
 
     /// How many times the skin wraps around a place: 1 inside, 0 outside.
     pub fn winding(&self, p: Vec3) -> f32 {
         let mut sum = 0.0;
-        let mut stack = vec![0usize];
+        let mut stack = Todo::new(0usize);
         while let Some(i) = stack.pop() {
             let Some(n) = self.nodes.get(i) else { break };
             let v = n.mid - p;
@@ -242,9 +276,24 @@ impl Skin {
     pub fn distance(&self, p: Vec3) -> f32 {
         let Some((d, _, _)) = self.nearest(p) else { return 1e9 };
         if self.closed {
-            if self.winding(p).abs() > 0.5 { -d } else { d }
+            if d <= self.deepest && self.winding(p).abs() > 0.5 { -d } else { d }
         } else {
             d - self.half
+        }
+    }
+
+    /// The distance, or something at least as big as `most` if it is not
+    /// nearer than that.
+    pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
+        if !self.closed {
+            return self.nearest_within(p, most + self.half).map_or(most, |n| n.0 - self.half);
+        }
+        match self.nearest_within(p, most) {
+            Some((d, _, _)) if d <= self.deepest && self.winding(p).abs() > 0.5 => -d,
+            Some((d, _, _)) => d,
+            // Far from the skin, but it may be deep inside.
+            None if most < self.deepest && self.winding(p).abs() > 0.5 => self.distance(p),
+            None => most,
         }
     }
 
@@ -252,5 +301,41 @@ impl Skin {
         let Some((_, f, w)) = self.nearest(p) else { return [0.5; 3] };
         let c = self.faces[f].map(|(_, c)| self.colours.get(c as usize).copied().unwrap_or([128; 3]));
         [0, 1, 2].map(|k| (c[0][k] as f32 * w.x + c[1][k] as f32 * w.y + c[2][k] as f32 * w.z) / 255.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A box of 12 faces.
+    fn cube(h: Vec3) -> Skin {
+        let points = (0..8)
+            .map(|i| h * Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][i >> 1 & 1], [-1.0, 1.0][i >> 2]))
+            .collect();
+        let quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+        let faces = quads
+            .iter()
+            .flat_map(|q: &[u32; 4]| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]].map(|f| f.map(|i| (i, 0))));
+        Skin::new(points, faces.collect(), vec![[0; 3]], 0.0, 0.0)
+    }
+
+    #[test]
+    fn a_bounded_distance_agrees_with_the_full_one() {
+        let mut thin = cube(Vec3::new(1.0, 0.02, 0.6));
+        thin.deepest = 0.04;
+        for s in [cube(Vec3::new(1.0, 0.5, 0.6)), thin] {
+            assert!(s.closed);
+            for i in 0..4000u32 {
+                let r = |k: u32| (i.wrapping_mul(0x9E37_79B1).rotate_left(k * 9) % 1000) as f32 / 1000.0 - 0.5;
+                let (p, most) = (Vec3::new(r(0), r(1), r(2)) * 3.0, (r(3) + 0.5) * 0.8);
+                let (full, near) = (s.distance(p), s.distance_within(p, most));
+                if full < most {
+                    assert!((full - near).abs() < 1e-5, "{p}: {full} {near}");
+                } else {
+                    assert!(near >= most - 1e-5, "{p}: {near} is under {most}");
+                }
+            }
+        }
     }
 }

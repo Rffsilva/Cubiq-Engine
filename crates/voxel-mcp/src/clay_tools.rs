@@ -9,6 +9,7 @@
 //!   model file.
 //! - `model_source`: the text of a saved model.
 //! - `model_match`: write an existing model file in Clay.
+//! - `model_typical`: what real things of a kind measure.
 //! - `model_picture`: what a picture shows: colours, outline, drawing.
 //! - `model_compare`: how like a model file or a picture a model is.
 //! - `model_export`: a GLB file for other programs.
@@ -28,7 +29,7 @@ use voxel_api::{ApiError, ApiResult, ErrorCode};
 use voxel_clay::draw::{Picture, View, draw};
 use voxel_clay::picture::{self, Seen};
 use voxel_clay::report::report;
-use voxel_clay::{Fine, Mesh, Style, compare, glb, matcher, original};
+use voxel_clay::{Fine, Mesh, Style, compare, glb, matcher, original, typical};
 
 use crate::render_tools::{image_result, rel, save};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
@@ -208,6 +209,22 @@ pub struct ModelMatched {
     pub saved: Option<ClaySaved>,
     /// Ours left, the original right.
     pub picture: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelTypicalArgs {
+    /// A kind of thing: "chair", "sports car", "lighthouse". Leave out for
+    /// the list of kinds.
+    #[serde(default)]
+    pub what: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ModelTypical {
+    /// What real ones measure, or the list of kinds.
+    pub text: String,
+    pub next: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -673,6 +690,26 @@ impl VoxelServer {
         };
         let (img, data): (Image, ModelMatched) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "What real things of a kind measure, from about 390 kinds in several hundred thousand real 3D models: height against width, depth, how full they are, where along the height the mass sits (seat, handle, crown), how many colours and parts, and the usual colours. Ask before you write a model, for true proportions; then add the line `meant kind=chair` and the report says where yours differs. Without `what` it lists the kinds. Example: {\"what\": \"office chair\"}.",
+        annotations(read_only_hint = true)
+    )]
+    async fn model_typical(&self, Parameters(a): Parameters<ModelTypicalArgs>) -> Result<Json<ModelTypical>, ToolError> {
+        let what = a.what.unwrap_or_default();
+        if what.trim().is_empty() {
+            let all: Vec<&str> = typical::kinds().iter().map(|k| k.name.as_str()).collect();
+            return Ok(Json(ModelTypical {
+                text: all.join(", "),
+                next: "ask for one: {\"what\": \"chair\"}".into(),
+            }));
+        }
+        let kind = typical::kind(&what).ok_or_else(|| ToolError(ApiError::invalid("what", typical::none(&what))))?;
+        Ok(Json(ModelTypical {
+            text: kind.text(),
+            next: format!("write it with model_write and the line: meant kind={}", kind.name.replace(' ', "_")),
+        }))
     }
 
     #[tool(

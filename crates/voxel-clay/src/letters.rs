@@ -104,7 +104,80 @@ pub struct Letters {
     bevel: f32,
     lo: Vec2,
     hi: Vec2,
+    words: String,
+    /// Height of a letter.
+    pub height: f32,
 }
+
+/// Letters of small squares, five high, for signs with few voxels: rows from
+/// the top, the bits of each digit from left to right.
+const SQUARES: &[(char, u8, &str)] = &[
+    ('A', 3, "25755"),
+    ('B', 3, "65656"),
+    ('C', 3, "34443"),
+    ('D', 3, "65556"),
+    ('E', 3, "74647"),
+    ('F', 3, "74644"),
+    ('G', 3, "34553"),
+    ('H', 3, "55755"),
+    ('I', 1, "11111"),
+    ('J', 3, "11152"),
+    ('K', 3, "55655"),
+    ('L', 3, "44447"),
+    ('M', 3, "57755"),
+    ('N', 3, "65555"),
+    ('O', 3, "25552"),
+    ('P', 3, "65644"),
+    ('Q', 3, "25573"),
+    ('R', 3, "65655"),
+    ('S', 3, "34216"),
+    ('T', 3, "72222"),
+    ('U', 3, "55557"),
+    ('V', 3, "55552"),
+    ('W', 3, "55775"),
+    ('X', 3, "55255"),
+    ('Y', 3, "55222"),
+    ('Z', 3, "71247"),
+    ('0', 3, "75557"),
+    ('1', 3, "26227"),
+    ('2', 3, "71747"),
+    ('3', 3, "71317"),
+    ('4', 3, "55711"),
+    ('5', 3, "74717"),
+    ('6', 3, "74757"),
+    ('7', 3, "71122"),
+    ('8', 3, "75757"),
+    ('9', 3, "75717"),
+    ('.', 1, "00001"),
+    (',', 1, "00011"),
+    (':', 1, "01010"),
+    (';', 1, "01011"),
+    ('!', 1, "11101"),
+    ('?', 3, "71202"),
+    ('\'', 1, "11000"),
+    ('-', 3, "00700"),
+    ('_', 3, "00007"),
+    ('+', 3, "02720"),
+    ('=', 3, "07070"),
+    ('/', 3, "11244"),
+    ('\\', 3, "44211"),
+    ('&', 3, "25253"),
+    ('#', 3, "57575"),
+    ('%', 3, "51245"),
+    ('(', 2, "12221"),
+    (')', 2, "21112"),
+    ('<', 3, "12421"),
+    ('>', 3, "42124"),
+    ('*', 3, "52500"),
+    ('$', 3, "36236"),
+];
+
+/// Letters that read better wider, where there is room: rows from the top.
+const WIDER: &[(char, u8, [u8; 5])] = &[
+    ('M', 5, [17, 27, 21, 17, 17]),
+    ('W', 5, [17, 17, 21, 27, 17]),
+    ('N', 4, [9, 13, 11, 9, 9]),
+];
 
 /// How letters are drawn. Lengths in metres.
 #[derive(Clone, Copy, Debug)]
@@ -192,7 +265,98 @@ impl Letters {
             bevel: hand.bevel.clamp(0.0, (hand.thick * 0.5).min(b * h * 0.4)),
             lo,
             hi,
+            words: text.to_uppercase(),
+            height: h,
         })
+    }
+
+    /// The same words for few voxels of size `unit`: letters five squares
+    /// high where they fit in `room` times the width, else a bar for each
+    /// word, as small print is drawn. `deep` is half their thickness. Also
+    /// gives how many squares wide and high it is.
+    pub fn squares(&self, unit: f32, room: f32, deep: f32) -> (Letters, [i32; 2]) {
+        let wide = (self.hi.x - self.lo.x) / unit;
+        let shape = |c: char, wider: bool| -> Option<(i32, [u8; 5])> {
+            if let Some(g) = WIDER.iter().find(|g| wider && g.0 == c) {
+                return Some((g.1 as i32, g.2));
+            }
+            let g = SQUARES.iter().find(|g| g.0 == c)?;
+            let mut rows = [0; 5];
+            for (r, b) in rows.iter_mut().zip(g.2.bytes()) {
+                *r = b - b'0';
+            }
+            Some((g.1 as i32, rows))
+        };
+        let long = |wider: bool| self.words.chars().map(|c| shape(c, wider).map_or(2, |g| g.0) + 1).sum::<i32>() - 1;
+        let fits = |wider: bool| long(wider) as f32 <= wide * room * if wider { 1.1 } else { 1.0 } + 0.5;
+        let mut runs: Vec<(i32, i32, i32)> = Vec::new();
+        let size = if room > 0.0 && fits(false) {
+            let wider = fits(true);
+            let mut x = 0;
+            for c in self.words.chars() {
+                let Some((n, rows)) = shape(c, wider) else {
+                    x += 3;
+                    continue;
+                };
+                for (y, row) in rows.iter().enumerate() {
+                    let on = |i: i32| i < n && row >> (n - 1 - i) & 1 == 1;
+                    let mut i = 0;
+                    while i < n {
+                        let from = i;
+                        while on(i) {
+                            i += 1;
+                        }
+                        if i > from {
+                            runs.push((x + from, 4 - y as i32, i - from));
+                        }
+                        i += 1;
+                    }
+                }
+                x += n + 1;
+            }
+            [long(wider), 5]
+        } else {
+            // Each word as long as it is, at least a square, with a gap.
+            let all = self.words.chars().count().max(1) as f32;
+            let mut x = 0.0;
+            for w in self.words.split(' ') {
+                let n = w.chars().count() as f32;
+                let (a, b) = ((x / all * wide).round() as i32, ((x + n) / all * wide).round() as i32);
+                let from = runs.last().map_or(a, |r: &(i32, i32, i32)| a.max(r.0 + r.2 + 1));
+                if n > 0.0 && (from == 0 || from < b) {
+                    runs.push((from, 0, (b - from).max(1)));
+                }
+                x += n + 1.0;
+            }
+            [runs.last().map_or(1, |r| r.0 + r.2), 1]
+        };
+        let half = Vec2::new(size[0] as f32, size[1] as f32) * unit * 0.5;
+        let glyphs = runs
+            .iter()
+            .map(|(x, y, n)| {
+                let lo = Vec2::new(*x as f32, *y as f32) * unit - half;
+                let hi = lo + Vec2::new(*n as f32, 1.0) * unit;
+                Glyph {
+                    lo,
+                    hi,
+                    strokes: vec![Stroke {
+                        mid: (lo + hi) * 0.5,
+                        way: Vec2::X,
+                        long: *n as f32 * unit * 0.5,
+                    }],
+                }
+            })
+            .collect();
+        let made = Letters {
+            glyphs,
+            half: unit * 0.5,
+            deep,
+            bevel: 0.0,
+            lo: -half,
+            hi: half,
+            ..self.clone()
+        };
+        (made, size)
     }
 
     pub fn bounds(&self) -> (Vec3, Vec3) {

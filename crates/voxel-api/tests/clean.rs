@@ -65,7 +65,11 @@ fn a_model_written_again_takes_its_old_colours_and_files_with_it() {
     assert!(n > 1 && first.new_materials == n);
     for (colour, channel) in [("#30a040", 1), ("#3040c0", 2), ("#c03030", 0)] {
         write(&mut s, "ball", &ball(colour));
-        assert!(count(&s) <= n, "{colour}: {} of {n}", count(&s));
+        // No more colours than in a project that never had another one.
+        let fresh = tempfile::tempdir().unwrap();
+        let mut alone = session(fresh.path());
+        write(&mut alone, "ball", &ball(colour));
+        assert_eq!(count(&s), count(&alone), "{colour}");
         assert_eq!(files(d.path()), f, "{colour}");
         assert!(mostly(&s, "ball", channel), "{colour}: {:?}", colours(&s, "ball"));
     }

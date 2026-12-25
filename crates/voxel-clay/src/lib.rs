@@ -9,15 +9,19 @@
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod bake;
+pub mod blocks;
 pub mod body;
 pub mod branch;
 pub mod cli;
+mod coat;
 pub mod compare;
 pub mod deep;
 pub mod draw;
 pub mod dress;
+mod exact;
 pub mod expr;
 pub mod field;
+mod fin;
 pub mod glb;
 pub mod grain;
 pub mod lang;
@@ -36,6 +40,8 @@ pub mod shape;
 pub mod skin;
 pub mod smooth;
 pub mod style;
+pub mod tidy;
+pub mod typical;
 pub mod voxels;
 pub mod web;
 

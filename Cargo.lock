@@ -4961,7 +4961,6 @@ dependencies = [
  "glam",
  "image",
  "png",
- "schemars",
  "serde",
  "serde_json",
  "tempfile",
