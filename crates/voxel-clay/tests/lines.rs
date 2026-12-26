@@ -394,3 +394,92 @@ fn small_parts_face_the_front_and_stay_whole() {
         assert!(hi.x > 0.0 && hi.x + lo.x >= -1e-3, "{part} {lo} {hi}");
     }
 }
+
+#[test]
+fn a_drawing_is_cut_in_with_a_dark_ground() {
+    let art = "def art\n  box size=0.02,0.2,0.05 color=w\n  ball size=0.12 at=0,0,0.12 color=w\nend\n";
+    let text =
+        |more: &str| format!("model t\nstyle realistic\ncolor w #ffffff\ncolor k #ff0000\n{art}ball size=1 at=0,0.5,0 color=w\n{more}");
+    for line in [
+        "inlay use art at=0.5,0.5,0 carve=0.01 fill=k",
+        "inlay box size=0.2,0.2,0.05 at=0.5,0.5,0 carve=0.01 fill=k",
+        "line 0.5,0.4,0 0.5,0.6,0 width=0.04 carve=0.01 fill=k",
+    ] {
+        let made = mesh(&read(&text(line)), Fine::default());
+        let look = |z: f32| hit(&made, Vec3::new(2.0, 0.5, z), Vec3::NEG_X).unwrap();
+        let (p, c) = look(0.0);
+        assert!(red(c), "{line}: {c}");
+        assert!((0.485..0.493).contains(&p.x), "{line}: {}", p.x);
+        let (p, c) = look(-0.06);
+        assert!(!red(c) && p.x > 0.494, "{line}: {p} {c}");
+    }
+    assert!(refused(&text("inlay use art at=0.5,0.5,0 carve=0")).contains("carve"));
+    assert!(refused(&text("inlay ball size=0.1 at=0.5,0.5,0 carve=0.01 by=0.01 color=k")).contains("by="));
+}
+
+#[test]
+fn a_recess_has_its_floor_so_deep_under_the_skin() {
+    let look = |text: &str, z: f32| {
+        let made = mesh(&read(text), Fine::default());
+        hit(&made, Vec3::new(3.0, 0.0, z), Vec3::NEG_X).unwrap().0.x
+    };
+    // Flat on a flat side, however deep the shape goes that cuts it.
+    let flat = "box size=1\ncut box size=1,0.4,0.4 at=0.5,0,0 depth=0.05";
+    for z in [0.0, 0.1, -0.15] {
+        assert!((look(flat, z) - 0.45).abs() < 0.003, "{} at {z}", look(flat, z));
+    }
+    assert!((look(flat, 0.25) - 0.5).abs() < 0.002);
+    // Along the bend on a round one.
+    let round = "ball size=2\ncut box size=1,0.8,0.8 at=1,0,0 depth=0.1";
+    for z in [0.0f32, 0.3] {
+        let want = (0.81 - z * z).sqrt();
+        assert!((look(round, z) - want).abs() < 0.008, "{} for {want}", look(round, z));
+    }
+    // Larger parts have deeper ones.
+    let grown = "part a scale=2\n  box size=1\n  cut box size=1,0.4,0.4 at=0.5,0,0 depth=0.05";
+    assert!((look(grown, 0.0) - 0.9).abs() < 0.005);
+    assert!(refused("box size=1\ncut box size=1 at=0.5,0,0 depth=-1").contains("depth"));
+    assert!(refused("box size=1 depth=0.1").contains("depth"));
+}
+
+#[test]
+fn a_tube_may_be_a_rope_or_a_plait() {
+    let of = |more: &str| read(&format!("tube 0,0,0 0,1,0 r=0.05 {more}")).items;
+    assert_eq!(of("strands=3").len(), 3);
+    // Thick ones have a strand in the middle.
+    assert_eq!(of("strands=7").len(), 8);
+    assert_eq!(of("plait").len(), 3);
+    for (more, turns) in [("strands=3 lay=0.25", 4.0), ("strands=3 lay=-0.5", -2.0)] {
+        let items = of(more);
+        let voxel_clay::shape::Shape::Tube { stops, .. } = &items[0].shape else {
+            panic!()
+        };
+        // How far it goes round the middle, and that it stays within r.
+        let mut sum = 0.0;
+        for w in stops.windows(2) {
+            let (a, b) = (w[0].at, w[1].at);
+            sum += (a.z * b.x - a.x * b.z).atan2(a.x * b.x + a.z * b.z);
+            assert!((a.x.hypot(a.z) + w[0].wide - 0.05).abs() < 0.004);
+        }
+        assert!((sum.abs() / std::f32::consts::TAU - f32::abs(turns)).abs() < 0.05, "{sum}");
+    }
+    let way = |more: &str| {
+        let items = of(more);
+        let voxel_clay::shape::Shape::Tube { stops, .. } = &items[0].shape else {
+            panic!()
+        };
+        stops[0].at.cross(stops[1].at).y.signum()
+    };
+    assert_eq!(way("strands=3 lay=0.3"), -way("strands=3 lay=-0.3"));
+    // A closed one meets itself.
+    let ring = read("tube 0,0,0.5 0.5,0,0 0,0,-0.5 -0.5,0,0 closed r=0.04 strands=3");
+    for i in &ring.items {
+        let voxel_clay::shape::Shape::Tube { stops, .. } = &i.shape else {
+            panic!()
+        };
+        assert!(stops[0].at.distance(stops[stops.len() - 1].at) < 1e-3);
+    }
+    assert!(refused("tube 0,0,0 0,1,0 r=0.05 lay=0.1").contains("strands"));
+    assert!(refused("tube 0,0,0 0,9,0 r=0.05 strands=3 lay=0.0001").contains("too fine"));
+    assert!(refused("tube 0,0,0 0,1,0 r=0.05 strands=40").contains("2 to 12"));
+}

@@ -1448,6 +1448,55 @@ end)
   `"forest"`...) in worlds made by the `layered` and `blocks`
   generators, or `nil` in worlds without biomes. Use it to pick which
   animals, enemies, music or weather a place gets.
+- `game.places(x, z, {kind, style, within, limit, detail})`: the
+  villages, dungeons and other sites that the world generator made,
+  nearest first (`places_set` gives a world its rules; without any the
+  list is empty). `kind` is one of the rules' kinds, or `"river"`,
+  `"lake"`, `"road"`; `within` metres (2000 if left out), `limit` 5. Each
+  has `id`, `kind`, `name`, `style`, `biome`, `pos`, `distance_m`, `radius_m`, `roads` (`{id, name,
+  length_m, leaves}`, `leaves` being `"north"`...) and `water` (the
+  middle of the river beside it). With `detail` also `pieces` (`{tag,
+  prefab, pos, turn, door, yaw, size}`; `door` is the ground before its
+  front, `yaw` the way out from there), and for dungeons `way_in` and `rooms` (`{role, floor, pos,
+  size, links, steps}`, `role` `"first"`, `"last"`, `"room"` or
+  `"stairs"`).
+- `game.place(id)`: one of them by its `id`, with detail, or `nil`. Ids
+  stay the same for ever: keep them with `game.set_data`.
+- `game.roads(x, z, within)`: the roads that pass within so many metres
+  (200 if left out): `{from, to, length_m, steepest, points, bridges}`.
+  `points` lie about 4 m apart on the road, for carts and travellers.
+
+People move in as players come near, and out again behind them:
+
+```lua
+local living = {}  -- place id -> ids of who lives there
+game.every(1, function()
+    local near = {}
+    for _, p in game.players() do
+        local at = game.entity(p).pos
+        for _, v in game.places(at.x, at.z, {kind = "village", within = 150}) do
+            near[v.id] = true
+            if not living[v.id] then
+                living[v.id] = {}
+                for _, q in game.place(v.id).pieces do
+                    if q.tag == "shop" then
+                        table.insert(living[v.id], game.spawn({
+                            kind = "npc", name = "trader of " .. v.name,
+                            pos = q.door, yaw = q.yaw,
+                        }))
+                    end
+                end
+            end
+        end
+    end
+    for id, who in living do
+        if not near[id] then
+            for _, e in who do game.remove(e) end
+            living[id] = nil
+        end
+    end
+end)
+```
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
   Under water this is the bed, not the surface. Under a tree it is the
   ground the tree stands on, not its leaves (to spawn animals on the

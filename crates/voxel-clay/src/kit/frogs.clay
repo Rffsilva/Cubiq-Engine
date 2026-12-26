@@ -1,0 +1,219 @@
+// A slim tree frog. All of it is drawn one unit long from vent to snout and
+// brought to `size` by its first part; the trunk is a part of its own that
+// tips with the pose, the legs are worked out from the floor.
+def tree_frog "a slim tree frog, true to life, `size` metres from vent to snout: pose=sit, climb (on a wall behind it, at forward 0), leap or perch (front high); pattern=mottle, spots, stripes or plain of `mark` in the back's colour; lid=0 wide awake to 1 asleep; pupil=slit, wide or round; throat=1 blown up to call; web between the toes, eyes for their size, seed for other marks" \
+  size=0.07 color=frog_back under=frog_under legs=frog_legs eye=frog_iris mark=frog_mark pad=frog_pad pattern=mottle pose=sit eyes=1 lid=0.15 pupil=slit web=0.4 throat=0.15 seed=1
+  color frog_back #4c7230 rough=0.36 surface=skin size=0.03*size depth=0.0006*size
+  color frog_legs #587836 rough=0.38 surface=skin size=0.03*size depth=0.0006*size
+  color frog_under #d9d0ab rough=0.5 surface=skin size=0.015*size depth=0.0006*size
+  color frog_mark #26391c rough=0.36
+  color frog_iris #a8662c rough=0.05
+  color frog_pad #a98f5c rough=0.45
+  color frog_pupil #0b0908 rough=0.04
+  color frog_gold #d8a544 rough=0.05
+  color frog_line #3a3620 rough=0.45
+  let kp = 9
+  if pose==sit
+    let kp = 0
+  end
+  if pose==climb
+    let kp = 1
+  end
+  if pose==leap
+    let kp = 2
+  end
+  if pose==perch
+    let kp = 3
+  end
+  if kp>4
+    refuse "'{pose}' is no pose of a tree frog: sit climb leap perch"
+  end
+  let kt = 9
+  if pattern==mottle
+    let kt = 0
+  end
+  if pattern==spots
+    let kt = 1
+  end
+  if pattern==stripes
+    let kt = 2
+  end
+  if pattern==plain
+    let kt = 3
+  end
+  if kt>4
+    refuse "'{pattern}' is no pattern of a tree frog: mottle spots stripes plain"
+  end
+  let ku = 9
+  if pupil==slit
+    let ku = 0
+  end
+  if pupil==wide
+    let ku = 1
+  end
+  if pupil==round
+    let ku = 2
+  end
+  if ku>4
+    refuse "'{pupil}' is no pupil of a tree frog: slit wide round"
+  end
+  // the trunk: how far it tips up, and where its middle is
+  let up = pick(kp,23,3,30,42)
+  let nod = pick(kp,6,-16,18,24)
+  let tx = 0
+  let ty = pick(kp,0.232,0.15,0.68,0.345)
+  let c = cos(up)
+  let s = sin(up)
+  part frog scale=size at=pick(kp,0,0,0.35*size,0),pick(kp,0,0.56*size,0,0),0 turn=pick(kp,0,-90,0,0),0,pick(kp,0,180,0,0)
+  part trunk on frog at=tx,ty,0 turn=-up,0,0
+    loft -0.5,0,0 0,0.012 0.012,0.01 0.018,0.004 0.02,0 0.018,-0.006 0.012,-0.012 0,-0.014 \
+      -0.46,0.005,0 0,0.04 0.028,0.036 0.045,0.022 0.052,0 0.045,-0.022 0.028,-0.04 0,-0.044 \
+      -0.36,0.012,0 0,0.064 0.042,0.058 0.072,0.036 0.084,0 0.072,-0.036 0.044,-0.058 0,-0.064 \
+      -0.2,0.02,0 0,0.08 0.042,0.072 0.074,0.044 0.09,0 0.084,-0.052 0.054,-0.084 0,-0.096 \
+      -0.02,0.02,0 0,0.099 0.052,0.089 0.106,0.052 0.13,-0.004 0.116,-0.064 0.07,-0.104 0,-0.116 \
+      0.14,0.012,0 0,0.086 0.06,0.08 0.118,0.052 0.146,0 0.13,-0.058 0.076,-0.092 0,-0.102 \
+      0.23,0.012,0 0,0.0688 0.048,0.064 0.0944,0.0416 0.1168,0 0.104,-0.0464 0.0608,-0.0736 0,-0.0816 \
+      0.28,0.012,0 0,0.0301 0.021,0.028 0.0413,0.0182 0.0511,0 0.0455,-0.0203 0.0266,-0.0322 0,-0.0357 plane=front mirror smooth color=color
+    raise tube 0.22,0.09,0.06 0.05,0.105,0.075 -0.15,0.095,0.06 -0.32,0.07,0.04 r=0.016 by=0.004 pair
+    use frog_marks from=-0.48 to=0.2 share=1 kind=kt mark=mark light=legs seed=seed blur=size
+  // the head nods against the trunk, so that it looks ahead in every pose
+  part nape on trunk at=0.14,0,0 turn=nod,0,0 melt=0.025*size
+  part head on nape at=-0.14,0,0 melt=0.025*size detail=1.4
+    loft 0.02,0.012,0 0,0.0387 0.027,0.036 0.0531,0.0234 0.0657,0 0.0585,-0.0261 0.0342,-0.0414 0,-0.0459 \
+      0.08,0.012,0 0,0.0688 0.048,0.064 0.0944,0.0416 0.1168,0 0.104,-0.0464 0.0608,-0.0736 0,-0.0816 \
+      0.17,0.012,0 0,0.0834 0.0582,0.0776 0.1145,0.0504 0.1416,0 0.1261,-0.0563 0.0737,-0.0892 0,-0.0989 \
+      0.26,0.004,0 0,0.077 0.064,0.076 0.126,0.05 0.158,-0.004 0.14,-0.05 0.08,-0.076 0,-0.084 \
+      0.36,-0.004,0 0,0.074 0.054,0.069 0.096,0.042 0.132,-0.006 0.118,-0.042 0.066,-0.062 0,-0.066 \
+      0.44,-0.012,0 0,0.056 0.036,0.052 0.062,0.032 0.088,-0.004 0.078,-0.03 0.044,-0.044 0,-0.048 \
+      0.485,-0.018,0 0,0.034 0.02,0.031 0.036,0.02 0.048,0 0.042,-0.02 0.024,-0.03 0,-0.032 \
+      0.5,-0.02,0 0,0.014 0.01,0.012 0.016,0.008 0.02,0 0.016,-0.008 0.01,-0.012 0,-0.013 plane=front mirror smooth color=color
+    // the soft skin of the throat
+    ball at=0.29,-0.055-0.06*throat,0 size=0.2+0.04*throat,0.075+0.13*throat,0.19+0.05*throat blend=0.03*size color=color
+    // the mounds the eyes stand on, the fold behind them, two soft ridges down the back
+    ball at=0.315,0.04,0.088 size=0.135*eyes,0.115*eyes,0.09 pair blend=0.03*size color=color
+    raise tube 0.27,0.05,0.13 0.2,0.045,0.145 0.13,0.0,0.15 0.11,-0.04,0.14 r=0.012 by=0.005 pair
+    use frog_marks from=0.17 to=0.485 share=0.4 kind=kt mark=mark light=legs seed=seed+7 blur=size
+  let hx = tx-0.39*c
+  let hy = ty-0.39*s
+  let ax = tx+0.13*c+0.045*s
+  let ay = ty+0.13*s-0.045*c
+  // hind legs: knee, heel, ball of the foot; `side` breaks the evenness
+  part leg on frog pair melt=0.018*size detail=1.5
+    let nx = pick(kp,0.02,-0.1+side*0.1,-0.68,-0.08)
+    let ny = pick(kp,0.2,0.11,0.26,0.19)
+    let nz = pick(kp,0.27,0.34,0.16,0.26)
+    let ex = pick(kp,-0.4,-0.46+side*0.03,-1.06,-0.44)
+    let ey = pick(kp,0.06,0.045,0.075,0.055)
+    let ez = pick(kp,0.225,0.3,0.18,0.2)
+    let fx = pick(kp,-0.17,-0.28+side*0.03,-1.27,-0.2)
+    let fy = pick(kp,0.022,0.022,0.022,0.022)
+    let fz = pick(kp,0.31,0.42,0.2,0.27)
+    tube hx,hy,0.02 mix(hx,nx,0.45),mix(hy,ny,0.45)+0.008,mix(0.04,nz,0.5) nx,ny,nz r=0.045,0.06,0.028 color=legs
+    tube nx,ny,nz mix(nx,ex,0.35),mix(ny,ey,0.35),mix(nz,ez,0.35)+0.008 mix(nx,ex,0.7),mix(ny,ey,0.7),mix(nz,ez,0.7) ex,ey,ez r=0.027,0.042,0.027,0.018 blend=0.008*size color=legs
+    tube ex,ey,ez mix(ex,fx,0.5),mix(ey,fy,0.5)+0.006,mix(ez,fz,0.5) fx,fy,fz r=0.018,0.017,0.021 blend=0.012*size color=legs
+    if kt<3
+      paint ball size=0.026,0.04,0.026 at=0,0.034,(rnd(i+seed+3)-0.5)*0.05 vary=0.5 copies=12 along=hx,hy,0.045 nx,ny,nz blend=0.016*size color=mark
+      paint ball size=0.022,0.036,0.024 at=0,0.022,(rnd(i+seed+4)-0.5)*0.05 vary=0.5 copies=12 along=nx,ny,nz ex,ey,ez blend=0.015*size color=mark
+      paint ball size=0.018,0.03,0.022 at=0,0.012,(rnd(i+seed+5)-0.5)*0.03 vary=0.5 copies=6 along=ex,ey,ez fx,fy,fz blend=0.012*size color=mark
+    end
+    let fa = pick(kp,18,60,170,14)
+    for t 0..4
+      let a = fa+pick(t,-42,-22,-4,14,40)
+      let l = pick(t,0.13,0.19,0.26,0.33,0.24)
+      let ox = fx+l*cos(a)
+      let oz = fz+l*sin(a)
+      tube fx,fy-0.003,fz fx+l*0.5*cos(a+5),0.022,fz+l*0.5*sin(a+5) ox,0.012,oz r=0.013,0.0095,0.0085 blend=0.008*size color=legs
+      ball at=ox+0.012*cos(a),0.0105,oz+0.012*sin(a) size=0.05,0.021,0.046 turn=0,0,a blend=0.006*size color=pad
+    end
+    let ws = 0.25+0.6*web
+    if web>0
+      for t 0..3
+        let a = fa+pick(t,-42,-22,-4,14)
+        let b = fa+pick(t,-22,-4,14,40)
+        let l = pick(t,0.13,0.19,0.26,0.33)*ws
+        let q = pick(t,0.19,0.26,0.33,0.24)*ws
+        let m = min(l,q)*0.72
+        fin fx,0.016,fz to fx+l*cos(a),0.0145,fz+l*sin(a) fx+m*cos((a+b)/2),0.012,fz+m*sin((a+b)/2) fx+q*cos(b),0.0145,fz+q*sin(b) thick=0.008,0.005 color=legs
+      end
+    end
+  part arm on frog pair melt=0.03*size detail=1.5
+    let bx = pick(kp,0.05,0.12,0.2,0.12)
+    let by = pick(kp,0.17,0.11,0.53,0.25)
+    let bz = pick(kp,0.235,0.29,0.2,0.225)
+    let wx = pick(kp,0.25,0.33+side*0.09,0.41,0.27)
+    let wy = pick(kp,0.028,0.028,0.53,0.028)
+    let wz = pick(kp,0.225,0.27,0.16,0.19)
+    tube ax,ay,0.09 mix(ax,bx,0.5),mix(ay,by,0.5),mix(0.09,bz,0.5)+0.008 bx,by,bz r=0.038,0.034,0.024 color=legs
+    tube bx,by,bz mix(bx,wx,0.4),mix(by,wy,0.4),mix(bz,wz,0.4)+0.004 wx,wy,wz r=0.025,0.028,0.017 blend=0.01*size color=legs
+    if kt<3
+      paint ball size=0.019,0.032,0.022 at=0,0.017,(rnd(i+seed+6)-0.5)*0.04 vary=0.5 copies=8 along=bx,by,bz wx,wy,wz blend=0.013*size color=mark
+    end
+    let hd = pick(kp,0,0,wy-0.05,0)
+    for t 0..3
+      let a = pick(t,-48,-12,20,62)
+      let l = pick(t,0.1,0.13,0.16,0.13)
+      let ox = wx+l*cos(a)
+      let oz = wz+l*sin(a)
+      tube wx,wy-0.004,wz wx+l*0.5*cos(a),hd+0.024,wz+l*0.5*sin(a) ox,hd+0.012,oz r=0.014,0.0095,0.0085 blend=0.008*size color=legs
+      ball at=ox+0.012*cos(a),hd+0.0105,oz+0.012*sin(a) size=0.052,0.021,0.048 turn=0,0,a blend=0.006*size color=pad
+    end
+  to trunk
+    paint ball at=-0.1,-0.16,0 size=1.0,0.27,0.4 blend=0.045*size color=under
+  to head
+    paint ball at=0.2,-0.14,0 size=0.68,0.21,0.4 blend=0.035*size color=under
+    paint ball at=0.215,0.02,0.155 size=0.042,0.042,0.06 pair blend=0.014*size color=mark
+    line 0.2355,0.02,0.16 0.23,0.034,0.16 0.215,0.04,0.16 0.2,0.034,0.16 0.194,0.02,0.16 0.2,0.006,0.16 0.215,0,0.16 0.23,0.006,0.16 closed width=0.006 by=0.003 pair color=color
+    // a pressed line without a colour of its own: voxels leave it out, a painted one would blacken the snout
+    seam 0.497,-0.026,0 0.47,-0.026,0.06 0.42,-0.026,0.108 0.34,-0.026,0.15 0.25,-0.03,0.165 0.205,-0.045,0.155 width=0.007 taper=0,0.03 pair
+    raise ball at=0.462,0.014,0.031 size=0.034 by=0.003 pair
+    cut tube 0.468,0.03,0.036 0.462,0.008,0.024 r=0.0065 pair color=color
+    use frog_lids er=0.052*eyes lid=lid color=color at=0.32,0.052,0.11 turn=0,(nod-up)*0.7,68 pair
+  if lid<1
+  part eyeball on head at=0.32,0.052,0.11 turn=0,(nod-up)*0.7,68 pair detail=2.5
+    let er = 0.052*eyes
+    ball r=er color=eye
+    // the iris: gold round the pupil, fine dark rays, a dark rim
+    paint ball at=er,0,0 size=er*0.9,er*pick(ku,1.7,1.0,1.4),er*pick(ku,1.0,1.65,1.4) blend=er*0.35*size color=frog_gold
+    for j 0..25
+      let b = j*13.85+8*rnd(j)
+      let q = 0.5+0.2*rnd(j+40)
+      paint tube er*cos(44),er*sin(44)*cos(b),er*sin(44)*sin(b) er*cos(56),er*sin(56)*cos(b+3),er*sin(56)*sin(b+3) er*cos(68),er*sin(68)*cos(b+6),er*sin(68)*sin(b+6) er*cos(80),er*sin(80)*cos(b+8),er*sin(80)*sin(b+8) r=er*0.008,er*0.02*(0.6+q) blend=er*0.03*size color=frog_line
+    end
+    paint ball at=er,0,0 size=er*0.9,er*pick(ku,1.35,0.6,1.05),er*pick(ku,0.5,1.3,1.05) color=frog_pupil
+  end
+end
+
+// Used by tree_frog: one ball cut open like a mouth, so that both lids meet in corners.
+def frog_lids "the lids round a frog's eye that looks forward: lid=0 open to 1 closed" er=0.05 lid=0.15 color=frog_back
+  let a = 62-lid*112
+  let b = -58+lid*6
+  ball r=er*1.1 color=color
+  if lid<1
+    cut plate -er*0.12,0 er*3*cos(b),er*3*sin(b) er*3.5*cos((a+b)/2),er*3.5*sin((a+b)/2) er*3*cos(a),er*3*sin(a) plane=side thick=er*4 color=color
+  end
+end
+
+// Used by tree_frog, once on the trunk and once on the nodding head.
+// the marks on a frog's back between two places along it: kind=0 mottled, 1 spots, 2 stripes, 3 none; blur is the frog's size
+def frog_marks from=-0.48 to=0.485 share=1 kind=0 mark=frog_mark light=frog_legs seed=1 blur=0.07
+  // marks are strewn over the back by chance: large faint clouds, then fine flecks that thin out down the sides
+  if kind==0
+    paint ball size=0.06,0.06,0.04 at=mix(from,to,(i+rnd(i+seed*37+10))/round(46*share)),0.015+0.075*cos((rnd(i+10+500)-0.5)*170),(min(0.15-0.265*(mix(from,to,(i+rnd(i+seed*37+10))/round(46*share))-0.2)^2,0.48-0.9*mix(from,to,(i+rnd(i+seed*37+10))/round(46*share))))*sin((rnd(i+10+500)-0.5)*170) copies=round(46*share) vary=0.6 aim=0,cos((rnd(i+10+500)-0.5)*170),sin((rnd(i+10+500)-0.5)*170) seed=seed+10 blend=0.03*blur color=mark
+    paint ball size=0.022,0.055,0.016 at=mix(from,to,(i+rnd(i+seed*37+20))/round(260*share)),0.015+0.075*cos((rnd(i+20+500)-0.5)*215),(min(0.15-0.265*(mix(from,to,(i+rnd(i+seed*37+20))/round(260*share))-0.2)^2,0.48-0.9*mix(from,to,(i+rnd(i+seed*37+20))/round(260*share))))*sin((rnd(i+20+500)-0.5)*215) copies=round(260*share) vary=0.6 aim=0,cos((rnd(i+20+500)-0.5)*215),sin((rnd(i+20+500)-0.5)*215) seed=seed+20 blend=0.009*blur color=mark
+    paint ball size=0.018,0.055,0.018 at=mix(from,to,(i+rnd(i+seed*37+30))/round(150*share)),0.015+0.075*cos((rnd(i+30+500)-0.5)*220),(min(0.15-0.265*(mix(from,to,(i+rnd(i+seed*37+30))/round(150*share))-0.2)^2,0.48-0.9*mix(from,to,(i+rnd(i+seed*37+30))/round(150*share))))*sin((rnd(i+30+500)-0.5)*220) copies=round(150*share) vary=0.6 aim=0,cos((rnd(i+30+500)-0.5)*220),sin((rnd(i+30+500)-0.5)*220) seed=seed+30 blend=0.012*blur color=light
+  end
+  if kind==1
+    paint ball size=0.05,0.06,0.04 at=mix(from,to,(i+rnd(i+seed*37+10))/round(30*share)),0.015+0.075*cos((rnd(i+10+500)-0.5)*170),(min(0.15-0.265*(mix(from,to,(i+rnd(i+seed*37+10))/round(30*share))-0.2)^2,0.48-0.9*mix(from,to,(i+rnd(i+seed*37+10))/round(30*share))))*sin((rnd(i+10+500)-0.5)*170) copies=round(30*share) vary=0.6 aim=0,cos((rnd(i+10+500)-0.5)*170),sin((rnd(i+10+500)-0.5)*170) seed=seed+10 blend=0.009*blur color=mark
+    paint ball size=0.017,0.055,0.017 at=mix(from,to,(i+rnd(i+seed*37+20))/round(110*share)),0.015+0.075*cos((rnd(i+20+500)-0.5)*210),(min(0.15-0.265*(mix(from,to,(i+rnd(i+seed*37+20))/round(110*share))-0.2)^2,0.48-0.9*mix(from,to,(i+rnd(i+seed*37+20))/round(110*share))))*sin((rnd(i+20+500)-0.5)*210) copies=round(110*share) vary=0.6 aim=0,cos((rnd(i+20+500)-0.5)*210),sin((rnd(i+20+500)-0.5)*210) seed=seed+20 blend=0.007*blur color=mark
+  end
+  if kind==2
+    if from<0
+      paint tube 0.2,0.09,0.07 0.05,0.105,0.075 -0.2,0.09,0.058 -0.44,0.04,0.02 r=0.019,0.02,0.018,0.01 pair blend=0.014*blur color=mark
+      paint tube 0.2,0.0,0.16 0.05,0.0,0.14 -0.18,0.0,0.1 -0.4,0.0,0.07 r=0.018,0.022,0.016,0.008 pair blend=0.014*blur color=mark
+    else
+      paint tube 0.475,0.0,0.03 0.38,0.055,0.055 0.28,0.08,0.06 0.16,0.095,0.072 r=0.01,0.016,0.019,0.019 pair blend=0.014*blur color=mark
+      paint tube 0.26,0.02,0.16 0.14,0.0,0.155 r=0.014,0.018 pair blend=0.014*blur color=mark
+    end
+    paint ball size=0.013,0.05,0.013 at=mix(from,to,(i+rnd(i+seed*37+20))/round(160*share)),0.015+0.075*cos((rnd(i+20+500)-0.5)*190),(min(0.15-0.265*(mix(from,to,(i+rnd(i+seed*37+20))/round(160*share))-0.2)^2,0.48-0.9*mix(from,to,(i+rnd(i+seed*37+20))/round(160*share))))*sin((rnd(i+20+500)-0.5)*190) copies=round(160*share) vary=0.6 aim=0,cos((rnd(i+20+500)-0.5)*190),sin((rnd(i+20+500)-0.5)*190) seed=seed+20 blend=0.008*blur color=mark
+  end
+end

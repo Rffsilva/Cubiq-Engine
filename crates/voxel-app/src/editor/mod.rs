@@ -2828,8 +2828,10 @@ impl EditorApp {
                 return;
             }
         };
-        let materials = self.handle.call(|s| Ok(s.materials().clone())).unwrap_or_default();
-        match voxel_api::generators::build(&w.generator, &params, &materials) {
+        let id = w.generator.clone();
+        let built = self.handle.call(move |s| s.build_generator(&id, &params));
+        let w = &mut self.st.worlds_ui;
+        match built {
             Ok((generator, _)) => {
                 w.error = None;
                 let first = !w.previewing;

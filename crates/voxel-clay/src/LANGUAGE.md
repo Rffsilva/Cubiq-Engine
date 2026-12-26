@@ -38,7 +38,7 @@ takes one of a list by number, from 0). `let h = 1.8` names a number.
 | `ball` | `size=` (one number or three) or `r=` |
 | `box` | `size=` `round=` edges; `top=0.5` a smaller top, `top=1,0` a ridge |
 | `cyl` | `r=0.2 height=1`, `r=0.2,0` a cone, or two places: `cyl 0,0,0 0,1,0 r=0.1`; `round=` |
-| `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin: the first is half the width and runs along `wide=` (`wide=up`, else right), the second half the thickness; `straight` `closed` `flat` (square ends); `round=0.05` bends the corners of a `straight` one like a pipe; `open=0.004` see below |
+| `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin: the first is half the width and runs along `wide=` (`wide=up`, else right), the second half the thickness; `straight` `closed` `flat` (square ends); `round=0.05` bends the corners of a `straight` one like a pipe; `open=0.004` see below; `strands=3` or `plait` make it a rope, see below |
 | `lathe` | an outline `radius,height` turned round the up axis: cups, vases, bells; `smooth`; trace the inside too for a hollow one; `oval=0.6` makes it narrower to the sides |
 | `plate` | a flat outline (points, `ellipse=` or `rect=`, see `loft`) with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
 | `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` leaves a part of it, half to each side of the front (`turn=0,0,90` brings its middle to the right); two sizes make an oval: `r=0.3,0.2` is forward,right |
@@ -64,6 +64,11 @@ How shapes meet in a part:
 - `blend=0.05`: runs smoothly into what is there, over 5 cm. This is what
   makes flesh, clay and cloth instead of stuck-together balls.
 - `cut ball ...` takes away, `keep box ...` leaves only what is inside.
+- `cut box ... depth=0.02` makes a recess: however deep the shape goes, the
+  floor lies 2 cm under the skin and follows it, flat on a flat side, bent on
+  a round one; `color=` paints the floor and walls. Panels, windows, niches,
+  screens, drawers. (Let the shape meet one side only: it goes in from every
+  side it covers.)
 - `paint ball ... color=red` colours without changing the form: eyes'
   irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
   `only=NAME` keeps it to one colour or to one part (with what melts into
@@ -87,6 +92,21 @@ How shapes meet in a part:
   `sides=6`, in general at `(i+0.5)*360/sides`. So a bolt on each corner is
   `at=r*cos(30+i*60),0,r*sin(30+i*60) copies=6`, and `turn=0,0,30` brings a
   corner to the front.
+
+Ropes, cables and plaits are tubes of strands:
+
+    tube 0,1,0 0.3,0.6,0 0.6,1,0 r=0.02 strands=3 color=hemp
+    tube braid r=0.03x0.015 plait color=leather
+    tube wire r=0.01 strands=7 lay=0.08 color=steel
+
+- `strands=3` (2 to 12) turn round each other inside `r`; from 5 on there is
+  one in the middle too. `lay=` is how many metres they take for one turn
+  (3.5 times the thickness when left out), below 0 they turn the other way.
+- `plait` lays three over and under each other, as hair and straps are; give
+  `r` as wide x thin. `lay=` is there how long the pattern is.
+- They go along any places, a `path` or a `closed` ring. Each strand is a
+  shape of its own, so for a rope finer than a dot of the picture take a plain
+  tube.
 
 `loft` runs through outlines you give one by one. First comes a place of
 three numbers, then the points of the outline there, two numbers each,
@@ -190,6 +210,16 @@ around that place; then the next place with its points, and so on:
       end
       ball size=0.6 at=0,0.3,0 color=red
       inlay use star at=0.3,0.3,0 by=0.004
+- Engraving: `carve=0.003 fill=#1a120a` on a `line`, an `inlay` or an `inlay
+  use` cuts it that many metres into the skin, straight or bent, and lays one
+  dark colour in the groove, whatever colours the drawing has. (`carve=0.003`
+  is `by=-0.003`; without `fill=` the groove keeps its colour.) Drawings that
+  are ready: `vine`, `scroll`, `key_band`, `glyph`, `text` and your own `def`.
+
+      cyl r=0.12 height=0.3 color=gold
+      inlay use vine height=0.24 wide=0.14 at=0.12,0,0 carve=0.002 fill=#1a120a
+      inlay text "ANNO 1650" height=0.02 at=0.12,0.12,0 carve=0.001 fill=#1a120a
+      line 0.12,0.13,0 0,0.13,0.12 -0.12,0.13,0 0,0.13,-0.12 closed width=0.003 carve=0.001 fill=#1a120a
 - Write them after the shapes they lie on. All three take `pair`, `copies`
   and `along`.
 
@@ -682,6 +712,33 @@ floor. A pattern too fine for faces or voxels fades out there.
   `lines=#5a5a66` is the colour of grain, veins or gaps, `run=up` (or front,
   right) the way they run when the longest side is not it.
 
+### Camouflage on anything
+
+    box size=2,0.8,1 color=paint camo=woodland
+    part hull camo=desert camo_size=0.6 camo_only=paint
+    use crate camo=#4a5a33,#3a2c1e
+    color body #707a50 camo=digital
+
+`camo=` goes on a shape, a `part` (with all that hangs on it), a `use` line or
+a `color`: `woodland`, `jungle`, `desert`, `urban`, `snow`, `digital`, or 1 to 5
+colours of your own that lie over the shape's colour. Patches of all sizes with
+torn edges, painted in the space of the part, so that they run on from shape to
+shape and go with it when it moves; voxels show them too.
+
+- `camo_size=` how long a large patch is, in metres (left out, a seventh of the
+  model), `camo_amount=0.65` how much of it is patches, `camo_ragged=0.5` how
+  torn the edges are (0 to 1), `camo_pixels=0.03` squares that large in place
+  of torn edges, `camo_seed=` another pattern.
+- With a name the first colour comes with it, but a `color=` on the same line
+  (or the colour of the `color` line) stays under the patches.
+- On a part or a piece glass, lamps, bare metal and black things (tyres,
+  holes) stay as they are; `camo_only=paint,trim` names the colours that take
+  it, `camo_not=` those that do not. `camo=none` on a shape keeps it plain.
+- For a kit piece with a paint colour give it a camouflaged one: `part car
+  is=pickup paint=body`.
+
+(Clothes of a person have `camo=` with words of their own: `every`, `pixels`.)
+
 What `rough` and `metal` make of it, in pictures and in the game's files:
 
 | | `rough` | `metal` |
@@ -694,7 +751,10 @@ What `rough` and `metal` make of it, in pictures and in the game's files:
 | skin, wood, stone, cloth | 0.6 to 0.95 | 0 |
 
 A mirror shows the sky and the ground around it, so give chrome a light
-colour (`#e8eaee`) and round forms; a flat side shows one plain tone.
+colour (`#e8eaee`) and round forms; a flat side shows one plain tone. In a
+smooth model's pictures polished metal has some of that sky and ground painted
+in, so that it is no white ball where there is nothing to mirror: `mirror=0.5`
+on its `color` line, 0 none to 1 strong. `patina=0` leaves it out too.
 
 `color=red,white` on `copies` goes through the list copy by copy.
 `color=pick(i,red,white,blue)` takes one by number: 0 is the first, and
@@ -733,19 +793,30 @@ their order. `only=` and `not=` name colours or parts, with commas.
 
 - `rust`: gathers in corners and low places, ragged, and pits the metal.
 - `dirt`: grime in hollows. `stains`: blotches anywhere.
-- `edges`: paint worn off along sharp edges; `color=` is what is under it.
+- `edges`: paint rubbed off in a thin, broken line along sharp edges, with
+  small chips beside it; 0.3 to 0.5 is a used thing. `size=0.003` is how wide
+  the line is (left out, 4 mm on a thing of 1 m), `chips=1` how many chips (0
+  to 3), `color=` what is under the paint: left out, the grey of a primer, or
+  brighter metal on metal. For wood: `color=` a paler wood.
+- `antique`: old metal, and only metal: dark in hollows, corners and engraved
+  lines, bright on edges and ridges, in its own colour. Gold, bronze, silver,
+  armour. `color=` is the dark, `to=` the bright one.
 - `scratches`: thin bright lines. `fade`: bleached by the sun from above.
 - `drips`: streaks down from ledges, holes and rims.
 - `moss`: green cushions on top and in hollows. `dust`: a film on what looks
   up; `color=#ffffff strength=1` makes it snow.
 - `old`: fade, dirt, edges and scratches together.
 
+Metal that a person wears (`wear plate`, `wear helmet`) wears too; skin and
+cloth stay clean. In a `figure` write `weather` lines of its own (`only=` names
+colours there), or name the figure outside: `weather antique only=guard`.
+
 All of it can change: `color` and `to` (the thin rim and the thick middle),
 `size` of its grain and `reach` out of corners in metres, `depth` (metres it
 stands out, below 0 it eats in), `pits` (how ragged), `soft` (its rim),
 `strength` (how much it covers), `rough`, `metal`, `seed` (another chance).
 What draws it: `hollows edges up patches grain`, each about -1 to 2. So
-`weather rust hollows=0 up=1.5` rusts from the top. People stay clean.
+`weather rust hollows=0 up=1.5` rusts from the top.
 
 ### Labels: things bent around a bottle
 
@@ -839,6 +910,26 @@ colours, then add or `drop` parts:
 - `use office_chair kind=executive` (padded; `task` has a net back, `gaming`
   is a racing seat with `accent=`): `seat` is its height, `arms=0 head=0` leave
   those off, `base=` colours the star foot. `caster` is one double wheel.
+- `use roadster color=#b81f1c`: a small open two-seater of about 1990 with a
+  finished cabin: `top=down|up|hard lamps=flush|up wheels=5|7 seats=#9a7347
+  plate="CLAY 90"`.
+- `use armoured_vehicle kind=battle_tank` (or `carrier`, `scout`): quiet plain
+  paint; `camo=1` with `camo1= camo2=`, `mud`, `wear`, `skirts`, `stow`, `tubes`,
+  `mark=231`, `traverse` and `raise` for the gun. Its parts are pieces for your
+  own vehicles: `tank_track side_skirt smoke_tubes periscope tow_cable tow_hook
+  tool_rack stowage`.
+- `part machine is=robot kind=heavy` (or `trooper`, `worker`): `pose=stand|stride|guard`,
+  `pack=1 helmet=1 eyes=2 mark="07" color second accent light wear`. Put
+  `weather dirt amount=0.2` after it. For your own machines: `ram` (hydraulic
+  cylinder), `hose`, `robot_joint`, `robot_hand`.
+- `use tree_frog color=#c8641e legs=#e8b13a mark=#7a2f10 eye=#f0d9a0`: slim, with
+  big eyes and toe pads; `pose=sit|perch|climb|leap pattern=mottle|spots|stripes|plain`.
+- A gilded warrior: `use ornate_armour` after a `person` (`color trim gem cloth
+  helmet=0|1|2 skirt shoulders`), `wing_plates` on its chest (`part wings on
+  chest at=chest_back-0.03,chest_up*0.6,0`), `stepped_plinth` under it.
+- Carved stone: `totem_block` (`heads figure crown pose hands`), or its
+  `carved_head`, `carved_figure`, `headdress`, `carved_panel`, `carved_band` one
+  by one; all four sides are carved. `paint1 paint2 paint3` are rests of paint.
 
 `body human` also sets numbers to place things with: `head_size`,
 `body_unit`, `arm_thick`, `chest_up chest_front chest_back` (on the chest

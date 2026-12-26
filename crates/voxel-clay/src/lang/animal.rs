@@ -546,6 +546,8 @@ impl Reader {
             stretch: 1.0,
             blend: 0.0,
             hollow: 0.0,
+            depth: 0.0,
+            camo: None,
             colour,
             lay: Lay::No,
             within: self.within.clone(),

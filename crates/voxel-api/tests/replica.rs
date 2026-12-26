@@ -171,3 +171,52 @@ fn the_newest_entries_match_the_journal() {
         assert_eq!(tail.entries, all[since as usize..], "since {since}");
     }
 }
+
+/// Villages come from the rules and the prefabs a joiner is sent, so both
+/// see the same ones without a single edit going over.
+#[test]
+fn joiner_has_the_same_villages() {
+    let d = tempfile::tempdir().unwrap();
+    let mut host = session(d.path());
+    host.project_create("g", None, "").unwrap();
+    let add = serde_json::from_value(json!({"names": ["cottage", "well"]})).unwrap();
+    host.library_add(&add).unwrap();
+    let params = json!({"height": 0, "places": {
+        "rivers": {},
+        "roads": {"material": "dirt"},
+        "sites": [{"kind": "village", "at": [[10, 10]], "spacing_m": 200, "square": "concrete", "square_m": 6,
+                   "pieces": [{"prefabs": ["well"], "area": "centre"}, {"prefabs": ["cottage"], "count": 4}]}]
+    }});
+    host.world_create("w", "flat", &params, 1, "", true).unwrap();
+
+    let jd = tempfile::tempdir().unwrap();
+    let j = join(&host, jd.path());
+    let find = voxel_api::places::FindPlaces {
+        at: [10.0, 10.0],
+        detail: true,
+        ..Default::default()
+    };
+    let [a, b] = [&host, &j].map(|s| serde_json::to_value(s.places_find(&find).unwrap().found).unwrap());
+    assert_eq!(a, b);
+    assert_eq!(a[0]["pieces"].as_array().unwrap().len(), 5, "{a}");
+    let mut kinds = std::collections::BTreeSet::new();
+    for p in a[0]["pieces"].as_array().unwrap() {
+        let at: [f64; 3] = serde_json::from_value(p["pos"].clone()).unwrap();
+        let pts: Vec<[f64; 3]> = (0..200)
+            .map(|i| {
+                [
+                    at[0] - 3.0 + (i % 20) as f64 * 0.3,
+                    at[1] + 0.3 + (i / 20) as f64 * 0.3,
+                    at[2] + 0.1,
+                ]
+            })
+            .collect();
+        let [x, y] = [&host, &j].map(|s| {
+            let v = s.voxel_get(&pts).unwrap();
+            v.into_iter().map(|v| v.material_name).collect::<Vec<_>>()
+        });
+        assert_eq!(x, y);
+        kinds.extend(x);
+    }
+    assert!(kinds.len() > 4, "houses are there: {kinds:?}");
+}

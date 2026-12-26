@@ -81,7 +81,9 @@ fn piece(line: &str) -> Model {
 
 #[test]
 fn every_piece_of_the_kit_builds() {
-    together(lang::kit(), |d| {
+    // The ones without a description are parts of others and are built there.
+    let whole: Vec<_> = lang::kit().iter().filter(|d| !d.about.is_empty()).collect();
+    together(&whole, |d| {
         let has = |n: &str| d.params.iter().any(|p| p.0 == n);
         let few = if has("locks") {
             "locks=40"
@@ -1018,6 +1020,15 @@ fn every_kind_of_the_modern_things_is_whole() {
         "use office_chair kind=gaming arms=0 head=0",
         "part car is=sports_car roof=0 wing=2 stripe=#ffffff",
         "part car is=sports_car wing=0 vents=0",
+        "use roadster top=up lamps=up wheels=7",
+        "use roadster top=hard",
+        "use armoured_vehicle kind=carrier camo=1 mark=12",
+        "use armoured_vehicle kind=scout skirts=0 stow=0 tubes=0",
+        "part m is=robot kind=trooper pose=stride",
+        "part m is=robot kind=worker pose=guard helmet=0 pack=0",
+        "use tree_frog pose=climb pattern=stripes",
+        "use tree_frog pose=leap pattern=plain lid=1",
+        "use carved_figure pose=standing hands=bowl",
     ];
     together(&lines, |l| assert!(!quick(&piece(l)).faces.is_empty(), "{l}"));
 }

@@ -12,6 +12,7 @@ pub mod bake;
 pub mod blocks;
 pub mod body;
 pub mod branch;
+pub mod camo;
 pub mod cli;
 mod coat;
 pub mod compare;
@@ -37,6 +38,7 @@ pub mod original;
 pub mod picture;
 pub mod report;
 pub mod rock;
+mod rope;
 pub mod score;
 pub mod shape;
 pub mod skin;
@@ -112,8 +114,10 @@ pub fn person_words() -> String {
 pub fn language() -> String {
     let settings: Vec<String> = style::KEYS.iter().map(|k| format!("`{}` {}", k.0, k.2)).collect();
     let styles: Vec<String> = styles().iter().map(|s| format!("- `{}`: {}", s.name, s.about)).collect();
+    // A piece without a description only helps another one.
     let kit: Vec<String> = lang::kit()
         .iter()
+        .filter(|d| !d.about.is_empty())
         .map(|d| {
             let set: Vec<String> = d.params.iter().map(|(k, v)| format!("{k}={v}")).collect();
             format!("- `{}`: {}. Settings: `{}`", d.name, d.about, set.join(" "))

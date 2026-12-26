@@ -1,0 +1,679 @@
+// Ornate metal wings, a gilded suit for a `person`, a stepped plinth, and
+// carved stone idols and pillars. Original designs.
+
+def blade_feather "one long metal plate of a wing, growing up from its root, with a thick bright rim, a rib and engraved barbs on both faces (lines=0 plain, for small ones); bend sweeps its tip to the right" len=0.6 wide=0.14 thick=0.012 bend=0.08 barbs=3 lines=1 color=wing_gold trim=wing_rim dark=wing_dark
+  color wing_gold #f0c43c rough=0.3 metal=0.6
+  color wing_rim #fbe9b0 rough=0.25 metal=0.6
+  color wing_dark #7a4f16 rough=0.6
+  let l = len
+  let w = wide
+  let b = bend*l
+  let q = 0.1*w
+  plate -0.2*w,0 0.2*w,0 0.42*w,l*0.1 0.5*w+b*0.05,l*0.24 0.51*w+b*0.17,l*0.42 0.45*w+b*0.37,l*0.61 0.31*w+b*0.62,l*0.79 0.15*w+b*0.83,l*0.915 b,l -0.05*w+b*0.8,l*0.9 -0.24*w+b*0.58,l*0.76 -0.4*w+b*0.34,l*0.58 -0.49*w+b*0.15,l*0.39 -0.48*w+b*0.05,l*0.22 -0.38*w,l*0.09 plane=front thick=thick bevel=thick*0.22 color=trim
+  plate -0.2*w+q,0.01*l 0.2*w-q,0.01*l 0.42*w-q,l*0.11 0.5*w-q+b*0.05,l*0.24 0.51*w-q+b*0.17,l*0.42 0.45*w-q+b*0.37,l*0.6 0.31*w-q+b*0.6,l*0.77 0.13*w-q*0.6+b*0.78,l*0.885 b*0.92,l*0.945 -0.07*w+q*0.6+b*0.74,l*0.87 -0.24*w+q+b*0.57,l*0.74 -0.4*w+q+b*0.34,l*0.57 -0.49*w+q+b*0.15,l*0.39 -0.48*w+q+b*0.05,l*0.22 -0.38*w+q,l*0.1 plane=front thick=thick*1.45 bevel=thick*0.3 color=color
+  for f 0..1
+    let x = thick*0.72*(1-2*f)
+    if lines>0
+      for k 0..1
+        let z = w*(1-2*k)
+        // a long line beside the rib, and a few barbs that spring from it
+        cut tube x,l*0.1,0.13*z x,l*0.35,b*0.12+0.2*z x,l*0.6,b*0.36+0.17*z x,l*0.8,b*0.64+0.06*z r=thick*0.08,thick*0.14,thick*0.14,thick*0.05 color=dark
+        for j 0..barbs-1
+          let t = 0.2+0.42*j/barbs
+          cut tube x,l*t,b*t*t+0.17*z x,l*(t+0.05),b*(t+0.05)^2+0.29*z x,l*(t+0.12),b*(t+0.12)^2+(0.36-0.2*max(0,t-0.35))*z r=thick*0.14,thick*0.12,thick*0.04 color=dark
+        end
+      end
+    end
+    tube x,l*0.02,0 x,l*0.3,b*0.09 x,l*0.6,b*0.36 x,l*0.93,b*0.87 r=w*0.05x0.35*thick,w*0.055x0.55*thick,w*0.04x0.5*thick,w*0.01x0.2*thick wide=right color=trim
+  end
+end
+
+def crest_plate "a shield-shaped plate with a double rim and an engraved curl on both faces, its point down, hanging from its top" size=0.2 wide=0.16 thick=0.02 color=wing_gold trim=wing_rim dark=wing_dark
+  color wing_gold #f0c43c rough=0.3 metal=0.6
+  color wing_rim #fbe9b0 rough=0.25 metal=0.6
+  color wing_dark #7a4f16 rough=0.6
+  let w = wide/2
+  let l = size
+  let g = 0.13*w
+  let e = wide*0.0095
+  plate 0,0.05*l 0.45*w,0.04*l 0.85*w,-0.04*l w,-0.2*l 0.95*w,-0.42*l 0.72*w,-0.66*l 0.4*w,-0.86*l 0,-l -0.4*w,-0.86*l -0.72*w,-0.66*l -0.95*w,-0.42*l -w,-0.2*l -0.85*w,-0.04*l -0.45*w,0.04*l plane=front thick=thick bevel=thick*0.2 color=trim
+  plate 0,0.05*l-g 0.42*w,0.04*l-g 0.85*w-g,-0.05*l-g*0.6 w-g,-0.2*l 0.95*w-g,-0.41*l 0.72*w-g,-0.64*l 0.4*w-g*0.7,-0.82*l 0,-l+g*1.5 -0.4*w+g*0.7,-0.82*l -0.72*w+g,-0.64*l -0.95*w+g,-0.41*l -w+g,-0.2*l -0.85*w+g,-0.05*l-g*0.6 -0.42*w,0.04*l-g plane=front thick=thick*1.35 bevel=thick*0.25 color=color
+  for f 0..1
+    let x = thick*0.68*(1-2*f)
+    for k 0..1
+      let z = w*(1-2*k)
+      cut tube x,-0.86*l,0 x,-0.6*l,0.34*z x,-0.34*l,0.62*z x,-0.14*l,0.5*z x,-0.12*l,0.26*z x,-0.24*l,0.2*z x,-0.29*l,0.36*z r=e*0.4,e*0.9,e,e*0.9,e*0.8,e*0.7,e*0.3 color=dark
+      cut tube x,-0.72*l,0.02*z x,-0.52*l,0.16*z x,-0.42*l,0.38*z r=e*0.4,e*0.8,e*0.3 color=dark
+    end
+    hull x,-0.34*l,0 x,-0.46*l,0.09*w x,-0.46*l,-0.09*w x,-0.64*l,0 x*1.5,-0.46*l,0 color=trim
+  end
+end
+
+def plate_wing "one wing of overlapping metal plates, spreading to the right and up from its root, finished on both faces; spread=0 folded down, 1 wide open; rise lifts it" span=1 spread=0.5 rise=0 blades=8 color=wing_gold cover=wing_pale trim=wing_rim dark=wing_dark gem=wing_gem
+  color wing_gold #f0c43c rough=0.3 metal=0.6
+  color wing_pale #f4dc8c rough=0.3 metal=0.6
+  color wing_rim #fbe9b0 rough=0.25 metal=0.6
+  color wing_dark #7a4f16 rough=0.6
+  color wing_gem #1f4fa8 rough=0.08
+  let s = span
+  let m = blades-1
+  let k = spread
+  // long blades, fanned; the outermost lies in front
+  for j 0..m
+    let t = j/m
+    use blade_feather len=s*(0.5+0.44*sin(100*t)-0.06*t*t) wide=s*(0.155+0.05*t) thick=s*0.014 bend=0.12-0.2*t color=color trim=trim dark=dark at=s*(0.007*j-0.026),s*(0.05+0.53*sin(100*t)),s*(0.06+0.4*t) turn=0,mix(187-8*k,170-94*k-rise,t),6
+  end
+  // second row, on both faces
+  for f 0..1
+    for j 0..m-2
+      let t = j/(m-2)
+      use blade_feather len=s*(0.27+0.17*sin(100*t)) wide=s*(0.12+0.03*t) thick=s*0.012 bend=0.12-0.2*t barbs=2 color=cover trim=trim dark=dark at=s*(0.04+0.004*j)*(1-2*f)-s*0.002,s*(0.1+0.5*sin(100*t)),s*(0.07+0.36*t) turn=0,mix(184-8*k,166-88*k-rise,t),5*(1-2*f)
+    end
+  end
+  // the arm: a strong core under shield plates, the largest at the wrist
+  tube 0,-s*0.02,0 0,s*0.2,s*0.06 0,s*0.43,s*0.135 0,s*0.62,s*0.255 0,s*0.655,s*0.4 0,s*0.6,s*0.5 r=s*0.05,s*0.056,s*0.058,s*0.058,s*0.052,s*0.02 color=color
+  for f 0..1
+    for j 0..3
+      use crest_plate size=s*pick(j,0.27,0.32,0.37,0.47) wide=s*pick(j,0.18,0.215,0.25,0.33) thick=s*0.02 color=color trim=trim dark=dark at=s*(0.056+0.012*j)*(1-2*f),s*pick(j,0.12,0.31,0.5,0.685),s*pick(j,0.04,0.08,0.155,0.33) turn=5*(1-2*f),-pick(j,2,6+4*k,12+8*k,18+24*k),0
+    end
+    ball at=s*0.098*(1-2*f),s*0.625,s*0.335 size=s*0.036,s*0.062,s*0.062 color=trim
+    ball at=s*0.112*(1-2*f),s*0.625,s*0.335 size=s*0.026,s*0.042,s*0.042 color=gem
+  end
+  // the leading edge: a ridge that ends in a hook
+  loft 0,-s*0.02,-s*0.02 ellipse=s*0.05,s*0.05 0,s*0.2,s*0.015 ellipse=s*0.1,s*0.055 0,s*0.45,s*0.105 ellipse=s*0.12,s*0.06 0,s*0.64,s*0.215 ellipse=s*0.125,s*0.065 0,s*0.715,s*0.36 ellipse=s*0.11,s*0.06 0,s*0.68,s*0.5 ellipse=s*0.07,s*0.04 0,s*0.59,s*0.585 ellipse=s*0.02,s*0.012 follow color=trim
+  for f 0..1
+    let x = s*(1-2*f)
+    cut tube x*0.047,s*0.16,-s*0.005 x*0.058,s*0.45,s*0.098 x*0.061,s*0.645,s*0.212 x*0.053,s*0.72,s*0.36 x*0.03,s*0.675,s*0.51 r=s*0.002,s*0.0035,s*0.0035,s*0.003,s*0.001 color=dark
+  end
+end
+
+def wing_plates "a pair of wings of overlapping metal plates with engraved lines, for the back: `part wings on chest at=chest_back-0.03,chest_up*0.6,0`; spread=0 folded down, 1 wide open; rise lifts the tips, sweep brings them back" span=1 spread=0.3 rise=0 sweep=22 blades=8 gap=0.07 color=wing_gold cover=wing_pale trim=wing_rim dark=wing_dark gem=wing_gem
+  color wing_gold #f0c43c rough=0.3 metal=0.6
+  color wing_pale #f4dc8c rough=0.3 metal=0.6
+  color wing_rim #fbe9b0 rough=0.25 metal=0.6
+  color wing_dark #7a4f16 rough=0.6
+  color wing_gem #1f4fa8 rough=0.08
+  let s = span
+  // the mount: a spine plate on the back with a socket on each side
+  hull 0.03*s,0.1*s,0.05*s 0.03*s,0.1*s,-0.05*s 0.03*s,-0.08*s,gap*0.9 0.03*s,-0.08*s,-gap*0.9 0.03*s,-0.24*s,0 -0.03*s,0.08*s,0.03*s -0.03*s,0.08*s,-0.03*s -0.045*s,-0.06*s,0.035*s -0.045*s,-0.06*s,-0.035*s -0.02*s,-0.2*s,0 round=0.006*s color=color
+  hull -0.03*s,0.05*s,0 -0.03*s,-0.03*s,0.028*s -0.03*s,-0.03*s,-0.028*s -0.03*s,-0.15*s,0 -0.062*s,-0.04*s,0 round=0.003*s color=trim
+  cyl 0,-0.02*s,0 -0.03*s,0.0,gap+0.02*s r=0.045*s,0.05*s pair color=trim
+  part plate_wing at=-0.035*s,0,gap+0.01*s pair turn=0,0,sweep
+    ball size=0.12*s color=color
+    for j 0..2
+      ring r=s*(0.052-0.002*j) thick=s*0.012 at=0,s*(0.035+0.022*j),s*(0.004+0.006*j) turn=0,14,0 color=trim
+    end
+    use plate_wing span=s spread=spread rise=rise blades=blades color=color cover=cover trim=trim dark=dark gem=gem
+end
+
+def scallop_lame "one lame of an ornate shoulder: a bowed leaf-shaped plate that reaches out to a point, with a bright rim and an engraved curl" long=0.2 wide=0.18 thick=0.008 curve=0.05 color=ornate_gold trim=ornate_trim dark=ornate_dark
+  color ornate_gold #ecd592 rough=0.3 metal=0.6
+  color ornate_trim #e0a01e rough=0.25 metal=0.6
+  color ornate_dark #5a3a14 rough=0.6
+  let w = wide/2
+  let l = long
+  plate w*0.5,-0.3*l w*0.86,-0.12*l w,0.1*l w*0.92,0.3*l w*0.62,0.48*l w*0.26,0.6*l 0,0.72*l -w*0.26,0.6*l -w*0.62,0.48*l -w*0.92,0.3*l -w,0.1*l -w*0.86,-0.12*l -w*0.5,-0.3*l plane=top thick=thick bevel=thick*0.25 curve=curve color=trim
+  let q = w*0.1
+  paint plate w*0.5,-0.4*l w*0.8-q*0.6,-0.12*l w-q,0.1*l w*0.92-q,0.285*l w*0.62-q*0.9,0.44*l w*0.26-q*0.4,0.545*l 0,0.62*l -w*0.26+q*0.4,0.545*l -w*0.62+q*0.9,0.44*l -w*0.92+q,0.285*l -w+q,0.1*l -w*0.8+q*0.6,-0.12*l -w*0.5,-0.4*l plane=top thick=thick*3 curve=curve color=color
+  for k 0..1
+    let z = w*(1-2*k)
+    line 0.02*z,curve+thick,0.5*l 0.32*z,curve+thick,0.38*l 0.6*z,curve+thick,0.2*l 0.5*z,curve+thick,0.02*l 0.26*z,curve+thick,0.05*l 0.3*z,curve+thick,0.18*l width=thick*0.45 taper=0.02 by=-thick*0.2 color=dark
+  end
+end
+
+def ornate_armour "a slim gilded suit of layered plates with engraved scrolls and a gem, for the person above; helmet=1 a circlet, 2 a winged helmet that leaves the face free, 0 none; skirt=0 leaves off the cloth; hair= room for hair under the circlet, 0.02 for thick hair" color=ornate_gold trim=ornate_trim gem=ornate_gem cloth=#5a2d82 dark=ornate_dark helmet=1 skirt=1 shoulders=1 hair=0
+  color ornate_gold #ecd592 rough=0.3 metal=0.6
+  color ornate_trim #e0a01e rough=0.25 metal=0.6
+  color ornate_dark #5a3a14 rough=0.6
+  color ornate_gem #c01f2e rough=0.06
+  let k = body_unit/1.8
+  if helmet>1.5
+    hair none
+  end
+  wear jumpsuit cloth cut=tight neck=high front=plain loose=0.003 stuff=leather
+  wear gloves trim
+  wear plate shoulders forearms thighs shins color loose=0.014 edge=0.004
+  part bodice on chest at=0,0,0
+    let f = chest_front
+    let b = chest_back
+    let c = (f+b)/2
+    let d = f-b
+    let w = chest_wide+0.012*k
+    let h = chest_up
+    // breastplate and backplate, ending under the ribs; laced lames go on to the waist
+    loft c+0.002*k,h*0.02,0 ellipse=d+0.076*k,w*1.94 c+0.004*k,h*0.2,0 ellipse=d+0.084*k,w*2.02 c+0.002*k,h*0.5,0 ellipse=d+0.1*k,w*2.08 c-0.006*k,h*0.76,0 ellipse=d*0.96+0.08*k,shoulder*1.66 c-0.022*k,h*0.96,0 ellipse=d*0.78,shoulder*1.24 c-0.025*k,h*1.04,0 ellipse=d*0.55,shoulder*0.74 color=color
+    let wc = (waist_front+waist_back)/2
+    let wd = waist_front-waist_back+0.062*k
+    let ww = waist_wide*2+0.05*k
+    for j 0..3
+      let t = (j+0.6)/4
+      let y = mix(h*0.04,-waist_up*0.98,t)
+      let u = (mix(h*0.04,-waist_up*0.98,1)-h*0.04)/4
+      loft mix(c,wc,t),y-u*0.75,0 ellipse=mix(d+0.068*k,wd,t),mix(w*1.92,ww,t) mix(c,wc,t),y+u*0.7,0 ellipse=mix(d+0.068*k,wd,t)+0.014*k,mix(w*1.92,ww,t)+0.014*k straight color=color
+      ring r=mix(d+0.068*k,wd,t)/2+0.007*k,mix(w*1.92,ww,t)/2+0.007*k thick=0.005*k,0.007*k at=mix(c,wc,t),y+u*0.68,0 color=trim
+    end
+    ring r=(d+0.076*k)/2+0.001*k,w*0.97+0.001*k thick=0.009*k,0.012*k at=c+0.002*k,h*0.03,0 color=trim
+    // the two breast forms, and the ridge between them
+    ball at=f-0.008*k,h*0.5,shoulder*0.42 size=0.062*k,h*0.5,shoulder*0.92 turn=-6,0,12 blend=0.03*k pair color=color
+    // breast rim: a bright moulding that sweeps up from the gem to the shoulders
+    line f+0.09*k,h*0.27,0 f+0.09*k,h*0.2,shoulder*0.24 f+0.06*k,h*0.22,shoulder*0.55 f*0.75,h*0.42,shoulder*0.88 width=0.013*k,0.012*k,0.008*k taper=0,0.04 by=0.006*k pair color=trim
+    line f+0.09*k,h*0.62,0 f+0.08*k,h*0.72,shoulder*0.2 f+0.05*k,h*0.88,shoulder*0.42 f-0.04*k,h*1.0,shoulder*0.52 width=0.011*k by=0.006*k pair color=trim
+    // engraved scrolls: a big curl on each breast with a leaf
+    line f+0.06*k,h*0.36,shoulder*0.12 f+0.055*k,h*0.29,shoulder*0.34 f+0.045*k,h*0.38,shoulder*0.62 f+0.045*k,h*0.56,shoulder*0.62 f+0.055*k,h*0.63,shoulder*0.44 f+0.06*k,h*0.55,shoulder*0.3 f+0.06*k,h*0.45,shoulder*0.38 f+0.06*k,h*0.47,shoulder*0.47 width=0.0055*k taper=0.03 by=-0.003*k pair color=dark
+    line f+0.05*k,h*0.6,shoulder*0.14 f+0.045*k,h*0.72,shoulder*0.34 f+0.03*k,h*0.72,shoulder*0.56 width=0.005*k taper=0.03 by=-0.003*k pair color=dark
+    line f+0.07*k,h*0.4,shoulder*0.62 f+0.03*k,h*0.52,shoulder*0.8 f+0.03*k,h*0.64,shoulder*0.74 width=0.005*k taper=0.03 by=-0.003*k pair color=dark
+    // a tapering keel of plates down the belly
+    for j 0..2
+      use crest_plate size=(0.1-0.012*j)*k wide=(0.07-0.012*j)*k thick=0.009*k color=trim trim=color dark=dark at=f+(0.052-0.006*j)*k,h*0.12-0.068*k*j,0 turn=-3,0,0
+    end
+    // gem in a pointed setting
+    hull f+0.048*k,h*0.44,0.034*k f+0.048*k,h*0.44,-0.034*k f+0.05*k,h*0.68,0 f+0.044*k,h*0.18,0 f+0.066*k,h*0.44,0.02*k f+0.066*k,h*0.44,-0.02*k f+0.066*k,h*0.54,0 f+0.066*k,h*0.34,0 f,h*0.44,0 round=0.002*k color=trim
+    ball at=f+0.066*k,h*0.44,0 size=0.02*k,0.042*k,0.03*k color=gem
+    // back: a spine of small plates and two scrolls
+    line b-0.05*k,h*0.8,shoulder*0.15 b-0.05*k,h*0.72,shoulder*0.55 b-0.05*k,h*0.45,shoulder*0.62 b-0.05*k,h*0.32,shoulder*0.38 b-0.05*k,h*0.46,shoulder*0.28 b-0.05*k,h*0.52,shoulder*0.42 width=0.007*k taper=0.03 by=-0.003*k pair color=dark
+    line b-0.05*k,h*0.2,shoulder*0.12 b-0.05*k,h*0.12,shoulder*0.5 b*0.6,h*0.22,w*0.9 width=0.011*k taper=0,0.03 by=0.005*k pair color=trim
+    line b-0.05*k,h*0.9,0 b-0.05*k,h*0.3,0 waist_back-0.04*k,-waist_up*0.68,0 width=0.016*k by=0.006*k color=trim
+  part collar_plate on neck at=0.006*k,0,0
+    lathe 0,-0.035*k 0.108*k,-0.038*k 0.098*k,-0.018*k 0.077*k,0.008*k 0.071*k,0.04*k 0.076*k,0.05*k 0,0.05*k smooth color=color
+    ring r=0.075*k thick=0.007*k,0.008*k at=0,0.049*k,0 color=trim
+    ring r=0.107*k thick=0.007*k,0.007*k at=0,-0.036*k,0 color=trim
+  part waistband on hips at=0,0,0
+    let c = (waist_front+waist_back)/2
+    let a = max((waist_front-waist_back)/2,(hip_front-hip_back)*0.47)+0.036*k
+    let o = max(waist_wide,hip_wide*0.93)+0.031*k
+    let y = waist_up*0.66
+    ring r=a,o thick=0.014*k,0.05*k at=c,y,0 color=color
+    ring r=a+0.003*k,o+0.003*k thick=0.013*k,0.008*k at=c,y+0.027*k*(1-2*i),0 copies=2 color=trim
+    hull c+a-0.004*k,y+0.045*k,0 c+a-0.004*k,y,0.04*k c+a-0.004*k,y,-0.04*k c+a-0.004*k,y-0.05*k,0 c+a+0.02*k,y,0.014*k c+a+0.02*k,y,-0.014*k round=0.003*k color=trim
+    ball at=c+a+0.018*k,y,0 size=0.018*k,0.03*k,0.024*k color=gem
+    // hanging plates: a short upper row over a longer one
+    let hc = (hip_front+hip_back)/2
+    let ha = (hip_front-hip_back)/2+0.044*k
+    let ho = hip_wide+0.036*k
+    for j 0..7
+      let t = 45*j+22.5
+      use crest_plate size=0.26*k wide=0.15*k thick=0.009*k color=color trim=trim dark=dark at=hc+ha*cos(t),y-0.05*k,ho*sin(t) turn=13,0,t
+    end
+    for j 0..7
+      let t = 45*j
+      use crest_plate size=0.2*k+0.06*k*floor(cos(t)*cos(t)+0.01) wide=0.15*k thick=0.009*k color=color trim=trim dark=dark at=c+(a+0.024*k)*cos(t),y-0.022*k,(o+0.024*k)*sin(t) turn=17,0,t
+    end
+  if skirt>0
+    part cloth_tails on hips at=(hip_front+hip_back)/2,waist_up*0.55,0
+      let ha = (hip_front-hip_back)/2+0.022*k
+      let ho = hip_wide+0.02*k
+      let l = leg_long
+      // behind: a pointed train in deep folds; in front: a short tongue
+      fin -ha*0.4,0,-ho*0.8 -ha*0.7,0,-ho*0.52 -ha*0.75,0,-ho*0.26 -ha*0.8,0,0 -ha*0.75,0,ho*0.26 -ha*0.7,0,ho*0.52 -ha*0.4,0,ho*0.8 to -ha*0.75,-l*0.2,-ho*0.95 -ha*1.2,-l*0.2,-ho*0.62 -ha*1.1,-l*0.2,-ho*0.31 -ha*1.35,-l*0.2,0 -ha*1.1,-l*0.2,ho*0.31 -ha*1.2,-l*0.2,ho*0.62 -ha*0.75,-l*0.2,ho*0.95 to -ha*1.4,-l*0.42,-ho*1.15 -ha*2.0,-l*0.45,-ho*0.76 -ha*1.35,-l*0.48,-ho*0.38 -ha*2.1,-l*0.5,0 -ha*1.35,-l*0.48,ho*0.38 -ha*2.0,-l*0.45,ho*0.76 -ha*1.4,-l*0.42,ho*1.15 to -ha*1.75,-l*0.66,-ho*1.3 -ha*2.5,-l*0.72,-ho*0.86 -ha*1.6,-l*0.77,-ho*0.44 -ha*2.6,-l*0.82,0 -ha*1.6,-l*0.77,ho*0.44 -ha*2.5,-l*0.72,ho*0.86 -ha*1.75,-l*0.66,ho*1.3 thick=0.009*k color=cloth
+      fin ha*0.98,0,-ho*0.4 ha,0,-ho*0.15 ha,0,ho*0.15 ha*0.98,0,ho*0.4 to ha*1.0,-l*0.15,-ho*0.4 ha*1.08,-l*0.17,-ho*0.15 ha*1.03,-l*0.17,ho*0.15 ha*1.08,-l*0.15,ho*0.4 to ha*1.15,-l*0.3,-ho*0.34 ha*1.4,-l*0.36,-ho*0.13 ha*1.25,-l*0.37,ho*0.13 ha*1.4,-l*0.3,ho*0.34 thick=0.009*k color=cloth
+  end
+  if shoulders>0
+    part shoulder_plates on arm at=(upper1_front+upper1_back)/2,0.012*k,0
+      use scallop_lame long=0.22*k wide=0.19*k thick=0.008*k curve=0.045*k color=color trim=trim dark=dark at=0,-0.07*k,0.022*k turn=0,62,0
+      use scallop_lame long=0.27*k wide=0.225*k thick=0.008*k curve=0.052*k color=color trim=trim dark=dark at=0,-0.015*k,0.014*k turn=0,36,0
+      use scallop_lame long=0.34*k wide=0.26*k thick=0.009*k curve=0.06*k color=color trim=trim dark=dark at=0,0.034*k,-0.004*k turn=0,10,0
+      ball at=0,0.094*k,0.0*k size=0.06*k,0.03*k,0.05*k color=trim
+      ball at=0,0.104*k,0.0*k size=0.034*k,0.026*k,0.028*k color=gem
+  end
+  part upper_plate on arm at=0,0,0
+    let l = upper_long
+    use limb_plate y1=-l*0.42 f1=upper2_front b1=upper2_back o1=upper2_out i1=upper2_in y2=-l*0.6 f2=upper2_front b2=upper2_back o2=upper2_out i2=upper2_in y3=-l*0.84 f3=upper3_front b3=upper3_back o3=upper3_out i3=upper3_in gap=0.017*k flare=0.002*k rim=0.004*k color=color trim=trim
+  part elbow_plate on elbow at=0,0,0
+    ball at=-0.006*k,0,0 size=0.136*k,0.132*k,0.122*k color=color
+    use crest_plate size=0.12*k wide=0.075*k thick=0.008*k color=trim trim=color dark=dark at=-0.006*k,-0.03*k,0.063*k turn=-10,180,90
+  part gauntlet on elbow at=0,0,0
+    let l = fore_long
+    use limb_plate y1=-l*0.2 f1=fore1_front b1=fore1_back o1=fore1_out i1=fore1_in y2=-l*0.5 f2=fore2_front b2=fore2_back o2=fore2_out i2=fore2_in y3=-l*0.9 f3=fore2_front*0.78 b3=fore2_back*0.78 o3=fore2_out*0.86 i3=fore2_in*0.8 gap=0.017*k flare=0.004*k rim=0.004*k color=color trim=trim
+    // a flared shield on the outer side, its point to the elbow
+    use crest_plate size=0.215*k wide=0.095*k thick=0.009*k color=color trim=trim dark=dark at=0,-l*0.92,fore2_out*0.86+0.018*k turn=7,180,90
+    line fore2_front+0.03*k,-l*0.3,0 fore2_front+0.03*k,-l*0.8,0 width=0.008*k by=0.004*k color=trim
+  part hand_plate on hand at=0,0,0
+    loft 0,0.01*k,0.004*k ellipse=0.066*k,0.05*k 0.003*k,-0.035*k,0.011*k ellipse=0.09*k,0.036*k 0.003*k,-0.075*k,0.014*k ellipse=0.088*k,0.032*k color=color
+    line 0.05*k,-0.03*k,0.03*k 0,-0.05*k,0.04*k -0.05*k,-0.03*k,0.03*k width=0.006*k by=0.003*k color=trim
+  part thigh_plate on leg at=0,0,0
+    let l = thigh_long
+    use limb_plate y1=-l*0.42 f1=thigh1_front b1=thigh1_back o1=thigh1_out i1=thigh1_in*0.94 y2=-l*0.6 f2=thigh2_front b2=thigh2_back o2=thigh2_out i2=thigh2_in y3=-l*0.86 f3=thigh3_front+0.004*k b3=thigh3_back o3=thigh3_out i3=thigh3_in gap=0.018*k flare=0.003*k rim=0.004*k color=color trim=trim
+    let z = (thigh2_out+thigh2_in)/2
+    line thigh2_front+0.03*k,-l*0.46,z thigh2_front+0.03*k,-l*0.84,z width=0.012*k by=0.005*k color=trim
+    line thigh2_front+0.03*k,-l*(0.62+0.08*i),z+0.012*k thigh2_front+0.02*k,-l*(0.57+0.08*i),z+0.045*k thigh2_front*0.4,-l*(0.47+0.08*i),thigh2_out+0.02*k width=0.006*k taper=0,0.03 by=-0.003*k copies=3 color=dark
+    line thigh2_front+0.03*k,-l*(0.62+0.08*i),z-0.012*k thigh2_front+0.02*k,-l*(0.57+0.08*i),z-0.045*k thigh2_front*0.4,-l*(0.47+0.08*i),thigh2_in-0.02*k width=0.006*k taper=0,0.03 by=-0.003*k copies=3 color=dark
+  part greave on knee at=0,0,0
+    let l = shin_long
+    let z = (thigh3_out+thigh3_in)/2
+    use limb_plate y1=-l*0.1 f1=shin1_front+0.016*k b1=shin1_back o1=shin1_out i1=shin1_in y2=-l*0.4 f2=shin2_front+0.014*k b2=shin2_back o2=shin2_out i2=shin2_in y3=-l*0.93 f3=shin3_front+0.01*k b3=shin3_back o3=shin3_out i3=shin3_in gap=0.022*k flare=0.004*k rim=0.004*k color=color trim=trim
+    // a keel down the shin, and engraved leaves beside it
+    let sz = (shin2_out+shin2_in)/2
+    line shin1_front+0.05*k,-l*0.2,sz shin2_front+0.05*k,-l*0.5,sz shin3_front+0.04*k,-l*0.9,(shin3_out+shin3_in)/2 width=0.014*k,0.012*k,0.008*k by=0.008*k color=trim
+    line shin2_front+0.04*k,-l*(0.36+0.13*i),sz+0.01*k shin2_front+0.03*k,-l*(0.31+0.13*i),sz+0.03*k shin2_front*0.5,-l*(0.22+0.13*i),shin2_out+0.02*k width=0.006*k taper=0,0.03 by=-0.003*k copies=4 color=dark
+    line shin2_front+0.04*k,-l*(0.36+0.13*i),sz-0.01*k shin2_front+0.03*k,-l*(0.31+0.13*i),sz-0.03*k shin2_front*0.5,-l*(0.22+0.13*i),shin2_in-0.02*k width=0.006*k taper=0,0.03 by=-0.003*k copies=4 color=dark
+  part knee_plate on knee at=0,0,0
+    let z = (thigh3_out+thigh3_in)/2
+    ball at=0.01*k,0.004*k,z size=0.155*k,0.15*k,thigh3_out-thigh3_in+0.03*k color=color
+    use crest_plate size=0.17*k wide=0.105*k thick=0.01*k color=color trim=trim dark=dark at=0.088*k,-0.05*k,z turn=8,180,0
+    use crest_plate size=0.1*k wide=0.07*k thick=0.008*k color=trim trim=color dark=dark at=-0.01*k,-0.03*k,thigh3_out+0.02*k turn=-8,180,90
+  part sabaton on foot at=0,foot_down,0
+    loft 0.008*k,-foot_down*0.3,0 ellipse=0.165*k,0.095*k 0.004*k,-foot_down*0.9,0 ellipse=0.138*k,0.1*k 0,-foot_down+0.05*k,0 ellipse=0.118*k,0.095*k color=color
+    let z = (foot_out+foot_in)/2
+    let w = foot_out-foot_in+0.016*k
+    let a = foot_back-0.012*k
+    let b = foot_front+0.045*k
+    loft a,0,z ellipse=w*0.4,0.02*k a+0.02*k,0,z ellipse=w*0.7,0.16*k mix(a,b,0.3),0,z*0.9 ellipse=w*0.9,0.23*k mix(a,b,0.5),0,z*0.9 ellipse=w*0.98,0.18*k mix(a,b,0.7),0,z ellipse=w*0.98,0.125*k mix(a,b,0.87),0,z ellipse=w*0.66,0.065*k b,0,z ellipse=w*0.08,0.016*k plane=front color=color
+    cut box at=0,-0.1*k,0 size=1*k,0.2*k,1*k color=dark
+    line mix(a,b,0.46+i*0.12),0.012*k,z+w*0.6 mix(a,b,0.5+i*0.12),0.2*k,z mix(a,b,0.46+i*0.12),0.012*k,z-w*0.6 width=0.006*k by=0.003*k copies=4 color=trim
+    ring r=0.072*k,0.052*k thick=0.007*k,0.009*k at=0.004*k,-foot_down*0.86,0 color=trim
+  if helmet>0
+    part crown on head at=eye_front-0.085*k,0,0
+      let e = eye_up
+      let y = e+0.056*k
+      let hx = (0.108+0.011*floor(helmet/2))*k
+      let hb = hx-(0.018-hair)*(1-floor(helmet/2))
+      let hz = (0.09+0.011*floor(helmet/2))*k
+      if helmet>1.5
+        // skull with a brow, open over the whole face, and cheek guards
+        loft -0.004*k,chin_up+0.06*k,0 ellipse=0.2*k,0.17*k 0,e,0 ellipse=0.225*k,0.188*k 0,crown_up-0.05*k,0 ellipse=0.222*k,0.182*k 0,crown_up-0.008*k,0 ellipse=0.15*k,0.12*k 0,crown_up+0.018*k,0 ellipse=0.03*k,0.024*k color=color
+        cut plate -0.052*k,chin_up-0.1*k 0.052*k,chin_up-0.1*k 0.058*k,e-0.05*k 0.07*k,e-0.02*k 0.068*k,e+0.03*k 0.03*k,e+0.038*k 0,e+0.022*k -0.03*k,e+0.038*k -0.068*k,e+0.03*k -0.07*k,e-0.02*k -0.058*k,e-0.05*k plane=front thick=0.2*k at=0.11*k,0,0 color=dark
+        tube 0.098*k,e+0.06*k,0 0.06*k,crown_up+0.002*k,0 -0.02*k,crown_up+0.026*k,0 -0.09*k,crown_up-0.03*k,0 -0.115*k,e,0 r=0.008*kx0.012*k,0.009*kx0.016*k,0.009*kx0.018*k,0.009*kx0.014*k,0.004*k wide=right color=trim
+      end
+      // the band, dipping to a point over the brow
+      tube hx,y-0.008*k,0 hx*0.86,y+0.004*k,hz*0.55 hx*0.4,y+0.008*k,hz*0.95 -hb*0.3,y,hz*0.95 -hb*0.85,y-0.008*k,hz*0.58 -hb*1.03,y-0.012*k,0 -hb*0.85,y-0.008*k,-hz*0.58 -hb*0.3,y,-hz*0.95 hx*0.4,y+0.008*k,-hz*0.95 hx*0.86,y+0.004*k,-hz*0.55 closed r=0.0115*kx0.0035*k wide=up color=trim
+      // three rays over the brow
+      hull hx+0.002*k,y-0.034*k,0 hx+0.001*k,y+0.004*k,0.017*k hx+0.001*k,y+0.004*k,-0.017*k hx+0.012*k,y+0.004*k,0 hx-0.008*k,y+0.09*k,0 hx-0.006*k,y+0.004*k,0 round=0.0015*k color=color
+      hull hx*0.93,y-0.004*k,0.022*k hx*0.86,y-0.002*k,0.05*k hx*0.96,y+0.01*k,0.036*k hx*0.78,y+0.066*k,0.05*k hx*0.82,y,0.034*k round=0.0015*k pair color=color
+      ball at=hx+0.01*k,y+0.002*k,0 size=0.012*k,0.024*k,0.016*k color=gem
+      // a wing of three blades over each ear
+      for j 0..2
+        use blade_feather len=(0.17-0.035*j)*k wide=0.04*k thick=0.0055*k bend=0.1 lines=0 color=pick(j,color,color,trim) trim=pick(j,trim,trim,color) dark=dark at=0.012*k-0.012*k*j,y-0.012*k-0.012*k*j,hz+0.006*k+0.003*k*j turn=0,-34-20*j,90 pair
+      end
+      ball at=0.014*k,y-0.008*k,hz+0.01*k size=0.036*k,0.036*k,0.02*k pair color=trim
+      ball at=0.014*k,y-0.008*k,hz+0.019*k size=0.018*k,0.018*k,0.01*k pair color=gem
+  end
+end
+
+def stepped_plinth "square steps for a statue, with an engraved round on top and a sloping plaque in front; its top is at `height`; plaque=1 with `words`, 2 with carved signs, 0 none" wide=1.3 height=0.36 steps=3 words="VICTORY" plaque=1 color=plinth_stone dark=plinth_dark metal=plinth_metal letters=plinth_letters
+  color plinth_stone #a3a19b surface=rough size=0.012 depth=0.0005 rough=0.85
+  color plinth_dark #55534f rough=0.95
+  color plinth_metal #6d5326 rough=0.4 metal=0.6
+  color plinth_letters #ecca74 rough=0.3 metal=0.6
+  let w = wide
+  let h = height/steps
+  let d = w*0.13
+  for j 0..steps-1
+    let q = w-d*2*j*(3/max(3,steps))
+    box base at=0,h*j,0 size=q,h*0.8,q round=h*0.04 color=color
+    box base at=0,h*j+h*0.74,0 size=q+h*0.12,h*0.26,q+h*0.12 round=h*0.07 color=color
+    // joints between the blocks
+    for a 0..3
+      cut box at=(q/2+h*0.06)*cos(90*a)+q*0.17*sin(90*a)*(1-2*odd(j)),h*(j+0.37),(q/2+h*0.06)*sin(90*a)+q*0.17*cos(90*a)*(1-2*odd(j)) size=h*0.045,h*0.74,h*0.045 color=dark
+    end
+  end
+  let r = (w-d*2*(steps-1)*(3/max(3,steps)))/2
+  let y = height
+  cut ring r=r*0.9 thick=r*0.022 at=0,y,0 color=dark
+  cut ring r=r*0.8 thick=r*0.014 at=0,y,0 color=dark
+  cut tube r*0.8*cos(45*i),y,r*0.8*sin(45*i) r*0.42*cos(45*i+22.5),y,r*0.42*sin(45*i+22.5) r*0.8*cos(45*i+45),y,r*0.8*sin(45*i+45) r=r*0.008 straight copies=8 color=dark
+  cut ring r=r*0.36 thick=r*0.014 at=0,y,0 color=dark
+  for i 0..23
+    cut box at=r*0.85*cos(15*i),y,r*0.85*sin(15*i) size=r*0.05,r*0.012,r*0.018 turn=0,0,15*i color=dark
+  end
+  if plaque>0
+    part plaque at=w/2-d*0.38,h*0.98,0 turn=-38,0,0
+      let pw = w*0.42
+      let ph = h*1.45
+      box base at=-0.018*w,0,0 size=0.036*w,ph,pw round=0.004*w color=metal
+      box base at=0.0*w,ph*0.05,0 size=0.012*w,ph*0.9,pw*0.965 round=0.003*w color=letters
+      box base at=0.003*w,ph*0.1,0 size=0.0125*w,ph*0.8,pw*0.93 color=metal
+      ball at=0.01*w,ph*pick(i,0.17,0.83,0.17,0.83),pw*0.44*pick(i,1,1,-1,-1) size=0.008*w,0.016*w,0.016*w copies=4 color=letters
+      if plaque<1.5
+        text words at=0.011*w,ph*0.53,0 height=ph*0.36 thick=0.012*w bold=0.16 color=letters
+      else
+        use glyph size=ph*0.6 deep=0.008*w seed=2+i at=0.008*w,ph*0.5,pw*0.26*(i-1) copies=3 color=letters
+      end
+  end
+end
+
+// Stone colours used by all the idol pieces: dark basalt, and old paint worn through to it.
+
+def stone_feather "a thick carved feather growing up, its rounded tip rolled over to the front, with a rib and grooves" len=0.3 wide=0.08 thick=0.03 color=idol_stone tip=idol_ochre dark=idol_dark
+  color idol_stone #74766d rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#5e6159 every=0.07 amount=0.33
+  color idol_ochre #a8854f rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#6d695b every=0.045 amount=0.55
+  color idol_dark #353934 rough=0.98
+  let w = wide/2
+  let l = len
+  let h = thick
+  loft 0,0,0 rect=h*0.8,w*1.5,h*0.25 h*0.05,l*0.35,0 rect=h,w*1.95,h*0.3 h*0.12,l*0.75,0 rect=h,w*2,h*0.3 h*0.3,l*0.9,0 rect=h*1.15,w*1.86,h*0.4 h*0.55,l*0.985,0 rect=h*1.1,w*1.3,h*0.4 color=color
+  paint box at=0,l*0.92,0 size=h*6,l*0.32,w*3 color=tip
+  tube h*0.45,0,0 h*0.55,l*0.35,0 h*0.62,l*0.72,0 h*0.92,l*0.9,0 r=w*0.17x0.2*h,w*0.16x0.24*h,w*0.13x0.24*h,w*0.06x0.1*h wide=right color=color
+  cut tube h*0.6,l*(0.2+0.15*i),w*0.24 h*0.62,l*(0.26+0.15*i),w*0.62 h*0.5,l*(0.29+0.15*i),w*1.05 r=w*0.03,w*0.05,w*0.06 copies=4 pair color=dark
+end
+
+def carved_panel "a framed square of deep carving for the side or the back of a block, facing front; kind=sun, steps, serpent or signs" size=0.4 height=0 deep=0.03 kind=sun seed=1 color=idol_stone paint1=idol_ochre paint2=idol_red paint3=idol_green dark=idol_dark
+  color idol_stone #74766d rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#5e6159 every=0.07 amount=0.33
+  color idol_ochre #a8854f rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#6d695b every=0.045 amount=0.55
+  color idol_red #8d5441 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#625b53 every=0.045 amount=0.55
+  color idol_green #517464 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#59625b every=0.045 amount=0.55
+  color idol_dark #353934 rough=0.98
+  let s = size
+  let v = max(height,size*(height<0.0001))
+  let d = deep
+  box size=d,v,s at=d*0.3,0,0 color=dark
+  box size=d*1.3,s*0.075,s at=d*0.65,(v/2-s*0.0375)*pick(i,1,-1),0 copies=2 round=d*0.18 color=color
+  box size=d*1.3,v,s*0.075 at=d*0.65,0,s*0.4625 pair round=d*0.18 color=color
+  if kind==sun
+    let r = s*0.36
+    for i 0..11
+      hull 0.2*d,r*0.66*sin(30*i-9),r*0.66*cos(30*i-9) 0.2*d,r*0.66*sin(30*i+9),r*0.66*cos(30*i+9) 0.2*d,r*1.04*sin(30*i),r*1.04*cos(30*i) d*1.1,r*0.68*sin(30*i-7),r*0.68*cos(30*i-7) d*1.1,r*0.68*sin(30*i+7),r*0.68*cos(30*i+7) d*0.9,r*0.95*sin(30*i),r*0.95*cos(30*i) round=d*0.1 color=pick(i,paint1,paint2)
+    end
+    ring r=r*0.6 thick=r*0.13,d*1.5 at=d*0.7,0,0 aim=front color=color
+    ring r=r*0.4 thick=r*0.1,d*1.2 at=d*0.6,0,0 aim=front color=paint3
+    ball size=d*2.4,r*0.46,r*0.46 at=d*0.4,0,0 color=color
+    cut tube d*1.6,r*0.1*cos(90*i),r*0.1*sin(90*i) d*1.4,r*0.3*cos(90*i),r*0.3*sin(90*i) r=r*0.025 copies=4 color=dark
+    for i 0..3
+      ball size=d*1.6,s*0.09,s*0.09 at=d*0.4,(v/2-s*0.13)*pick(i,1,1,-1,-1),s*0.37*pick(i,1,-1,1,-1) color=paint1
+    end
+  end
+  if kind==steps
+    // a stepped mountain over its own mirror, with a hooked wave on each side
+    for i 0..3
+      box size=d*(1.5-0.22*i),v*0.095,s*(0.72-0.17*i) at=d*(0.75-0.11*i),v*(0.05+0.094*i),0 round=d*0.12 color=pick(i,color,paint2,color,paint1)
+      box size=d*(1.5-0.22*i),v*0.095,s*(0.72-0.17*i) at=d*(0.75-0.11*i),-v*(0.05+0.094*i),0 round=d*0.12 color=pick(i,color,paint3,color,paint1)
+    end
+    for i 0..1
+      tube d*0.6,v*0.2*(1-2*i),s*0.33 d*0.6,v*0.37*(1-2*i),s*0.33 d*0.6,v*0.37*(1-2*i),s*0.22 d*0.6,v*0.3*(1-2*i),s*0.22 r=s*0.025xd*0.6 wide=up straight flat pair color=color
+    end
+    ring r=s*0.085 thick=s*0.04,d*1.4 at=d*1.2,0,0 aim=front color=color
+  end
+  if kind==serpent
+    // a feathered serpent in square coils, its head at the top
+    tube d*0.6,-v*0.37,-s*0.28 d*0.6,-v*0.37,s*0.3 d*0.6,-v*0.14,s*0.3 d*0.6,-v*0.14,-s*0.3 d*0.6,v*0.1,-s*0.3 d*0.6,v*0.1,s*0.14 r=s*0.058xd*0.7 wide=up straight flat round=s*0.05 color=color
+    for i 0..5
+      box size=d*0.6,s*0.07,s*0.035 at=d*1.3,-v*0.37,-s*(0.24-0.09*i) round=d*0.1 color=pick(i,paint1,paint3)
+      box size=d*0.6,s*0.07,s*0.035 at=d*1.3,-v*0.14,-s*(0.24-0.09*i) round=d*0.1 color=pick(i,paint3,paint1)
+      box size=d*0.6,s*0.07,s*0.035 at=d*1.3,v*0.1,-s*(0.24-0.07*i) round=d*0.1 color=pick(i,paint1,paint3)
+    end
+    hull 0,v*0.05,s*0.06 0,v*0.2,s*0.04 0,v*0.26,s*0.2 0,v*0.18,s*0.36 0,v*0.05,s*0.34 d*1.7,v*0.07,s*0.09 d*1.7,v*0.18,s*0.08 d*1.7,v*0.22,s*0.2 d*1.5,v*0.16,s*0.33 d*1.5,v*0.07,s*0.31 round=d*0.2 color=color
+    cut tube d*1.7,v*0.09,s*0.38 d*1.7,v*0.11,s*0.24 d*1.7,v*0.09,s*0.15 r=d*0.3 color=dark
+    ring r=s*0.035 thick=s*0.018,d*0.8 at=d*1.7,v*0.175,s*0.18 aim=front color=paint1
+    for i 0..3
+      tube d*0.4,v*0.2,s*(0.12-0.06*i) d*0.9,v*(0.31-0.02*i),s*(0.06-0.08*i) d*0.7,v*(0.33-0.05*i),-s*(0.03+0.08*i) r=s*0.03xd*0.5,s*0.036xd*0.6,s*0.015xd*0.4 wide=up color=pick(i,paint3,paint2)
+    end
+  end
+  if kind==signs
+    let n = max(1,round(v/s*3))
+    let c = s*0.27
+    for i 0..n*3-1
+      use glyph size=c*0.94 deep=d*0.8 seed=seed+i*7 color=pick(i+floor(i/3),color,color,paint1,color,paint2) at=d*0.35,(v-s*0.17)/n*(floor(i/3)-(n-1)/2),c*(i%3-1)*1.02
+    end
+  end
+end
+
+def carved_band "a key band round all four sides of a square pillar, standing on its joint, with a worn cord above and below" wide=0.5 long=0 height=0.09 n=5 out=0.02 color=idol_stone key=idol_ochre dark=idol_dark
+  color idol_stone #74766d rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#5e6159 every=0.07 amount=0.33
+  color idol_ochre #a8854f rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#6d695b every=0.045 amount=0.55
+  color idol_dark #353934 rough=0.98
+  let w = wide
+  let l = max(long,wide*(long<0.0001))
+  let h = height
+  box base size=l,h,w color=dark
+  box base size=l+out*2.4,h*0.17,w+out*2.4 round=h*0.05 color=color
+  box base at=0,h*0.83,0 size=l+out*2.4,h*0.17,w+out*2.4 round=h*0.05 color=color
+  for f 0..3
+    let a = 90*f
+    let r = mix(l,w,abs(sin(a)))/2
+    use key_band wide=mix(w,l,abs(sin(a)))+out height=h*0.72 n=n deep=out color=key at=(r-out*0.1)*cos(a),h*0.5,(r-out*0.1)*sin(a) turn=0,0,a
+  end
+end
+
+def carved_head "a stern carved stone face with ear flares, a nose bar and a headband, cut into a block and finished on all four sides; its underside at the joint; teeth=1 bared teeth, rings=1 ringed eyes, beard=1" wide=0.5 height=0 deep=0 teeth=0 rings=0 beard=0 nose=1 bar=1 seed=1 side=serpent back=sun color=idol_stone paint1=idol_ochre paint2=idol_red paint3=idol_green dark=idol_dark
+  color idol_stone #74766d rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#5e6159 every=0.07 amount=0.33
+  color idol_ochre #a8854f rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#6d695b every=0.045 amount=0.55
+  color idol_red #8d5441 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#625b53 every=0.045 amount=0.55
+  color idol_green #517464 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#59625b every=0.045 amount=0.55
+  color idol_dark #353934 rough=0.98
+  let w = wide
+  let h = max(height,w*1.02*(height<0.0001))
+  let d = max(deep,w*0.86*(deep<0.0001))
+  let x = d/2
+  let g = h/1.02
+  let q = w*1.16
+  box base size=d,h,w round=w*0.02 color=color
+  // the niche the face stands in
+  cut box at=x,h*0.45,0 size=w*0.2,h*0.76,w*1.2 round=w*0.02 color=color
+  // hair combed down beside the face
+  cut tube x-w*0.1,h*0.75,w*(0.29+0.036*i) x-w*0.1,h*0.08,w*(0.27+0.04*i) r=w*0.008 copies=6 pair color=dark
+  // the face: one broad form in planes, not a ball
+  loft x-w*0.2,g*0.42,0 0,0.33 0.24,0.33 0.3,0.2 0.312,0.03 0.285,-0.15 0.205,-0.28 0.1,-0.335 0,-0.34 -0.1,-0.335 -0.205,-0.28 -0.285,-0.15 -0.312,0.03 -0.3,0.2 -0.24,0.33 x-w*0.08,g*0.42,0 x-w*0.02,g*0.42,0 x+w*0.035,g*0.425,0 x+w*0.05,g*0.43,0 size=w,w,q*0.9,w*0.62,q*0.3 plane=front smooth color=color
+  // cheekbones, jaw, chin
+  ball at=x-w*0.02,g*0.40,q*0.165 size=w*0.11,g*0.13,q*0.14 turn=0,24,0 blend=w*0.04 pair color=color
+  ball at=x+w*0.005,g*0.145,0 size=w*0.13,g*0.09,q*0.15 blend=w*0.035 color=color
+  // sockets under a heavy brow that runs into the nose
+  cut ball at=x+w*0.045,g*0.492,q*0.125 size=w*0.13,g*0.1,q*0.17 turn=0,-6,12 blend=w*0.03 pair color=color
+  hull x-w*0.03,g*0.62,q*0.012 x-w*0.05,g*0.62,q*0.22 x+w*0.06,g*0.575,q*0.012 x+w*0.055,g*0.6,q*0.09 x+w*0.0,g*0.575,q*0.225 x+w*0.062,g*0.535,q*0.014 x+w*0.055,g*0.557,q*0.09 x-w*0.02,g*0.54,q*0.235 x-w*0.04,g*0.53,q*0.1 round=w*0.008 blend=w*0.012 pair color=color
+  // eyes: an almond with thick lids
+  hull x-w*0.04,g*0.488,q*0.052 x-w*0.05,g*0.505,q*0.205 x+w*0.012,g*0.516,q*0.11 x+w*0.008,g*0.468,q*0.12 x+w*0.022,g*0.495,q*0.12 x-w*0.05,g*0.49,q*0.12 round=w*0.004 pair color=color
+  tube x+w*0.002,g*0.481,q*0.044 x+w*0.026,g*0.52,q*0.1 x+w*0.016,g*0.522,q*0.155 x-w*0.02,g*0.502,q*0.215 r=w*0.007,w*0.014,q*0.014,w*0.006 pair color=color
+  tube x+w*0.002,g*0.479,q*0.05 x+w*0.022,g*0.461,q*0.105 x+w*0.012,g*0.466,q*0.155 x-w*0.02,g*0.498,q*0.213 r=w*0.005,w*0.01,q*0.01,w*0.005 pair color=color
+  cut cyl at=x+w*0.026,g*0.494,q*0.118 r=w*0.013 height=w*0.03 aim=front pair color=dark
+  if rings>0
+    ring r=w*0.1 thick=w*0.034,w*0.05 at=x+w*0.035,g*0.495,q*0.132 aim=front pair color=paint3
+  end
+  // nose: narrow at the brow, broad and hooked below, with wings
+  hull x+w*0.02,g*0.57,q*0.024*nose x+w*0.02,g*0.57,-q*0.024*nose x-w*0.02,g*0.5,q*0.04 x-w*0.02,g*0.5,-q*0.04 x+w*0.115,g*0.42,q*0.018 x+w*0.115,g*0.42,-q*0.018 x+w*0.13,g*0.372,q*0.02 x+w*0.13,g*0.372,-q*0.02 x+w*0.02,g*0.335,q*0.055 x+w*0.02,g*0.335,-q*0.055 x+w*0.1,g*0.335,q*0.022 x+w*0.1,g*0.335,-q*0.022 round=w*0.008 blend=w*0.01 color=color
+  ball at=x+w*0.055,g*0.362,q*0.056*nose size=w*0.09,g*0.062,q*0.054 blend=w*0.01 pair color=color
+  cut ball at=x+w*0.075,g*0.334,q*0.036*nose size=w*0.045,g*0.024,q*0.03 pair color=dark
+  // the fold from the nose to the mouth
+  dent tube x+w*0.05,g*0.385,q*0.095 x+w*0.03,g*0.31,q*0.128 x+w*0.01,g*0.225,q*0.142 r=w*0.012,w*0.02,q*0.01 by=w*0.014 pair color=dark
+  if teeth>0
+    // a square open mouth with bared teeth and four fangs
+    tube x+w*0.02,g*0.287,0 x+w*0.05,g*0.29,q*0.09 x+w*0.0,g*0.27,q*0.145 x+w*0.0,g*0.205,q*0.14 x+w*0.03,g*0.178,q*0.08 x+w*0.045,g*0.175,0 x+w*0.03,g*0.178,-q*0.08 x+w*0.0,g*0.205,-q*0.14 x+w*0.0,g*0.27,-q*0.145 x+w*0.05,g*0.29,-q*0.09 closed r=w*0.024 blend=w*0.008 color=color
+    cut box at=x+w*0.06,g*0.234,0 size=w*0.13,g*0.072,q*0.22 round=w*0.02 color=dark
+    box size=w*0.05,g*0.036,q*0.034 at=x+w*0.01,g*0.254,q*0.038*(i-2) copies=5 round=w*0.006 color=paint1
+    box size=w*0.05,g*0.028,q*0.034 at=x+w*0.01,g*0.212,q*0.038*(i-2) copies=5 round=w*0.006 color=paint1
+    hull x+w*0.0,g*0.28,q*0.078 x+w*0.0,g*0.28,q*0.115 x+w*0.055,g*0.28,q*0.08 x+w*0.055,g*0.28,q*0.112 x+w*0.04,g*0.185,q*0.096 round=w*0.004 pair color=paint1
+  else
+    // closed lips, full and turned down at the corners
+    tube x-w*0.01,g*0.226,-q*0.125 x+w*0.05,g*0.262,-q*0.07 x+w*0.077,g*0.281,-q*0.022 x+w*0.077,g*0.275,0 x+w*0.077,g*0.281,q*0.022 x+w*0.05,g*0.262,q*0.07 x-w*0.01,g*0.226,q*0.125 r=w*0.007,w*0.019,q*0.021,w*0.018,q*0.021,w*0.019,q*0.007 blend=w*0.006 color=color
+    tube x-w*0.008,g*0.22,-q*0.115 x+w*0.046,g*0.222,-q*0.062 x+w*0.066,g*0.225,0 x+w*0.046,g*0.222,q*0.062 x-w*0.008,g*0.22,q*0.115 r=w*0.007,w*0.02,q*0.024,w*0.02,q*0.007 blend=w*0.006 color=color
+    cut tube x+w*0.008,g*0.222,-q*0.125 x+w*0.066,g*0.243,-q*0.066 x+w*0.092,g*0.253,0 x+w*0.066,g*0.243,q*0.066 x+w*0.008,g*0.222,q*0.125 r=w*0.004,w*0.007,q*0.008,w*0.007,q*0.004 color=dark
+  end
+  if bar>0
+    cyl x+w*0.105,g*0.322,-q*0.075 x+w*0.105,g*0.322,q*0.075 r=w*0.019 color=paint1
+    cyl at=x+w*0.105,g*0.322,q*0.08 r=w*0.034 height=w*0.03 aim=right pair round=w*0.005 color=paint3
+  end
+  if beard>0
+    for i 0..6
+      tube x+w*0.02,g*0.15,q*0.032*(i-3) x+w*0.06,g*0.09,q*0.03*(i-3) x+w*0.055,g*(0.01+0.006*(i-3)^2),q*0.026*(i-3) r=w*0.018,w*0.019,q*0.012 color=color
+    end
+  end
+  // painted bands across the cheeks
+  paint box at=x,g*0.415,q*0.24 size=w*0.4,g*0.028,q*0.13 turn=0,-14,0 pair color=paint2
+  paint box at=x,g*0.365,q*0.23 size=w*0.4,g*0.028,q*0.13 turn=0,-14,0 pair color=paint3
+  // ear flares: a deep ring, a boss, a hanging plug
+  cyl at=x-w*0.05,g*0.435,w*0.392 r=w*0.094 height=w*0.12 aim=front pair round=w*0.012 color=color
+  cut cyl at=x+w*0.012,g*0.435,w*0.392 r=w*0.07 height=w*0.05 aim=front pair color=dark
+  ring r=w*0.054 thick=w*0.026,w*0.05 at=x-w*0.005,g*0.435,w*0.392 aim=front pair color=paint3
+  ball at=x-w*0.005,g*0.435,w*0.392 size=w*0.07,w*0.062,w*0.062 pair color=paint1
+  box at=x-w*0.045,g*0.268,w*0.392 size=w*0.09,g*0.13,w*0.1 top=1,0.7 round=w*0.01 pair color=color
+  box at=x-w*0.0,g*0.245-g*0.05*i,w*0.392 size=w*0.03,g*0.03,w*0.085 copies=2 pair round=w*0.006 color=pick(i,paint1,paint2)
+  box at=x-w*0.045,g*0.155,w*0.392 size=w*0.08,g*0.07,w*0.12 round=w*0.012 pair color=color
+  // the headband, over the brow and round the block
+  use carved_band wide=w+w*0.03 long=d+w*0.05 height=h*0.17 n=5 out=w*0.022 color=color key=paint1 dark=dark at=w*0.01,h*0.76,0
+  box base at=0,h*0.93,0 size=d+w*0.04,h*0.07,w+w*0.04 round=w*0.015 color=color
+  box at=x+w*0.045,h*0.85,0 size=w*0.09,h*0.2,w*0.2 round=w*0.012 color=color
+  use glyph size=w*0.155 deep=w*0.03 seed=seed at=x+w*0.082,h*0.85,0 color=paint3
+  // bead collar under the chin
+  box base at=x-w*0.04,0,0 size=w*0.1,h*0.075,w round=w*0.015 color=color
+  ball at=x+w*0.012-w*0.0012*(i-5.5)^2*0.4,g*(0.035+0.0012*(i-5.5)^2),w*0.076*(i-5.5) size=w*0.07,g*0.062,w*0.066 copies=12 color=pick(i,color,paint1,color)
+  // sides and back
+  use carved_panel size=min(d*0.76,h*0.68) height=h*0.7 deep=w*0.035 kind=side seed=seed at=-d*0.09,h*0.38,w/2-w*0.012 turn=0,0,90 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+  use carved_panel size=min(d*0.76,h*0.68) height=h*0.7 deep=w*0.035 kind=side seed=seed+5 at=-d*0.09,h*0.38,-w/2+w*0.012 turn=0,0,-90 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+  use carved_panel size=w*0.84 height=h*0.7 deep=w*0.035 kind=back seed=seed+9 at=-x+w*0.012,h*0.38,0 turn=0,0,180 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+end
+
+def headdress "a high carved crown of thick feathers in two overlapping rows on all four sides, over a key band, with a sun disc in front; it stands on its joint" wide=0.5 deep=0 height=0.5 n=5 lean=7 disc=1 color=idol_stone paint1=idol_ochre paint2=idol_red paint3=idol_green dark=idol_dark
+  color idol_stone #74766d rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#5e6159 every=0.07 amount=0.33
+  color idol_ochre #a8854f rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#6d695b every=0.045 amount=0.55
+  color idol_red #8d5441 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#625b53 every=0.045 amount=0.55
+  color idol_green #517464 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#59625b every=0.045 amount=0.55
+  color idol_dark #353934 rough=0.98
+  let w = wide
+  let d = max(deep,w*0.86*(deep<0.0001))
+  let h = height
+  let c = w/n
+  use carved_band wide=w*0.98 long=d*0.98 height=h*0.17 n=6 out=w*0.022 color=color key=paint2 dark=dark
+  loft 0,h*0.1,0 rect=d*0.94,w*0.94,w*0.05 0,h*0.8,0 rect=d*1.02,w*1.02,w*0.05 color=color
+  cut box at=0,h*0.84,0 size=d*0.72,h*0.3,w*0.72 round=w*0.03 color=dark
+  for f 0..3
+    let a = 90*f
+    let r = mix(d,w,abs(sin(a)))/2
+    let q = mix(w,d,abs(sin(a)))
+    let m = max(3,round(q/c))
+    // the tall row, highest in the middle; every second one stands a little back
+    for j 0..m-1
+      let z = (j-(m-1)/2)*q/m
+      let o = r-w*0.035+w*0.022*odd(j)
+      use stone_feather len=h*(0.9-0.8*(z/q)^2) wide=c*1.18 thick=w*0.05 color=color tip=pick(j+f,paint1,paint2,paint1,paint3) dark=dark at=o*cos(a)-z*sin(a),h*0.13,o*sin(a)+z*cos(a) turn=lean,z/w*9,a
+    end
+    // the short row over it, staggered
+    for j 0..m
+      let z = (j-m/2)*q/m
+      let o = r+w*0.012+w*0.014*odd(j)
+      use stone_feather len=h*(0.5-0.3*(z/q)^2) wide=c*0.94 thick=w*0.045 color=color tip=pick(j+f,paint3,paint1,paint2) dark=dark at=o*cos(a)-z*sin(a),h*0.13,o*sin(a)+z*cos(a) turn=lean+3,z/w*12,a
+    end
+  end
+  if disc>0
+    let y = h*0.3
+    let x = d/2+w*0.09
+    cyl at=x,y,0 r=w*0.17 height=w*0.09 aim=front round=w*0.012 color=color
+    cut ring r=w*0.128 thick=w*0.022 at=x+w*0.045,y,0 aim=front color=dark
+    ball at=x+w*0.045,y+w*0.15*sin(30*i),w*0.15*cos(30*i) size=w*0.02,w*0.028,w*0.028 copies=12 color=paint1
+    hull x+w*0.04,y+w*0.1*sin(90*i),w*0.1*cos(90*i) x+w*0.04,y+w*0.035*sin(90*i+45),w*0.035*cos(90*i+45) x+w*0.04,y+w*0.035*sin(90*i-45),w*0.035*cos(90*i-45) x+w*0.066,y+w*0.03*sin(90*i),w*0.03*cos(90*i) x+w*0.066,y,0 copies=4 color=pick(i,paint1,paint2)
+    ball at=x+w*0.06,y,0 size=w*0.05,w*0.06,w*0.06 color=paint3
+  end
+end
+
+def carved_figure "a squat stone figure with a bead collar, belt, loincloth and patterned kilt, its back carved like a cloak; pose=seated or standing, hands=chest or bowl; head=0 leaves the head off, crown=0 the feathers" wide=0.5 pose=seated hands=bowl head=1 crown=1 seed=3 teeth=0 rings=0 beard=0 color=idol_stone paint1=idol_ochre paint2=idol_red paint3=idol_green dark=idol_dark
+  color idol_stone #74766d rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#5e6159 every=0.07 amount=0.33
+  color idol_ochre #a8854f rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#6d695b every=0.045 amount=0.55
+  color idol_red #8d5441 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#625b53 every=0.045 amount=0.55
+  color idol_green #517464 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#59625b every=0.045 amount=0.55
+  color idol_dark #353934 rough=0.98
+  let w = wide
+  let sit = 1
+  if pose==standing
+    let sit = 0
+  end
+  let y = w*mix(0.5,0.4,sit)
+  let b = w*0.05
+  box base size=w*0.98,b,w round=w*0.012 color=color
+  if pose==seated
+    box base at=-w*0.17,b,0 size=w*0.52,y-b+w*0.02,w*0.86 round=w*0.015 color=color
+    use carved_panel size=w*0.36 height=(y-b)*0.92 deep=w*0.025 kind=steps at=-w*0.17,b+(y-b)*0.5,w*0.425 turn=0,0,90 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+    use carved_panel size=w*0.36 height=(y-b)*0.92 deep=w*0.025 kind=steps at=-w*0.17,b+(y-b)*0.5,-w*0.425 turn=0,0,-90 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+    use carved_panel size=w*0.8 height=(y-b)*0.92 deep=w*0.025 kind=signs seed=seed at=-w*0.425,b+(y-b)*0.5,0 turn=0,0,180 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+    // shins, with bands below the knee
+    loft w*0.24,b,w*0.235 rect=w*0.2,w*0.2,w*0.05 w*0.23,b+(y-b)*0.4,w*0.24 rect=w*0.21,w*0.215,w*0.06 w*0.24,y-w*0.02,w*0.24 rect=w*0.25,w*0.25,w*0.07 pair color=color
+    box at=w*0.235,b+(y-b)*0.6,w*0.24 size=w*0.25,w*0.035,w*0.25 round=w*0.012 pair color=paint1
+    box at=w*0.235,b+(y-b)*0.46,w*0.24 size=w*0.24,w*0.035,w*0.24 round=w*0.012 pair color=paint3
+    // kilt over the thighs
+    loft -w*0.1,y+w*0.05,0 rect=w*0.84,w*0.3,w*0.05 w*0.2,y+w*0.05,0 rect=w*0.84,w*0.27,w*0.07 w*0.37,y+w*0.02,0 rect=w*0.82,w*0.2,w*0.06 plane=front straight color=color
+    for j 0..5
+      for k 0..1
+        box at=w*0.37,y-w*0.03+w*0.09*k,w*(0.1+0.045*k)*(1-2*odd(j))+w*0.09*floor(j/2)*(1-2*odd(j)) size=w*0.022,w*0.055,w*0.055 turn=0,45,0 color=pick(j+k,paint1,color,paint2,color)
+      end
+    end
+    box at=w*0.36,y-w*0.085,w*0.26 size=w*0.05,w*0.03,w*0.32 round=w*0.008 pair color=paint2
+  else
+    loft 0,b,w*0.2 rect=w*0.26,w*0.24,w*0.06 0,y*0.35,w*0.2 rect=w*0.25,w*0.23,w*0.07 0,y,w*0.19 rect=w*0.3,w*0.29,w*0.07 pair color=color
+    box at=0,b+w*0.1+w*0.055*i,w*0.2 size=w*0.29,w*0.035,w*0.275 round=w*0.012 copies=2 pair color=pick(i,paint1,paint3)
+    // kilt
+    loft 0,y*0.5,0 rect=w*0.52,w*0.86,w*0.07 0,y*0.85,0 rect=w*0.47,w*0.8,w*0.07 0,y+w*0.1,0 rect=w*0.42,w*0.7,w*0.07 straight color=color
+    for f 0..3
+      let a = 90*f
+      let m = 4-odd(f)*2
+      for k 0..1
+        for j 0..m-1+k
+          let z = w*0.16*(j-(m-1+k)/2)
+          let r = w*(0.25-0.012*k+0.17*odd(f))
+          box at=r*cos(a)-z*sin(a),y*0.68+w*0.085*k,r*sin(a)+z*cos(a) size=w*0.03,w*0.075,w*0.075 turn=4,45,a color=pick(j+k,paint1,color,paint2)
+        end
+      end
+    end
+    box at=0,y*0.52,0 size=w*0.55,w*0.045,w*0.89 round=w*0.012 color=paint2
+  end
+  // feet with cut toes
+  loft w*0.12,b,w*0.23 rect=w*0.2,w*0.2,w*0.04 w*0.12,b+w*0.07,w*0.23 rect=w*0.18,w*0.18,w*0.04 color=color
+  hull w*(0.12+0.05*sit),b,w*0.14 w*(0.12+0.05*sit),b,w*0.33 w*(0.36+0.08*sit),b,w*0.13 w*(0.36+0.08*sit),b,w*0.35 w*(0.36+0.08*sit),b+w*0.045,w*0.135 w*(0.36+0.08*sit),b+w*0.045,w*0.345 w*(0.14+0.1*sit),b+w*0.13,w*0.17 w*(0.14+0.1*sit),b+w*0.13,w*0.3 round=w*0.01 pair color=color
+  cut box at=w*(0.37+0.08*sit),b+w*0.058,w*(0.18+0.042*i) size=w*0.1,w*0.09,w*0.01 copies=4 pair color=dark
+  // trunk: broad, square shoulders
+  loft -w*0.02,y,0 rect=w*0.4,w*0.66,w*0.08 0,y+w*0.2,0 rect=w*0.42,w*0.66,w*0.09 0,y+w*0.42,0 rect=w*0.44,w*0.8,w*0.09 -w*0.01,y+w*0.52,0 rect=w*0.38,w*0.8,w*0.1 -w*0.01,y+w*0.57,0 rect=w*0.28,w*0.5,w*0.09 color=color
+  // arms, close to the body
+  ball at=-w*0.0,y+w*0.44,w*0.4 size=w*0.27,w*0.24,w*0.22 pair color=color
+  if hands==bowl
+    tube 0,y+w*0.44,w*0.41 w*0.0,y+w*0.28,w*0.435 w*0.03,y+w*0.15,w*0.42 w*0.17,y+w*0.16,w*0.33 w*0.3,y+w*0.2,w*0.19 r=w*0.095,w*0.09,w*0.085,w*0.075,w*0.055 pair color=color
+    ring r=w*0.082 thick=w*0.026,w*0.07 at=w*0.16,y+w*0.158,w*0.335 aim=1,0.25,-0.85 pair color=paint1
+    lathe 0,0 w*0.075,0 w*0.085,w*0.02 w*0.15,w*0.075 w*0.175,w*0.15 w*0.18,w*0.175 w*0.15,w*0.175 w*0.135,w*0.12 w*0.08,w*0.055 0,w*0.045 at=w*0.37,y+w*0.13,0 color=color
+    ring r=w*0.165 thick=w*0.03,w*0.035 at=w*0.37,y+w*0.295,0 color=paint2
+    ball at=w*0.37+w*0.165*cos(24*i),y+w*0.24,w*0.165*sin(24*i) size=w*0.03 copies=15 color=paint1
+    ball at=w*0.37,y+w*0.235,0 size=w*0.27,w*0.12,w*0.27 color=paint3
+    tube w*0.28,y+w*0.215+w*0.028*(i-1.5),w*0.2 w*0.42,y+w*0.21+w*0.034*(i-1.5),w*0.195 w*0.51,y+w*0.205+w*0.03*(i-1.5),w*0.125 r=w*0.021,w*0.021,w*0.014 copies=4 pair color=color
+  else
+    tube 0,y+w*0.44,w*0.41 w*0.0,y+w*0.3,w*0.435 w*0.05,y+w*0.18,w*0.42 w*0.19,y+w*0.21,w*0.33 w*0.265,y+w*0.27,w*0.19 r=w*0.095,w*0.09,w*0.088,w*0.075,w*0.055 pair color=color
+    ring r=w*0.082 thick=w*0.026,w*0.07 at=w*0.19,y+w*0.21,w*0.33 aim=1,0.3,-1.3 pair color=paint1
+    hull w*0.19,y+w*0.21,w*0.21 w*0.19,y+w*0.34,w*0.2 w*0.27,y+w*0.225,w*0.2 w*0.27,y+w*0.335,w*0.19 w*0.19,y+w*0.24,w*0.08 w*0.19,y+w*0.35,w*0.08 w*0.262,y+w*0.24,w*0.09 w*0.262,y+w*0.345,w*0.09 round=w*0.012 pair color=color
+    tube w*0.262,y+w*0.245+w*0.031*i,w*0.11 w*0.27,y+w*0.25+w*0.032*i,w*0.06 w*0.245,y+w*0.255+w*0.032*i,w*0.018 r=w*0.018,w*0.018,w*0.014 copies=4 pair color=color
+    tube w*0.265,y+w*0.34,w*0.16 w*0.272,y+w*0.385,w*0.12 w*0.25,y+w*0.4,w*0.09 r=w*0.022,w*0.021,w*0.014 pair color=color
+  end
+  // collar of beads with a hanging disc
+  for j 0..1
+    ball at=w*(0.03+(0.2+0.03*j)*cos(12*i-78)),y+w*(0.53-0.065*j-0.05*cos(12*i-78)),w*(0.25+0.05*j)*sin(12*i-78) size=w*0.052,w*0.06,w*0.052 copies=14 color=pick(i+j,color,paint3,color,paint1)
+  end
+  cyl at=w*0.235,y+w*0.36,0 r=w*0.062 height=w*0.05 aim=front round=w*0.008 color=paint3
+  ball at=w*0.26,y+w*0.36,0 size=w*0.04,w*0.05,w*0.05 color=paint1
+  // belt and loincloth
+  box at=-w*0.005,y+w*0.13,0 size=w*0.46,w*0.09,w*0.73 round=w*0.02 color=color
+  box at=w*0.225,y+w*0.13,w*0.1*(i-3) size=w*0.03,w*0.06,w*0.065 round=w*0.01 copies=7 color=pick(i,paint1,paint2)
+  box at=-w*0.03,y+w*0.13,w*0.37 size=w*0.3,w*0.05,w*0.03 round=w*0.01 pair color=paint1
+  let ax = w*mix(0.285,0.48,sit)
+  hull ax-w*0.12,y+w*(0.13-0.02*sit),w*0.06 ax-w*0.12,y+w*(0.13-0.02*sit),-w*0.06 ax+w*0.0,y+w*0.06,w*0.07 ax+w*0.0,y+w*0.06,-w*0.07 ax+w*0.03,b+w*0.06,w*0.105 ax+w*0.03,b+w*0.06,-w*0.105 ax-w*0.12,b+w*0.06,w*0.105 ax-w*0.12,b+w*0.06,-w*0.105 round=w*0.01 color=color
+  let ay = y*0.55+b*0.4
+  use glyph size=w*0.125 deep=w*0.03 seed=seed+2 at=ax+w*0.004,ay,0 color=paint3
+  cut box at=ax+w*0.035,b+w*0.075,w*0.036*(i-2.5) size=w*0.05,w*0.07,w*0.008 copies=6 color=dark
+  // the back: a cloak with a carved field and a fringe
+  hull -w*0.2,y+w*0.5,w*0.34 -w*0.2,y+w*0.5,-w*0.34 -w*0.24,y+w*0.44,w*0.36 -w*0.24,y+w*0.44,-w*0.36 -w*0.24,y+w*0.0,w*0.39 -w*0.24,y+w*0.0,-w*0.39 -w*0.12,y+w*0.0,w*0.39 -w*0.12,y+w*0.0,-w*0.39 -w*0.12,y+w*0.44,w*0.36 -w*0.12,y+w*0.44,-w*0.36 round=w*0.012 color=color
+  use carved_panel size=w*0.6 height=w*0.38 deep=w*0.03 kind=serpent at=-w*0.235,y+w*0.25,0 turn=0,0,180 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+  box at=-w*0.24,y+w*0.03,w*0.072*(i-4.5) size=w*0.035,w*0.08,w*0.05 round=w*0.008 copies=10 color=pick(i,paint1,color,paint2,color)
+  if head>0
+    cyl base at=0,y+w*0.52,0 r=w*0.17 height=w*0.1 color=color
+    use carved_head wide=w*0.86 height=w*0.78 deep=w*0.7 teeth=teeth rings=rings beard=beard seed=seed side=steps back=signs at=0,y+w*0.565,0 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+    if crown>0
+      use headdress wide=w*0.9 deep=w*0.74 height=w*0.72 at=0,y+w*1.33,0 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+    end
+  end
+end
+
+def totem_block "a pillar of carved blocks: a stepped foot, key bands, great heads, a figure and a feather crown, carved on all four sides; heads=0 to 3, figure=0 ends it with the last head" wide=0.6 heads=1 figure=1 crown=1 pose=seated hands=bowl seed=1 color=idol_stone paint1=idol_ochre paint2=idol_red paint3=idol_green dark=idol_dark
+  color idol_stone #74766d rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#5e6159 every=0.07 amount=0.33
+  color idol_ochre #a8854f rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#6d695b every=0.045 amount=0.55
+  color idol_red #8d5441 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#625b53 every=0.045 amount=0.55
+  color idol_green #517464 rough=0.95 surface=rough size=0.014 depth=0.0014 patches=#59625b every=0.045 amount=0.55
+  color idol_dark #353934 rough=0.98
+  let w = wide
+  box base size=w*1.34,w*0.13,w*1.4 round=w*0.02 color=color
+  box base at=0,w*0.12,0 size=w*1.18,w*0.08,w*1.26 round=w*0.015 color=color
+  use carved_band wide=w*1.1 long=w*1.0 height=w*0.16 n=7 out=w*0.022 at=0,w*0.19,0 color=color key=color dark=dark
+  let y0 = w*0.34
+  let hh = w*1.0
+  if heads>0
+    for j 0..heads-1
+      use carved_head wide=w height=hh deep=w*0.88 teeth=1-odd(j) rings=1-odd(j) bar=odd(j) seed=seed+j*3 side=pick(j,serpent,steps,signs) back=pick(j,sun,signs,serpent) at=0,y0+hh*j,0 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+    end
+  end
+  let y1 = y0+hh*heads
+  if figure>0
+    use carved_figure wide=w*0.96 pose=pose hands=hands crown=crown seed=seed+2 at=0,y1-w*0.01,0 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+  else
+    if crown>0
+      use headdress wide=w deep=w*0.88 height=w*0.85 at=0,y1-w*0.005,0 color=color paint1=paint1 paint2=paint2 paint3=paint3 dark=dark
+    end
+  end
+end
