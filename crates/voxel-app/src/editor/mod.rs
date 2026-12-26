@@ -912,6 +912,8 @@ impl EditorApp {
             (config.width, config.height),
             workers,
         );
+        // The screens over the world end each frame.
+        eng.renderer.more_orders = true;
         let sp = self.st.world.spawn_point;
         eng.camera.pos = WorldPos::from_metres(DVec3::from_array(sp) + DVec3::new(0.0, 4.0, 0.0));
         let egui_ctx = egui::Context::default();
@@ -2986,7 +2988,7 @@ impl EditorApp {
                 pixels_per_point: ppp,
             },
         );
-        queue.submit([enc.finish()]);
+        eng.renderer.clock.close(queue, enc);
         g.painter.free_textures(&g.textures);
         g.textures.clear();
         if !captures.is_empty() {
@@ -3058,10 +3060,7 @@ impl EditorApp {
         queue.present(frame);
         let cpu_ms = cpu_start.elapsed().as_secs_f64() * 1e3;
         let got = eng.renderer.poll();
-        if got {
-            let total: f64 = eng.renderer.timers.latest().iter().map(|p| p.ms).sum();
-            eng.renderer.update_scale(total);
-        }
+        eng.renderer.steer(got);
         self.st.profiler.record(dt * 1e3, cpu_ms, eng);
 
         self.apply_actions();

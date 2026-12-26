@@ -6,10 +6,15 @@
 //! of 8 px between a floor and a ceiling given relative to the preset's
 //! internal size; the width follows the aspect ratio.
 //!
-//! * Down: model based. GPU time is close to proportional to pixel count, so
-//!   one step jumps to `h * sqrt(target / ms)` instead of creeping. Samples
-//!   that were rendered before the last change are ignored (`latency`), so a
-//!   spike is corrected once, within `latency + 2` frames.
+//! * Model: a frame costs a fixed part (the upscaler and the copy to the
+//!   screen work at the output's size: a third to a half on an M1) and a
+//!   part proportional to the pixels traced. Every change of size measures
+//!   the two apart a little better.
+//! * Down: one step jumps to the size the model says fits instead of
+//!   creeping. Samples that were rendered before the last change are ignored
+//!   (`latency`), and one slow frame alone is none of the picture's doing:
+//!   it takes two in a row, so a spike is corrected once, within
+//!   `latency + 2` frames.
 //! * Up: slow and conditional. Needs `up_samples` consecutive samples under
 //!   `raise_below * target`, and the predicted time at the new size must stay
 //!   under `up_headroom * target`. If an increase is followed by a decrease
@@ -50,6 +55,12 @@ const UP_HEADROOM: f64 = 0.93;
 const UP_SAMPLES: u32 = 20;
 const UP_SAMPLES_MAX: u32 = 320;
 const MAX_UP_PX: u32 = 24;
+/// The fixed part of a frame before it is measured, as a share of the target.
+const FIXED_GUESS: f64 = 0.3;
+/// It never counts for more than this share of the target.
+const FIXED_MAX: f64 = 0.65;
+/// Sizes must differ by this share of the pixels to tell the parts apart.
+const FIXED_LEARN: f64 = 0.06;
 /// A decrease this soon after an increase counts as an oscillation.
 const OSC_WINDOW: u32 = 90;
 
@@ -70,6 +81,13 @@ pub struct DynRes {
     up_count: u32,
     up_need: u32,
     since_up: u32,
+    /// The part of a frame's time that does not depend on the size, ms.
+    fixed: f64,
+    /// The sample before the newest one.
+    prev_ms: f64,
+    /// Size and time just before the last change, and samples since.
+    before: Option<(f64, f64)>,
+    settled: u32,
 }
 
 impl DynRes {
@@ -98,6 +116,10 @@ impl DynRes {
             up_count: 0,
             up_need: UP_SAMPLES,
             since_up: u32::MAX / 2,
+            fixed: cfg.target_ms as f64 * FIXED_GUESS,
+            prev_ms: 0.0,
+            before: None,
+            settled: 0,
         }
     }
 
@@ -133,7 +155,35 @@ impl DynRes {
         self.cfg.target_ms
     }
 
+    /// Share of the pixels that brings a frame of `ms` to `aim`.
+    fn pixels_for(&self, ms: f64, aim: f64) -> f64 {
+        let fixed = self.fixed.min(ms * 0.9);
+        ((aim - fixed) / (ms - fixed)).max(0.0)
+    }
+
+    /// Tell the fixed part from the rest by what the last change did.
+    fn learn(&mut self) {
+        self.settled += 1;
+        // The time after the change must have settled first.
+        if self.settled < 4 {
+            return;
+        }
+        let Some((h0, ms0)) = self.before.take() else { return };
+        let (p0, p1) = (h0 * h0, (self.h as f64).powi(2));
+        if (p0 / p1 - 1.0).abs() < FIXED_LEARN {
+            return;
+        }
+        let per_pixel = (ms0 - self.ema) / (p0 - p1);
+        let most = self.cfg.target_ms as f64 * FIXED_MAX;
+        let fixed = (self.ema - per_pixel * p1).clamp(0.0, most);
+        self.fixed += 0.4 * (fixed - self.fixed);
+    }
+
     fn set_h(&mut self, h: u32) {
+        if h != self.h {
+            self.before = Some((self.h as f64, self.ema));
+            self.settled = 0;
+        }
         self.h = h.clamp(self.min_h, self.max_h);
         self.cooldown = self.cfg.latency;
         self.fresh = true;
@@ -150,14 +200,21 @@ impl DynRes {
             self.cooldown -= 1;
             return false;
         }
-        self.ema = if self.fresh { gpu_ms } else { 0.6 * gpu_ms + 0.4 * self.ema };
-        self.fresh = false;
+        if self.fresh {
+            // The first sample of a new size waits for its second.
+            (self.fresh, self.prev_ms, self.ema) = (false, gpu_ms, 0.0);
+            return false;
+        }
+        let ms = gpu_ms.min(self.prev_ms);
+        self.prev_ms = gpu_ms;
+        self.ema = if self.ema == 0.0 { ms } else { 0.6 * ms + 0.4 * self.ema };
+        self.learn();
         let target = self.cfg.target_ms as f64;
         let ema = self.ema;
         let h = self.h as f64;
 
         if ema > target * LOWER_ABOVE && self.h > self.min_h {
-            let factor = (target * LOWER_AIM / ema).sqrt().clamp(0.5, 1.0);
+            let factor = self.pixels_for(ema, target * LOWER_AIM).sqrt().clamp(0.5, 1.0);
             let mut new_h = round_step(h * factor);
             if new_h >= self.h {
                 new_h = self.h - STEP.min(self.h - STEP);
@@ -172,7 +229,7 @@ impl DynRes {
         if ema < target * RAISE_BELOW && self.h < self.max_h {
             self.up_count += 1;
             if self.up_count >= self.up_need {
-                let want = (target * UP_HEADROOM / ema).sqrt();
+                let want = self.pixels_for(ema, target * UP_HEADROOM).sqrt();
                 let max_px = h * want - h;
                 let step_px = (max_px / STEP as f64).floor() as u32 * STEP;
                 if step_px >= STEP {
@@ -351,6 +408,34 @@ mod tests {
         run(&mut c, &gpu, 3000, 2, &mut trace);
         let changes = trace[1500..].windows(2).filter(|w| w[0] != w[1]).count();
         assert!(changes < 30, "{changes} changes in 1500 frames");
+    }
+
+    #[test]
+    fn a_large_fixed_part_is_learned_and_used() {
+        // The forest on an M1: half of a frame does not shrink.
+        let mut c = ctl();
+        let gpu = Gpu {
+            ms_at_base: 22.4,
+            fixed: 8.5,
+        };
+        let mut trace = vec![];
+        run(&mut c, &gpu, 900, 2, &mut trace);
+        let ms = gpu.ms(&c);
+        assert!((14.0 * 0.86..=14.0 * 1.03).contains(&ms), "{ms} ms at {}", c.scale());
+        // Under the target within half a second.
+        let slow = trace
+            .iter()
+            .position(|s| gpu.fixed + (gpu.ms_at_base - gpu.fixed) * (s * s) as f64 <= 14.42);
+        assert!(slow.unwrap() < 30, "{slow:?}");
+    }
+
+    #[test]
+    fn one_slow_frame_changes_nothing() {
+        let mut c = ctl();
+        for i in 0..300 {
+            c.update(if i % 50 == 25 { 45.0 } else { 12.5 });
+            assert_eq!(c.scale(), 1.0);
+        }
     }
 
     #[test]

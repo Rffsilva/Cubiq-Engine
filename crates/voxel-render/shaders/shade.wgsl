@@ -276,6 +276,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var col = vec3<f32>(0.0);
     switch frame.debug_view {
+// EXTRA {
+// Left out of the pipeline for ordinary frames (shaders::shade_lean): on an
+// M1 code that never runs still costs registers.
         case 1u: {
             col = select(vec3<f32>(0.0), n * 0.5 + 0.5, hit);
         }
@@ -317,13 +320,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
             col = g * ao;
         }
+// EXTRA }
         default: {
             if (hit && liquid) {
                 let vs = frame.levels[id_level(id)].voxel_size;
                 col = shade_water(d, t, n, albedo, lit, ao, vs);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);
-            } else if (hit && light.toon > 0.5) {
+            }
+// EXTRA {
+            else if (hit && light.toon > 0.5) {
                 // TOON: the drawn look on the world, as smooth_light.wgsl
                 // draws figures: two flat tones from a key light tied to
                 // the camera, the shade a tint, no gloss, hard-edged sun,
@@ -364,7 +370,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 col += albedo * (emission * GLOW_SCALE * light.glow);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);
-            } else if (hit) {
+            }
+// EXTRA }
+            else if (hit) {
                 let ndl = max(dot(n, frame.sun), 0.0);
                 let sky_amb = light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);
                 var diffuse = albedo;

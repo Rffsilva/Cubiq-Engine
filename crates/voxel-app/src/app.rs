@@ -330,10 +330,7 @@ impl App {
         eng.renderer.render(&view, size, &input);
         eng.renderer.ctx.queue.present(frame);
         let got = eng.renderer.poll();
-        if got {
-            let total: f64 = eng.renderer.timers.latest().iter().map(|p| p.ms).sum();
-            eng.renderer.update_scale(total);
-        }
+        eng.renderer.steer(got);
         if let Some(b) = &mut self.bench {
             let latest = eng.renderer.timers.latest().to_vec();
             let peak = &mut b.mem_peak;

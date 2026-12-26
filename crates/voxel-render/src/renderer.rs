@@ -11,6 +11,7 @@ use voxel_stream::gpu_layout::{LevelGpu, MAX_LEVELS};
 
 use crate::bloom::BloomPass;
 use crate::frame::*;
+use crate::frame_clock::FrameClock;
 use crate::gpu::GpuContext;
 use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
@@ -191,6 +192,11 @@ pub struct Renderer {
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
     pub timers: GpuTimers,
+    /// The GPU's time for whole frames, where the passes cannot all be timed.
+    pub clock: FrameClock,
+    /// The caller submits more for each frame after [`Renderer::render`]
+    /// (screens over the world) and closes [`Renderer::clock`] itself.
+    pub more_orders: bool,
     smooth_bound: bool,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
@@ -356,6 +362,7 @@ impl Renderer {
         }
         let mut flares = crate::flare::FlarePass::new(&ctx, output_format);
         flares.lifelike_work = settings.effects_work;
+        let clock = FrameClock::new(&ctx.adapter);
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
         let pick_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pick readback"),
@@ -379,6 +386,8 @@ impl Renderer {
             alone: false,
             grade: Grade::default(),
             timers,
+            clock,
+            more_orders: false,
             smooth_bound: false,
             output_format,
             frame_index: 0,
@@ -456,6 +465,21 @@ impl Renderer {
             && ctl.update(gpu_ms)
         {
             self.scale = ctl.size().1 as f32 / self.passes.images.output.1.max(1) as f32;
+        }
+    }
+
+    /// Dynamic resolution from what the GPU has finished: call once a frame
+    /// after [`Renderer::poll`], with what it returned. Follows the whole
+    /// frame's time where that is known, else the sum of the timed passes.
+    pub fn steer(&mut self, new_timings: bool) {
+        let finished = self.clock.take();
+        if self.clock.exact() {
+            for f in finished {
+                self.update_scale(f.ms);
+            }
+        } else if new_timings {
+            let total = self.timers.latest().iter().map(|p| p.ms).sum();
+            self.update_scale(total);
         }
     }
 
@@ -757,7 +781,8 @@ impl Renderer {
             split.cut(&mut enc, "gi resolve");
         }
         let t = self.timers.pass("shade");
-        p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
+        let lean = input.debug_view == 0 && self.light.toon <= 0.5;
+        p.shade(&mut enc, parity, size, lean, self.timers.compute_writes(t));
         split.cut(&mut enc, "shade");
         if people {
             let t = self.timers.pass("smooth probe");
@@ -867,7 +892,12 @@ impl Renderer {
             self.pick_ray = (input.camera, pixel_dir((f, r, u), px, size));
         }
         self.timers.resolve(&mut enc);
-        let index = self.ctx.queue.submit([enc.finish()]);
+        self.clock.sent();
+        let index = if self.more_orders {
+            self.ctx.queue.submit([enc.finish()])
+        } else {
+            self.clock.close(&self.ctx.queue, enc)
+        };
         self.timers.after_submit();
         if let Some(s) = &mut self.strands {
             s.after_submit();
