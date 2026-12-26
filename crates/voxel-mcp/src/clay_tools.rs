@@ -59,7 +59,7 @@ pub struct ModelLanguageArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LookArgs {
-    /// voxels, smooth_characters or smooth. Leave out to only look.
+    /// voxels, blocky, lifelike, smooth_characters or smooth. Leave out to only look.
     #[serde(default)]
     pub look: Option<clay::Look>,
 }
@@ -498,7 +498,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "The game's look: whether its models are shown in voxels or smooth. `voxels` (the usual): everything in voxels, characters too. `smooth_characters`: people and creatures (a `person`, or joints and a `head`) as smooth skins that bend, things in voxels. `smooth`: things too. The world itself is always voxels. A line `output voxels` or `output smooth` in a model's text goes before the look. Without `look` it says what the game has and which models are shown how; with it, it changes the look and shows the saved models that way, for up to about a minute: when `left` names some, call it again. Example: {\"look\": \"smooth_characters\"}.",
+        description = "The game's look: whether its models are shown in voxels or smooth. `voxels` (the usual): everything in voxels, characters too. `blocky`: the same, with every `person` drawn in plain boxes (simple face, flat colours, clean clothes that armour fits over); `lifelike`: the same, with every `person` a real body cut into small cubes. `smooth_characters`: people and creatures (a `person`, or joints and a `head`) as smooth skins that bend, things in voxels. `smooth`: things too. The world itself is always voxels. A line `output voxels blocky`, `output voxels lifelike`, `output voxels` or `output smooth` in a model's text goes before the look. Without `look` it says what the game has and which models are shown how; with it, it changes the look and shows the saved models that way, for up to about a minute: when `left` names some, call it again. Example: {\"look\": \"smooth_characters\"}.",
         annotations(destructive_hint = false, idempotent_hint = true)
     )]
     async fn project_look(&self, Parameters(a): Parameters<LookArgs>) -> Result<Json<clay::Looks>, ToolError> {
@@ -526,7 +526,7 @@ impl VoxelServer {
                     notes.push(format!("{n} stays in voxels: {e}"));
                     continue;
                 }
-                self.session_call(move |s| s.clay_reshow(&n, &b)).await?;
+                notes.extend(self.session_call(move |s| s.clay_reshow(&n, &b)).await?);
             }
             out = self.session_call(|s| s.project_look(None)).await?;
             out.notes.extend(notes);
@@ -536,7 +536,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "See a 3D model as a picture and in words, without saving anything: a saved Clay model (name), a Clay text (source), or a model file in the project (file: .glb, .gltf, .obj) to learn how it is built. The report gives a verdict, problems with fixes, how many there are of each part, size, colours with their share, every part with its place, size and colour, and the model drawn in letters from the front and side. `part` looks closely at one part, `fine: true` shows pores, veins and scratches (up to 3 sides, slower), `style` shows it in another art style. Example: {\"name\": \"demon\", \"part\": \"head\", \"yaw\": [0, 40]}.",
+        description = "See a 3D model as a picture and in words, without saving anything: a saved Clay model (name), a Clay text (source), or a model file in the project (file: .glb, .gltf, .obj) to learn how it is built. The report gives a verdict, problems with fixes, how many there are of each part, size, colours with their share, every part with its place, size and colour, and the model drawn in letters from the front and side. `part` looks closely at one part, `fine: true` shows pores, veins and scratches (up to 3 sides, slower), `style` shows it in another art style. A person that the game draws in plain boxes is shown so. Example: {\"name\": \"demon\", \"part\": \"head\", \"yaw\": [0, 40]}.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<ModelLooked>()
     )]
@@ -554,6 +554,9 @@ impl VoxelServer {
             } else {
                 None
             };
+            let game = self
+                .session_call(|s| Ok(s.project_info().map(|p| p.look).unwrap_or_default()))
+                .await?;
             let label = format!("clay-look-{}", a.name.as_deref().unwrap_or("model"));
             let (img, words) = away(move || {
                 let mut baked = None;
@@ -566,7 +569,12 @@ impl VoxelServer {
                     }
                     (_, text) => {
                         let m = clay::parse(text.as_deref().unwrap_or_default(), a.style.as_deref())?;
-                        let (m, mesh, r) = clay::look(&m);
+                        // As the game shows it, unless asked for more than that.
+                        let (m, mesh, r) = if a.fine || a.style.is_some() {
+                            clay::look(&m)
+                        } else {
+                            clay::shown(&m, game)?
+                        };
                         if a.fine && !mesh.faces.is_empty() {
                             baked = Some(voxel_clay::bake::bake(&m, Fine::default(), 90_000, 2048));
                         }

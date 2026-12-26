@@ -2,7 +2,7 @@
 
 use glam::{DQuat, DVec3};
 use voxel_kata::body::{Body, Bone, stem};
-use voxel_kata::change::{clear_floor, onto};
+use voxel_kata::change::{clear_floor, clear_head, onto};
 use voxel_kata::curve::fit;
 use voxel_kata::eyes::Sight;
 use voxel_kata::lang::arc;
@@ -83,7 +83,8 @@ pub fn clip(rig: &Rig, kata: &Kata, stays: bool) -> (Clip, Vec<String>) {
 }
 
 /// [`clip`] for a rig whose parts' sizes are known (metres, by the part's
-/// place in the rig): an animal's belly then lies on the floor, not in it.
+/// place in the rig): an animal's belly then lies on the floor, not in it,
+/// and a person's hands go around a big head.
 pub fn clip_sized(rig: &Rig, kata: &Kata, stays: bool, size: &dyn Fn(usize) -> Option<DVec3>) -> (Clip, Vec<String>) {
     let mut m = kata.motion(60.0);
     play::settle(&mut m);
@@ -294,7 +295,8 @@ pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<
 
 fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> Option<DVec3>, step: Option<f64>) -> (Clip, Vec<String>) {
     let own = body_of(rig);
-    let animal = own.is_some() && m.body.kind != "human";
+    let known = own.is_some();
+    let animal = known && m.body.kind != "human";
     let mut m = match own {
         Some(mut b)
             if b.bones
@@ -307,14 +309,18 @@ fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> 
         }
         _ => m.clone(),
     };
-    if animal {
+    if known {
         let mut bulk = vec![None; m.body.bones.len()];
         for (i, p) in rig.parts.iter().enumerate() {
             if let Some(b) = bone_of(rig, &m.body, &p.name) {
                 bulk[b] = size(i).map(|s| (DVec3::from_array(p.offset), s / 2.0));
             }
         }
-        clear_floor(&mut m, &bulk);
+        if animal {
+            clear_floor(&mut m, &bulk);
+        } else {
+            clear_head(&mut m, &bulk);
+        }
     }
     let body = &m.body;
     let bones: Vec<Option<usize>> = rig.parts.iter().map(|p| bone_of(rig, body, &p.name)).collect();

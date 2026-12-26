@@ -3,6 +3,7 @@
 //! body of rods that goes with it is what the rest of the engine uses.
 
 pub mod armour;
+pub mod blocky;
 pub mod folds;
 pub mod gear;
 pub mod hair;

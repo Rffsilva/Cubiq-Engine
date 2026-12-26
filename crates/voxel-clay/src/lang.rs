@@ -2105,6 +2105,10 @@ impl Reader {
                 for w in &l.words[2..] {
                     let (k, v) = w.split_once('=').unwrap_or((w, ""));
                     match k {
+                        "blocky" | "lifelike" if !self.model.smooth && v.is_empty() => {
+                            self.model.blocky = Some(k == "blocky");
+                            continue;
+                        }
                         "clean" | "colours" if self.model.smooth => {
                             return fault(
                                 l,
@@ -2136,7 +2140,7 @@ impl Reader {
                         _ if !self.model.smooth => {
                             return fault(
                                 l,
-                                format!("output voxels knows clean= and colours=, not '{w}'"),
+                                format!("output voxels knows blocky, lifelike, clean= and colours=, not '{w}'"),
                                 "for example: output voxels clean=0.5 colours=12",
                             );
                         }

@@ -363,7 +363,10 @@ you write one: `{"example": "real"}` has the guide and every name,
 (tool `project_look`; voxels unless it was changed). `voxels`: cubes like the
 world's. `smooth`: one skin with fine pictures on it that bends at
 the joints, for people and other things that move and are seen up close.
-The rest of the text is the same for both. In a smooth model parts that
+`voxels blocky` draws a `person` in plain boxes with a simple face, flat
+colours and clean clothes that armour fits over, `voxels lifelike` as a real
+body cut into small cubes; without either word the game decides.
+The rest of the text is the same for all. In a smooth model parts that
 `melt` bend softly where they meet, others turn stiffly; `cling` on a part
 makes it bend with a `person`'s body under it, as cloth does. Arms that hang
 against the body are worked out held away from it, so they do not stick.
