@@ -167,6 +167,14 @@ pub enum SimEvent {
         entity: EntityId,
         speed: f64,
     },
+    /// A joint was pulled apart (its `strength`) and is gone.
+    JointBroke {
+        joint: u32,
+        name: String,
+        a: EntityId,
+        b: Option<EntityId>,
+        pos: [f64; 3],
+    },
     /// A walking character reached where it was sent (or, following,
     /// came close enough).
     Arrived {
@@ -310,6 +318,11 @@ pub struct Sim {
     /// Slow motion for everything, a place or chosen entities
     /// (`game.time_scale`).
     pub slows: crate::time::Slows,
+    /// What holds bodies together, by number.
+    pub joints: BTreeMap<u32, crate::joint::Joint>,
+    pub(crate) next_joint: u32,
+    /// How bodies move (`game.set_physics`).
+    pub physics: crate::solver::Physics,
 }
 
 /// A walk waiting for its path search to finish.
@@ -350,6 +363,9 @@ impl Sim {
             later_events: Vec::new(),
             nav_budget: NAV_BUDGET,
             slows: Default::default(),
+            joints: BTreeMap::new(),
+            next_joint: 1,
+            physics: Default::default(),
         }
     }
 
@@ -721,7 +737,7 @@ impl Sim {
         let w = bw.w;
         // Awake bodies wake the sleeping ones they touch.
         for i in 0..bodies.len() {
-            if bodies[i].1.sleeping || bodies[i].1.fixed {
+            if bodies[i].1.sleeping || bodies[i].1.fixed || bodies[i].1.exact {
                 continue;
             }
             let (p, r) = (bodies[i].1.pos, bodies[i].1.radius);
@@ -731,7 +747,11 @@ impl Sim {
                 }
             }
         }
+        let solved = self.solve_joined(w, &mut bodies, &body_slow, &mut events);
         for i in 0..bodies.len() {
+            if solved[i] {
+                continue;
+            }
             let (before, rest) = bodies.split_at_mut(i);
             let (cur, after) = rest.split_first_mut().unwrap();
             let me = &mut cur.1;
@@ -749,7 +769,7 @@ impl Sim {
             if slow == 0.0 {
                 continue;
             }
-            me.step(w, &others, DT * slow);
+            me.step_with(w, &others, DT * slow, self.physics.gravity);
             let dv = (me.vel - v0).length();
             if dv > IMPACT_SPEED && v0.length() > IMPACT_SPEED {
                 events.push(SimEvent::Impact { entity: cur.0, speed: dv });
@@ -763,7 +783,7 @@ impl Sim {
             }
             if let Some(e) = self.entities.get_mut(&id) {
                 if !b.fixed {
-                    e.pos = b.pos.to_array();
+                    e.pos = b.entity_pos().to_array();
                     e.rot = Some(b.rot.to_array());
                 }
                 e.body = Some(b);

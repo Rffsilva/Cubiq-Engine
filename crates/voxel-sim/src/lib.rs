@@ -13,19 +13,25 @@ pub mod collide;
 pub mod controller;
 pub mod drawn;
 pub mod entity;
+pub mod exact;
 pub mod hit;
+pub mod joint;
+pub mod joined;
 pub mod nav;
 pub mod platform;
 pub mod projectile;
 pub mod sim;
+pub mod solver;
 pub mod time;
 
 pub use collide::{Aabb, VoxelWorld};
 pub use controller::{CharacterParams, CharacterState, Input, MoveEffect, Moves};
 pub use entity::{Attachment, Collapse, Entity, EntityId, LevelEntity};
 pub use hit::{ActionKind, Hit, Pointer, PointerButton, PointerPhase};
+pub use joint::{Joint, JointKind, JointSpec, Motor};
 pub use nav::{NavParams, NavPath, Waypoint};
 pub use sim::{PlayerId, Sim, SimEvent};
+pub use solver::Physics;
 pub use time::{Slow, Slows};
 
 /// Simulation steps per second.
