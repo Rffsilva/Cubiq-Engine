@@ -21,9 +21,15 @@ pub const MATERIALS_FORMAT: u32 = 1;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Look {
-    /// All of it in voxels, characters too.
+    /// All of it in voxels, characters too, people as the engine usually
+    /// makes them.
     #[default]
     Voxels,
+    /// All of it in voxels, people in plain boxes: simple faces, flat
+    /// colours, clothes with clean lines.
+    Blocky,
+    /// All of it in voxels, people as real bodies cut into small cubes.
+    Lifelike,
     /// People and creatures smooth, things in voxels.
     SmoothCharacters,
     /// Characters and things smooth, in a world of voxels.

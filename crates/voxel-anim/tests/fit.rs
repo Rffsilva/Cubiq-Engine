@@ -360,3 +360,36 @@ fn a_clip_is_held_and_goes_on() {
     a.go(&rig, run, 1.3);
     assert_ne!(a.local_pose(&rig, 1.3), two);
 }
+
+#[test]
+fn raised_hands_go_around_a_big_head() {
+    let rig = builtin_rig("human").unwrap();
+    let head = rig.part_index("head").unwrap();
+    let kata = voxel_kata::parse(moves::source("cheer").unwrap()).unwrap();
+    let most = |wide: f64| {
+        let size = |i: usize| {
+            Some(match rig.parts[i].name.as_str() {
+                "head" => DVec3::new(wide, wide, wide),
+                "hand_l" | "hand_r" => DVec3::splat(0.12),
+                _ => DVec3::splat(0.1),
+            })
+        };
+        let c = clip_sized(&rig, &kata, true, &size).0;
+        // How deep a hand's middle gets into the head's box.
+        let mut deep = 0.0f64;
+        for f in 0..=(c.length * 30.0) as usize {
+            let pose = rig.pose(&rig.sample(&c, f as f64 / 30.0));
+            for h in ["hand_l", "hand_r"] {
+                let hand = pose[rig.part_index(h).unwrap()].centre;
+                let q = (pose[head].rot.inverse() * (hand - pose[head].centre)).abs();
+                deep = deep.max(wide / 2.0 - q.max_element());
+            }
+        }
+        (deep, c)
+    };
+    let (deep, big) = most(0.5);
+    assert!(deep < 0.03, "a hand is {deep:.3} m in the head");
+    // A slim head changes nothing.
+    assert_eq!(most(0.15).1.tracks, clip(&rig, &kata, true).0.tracks);
+    assert_ne!(big.tracks, clip(&rig, &kata, true).0.tracks);
+}

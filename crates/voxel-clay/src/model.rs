@@ -36,6 +36,9 @@ pub struct Model {
     pub smooth: bool,
     /// The text says itself how to show it; otherwise the game does.
     pub told: bool,
+    /// People in voxels drawn in plain boxes, or as real bodies cut into cubes;
+    /// None when the text does not say.
+    pub blocky: Option<bool>,
     /// `output smooth size=1024 faces=12000`: dots along its picture and
     /// faces of its finest copy, when the text chooses them.
     pub smooth_size: Option<usize>,
@@ -96,6 +99,7 @@ impl Model {
             figures: vec![],
             smooth: false,
             told: false,
+            blocky: None,
             smooth_size: None,
             smooth_faces: None,
             clean: 1.0,

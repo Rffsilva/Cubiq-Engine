@@ -23,8 +23,6 @@ pub struct BenchTaskInfo {
     /// The starter template the task's project begins with, if any.
     pub starts_from: Option<String>,
     pub max_points: u32,
-    /// What is scored, with points.
-    pub checks: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -41,7 +39,7 @@ pub struct BenchScoreArgs {
 
 const HOW: &str = "The agent benchmark measures how well an AI makes games with Cubiq. Each task is a brief, a starting project and scored checks. \
 To attempt one: `cubiq agent-bench setup <task> <folder>` makes the starting project; work in it through the MCP tools \
-(set CUBIQ_CALL_LOG=<file> on the server to measure the effort); agent_bench_score {\"task\": ...} or `cubiq agent-bench score <task> <folder>` scores it. \
+(set CUBIQ_CALL_LOG=<file> on the server to measure the effort); when the game is finished, agent_bench_score {\"task\": ...} or `cubiq agent-bench score <task> <folder>` scores it. \
 `cubiq agent-bench replay` runs every task's reference solution (CI does this); scripts/agent-bench.sh runs a live agent on every task.";
 
 fn bad(e: String) -> ToolError {
@@ -51,7 +49,7 @@ fn bad(e: String) -> ToolError {
 #[tool_router(router = agentbench_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "The agent benchmark's tasks: game-making briefs with automatic scores (what is checked and for how many points), easiest first. Use it to see what a good result for a typical request looks like, or to attempt a task and score it with agent_bench_score.",
+        description = "The agent benchmark's tasks: game-making briefs with automatic scores, easiest first. What is checked is not told before a game is scored, so a score measures the maker, not a list ticked off. Attempt a task, finish it, then score it with agent_bench_score.",
         annotations(read_only_hint = true)
     )]
     async fn agent_bench_list(&self) -> Result<Json<BenchTaskList>, ToolError> {
@@ -62,7 +60,6 @@ impl VoxelServer {
                 .into_iter()
                 .map(|t| BenchTaskInfo {
                     max_points: t.max_points(),
-                    checks: t.checks.iter().map(|c| format!("{} ({} points)", c.name, c.points)).collect(),
                     starts_from: t.start.template.clone(),
                     id: t.id,
                     title: t.title,

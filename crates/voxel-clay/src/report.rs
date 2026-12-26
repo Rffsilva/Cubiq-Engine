@@ -232,6 +232,15 @@ pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
     r
 }
 
+/// The same for a model shown by a drawing of its own, whose shapes are not
+/// those of the text: only what the drawing and the text's parts say.
+pub fn report_drawn(m: &Mesh, names: &[String], model: &Model) -> Report {
+    let mut r = report(m, names, None);
+    r.name = model.name.clone();
+    counts(&mut r, model);
+    r
+}
+
 /// Where it differs from real things of its kind: the kind the text names
 /// with `meant kind=`, or the one that the model is called after.
 fn like_real(r: &mut Report, m: &Mesh, model: &Model) {

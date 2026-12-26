@@ -601,6 +601,10 @@ pub fn dress(m: &mut Model) -> Result<(), String> {
             out.soles.extend(out.layer.last());
         }
         let last = out.layer.last().copied();
+        if let Some(l) = last {
+            out.garments.resize(l as usize + 1, None);
+            out.garments[l as usize] = p.wear[q.wear].garment(q.wear);
+        }
         if let (true, Some(l)) = (q.trim, last) {
             out.trims.push(l);
         }

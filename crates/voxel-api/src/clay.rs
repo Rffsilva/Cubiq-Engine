@@ -28,6 +28,11 @@ use crate::session::rigs::RigInfo;
 const MAX_SOURCE: usize = 16 << 20;
 /// A rig whose `smooth` starts so is drawn as that smooth Clay model.
 pub const CLAY: &str = "clay/";
+/// Whether people in voxels are plain boxes when neither their text nor the
+/// game says.
+const BLOCKY: bool = false;
+/// Said by the prefab of a model whose person is blocky.
+const AS_BLOCKY: &str = ", blocky people";
 /// Most parts a rig made from a model gets; small ones join their parent.
 const RIG_PARTS: usize = 48;
 
@@ -36,6 +41,15 @@ struct Cells {
     lo: IVec3,
     size: IVec3,
     cells: Vec<(IVec3, Paint)>,
+}
+
+/// A model's voxels to cut into parts.
+struct Filled {
+    cells: Vec<(IVec3, Paint, u32)>,
+    /// Those of parts hidden behind others.
+    under: Vec<(IVec3, Paint, u32)>,
+    /// Cells that a part must not get from the one beside it.
+    alone: Vec<(IVec3, u32)>,
 }
 
 struct RigPart {
@@ -329,11 +343,34 @@ pub struct Fineness {
 pub fn follow(m: &mut Model, look: Look) {
     if !m.told {
         m.smooth = match look {
-            Look::Voxels => false,
+            Look::Voxels | Look::Blocky | Look::Lifelike => false,
             Look::SmoothCharacters => m.alive(),
             Look::Smooth => true,
         };
     }
+    m.blocky = m.blocky.or(match look {
+        Look::Blocky => Some(true),
+        Look::Lifelike => Some(false),
+        _ => None,
+    });
+}
+
+/// Whether people in this model are drawn in plain boxes.
+fn blocky(m: &Model) -> bool {
+    !m.smooth && m.body.is_some() && m.figures.is_empty() && m.blocky.unwrap_or(BLOCKY)
+}
+
+/// The model as the game shows it, `look` being the game's: a person in
+/// voxels may be blocky. Otherwise as [`look`] does.
+pub fn shown(model: &Model, game: Look) -> ApiResult<(Model, Mesh, Report)> {
+    let mut m = model.clone();
+    follow(&mut m, game);
+    if blocky(&m)
+        && let Some(t) = blocky_person(&m)?
+    {
+        return Ok((t.model, t.mesh, t.report));
+    }
+    Ok(look(model))
 }
 
 /// Works a text out. `rig`: also cut it at its joints.
@@ -345,6 +382,15 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     }
     let mut model = parse(source, None)?;
     follow(&mut model, fine.look);
+    if blocky(&model)
+        && let Some(mut t) = blocky_person(&model)?
+    {
+        t.source = source.into();
+        if !rig {
+            t.rig.clear();
+        }
+        return Ok(t);
+    }
     if voxel_clay::mesh::is_empty(&model) && model.figures.is_empty() {
         return Err(ApiError::invalid("source", "the model has no shapes").with_hint("add one, for example: ball size=0.5"));
     }
@@ -412,12 +458,17 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
         let v = voxel_clay::voxels::voxels_in(m, cell, true, within, under);
         let from = (v.origin / cell).round().as_ivec3();
         let place = |c: Vec<(IVec3, Paint, u32)>| c.into_iter().map(|(p, c, part)| (p + from, c, part)).collect::<Vec<_>>();
-        (place(v.cells), place(v.under))
+        let alone = v.alone.into_iter().map(|c| (c.0 + from, c.1)).collect();
+        Filled {
+            cells: place(v.cells),
+            under: place(v.under),
+            alone,
+        }
     };
     // A model that is not posed looks the same as its rig.
     let same = rig && model.poses.is_empty() && detail == rig_detail;
     let shown = voxels(&posed, cell, &[], same);
-    let whole = boxed(shown.0.iter().map(|c| (c.0, c.1)).collect());
+    let whole = boxed(shown.cells.iter().map(|c| (c.0, c.1)).collect());
     if whole.cells.is_empty() {
         return Err(ApiError::invalid(
             "source",
@@ -429,10 +480,10 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     let mut parts = Vec::new();
     if rig {
         let cell = (VOXEL / rig_detail as f64) as f32;
-        let (cells, under) = if same { shown } else { voxels(&model, cell, &[], true) };
-        floor = cells.iter().map(|c| c.0.y).min().unwrap_or(0) as f32 * cell;
-        let cut = Cut::new(&model, &cells);
-        parts = cut.parts(&model, cells, under, rig_detail);
+        let filled = if same { shown } else { voxels(&model, cell, &[], true) };
+        floor = filled.cells.iter().map(|c| c.0.y).min().unwrap_or(0) as f32 * cell;
+        let cut = Cut::new(&model, &filled.cells, cell);
+        parts = cut.parts(&model, filled, rig_detail);
         let close = fine
             .close
             .unwrap_or(if fine.detail.is_none() { rig_detail * 2 } else { rig_detail });
@@ -474,13 +525,246 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     })
 }
 
+/// The turn by quarters nearest to one.
+fn square(m: glam::Mat3) -> glam::Mat3 {
+    let mut free = [true; 3];
+    let mut cols = [glam::Vec3::ZERO; 3];
+    let mut order = [0, 1, 2];
+    let most = |c: glam::Vec3| c.abs().max_element();
+    order.sort_by(|a, b| most(m.col(*b)).total_cmp(&most(m.col(*a))));
+    for k in &order[..2] {
+        let c = m.col(*k);
+        let ax = (0..3)
+            .filter(|a| free[*a])
+            .max_by(|a, b| c[*a].abs().total_cmp(&c[*b].abs()))
+            .unwrap_or(0);
+        free[ax] = false;
+        cols[*k][ax] = c[ax].signum();
+    }
+    let k = order[2];
+    cols[k] = cols[(k + 1) % 3].cross(cols[(k + 2) % 3]);
+    glam::Mat3::from_cols(cols[0], cols[1], cols[2])
+}
+
+/// A person in voxels: drawn cube by cube, with the text's other
+/// shapes on its limbs, sized to it. None for a text without a person, or
+/// with more of them that stand still.
+fn blocky_person(m: &Model) -> ApiResult<Option<Built>> {
+    use crate::people::blocky::{CELL, DETAIL, LIMBS, draw};
+    let Some(body) = m.body.as_ref().filter(|_| m.figures.is_empty()) else {
+        return Ok(None);
+    };
+    let bad = |e: String| ApiError::invalid("source", e);
+    let who = voxel_human::parse(&body.words).map_err(bad)?;
+    if who.bust.is_some() {
+        return Ok(None);
+    }
+    let person = match text::person(m).map_err(bad)? {
+        Some(p) => p,
+        None => serde_json::from_value(serde_json::json!({
+            "body": body.words, "skin": voxel_clay::model::to_hex(m.colours[body.colours[0]].rgb),
+        }))
+        .map_err(|e| bad(e.to_string()))?,
+    };
+    let mut t = draw(&person, &who);
+    // The limb each of the model's parts goes with.
+    let limb_named = |n: &str| LIMBS.iter().position(|l| l.0 == n);
+    let own: Vec<usize> = (0..m.parts.len())
+        .map(|mut i| {
+            loop {
+                if let Some(l) = limb_named(&m.parts[i].name) {
+                    return l;
+                }
+                match m.parts[i].parent {
+                    Some(p) => i = p,
+                    None => return 0,
+                }
+            }
+        })
+        .collect();
+    let joint_of = |l: usize| m.parts.iter().find(|p| p.name == LIMBS[l].0).map(|p| p.joint());
+    let there: Vec<bool> = (0..LIMBS.len()).map(|l| joint_of(l).is_some()).collect();
+    let moved: Vec<glam::Affine3A> = own
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let s = t.grown[*l];
+            let from = joint_of(*l).unwrap_or_default();
+            let lift = if LIMBS[*l].0 == "head" { t.lift } else { 0.0 };
+            if LIMBS[*l].0.starts_with("hand") && !body.part.contains(&Some(i)) {
+                // A thing in a hand lies along the cubes, in the middle of it.
+                let f = m.parts[i].frame;
+                let straight = glam::Affine3A::from_mat3(square(glam::Mat3::from(f.matrix3)));
+                let grip = t.joints[*l] * CELL + glam::Vec3::new(0.5, -t.grip, 0.0) * CELL;
+                return glam::Affine3A::from_translation(grip) * straight * glam::Affine3A::from_scale(s) * f.inverse();
+            }
+            glam::Affine3A::from_translation((t.joints[*l] + glam::Vec3::Y * lift) * CELL)
+                * glam::Affine3A::from_scale(s)
+                * glam::Affine3A::from_translation(-from)
+        })
+        .collect();
+    // Shapes of the text that are not the body, each on its limb.
+    let mut more = voxel_clay::body::without(m);
+    for i in &mut more.items {
+        i.place(moved[i.part] * i.frame);
+    }
+    for (p, a) in more.parts.iter_mut().zip(&moved) {
+        p.frame = *a * p.frame;
+    }
+    more.poses.clear();
+    let mut extra: Vec<Vec<(IVec3, Paint)>> = vec![Vec::new(); m.parts.len()];
+    if !voxel_clay::mesh::is_empty(&more) {
+        let v = voxel_clay::voxels::voxels(&more, CELL, true);
+        let from = (v.origin / CELL).round().as_ivec3();
+        for (p, c, part) in v.cells {
+            extra[part as usize].push((p + from, c));
+        }
+    }
+    let of_body = |i: usize| body.part.contains(&Some(i));
+    let mut on = vec![HashMap::new(); LIMBS.len()];
+    for (i, cells) in extra.iter().enumerate() {
+        on[own[i]].extend(cells.iter().copied());
+    }
+    t.under(&on);
+    let mut limbs = std::mem::take(&mut t.cells);
+    for (i, cells) in extra.iter().enumerate().filter(|e| !of_body(e.0)) {
+        for (c, _) in cells {
+            limbs[own[i]].remove(c);
+        }
+    }
+    // Under a hat the head is no wider than the hat.
+    if let Some(head) = limb_named("head") {
+        let mut on: HashMap<(i32, i32), i32> = HashMap::new();
+        for (c, _) in extra.iter().enumerate().filter(|e| own[e.0] == head).flat_map(|e| e.1) {
+            let top = on.entry((c.x, c.z)).or_insert(c.y);
+            *top = (*top).max(c.y);
+        }
+        let crown = limbs[head].keys().map(|c| c.y).max().unwrap_or(0);
+        if on.get(&(0, 0)).is_some_and(|y| *y > crown - 2) {
+            let brim = extra.iter().enumerate().filter(|e| own[e.0] == head).flat_map(|e| e.1);
+            let brim = brim.filter(|c| c.0.y > crown - 12).map(|c| c.0.y).min().unwrap_or(crown);
+            limbs[head].retain(|c, _| c.y <= brim || on.get(&(c.x, c.z)).is_some_and(|y| *y > c.y));
+        }
+    }
+    let mut rig: Vec<RigPart> = Vec::new();
+    let mut place = vec![None; LIMBS.len()];
+    for (i, cells) in extra.iter().enumerate() {
+        if of_body(i) {
+            limbs[own[i]].extend(cells.iter().copied());
+        }
+    }
+    let boxed_sorted = |c: HashMap<IVec3, Paint>| {
+        let mut c: Vec<_> = c.into_iter().collect();
+        c.sort_by_key(|c| c.0.to_array());
+        boxed(c)
+    };
+    for (l, cells) in limbs.into_iter().enumerate() {
+        if !there[l] || cells.is_empty() {
+            continue;
+        }
+        place[l] = Some(rig.len());
+        let mut up = LIMBS[l].1;
+        while let Some(u) = up.filter(|u| place[*u].is_none()) {
+            up = LIMBS[u].1;
+        }
+        rig.push(RigPart {
+            name: LIMBS[l].0.into(),
+            parent: up.and_then(|u| place[u]),
+            joint: t.joints[l] * CELL,
+            detail: DETAIL,
+            cells: boxed_sorted(cells),
+        });
+    }
+    let mut at = vec![None; m.parts.len()];
+    for (i, cells) in extra.into_iter().enumerate() {
+        if of_body(i) || cells.is_empty() {
+            continue;
+        }
+        let mut up = m.parts[i].parent;
+        while let Some(u) = up.filter(|u| at[*u].is_none() && !of_body(*u)) {
+            up = m.parts[u].parent;
+        }
+        let parent = up.and_then(|u| at[u].or(place[own[u]]));
+        at[i] = Some(rig.len());
+        rig.push(RigPart {
+            name: m.parts[i].name.clone(),
+            parent,
+            joint: more.parts[i].joint(),
+            detail: DETAIL,
+            cells: boxed(cells),
+        });
+    }
+    // The whole of it as it stands.
+    let posed = m.posed();
+    let turn = |name: &str| {
+        let i = m.parts.iter().position(|p| p.name == name)?;
+        let r = glam::Quat::from_mat3a(&(posed.parts[i].frame * m.parts[i].frame.inverse()).matrix3);
+        Some(r.normalize())
+    };
+    let mut stands: Vec<glam::Affine3A> = Vec::new();
+    let mut whole: HashMap<IVec3, (Paint, u32)> = HashMap::new();
+    for p in &rig {
+        let of = m.parts.iter().position(|q| q.name == p.name).unwrap_or(0) as u32;
+        let r = turn(&p.name).unwrap_or(glam::Quat::IDENTITY);
+        let to = p.parent.map_or(p.joint, |u| stands[u].transform_point3(p.joint));
+        let a = glam::Affine3A::from_rotation_translation(r, to) * glam::Affine3A::from_translation(-p.joint);
+        stands.push(a);
+        if r.angle_between(glam::Quat::IDENTITY) < 1e-3 && (to - p.joint).length() < 1e-4 {
+            whole.extend(p.cells.cells.iter().map(|c| (c.0, (c.1, of))));
+            continue;
+        }
+        let full: HashMap<IVec3, Paint> = p.cells.cells.iter().copied().collect();
+        let back = a.inverse();
+        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+        for (c, _) in &p.cells.cells {
+            let q = (a.transform_point3((c.as_vec3() + 0.5) * CELL) / CELL).floor().as_ivec3();
+            (lo, hi) = (lo.min(q - 1), hi.max(q + 1));
+        }
+        for x in lo.x..=hi.x {
+            for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    let c = IVec3::new(x, y, z);
+                    let from = (back.transform_point3((c.as_vec3() + 0.5) * CELL) / CELL).floor().as_ivec3();
+                    if let Some(p) = full.get(&from) {
+                        whole.insert(c, (*p, of));
+                    }
+                }
+            }
+        }
+    }
+    let mut cells: Vec<_> = whole.into_iter().map(|(c, (p, of))| (c, p, of)).collect();
+    cells.sort_by_key(|c| c.0.to_array());
+    let mesh = voxel_clay::voxels::faces(&cells, glam::Vec3::ZERO, CELL);
+    let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
+    let mut report = voxel_clay::report::report_drawn(&mesh, &names, m);
+    report.facts.push(
+        "a blocky figure in voxels of 1.6 cm: `person`, `skin`, `eyes`, `hair` and `wear` say who it is, other shapes are fitted to its limbs. \
+         `output voxels lifelike` makes a real body of cubes"
+            .into(),
+    );
+    let whole = boxed(cells.into_iter().map(|c| (c.0, c.1)).collect());
+    Ok(Some(Built {
+        smooth: None,
+        person: None,
+        why: None,
+        source: String::new(),
+        model: posed,
+        mesh,
+        report,
+        detail: DETAIL,
+        whole,
+        floor: 0.0,
+        rig,
+    }))
+}
+
 /// Fills the heads and hands among `parts` again with finer voxels.
 fn finer(
     m: &Model,
     cut: &Cut,
     parts: &mut [RigPart],
     detail: u8,
-    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)], bool) -> (Vec<(IVec3, Paint, u32)>, Vec<(IVec3, Paint, u32)>),
+    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)], bool) -> Filled,
 ) {
     let cell = (VOXEL / detail as f64) as f32;
     let looked = looked_at(m);
@@ -497,8 +781,8 @@ fn finer(
     if boxes.is_empty() {
         return;
     }
-    let (cells, under) = voxels(m, cell, &boxes, true);
-    let again = cut.parts(m, cells, under, detail);
+    let filled = voxels(m, cell, &boxes, true);
+    let again = cut.parts(m, filled, detail);
     for (k, p) in again.into_iter().enumerate() {
         let s = p.cells.size.as_i64vec3();
         let fits = s.max_element() <= MAX_MODEL_EDGE as i64 && s.element_product() <= MAX_MODEL_VOXELS as i64;
@@ -526,7 +810,7 @@ struct Cut {
 }
 
 impl Cut {
-    fn new(m: &Model, cells: &[(IVec3, Paint, u32)]) -> Self {
+    fn new(m: &Model, cells: &[(IVec3, Paint, u32)], cell: f32) -> Self {
         let n = m.parts.len();
         let mut count = vec![0usize; n];
         for c in cells {
@@ -560,6 +844,15 @@ impl Cut {
         let up: Vec<Option<usize>> = ids.iter().map(|i| above(&kept, *i).and_then(at)).collect();
         let field = Field::new(m);
         let deep = m.body.as_ref().map(|b| b.depths(m));
+        // Clothes bend with the body, so the ball reaches to their outside.
+        let dressed = m.body.as_ref().is_some_and(|b| b.outfit.as_ref().is_some_and(|o| o.cloth > 0));
+        let outside: Vec<glam::Vec3> = if dressed {
+            let full: HashSet<IVec3> = cells.iter().map(|c| c.0).collect();
+            let open = |c: IVec3| IVec3::AXES.iter().any(|s| !full.contains(&(c + *s)) || !full.contains(&(c - *s)));
+            full.iter().filter(|c| open(**c)).map(|c| (c.as_vec3() + 0.5) * cell).collect()
+        } else {
+            vec![]
+        };
         let balls = ids
             .iter()
             .enumerate()
@@ -568,6 +861,8 @@ impl Cut {
                 // As big as the ball that fits inside there.
                 let r = -field.whole(j, 1e3);
                 let r = deep.as_ref().map_or(r, |d| r.max(d[*i]));
+                let worn = outside.iter().map(|p| p.distance_squared(j)).min_by(f32::total_cmp);
+                let r = worn.filter(|_| r > 0.0).map_or(r, |d| r.max(d.sqrt() + cell * 0.5));
                 Some((k, up[k]?, j, r)).filter(|b| b.3 > 0.0)
             })
             .collect();
@@ -577,20 +872,24 @@ impl Cut {
     /// The rig's parts from the voxels of the model at rest, in order.
     /// `under` are cells of parts that others hide there: each part is
     /// whole, so that no hole opens where two of them touched.
-    fn parts(&self, m: &Model, cells: Vec<(IVec3, Paint, u32)>, under: Vec<(IVec3, Paint, u32)>, detail: u8) -> Vec<RigPart> {
+    fn parts(&self, m: &Model, filled: Filled, detail: u8) -> Vec<RigPart> {
+        let alone: HashSet<(IVec3, usize)> = filled.alone.iter().map(|c| (c.0, self.own[c.1 as usize])).collect();
         let cell = (VOXEL / detail as f64) as f32;
         let mut out: Vec<Vec<(IVec3, Paint)>> = vec![Vec::new(); self.ids.len()];
-        for (p, c, part) in cells {
+        for (p, c, part) in filled.cells {
             let k = self.own[part as usize];
             out[k].push((p, c));
             let mid = (p.as_vec3() + 0.5) * cell;
             for (kid, par, j, r) in &self.balls {
                 if (k == *kid || k == *par) && *r > cell * 0.5 && (mid - *j).length() < *r {
-                    out[if k == *kid { *par } else { *kid }].push((p, c));
+                    let to = if k == *kid { *par } else { *kid };
+                    if !alone.contains(&(p, to)) {
+                        out[to].push((p, c));
+                    }
                 }
             }
         }
-        for (p, c, part) in under {
+        for (p, c, part) in filled.under {
             out[self.own[part as usize]].push((p, c));
         }
         self.ids
@@ -728,7 +1027,10 @@ impl Session {
         let made = self.clay_materials(name, &b.whole.cells, colours as usize, &old)?;
         let map = made.map;
         let mut notes = Vec::new();
-        let source = format!("written in Clay (assets/clay/{name}.clay)");
+        let source = format!(
+            "written in Clay (assets/clay/{name}.clay){}",
+            if blocky(&b.model) { AS_BLOCKY } else { "" }
+        );
         let prefab = self.clay_prefab(name, &b.whole, &map, b.detail, &about, source, overwrite)?;
         let dir = self.clay_dir()?;
         let io = |e: String| ApiError::new(ErrorCode::Io, e);
@@ -868,15 +1170,21 @@ impl Session {
         Ok(out)
     }
 
-    /// Whether a saved model is shown smooth, and what the game's look and
-    /// its text ask for: (is, should, the text says so itself).
+    /// Whether a saved model was drawn in plain boxes.
+    fn clay_blocky(&self, name: &str) -> bool {
+        self.models.prefab(name).is_ok_and(|p| p.source.ends_with(AS_BLOCKY))
+    }
+
+    /// Whether a saved model is shown smooth, whether it is as the game's
+    /// look and its text ask for, and whether the text says so itself.
     fn clay_look(&self, name: &str) -> ApiResult<(bool, bool, bool)> {
         let text = self.clay_source(name)?;
         let mut m = voxel_clay::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{name}: {e}")))?;
         follow(&mut m, self.project()?.manifest().look);
         let glb = self.clay_dir()?.join(format!("{name}.glb")).exists();
         let person = m.dress.is_some() && self.rig_get(name).is_ok_and(|r| r.smooth.as_deref() == Some(name));
-        Ok((glb || person, m.smooth, m.told))
+        let is = glb || person;
+        Ok((is, is == m.smooth && self.clay_blocky(name) == blocky(&m), m.told))
     }
 
     /// How the game shows its models; `look` changes it first.
@@ -895,8 +1203,8 @@ impl Session {
         };
         for n in self.clay_list()? {
             match self.clay_look(&n) {
-                Ok((is, should, own)) => {
-                    if is != should {
+                Ok((is, follows, own)) => {
+                    if !follows {
                         out.left.push(n.clone());
                     }
                     if own {
@@ -911,9 +1219,17 @@ impl Session {
     }
 
     /// Shows a saved model as `b`, built again from its text, says; its
-    /// voxels, colours and clips stay.
-    pub fn clay_reshow(&mut self, name: &str, b: &Built) -> ApiResult<()> {
+    /// voxels, colours and clips stay. Only between a blocky and a real
+    /// body the voxels are new too, and what to do about clips is returned.
+    pub fn clay_reshow(&mut self, name: &str, b: &Built) -> ApiResult<Option<String>> {
         self.writable_check()?;
+        if self.clay_blocky(name) != blocky(&b.model) {
+            let saved = self.clay_save(name, b, 32, true)?;
+            let clips = saved.rig.map_or(0, |r| r.clips.len());
+            return Ok((clips > 0).then(|| {
+                format!("{name} has other proportions now: write its {clips} clips again (motion_write, rig '{name}', overwrite: true)")
+            }));
+        }
         let shown = self.clay_show(name, b, &b.source)?;
         if !b.rig.is_empty()
             && let Ok(mut rig) = self.rig_get(name)
@@ -921,7 +1237,7 @@ impl Session {
             rig.smooth = shown.skin;
             self.rig_save(name, &rig)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     /// What the last version of a model left in the project.
