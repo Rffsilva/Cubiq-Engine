@@ -77,6 +77,8 @@ pub struct Outfit {
     pub hides: Vec<bool>,
     /// The layers under this one are clothes, the others hair.
     pub cloth: u32,
+    /// By layer: the garment it is of. None: stiff, or it hangs free.
+    pub garments: Vec<Option<crate::joints::Garment>>,
     /// The layers that are soles of shoes.
     pub soles: Vec<u32>,
     /// Stiff plates among them: layer, where it is worn, line of the text.

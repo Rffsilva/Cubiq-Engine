@@ -362,3 +362,45 @@ fn a_dressed_bust_is_only_the_top() {
     assert!(low.abs() < 0.02 && (0.4..0.75).contains(&high), "{low} {high}");
     assert!(of("").1 > 1.6);
 }
+
+/// Colours by part of a dressed person cut for a rig: how many voxels are
+/// mostly red, green and blue.
+fn by_part(text: &str) -> std::collections::HashMap<String, [usize; 3]> {
+    let m = clay::parse(text, None).expect("reads");
+    let v = voxel_clay::voxels::voxels_in(&m, 0.0078125, true, &[], true);
+    let mut out = std::collections::HashMap::new();
+    for (_, c, part) in v.cells.iter().chain(&v.under) {
+        let n: &mut [usize; 3] = out.entry(m.parts[*part as usize].name.clone()).or_default();
+        n[c.rgb.max_position()] += 1;
+    }
+    out
+}
+
+#[test]
+fn a_bent_joint_shows_cloth_and_a_garment_ends_in_one_line() {
+    // Skin is green, the shirt red, the trousers blue.
+    let who = "person man athletic\nskin #10d010\nhair none\nwear top #d01010 arms=1";
+    let n = by_part(&format!("model a\n{who}\nwear trousers #1010d0"));
+    for (part, own) in [
+        ("spine", 0),
+        ("arm_l", 0),
+        ("elbow_r", 0),
+        ("leg_l", 2),
+        ("leg_r", 2),
+        ("knee_l", 2),
+    ] {
+        let c = n[part];
+        let all: usize = c.iter().sum();
+        assert!(c[1] * 50 < all, "{part} shows skin where it bends: {c:?}");
+        assert!(c[own] * 100 > all * 97, "{part} mixes two garments: {c:?}");
+    }
+    // What is bare stays bare.
+    let short = by_part("model a\nperson man athletic\nskin #10d010\nhair none\nwear top #d01010 arms=0.3\nwear trousers #1010d0 legs=0.4");
+    for part in ["hand_l", "elbow_l", "knee_r"] {
+        let c = short[part];
+        assert!(c[1] * 10 > c.iter().sum::<usize>() * 7, "{part} is not bare: {c:?}");
+    }
+    // Legs under a skirt are legs.
+    let skirt = by_part("model a\nperson woman\nskin #10d010\nhair none\nwear dress #d01010");
+    assert!(skirt["knee_l"][1] > 0);
+}
