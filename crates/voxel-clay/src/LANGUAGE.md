@@ -752,9 +752,10 @@ What `rough` and `metal` make of it, in pictures and in the game's files:
 
 A mirror shows the sky and the ground around it, so give chrome a light
 colour (`#e8eaee`) and round forms; a flat side shows one plain tone. In a
-smooth model's pictures polished metal has some of that sky and ground painted
-in, so that it is no white ball where there is nothing to mirror: `mirror=0.5`
-on its `color` line, 0 none to 1 strong. `patina=0` leaves it out too.
+smooth model's pictures polished metal (`rough` below 0.45) has some of that
+painted in: sky, a dark band, warm ground and two lights that every hammered
+dent catches, so that copper is not clay where there is nothing to mirror:
+`mirror=0.5` on its `color` line, 0 none to 1 strong. `patina=0` leaves it out too.
 
 `color=red,white` on `copies` goes through the list copy by copy.
 `color=pick(i,red,white,blue)` takes one by number: 0 is the first, and
@@ -791,7 +792,11 @@ where edges are, what looks up, what hangs under a ledge. `amount` goes from
 0 (new) to 1 (ruined); 0.3 is used, 0.6 is old. Lines lie over each other in
 their order. `only=` and `not=` name colours or parts, with commas.
 
-- `rust`: gathers in corners and low places, ragged, and pits the metal.
+- `rust`: gathers in corners and low places. In a picture it comes in stages: a
+  brown film and specks (`amount=0.3`), a ragged coat (0.5), dark scale and runs
+  below it (0.7). One line is enough, with nothing but `amount`; `size=` is its
+  finest grain (left out, 0.6% of the model), and patches are about ten times
+  that. `color=` is the coat, `to=` the scale.
 - `dirt`: grime in hollows. `stains`: blotches anywhere.
 - `edges`: paint rubbed off in a thin, broken line along sharp edges, with
   small chips beside it; 0.3 to 0.5 is a used thing. `size=0.003` is how wide

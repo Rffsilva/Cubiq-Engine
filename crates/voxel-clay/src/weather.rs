@@ -6,7 +6,7 @@ use glam::Vec3;
 
 use crate::field::{Around, Paint};
 use crate::model::Only;
-use crate::noise::{cells_at, hash3, rough, smooth};
+use crate::noise::{cells_at, hash3, many, rough, smooth};
 
 /// 0 below `a`, 1 above `b`, soft between.
 fn ramp(a: f32, b: f32, v: f32) -> f32 {
@@ -33,6 +33,8 @@ fn bare(own: Vec3, metal: f32) -> Vec3 {
 pub enum Way {
     /// Where hollows, edges, height and chance add up.
     Patches,
+    /// A brown film, specks, a flaking coat and dark scale, and runs below.
+    Rust,
     /// Thin straight lines, any way.
     Scratches,
     /// Down from ledges and holes.
@@ -66,11 +68,11 @@ pub struct Kind {
 pub const KINDS: &[Kind] = &[
     Kind {
         name: "rust",
-        about: "gathers in corners and low places, spreads in ragged patches and pits the metal",
-        way: Way::Patches,
-        rgb: Some(0x74401f),
+        about: "gathers in corners and low places: a brown film and specks first, then a ragged coat with dark scale, and runs below it",
+        way: Way::Rust,
+        rgb: Some(0x7a4422),
         to: Some(0x33200f),
-        sums: [1.1, -0.1, 0.1, 0.6, 0.55],
+        sums: [1.1, 0.25, 0.1, 0.6, 0.55],
         soft: 0.08,
         strength: 1.0,
         rough: Some(0.95),
@@ -286,6 +288,8 @@ impl Weather {
     pub fn grain(&self, whole: f32) -> f32 {
         match self.way {
             Way::Edges | Way::Antique => self.width(whole, 0.0),
+            // Coarser it would be one even brown.
+            Way::Rust => self.size.unwrap_or(whole * 0.006).min(whole * 0.014),
             _ => self.size.unwrap_or(whole * 0.006),
         }
     }
@@ -331,6 +335,82 @@ impl Weather {
         (ramp(-soft, soft, v), v / w)
     }
 
+    /// How far rust has come at a place: below 0 bare metal, above 0 its
+    /// coat, from 0.4 dark scale. With it the fine chance that frays it.
+    fn rusting(&self, p: Vec3, n: Vec3, a: &Around, whole: f32) -> (f32, f32) {
+        let own = self.grain(whole);
+        let o = Vec3::splat(hash3(3, 1, 4, self.seed) * 70.0);
+        let [hollows, edges, up, patches, grain] = self.sums;
+        let (patches, grain) = (patches / 0.6, grain / 0.55);
+        // Bent, so that no patch is a round blob.
+        let q = p / (own * 17.0) + o;
+        let bend = Vec3::new(smooth(q * 2.3, 1381), smooth(q * 2.3, 1382), smooth(q * 2.3, 1383)) * 0.35;
+        let broad = many(q + bend, 3, 1385);
+        let fine = many(p / (own * 5.0) + o + bend, 6, 1391);
+        // It starts in seams, corners and on edges; old rust is anywhere.
+        let (form, chance) = (1.75 - 0.95 * self.amount, 0.6 + 0.55 * self.amount);
+        let v = self.amount * 2.3 - 1.4 + (broad * 0.85 * patches + fine * 1.05 * grain) * chance;
+        (v + (hollows * a.low + edges * a.out + up * n.y) * form, fine)
+    }
+
+    /// Rust in a picture: what a camouflage of two browns is not.
+    fn rusted(&self, c: &mut Paint, p: Vec3, n: Vec3, a: &Around, whole: f32) {
+        if self.amount <= 0.0 {
+            return;
+        }
+        let new = ramp(0.0, 0.06, self.amount) * self.strength;
+        let own = self.grain(whole);
+        let o = Vec3::splat(hash3(3, 1, 4, self.seed) * 70.0);
+        let (v, fine) = self.rusting(p, n, a, whole);
+        let coat = self.rgb.unwrap_or(Vec3::new(0.48, 0.27, 0.13));
+        let scale = self.to.unwrap_or(coat * 0.55);
+        let fresh = (coat * Vec3::new(1.2, 1.2, 1.16) + Vec3::new(0.02, 0.012, 0.004)).min(Vec3::ONE);
+        // A film of brown long before there is a coat.
+        let film = ramp(-0.85, 0.1, v) * 0.7;
+        // Water carries it down from what rusts above.
+        let steep = 1.0 - ramp(0.45, 0.8, n.y.abs());
+        let mut run = 0.0;
+        if steep > 0.0 {
+            let row = Vec3::new(p.x / (own * 2.4), p.y / (own * 60.0), p.z / (own * 2.4)) + o;
+            let row = smooth(row, 1401) * 0.7 + smooth(row * Vec3::new(2.7, 1.0, 2.7), 1403) * 0.5;
+            if row > 0.1 {
+                let above = self.rusting(p + Vec3::Y * own * 14.0, n, a, whole).0;
+                run = ramp(0.1, 0.6, row) * ramp(-0.15, 0.5, above) * steep * 0.6;
+            }
+        }
+        // Specks by themselves, more of them the nearer the coat is.
+        let (d, _, id, _) = cells_at(p / (own * 1.7) + o, 1405);
+        let there = ramp(-1.2, 0.1, v) * 0.8;
+        let speck = if id < there {
+            1.0 - ramp(0.16, 0.3, d * (1.3 - id / there.max(0.01) * 0.5))
+        } else {
+            0.0
+        };
+        let grit = rough(p / (own * 0.7) + o, 1415);
+        let coated = ramp(-self.soft * 1.5, self.soft * 3.0, v + grit * 0.16);
+        let m = coated.max(speck * 0.8);
+        // Under the film the metal still shows.
+        let tea = c.rgb * 0.35 + c.rgb * coat * 1.15;
+        let thin = film.max(run) * new;
+        c.rgb = c.rgb.lerp(tea.lerp(coat, 0.35), thin);
+        // However much there is, it is never one brown: old dark stretches,
+        // fresh ones, and grit over all.
+        let tone = many(p / (own * 9.0) + o, 5, 1411);
+        let wide = many(p / (own * 34.0) + o, 3, 1421);
+        let mut rgb = coat.lerp(fresh, (ramp(-0.05, 0.5, tone) * 0.7).max(ramp(0.3, 0.0, v) * 0.3));
+        let age = v.min(0.7) * 0.75 - tone * 0.45 + wide * 0.55 + grit * 0.3;
+        rgb = rgb.lerp(scale, ramp(-0.05, 1.05, age) * 0.92);
+        rgb *= 1.0 + (grit * 0.22 + fine * 0.14) * self.pits.min(2.0);
+        c.rgb = c.rgb.lerp(rgb, m * new).clamp(Vec3::ZERO, Vec3::ONE);
+        let dull = (m * new).max(thin * 0.6);
+        if let Some(r) = self.rough {
+            c.rough += (r - c.rough) * dull;
+        }
+        if let Some(k) = self.metal {
+            c.metal += (k - c.metal) * dull;
+        }
+    }
+
     /// How much of it there is at a place, 0 to 1, how far inside a patch
     /// that is, and its fine chance. `least`: size of the voxels that show
     /// it, else 0.
@@ -351,7 +431,13 @@ impl Weather {
                 (m * new, v, fine)
             }
             Way::Antique => (0.0, 0.0, 0.0),
-            Way::Patches | Way::Edges => {
+            Way::Rust if least <= 0.0 => {
+                let (v, fine) = self.rusting(p, n, a, whole);
+                // The coat stands out a little, scale more, in flakes.
+                let m = ramp(-self.soft, self.soft * 1.5, v) * 0.6 + ramp(0.3, 0.6, v + fine * 0.35) * 0.4;
+                (m * new, v, fine)
+            }
+            Way::Patches | Way::Rust | Way::Edges => {
                 let patch = (own * 9.0).max(least * 3.5);
                 // Large stretches that are bad, and spots within them.
                 let broad = rough(p / patch + o, 1303) * 0.55 + smooth(p / (patch * 4.0) + o, 1305) * 0.75;
@@ -415,6 +501,9 @@ impl Weather {
     pub fn over(&self, c: &mut Paint, p: Vec3, n: Vec3, a: &Around, whole: f32, least: f32) {
         if self.way == Way::Antique {
             return self.aged(c, p, n, a, whole, least);
+        }
+        if self.way == Way::Rust && least <= 0.0 {
+            return self.rusted(c, p, n, a, whole);
         }
         // Lamps and glass have no paint to lose.
         if self.way == Way::Edges && (c.clear > 0.0 || c.glow > 0.25) {

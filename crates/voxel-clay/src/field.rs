@@ -1748,7 +1748,7 @@ impl<'a> Field<'a> {
             m = (m - (up - m * up.dot(m))).normalize_or(m);
         }
         let open = (1.0 - round.hid * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
-        let mut out = self.finish_with(paint, p, n, round, Some(dot));
+        let mut out = self.finish_with(paint, p, n, round, Some((dot, m)));
         out.rgb = out.rgb.clamp(Vec3::ZERO, Vec3::ONE);
         (out, m, open)
     }
@@ -2176,7 +2176,7 @@ impl<'a> Field<'a> {
     /// and small stains on what is dull, dirt in narrow corners, bright
     /// scratches on metal, edges rubbed pale. `dot`: the size of the
     /// picture's dots; nothing finer is laid on.
-    fn patina(&self, o: &mut Paint, p: Vec3, n: Vec3, round: &Around, dot: f32) {
+    fn patina(&self, o: &mut Paint, p: Vec3, n: Vec3, m: Vec3, round: &Around, dot: f32) {
         let much = self.model.style.get("patina");
         let Some(it) = self.model.items.get(o.item as usize) else { return };
         // A real thing's picture has its own.
@@ -2224,12 +2224,25 @@ impl<'a> Field<'a> {
         c *= 1.0 + dull * plain * (fine * 0.24 - stain * 0.08 - speck * 0.24 - run * 0.08);
         o.rough += dull * plain * (stain * 0.1 + fine * 0.08);
         if o.metal > 0.5 {
-            // What a polished metal would mirror: pale from above, darkest
-            // just under the horizon. In a plain light it is one flat tone.
-            let shine = self.model.colours[it.colour].mirror * (1.0 - ramp(0.2, 0.55, o.rough));
-            let tilt = n.y + noise::smooth(q * 7.0, 2151) * 0.14;
-            let ground = ramp(0.12, -0.16, tilt) * (1.0 - 0.6 * ramp(-0.2, -0.95, tilt));
-            c *= 1.0 - shine * (ground * 0.75 + ramp(0.9, 0.1, tilt) * 0.16);
+            // What a polished metal would mirror: a sky, a dark band where the
+            // things around it stand, warm ground, and two lights that every
+            // small dent catches. In a plain light it is one flat tone.
+            let shine = self.model.colours[it.colour].mirror * (1.0 - ramp(0.25, 0.6, o.rough));
+            if shine > 0.0 {
+                let blur = 0.25 + o.rough;
+                let up = m.y + noise::smooth(q * 5.0, 2151) * 0.1;
+                let band = (-((up + 0.3) / (0.2 + blur * 0.3)).powi(2)).exp();
+                let below = ramp(-0.1, -0.8, up);
+                // Walls are no single tone: they mirror one side of the room.
+                let side = (m.x * 2.6 + m.z * 1.7 + noise::smooth(q * 4.0, 2157) * 0.5).sin() * (1.0 - up * up).max(0.0);
+                let tone = 1.0 + 0.14 * side + 0.16 * ramp(0.0, 0.8, up) - 0.62 * band - 0.22 * below;
+                let light = |x: f32, y: f32, z: f32| ramp(0.9 - blur * 0.42, 1.0, m.dot(Vec3::new(x, y, z).normalize()));
+                let lit = light(0.55, 0.62, 0.45)
+                    .max(light(-0.6, 0.55, -0.5) * 0.85)
+                    .max(light(0.3, 0.4, -0.85) * 0.45);
+                c *= 1.0 + shine * 1.4 * (tone - 1.0);
+                c = c.lerp(c.lerp(Vec3::ONE, 0.45) * 1.25, (lit * shine * 1.5).min(0.9));
+            }
             // Where no cloth comes to rub it, metal goes dark.
             let deep = ramp(0.12, 0.6, round.hid) * much.min(1.5);
             c = c.lerp(c * Vec3::new(0.42, 0.37, 0.33), deep * 0.6);
@@ -2255,17 +2268,18 @@ impl<'a> Field<'a> {
         o.rgb = c;
     }
 
-    /// `dot`: the size of a dot where the colour goes into a picture.
-    fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around, dot: Option<f32>) -> Paint {
+    /// `dot`: where the colour goes into a picture, the size of a dot there
+    /// and the way it faces with all its fine bumps.
+    fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around, dot: Option<(f32, Vec3)>) -> Paint {
         let s = &self.model.style;
         let mut o = paint;
         self.sheen(&mut o, n);
         self.worn(&mut o, p, n, &round);
         // Shine and pictures want clean colour: no clouds on a car's paint.
         let mut clouds = 1.0;
-        if let Some(dot) = dot {
+        if let Some((dot, fine)) = dot {
             clouds = 0.45 * ((o.rough - 0.25) / 0.35).clamp(0.0, 1.0);
-            self.patina(&mut o, p, n, &round, dot);
+            self.patina(&mut o, p, n, fine, &round, dot);
         }
         o.item = u32::MAX;
         let k = self.size;
