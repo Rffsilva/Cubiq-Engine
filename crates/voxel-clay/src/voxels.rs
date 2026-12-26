@@ -7,6 +7,7 @@ use glam::{Affine3A, IVec3, Vec3};
 
 use crate::blocks::{Fit, Mark};
 use crate::field::{Field, Group, Paint};
+use crate::joints::{Garment, Sheet};
 use crate::mesh::Mesh;
 use crate::model::{Model, Op, Surface};
 use crate::shape::Shape;
@@ -25,6 +26,9 @@ pub struct Voxels {
     /// Cells that another part fills too, once more for each part that is
     /// hidden there: without them it would have a hole when they part.
     pub under: Vec<(IVec3, Paint, u32)>,
+    /// Cells at the edge of a garment, each with a part beside its own that
+    /// must not have it too: see [`crate::joints`].
+    pub alone: Vec<(IVec3, u32)>,
 }
 
 /// Fills cells of `cell` metres. `paint` false leaves colours plain grey.
@@ -63,6 +67,9 @@ pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
     out.origin = from.as_vec3() * cell;
     out.cells = all.into_iter().map(|c| (c.0 - from, c.1, c.2)).collect();
     for c in &mut out.under {
+        c.0 += was - from;
+    }
+    for c in &mut out.alone {
         c.0 += was - from;
     }
     out
@@ -128,6 +135,7 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
             size: IVec3::ZERO,
             cells: vec![],
             under: vec![],
+            alone: vec![],
         };
     }
     // Open skins of real things get walls a voxel thick.
@@ -305,7 +313,8 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
     let cloth = outfit.map_or(0, |o| o.cloth);
     // In large voxels a sole is one row of them, whatever its thickness.
     let soles = outfit.filter(|_| cell > 0.012).map_or(&[][..], |o| &o.soles);
-    sheets(body, (&worn, &layers, cloth, soles), cell, lo, within, &mut cells);
+    let garment = |layer: u32| outfit.filter(|_| layer < cloth).and_then(|o| *o.garments.get(layer as usize)?);
+    let mut sheet = sheets(body, (&worn, &layers, cloth, soles), garment, cell, lo, within, &mut cells);
     if let Some(fit) = &fitted {
         for (i, was) in bare_colours.iter().enumerate() {
             if cells[i].1.rgb != *was {
@@ -376,12 +385,18 @@ fn placed_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
     } else if let Some(n) = model.tones {
         tidy::fewer(&mut cells, n);
     }
+    let alone = if under {
+        crate::joints::dress(model, cell, &mut sheet, &mut cells, &mut covered)
+    } else {
+        vec![]
+    };
     Voxels {
         cell,
         origin: lo.as_vec3() * cell,
         size,
         cells,
         under: covered,
+        alone,
     }
 }
 
@@ -393,17 +408,20 @@ fn alike(a: Vec3, b: Vec3) -> bool {
 
 /// Fills every cell that clothes and hair go through: over what is there,
 /// for they are outside. Cloth is two cells thick where there is room, so
-/// that a slope is closed from every side, from far away too.
+/// that a slope is closed from every side, from far away too. Gives
+/// the cells they fill.
 fn sheets(
     body: impl Fn(u32, u32) -> bool,
     (worn, layers, cloth, soles): (&Mesh, &[u32], u32, &[u32]),
+    garment: impl Fn(u32) -> Option<Garment>,
     cell: f32,
     lo: IVec3,
     within: &[(Vec3, Vec3)],
     cells: &mut Vec<(IVec3, Paint, u32)>,
-) {
+) -> HashMap<IVec3, Sheet> {
+    let mut sheet = HashMap::new();
     if worn.faces.is_empty() {
-        return;
+        return sheet;
     }
     // By cell: the outermost piece in it, how far out it is there, and which
     // corner and face.
@@ -480,7 +498,10 @@ fn sheets(
     };
     lining.retain(|_, (_, t, from)| own.get(from).is_none_or(|o| o.2 == *t || way(o.2).dot(way(*t)) > 0.0));
     let mut full: HashMap<IVec3, usize> = cells.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
-    let new = |c: IVec3, near: usize, t: usize| {
+    let mut new = |c: IVec3, near: usize, t: usize| {
+        let layer = layers.get(t).copied().unwrap_or(0);
+        let (out, of) = (way(t), garment(layer));
+        sheet.insert(c - lo, Sheet { layer, out, of });
         let mut paint = worn.paint[worn.faces[t][near] as usize];
         let sums = light.get(&(c, layers.get(t).copied().unwrap_or(0)));
         if let Some(s) = sums.and_then(|s| s.iter().find(|s| alike(s.0, paint.rgb))) {
@@ -533,7 +554,7 @@ fn sheets(
     lining.sort_unstable_by_key(|o| o.0.to_array());
     cells.extend(lining.into_iter().map(|(c, (near, t, _))| new(c, near, t)));
     if under.is_empty() {
-        return;
+        return sheet;
     }
     // The row on the ground is sole, right to the edge of the shoe over it.
     let under_at: HashSet<IVec3> = under.keys().copied().collect();
@@ -566,6 +587,7 @@ fn sheets(
             }
         }
     }
+    sheet
 }
 
 /// A cell of a row that a group fills.

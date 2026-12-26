@@ -38,6 +38,15 @@ struct Cells {
     cells: Vec<(IVec3, Paint)>,
 }
 
+/// A model's voxels to cut into parts.
+struct Filled {
+    cells: Vec<(IVec3, Paint, u32)>,
+    /// Those of parts hidden behind others.
+    under: Vec<(IVec3, Paint, u32)>,
+    /// Cells that a part must not get from the one beside it.
+    alone: Vec<(IVec3, u32)>,
+}
+
 struct RigPart {
     name: String,
     parent: Option<usize>,
@@ -412,12 +421,17 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
         let v = voxel_clay::voxels::voxels_in(m, cell, true, within, under);
         let from = (v.origin / cell).round().as_ivec3();
         let place = |c: Vec<(IVec3, Paint, u32)>| c.into_iter().map(|(p, c, part)| (p + from, c, part)).collect::<Vec<_>>();
-        (place(v.cells), place(v.under))
+        let alone = v.alone.into_iter().map(|c| (c.0 + from, c.1)).collect();
+        Filled {
+            cells: place(v.cells),
+            under: place(v.under),
+            alone,
+        }
     };
     // A model that is not posed looks the same as its rig.
     let same = rig && model.poses.is_empty() && detail == rig_detail;
     let shown = voxels(&posed, cell, &[], same);
-    let whole = boxed(shown.0.iter().map(|c| (c.0, c.1)).collect());
+    let whole = boxed(shown.cells.iter().map(|c| (c.0, c.1)).collect());
     if whole.cells.is_empty() {
         return Err(ApiError::invalid(
             "source",
@@ -429,10 +443,10 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     let mut parts = Vec::new();
     if rig {
         let cell = (VOXEL / rig_detail as f64) as f32;
-        let (cells, under) = if same { shown } else { voxels(&model, cell, &[], true) };
-        floor = cells.iter().map(|c| c.0.y).min().unwrap_or(0) as f32 * cell;
-        let cut = Cut::new(&model, &cells);
-        parts = cut.parts(&model, cells, under, rig_detail);
+        let filled = if same { shown } else { voxels(&model, cell, &[], true) };
+        floor = filled.cells.iter().map(|c| c.0.y).min().unwrap_or(0) as f32 * cell;
+        let cut = Cut::new(&model, &filled.cells, cell);
+        parts = cut.parts(&model, filled, rig_detail);
         let close = fine
             .close
             .unwrap_or(if fine.detail.is_none() { rig_detail * 2 } else { rig_detail });
@@ -480,7 +494,7 @@ fn finer(
     cut: &Cut,
     parts: &mut [RigPart],
     detail: u8,
-    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)], bool) -> (Vec<(IVec3, Paint, u32)>, Vec<(IVec3, Paint, u32)>),
+    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)], bool) -> Filled,
 ) {
     let cell = (VOXEL / detail as f64) as f32;
     let looked = looked_at(m);
@@ -497,8 +511,8 @@ fn finer(
     if boxes.is_empty() {
         return;
     }
-    let (cells, under) = voxels(m, cell, &boxes, true);
-    let again = cut.parts(m, cells, under, detail);
+    let filled = voxels(m, cell, &boxes, true);
+    let again = cut.parts(m, filled, detail);
     for (k, p) in again.into_iter().enumerate() {
         let s = p.cells.size.as_i64vec3();
         let fits = s.max_element() <= MAX_MODEL_EDGE as i64 && s.element_product() <= MAX_MODEL_VOXELS as i64;
@@ -526,7 +540,7 @@ struct Cut {
 }
 
 impl Cut {
-    fn new(m: &Model, cells: &[(IVec3, Paint, u32)]) -> Self {
+    fn new(m: &Model, cells: &[(IVec3, Paint, u32)], cell: f32) -> Self {
         let n = m.parts.len();
         let mut count = vec![0usize; n];
         for c in cells {
@@ -560,6 +574,15 @@ impl Cut {
         let up: Vec<Option<usize>> = ids.iter().map(|i| above(&kept, *i).and_then(at)).collect();
         let field = Field::new(m);
         let deep = m.body.as_ref().map(|b| b.depths(m));
+        // Clothes bend with the body, so the ball reaches to their outside.
+        let dressed = m.body.as_ref().is_some_and(|b| b.outfit.as_ref().is_some_and(|o| o.cloth > 0));
+        let outside: Vec<glam::Vec3> = if dressed {
+            let full: HashSet<IVec3> = cells.iter().map(|c| c.0).collect();
+            let open = |c: IVec3| IVec3::AXES.iter().any(|s| !full.contains(&(c + *s)) || !full.contains(&(c - *s)));
+            full.iter().filter(|c| open(**c)).map(|c| (c.as_vec3() + 0.5) * cell).collect()
+        } else {
+            vec![]
+        };
         let balls = ids
             .iter()
             .enumerate()
@@ -568,6 +591,8 @@ impl Cut {
                 // As big as the ball that fits inside there.
                 let r = -field.whole(j, 1e3);
                 let r = deep.as_ref().map_or(r, |d| r.max(d[*i]));
+                let worn = outside.iter().map(|p| p.distance_squared(j)).min_by(f32::total_cmp);
+                let r = worn.filter(|_| r > 0.0).map_or(r, |d| r.max(d.sqrt() + cell * 0.5));
                 Some((k, up[k]?, j, r)).filter(|b| b.3 > 0.0)
             })
             .collect();
@@ -577,20 +602,24 @@ impl Cut {
     /// The rig's parts from the voxels of the model at rest, in order.
     /// `under` are cells of parts that others hide there: each part is
     /// whole, so that no hole opens where two of them touched.
-    fn parts(&self, m: &Model, cells: Vec<(IVec3, Paint, u32)>, under: Vec<(IVec3, Paint, u32)>, detail: u8) -> Vec<RigPart> {
+    fn parts(&self, m: &Model, filled: Filled, detail: u8) -> Vec<RigPart> {
+        let alone: HashSet<(IVec3, usize)> = filled.alone.iter().map(|c| (c.0, self.own[c.1 as usize])).collect();
         let cell = (VOXEL / detail as f64) as f32;
         let mut out: Vec<Vec<(IVec3, Paint)>> = vec![Vec::new(); self.ids.len()];
-        for (p, c, part) in cells {
+        for (p, c, part) in filled.cells {
             let k = self.own[part as usize];
             out[k].push((p, c));
             let mid = (p.as_vec3() + 0.5) * cell;
             for (kid, par, j, r) in &self.balls {
                 if (k == *kid || k == *par) && *r > cell * 0.5 && (mid - *j).length() < *r {
-                    out[if k == *kid { *par } else { *kid }].push((p, c));
+                    let to = if k == *kid { *par } else { *kid };
+                    if !alone.contains(&(p, to)) {
+                        out[to].push((p, c));
+                    }
                 }
             }
         }
-        for (p, c, part) in under {
+        for (p, c, part) in filled.under {
             out[self.own[part as usize]].push((p, c));
         }
         self.ids

@@ -353,6 +353,17 @@ impl Wear {
     pub fn hung(&self) -> bool {
         self.kind == Kind::Sleeves || self.kind == Kind::Skirt && self.flare.is_none()
     }
+    /// How it bends with the body; None for what is stiff or hangs free.
+    pub fn garment(&self, id: usize) -> Option<voxel_clay::joints::Garment> {
+        let stiff = matches!(
+            self.kind,
+            Kind::Vest | Kind::Plate | Kind::Helmet | Kind::Hood | Kind::Backpack | Kind::Cape
+        );
+        (!stiff && !self.hung() && !self.kind.low_shoe()).then(|| voxel_clay::joints::Garment {
+            id: id as u32,
+            legs: self.kind.legs() || self.kind.shoe() || self.kind == Kind::Socks,
+        })
+    }
     /// Metres outward for each down, of a skirt that long.
     fn widens(&self, long: f32) -> f32 {
         self.flare.unwrap_or(0.10) / long.max(0.1)

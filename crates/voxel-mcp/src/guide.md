@@ -1127,6 +1127,9 @@ exactly that, and the engine counts whether it is so.
   `model_write` saves who it is as `assets/people/<name>.json` and the
   rig's `smooth` names it; the text stays the source, so change the text,
   not that file. As voxels it wears the same clothes in cubes.
+  A bent knee or shoulder shows cloth, not skin, and a shirt and trousers
+  meet in one line that stays put in every movement. A person saved by
+  engine 0.16 or older gets that when `model_write` saves its text again.
 - Voxels or smooth is the game's choice, made once: `project_look`
   `{"look": "voxels"}` (the usual: everything, characters too),
   `"smooth_characters"` (people and creatures smooth, things voxels) or

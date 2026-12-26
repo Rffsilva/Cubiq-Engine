@@ -411,6 +411,8 @@ impl Cut for Flat<'_> {
 
 /// A piece of clothing in four levels.
 struct Piece {
+    /// What it is of, by its place among what is worn.
+    wear: usize,
     shell: [Shell; 4],
     look: SmoothLook,
     /// Another colour of the piece before it, not a thing over it.
@@ -488,6 +490,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
         // Cloth in its print, or in one colour; `dark`: a pocket, a collar.
         let printed = |shell: [Shell; 4], dark: f32, plate: Option<usize>, out: &mut Vec<Piece>| -> Result<(), String> {
             let piece = |shell: [Shell; 4], c: Vec3, same: bool| Piece {
+                wear: i,
                 shell,
                 look: look(c * dark, w.stuff()),
                 same,
@@ -532,6 +535,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
         printed(shell, 1.0, (w.kind == Kind::Plate).then_some(i), &mut pieces)?;
         if w.kind.top() && matches!(w.neck(), Neck::Vee | Neck::Crossed | Neck::High) {
             pieces.push(Piece {
+                wear: i,
                 shell: [0, 1, 2, 3].map(|l| {
                     if l < 3 {
                         wear::band(f, all, map, w, over, gap, l)
@@ -587,6 +591,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 }
             };
             pieces.push(Piece {
+                wear: i,
                 shell,
                 look,
                 same: false,
@@ -606,6 +611,7 @@ fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece
                 _ => Vec3::splat(0.02),
             };
             pieces.push(Piece {
+                wear: i,
                 shell: [0, 1, 2, 3].map(|l| wear::sole(all, f.part("tights").map_or(&[][..], |p| &p.levels[0]), map, w, gap, l)),
                 look: look(sole, Stuff::Leather),
                 same: false,
