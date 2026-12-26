@@ -21,7 +21,9 @@ def knight_armour "a full suit of plate armour with helmet, for the person above
   color trim #b08d3e rough=0.35 metal=0.85
   color slit #0c0d10 rough=0.9
   let k = body_unit/1.8
-  hair none
+  if helmet>0
+    hair none
+  end
   wear jumpsuit cloth cut=tight neck=high front=plain loose=0.003 stuff=leather
   wear gloves cloth
   part cuirass on chest at=0,0,0
@@ -125,7 +127,9 @@ def space_armour "a full suit of science fiction armour with a visor helmet, for
   color glow #39c8ff rough=0.1 glow=0.9
   let k = body_unit/1.8
   let q = 0.021*k*bulk
-  hair none
+  if helmet>0
+    hair none
+  end
   wear jumpsuit dark cut=tight neck=high front=plain loose=0.003 stuff=leather panels=#3a3f48
   wear gloves dark
   part chestplate on chest at=0,0,0
@@ -227,7 +231,9 @@ def samurai_armour "a samurai's laced armour with a horned helmet, for the perso
   color lacing #a3241f rough=0.8
   color gilt #c79a3a rough=0.35 metal=0.8
   let k = body_unit/1.8
-  hair none
+  if helmet>0
+    hair none
+  end
   wear top cloth arms=1 neck=crossed
   wear trousers cloth cut=tight
   wear gloves cloth
@@ -287,7 +293,9 @@ def roman_armour "a Roman soldier's or officer's armour with a crested helmet, f
   color trim #b98f3c rough=0.35 metal=0.85
   color strap #5a341c rough=0.7
   let k = body_unit/1.8
-  hair none
+  if helmet>0
+    hair none
+  end
   wear dress cloth neck=round arms=0.35 length=knee flare=0.03 folds=18
   wear sandals leather
   part cuirass on chest at=0,0,0

@@ -1,0 +1,35 @@
+// Hats for a `person`: put them on a part of their own on the head, after
+// `hair none` or short hair. They take their size from the head;
+// `hair` is how thick the hair under it is, in metres.
+
+def beret "a soldier's or painter's beret for a person: `part hat on head`, then `use beret`; pull=1 to the right, -1 to the left" color=hat_wool band=hat_band badge=hat_gold pull=1 hair=0.012
+  color hat_wool #5e2230 surface=cloth rough=0.95
+  color hat_band #1f1a1b rough=0.6
+  color hat_gold #d2ac54 rough=0.25 metal=1
+  let k = head_size/0.235+hair*9
+  let y = mix(eye_up,crown_up,0.36)
+  let c = eye_front-0.098*head_size/0.235
+  loft c,y-0.012*k,0 ellipse=0.21*k,0.168*k c-0.002*k,y+0.008*k,0 ellipse=0.212*k,0.17*k plane=top color=band
+  loft c,y+0.004*k,0 ellipse=0.214*k,0.172*k c-0.004*k,y+0.03*k,0.012*k*pull ellipse=0.25*k,0.216*k c-0.008*k,y+0.055*k,0.02*k*pull ellipse=0.236*k,0.206*k c-0.01*k,crown_up+hair+0.012*k,0.006*k*pull ellipse=0.15*k,0.12*k c-0.01*k,crown_up+hair+0.02*k,0 ellipse=0.04*k,0.03*k plane=top color=color
+  // the felt falls over one ear
+  ball at=c-0.01*k,y+0.012*k,0.088*k*pull size=0.17*k,0.05*k,0.07*k turn=0,24*pull,0 blend=0.025*k color=color
+  dent tube c+0.07*k,crown_up-0.005*k,0.03*k*pull c,crown_up+hair+0.002*k,0.055*k*pull c-0.08*k,crown_up-0.012*k,0.05*k*pull r=0.012*k by=0.005*k
+  dent tube c+0.085*k,y+0.04*k,0.06*k*pull c+0.03*k,y+0.04*k,0.11*k*pull r=0.01*k by=0.004*k
+  ball at=c-0.01*k,crown_up+hair+0.022*k,0 size=0.008*k color=color
+  if badge!=none
+    plate 0,0.019*k 0.012*k,0.011*k 0.011*k,-0.006*k 0,-0.017*k -0.011*k,-0.006*k -0.012*k,0.011*k plane=front thick=0.006*k bevel=0.0015*k at=c+0.108*k,y+0.024*k,-0.045*k*pull turn=-14,0,-24*pull color=badge
+  end
+end
+
+def cap "a cap with a peak for a person: `part hat on head`, then `use cap`; back=1 wears it back to front" color=hat_cloth peak=hat_cloth back=0 hair=0.012
+  color hat_cloth #2c3e63 surface=cloth rough=0.85
+  let k = head_size/0.235+hair*9
+  let y = mix(eye_up,crown_up,0.34)
+  let c = eye_front-0.098*head_size/0.235
+  let f = 1-2*(back>0)
+  loft c,y-0.014*k,0 ellipse=0.212*k,0.172*k c,y+0.025*k,0 ellipse=0.216*k,0.178*k c-0.004*k,mix(y,crown_up,0.72),0 ellipse=0.19*k,0.16*k c-0.006*k,crown_up+hair+0.012*k,0 ellipse=0.11*k,0.1*k c-0.006*k,crown_up+hair+0.02*k,0 ellipse=0.03*k,0.03*k plane=top color=color
+  // seams of the six panels, the button, the peak with its stitches
+  line c+0.112*k*cos(i*60+30),y-0.01*k,0.09*k*sin(i*60+30) c+0.1*k*cos(i*60+30),mix(y,crown_up,0.6),0.085*k*sin(i*60+30) c,crown_up+hair+0.02*k,0 width=0.003*k by=-0.001*k copies=6
+  ball at=c-0.006*k,crown_up+hair+0.021*k,0 size=0.015*k,0.009*k,0.015*k color=color
+  loft c+0.09*k*f,y-0.004*k,0 rect=0.16*k,0.007*k,0.003*k c+0.135*k*f,y-0.008*k,0 rect=0.15*k,0.007*k,0.003*k c+0.165*k*f,y-0.017*k,0 rect=0.115*k,0.006*k,0.0028*k c+0.18*k*f,y-0.024*k,0 rect=0.06*k,0.005*k,0.0024*k plane=front color=peak
+end

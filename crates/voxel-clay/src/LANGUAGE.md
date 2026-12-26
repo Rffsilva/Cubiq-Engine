@@ -490,7 +490,10 @@ line. Colours are `#rrggbb` or the name of a `color` above.
   and a chin strap; no hair comes through). Boots, shoes and trainers have
   soles, seams, tongue and laces.
 - `wear cape #colour length=1.1 folds=8 flare=0.1`: from the neck over the
-  shoulders, `length` metres down; `buttons=` colours its clasp.
+  shoulders, `length` metres down, with a clasp.
+- `part hat on head`, below it `use beret color=#5e2230` or `use cap back=1`: hats
+  that fit any person's head, with short hair or `hair none`; `hair=0.03` leaves
+  room for thicker hair.
 
       wear trousers #6b6d45 camo=woodland pockets=6
       wear vest #55573a pouches=3
@@ -584,7 +587,9 @@ shape the skin, not the cloth over it.
   model. `up=` is where the thumb's side points, and with it a held blade
   (`up=front+up`, or three numbers).
 - `aim hand_r at=...`: what the hand holds points at that place, with its
-  top (a sword) or, `with=front`, with its front (a gun).
+  top (a sword) or, `with=front`, with its front (a gun). `from=0.3,1.15,0.08`
+  says where the hand itself is: a rifle held low across the body is `aim hand_r
+  at=1,0.7,-1.4 with=front from=0.22,1.1,0.1`, then `grab rifle with hand_l at=0.3,0.07,0`.
 - `grab NAME with hand_l at=0,-0.16,0`: the hand closes round a part, at a
   place counted from that part: the second hand on a sword, a gun or a cup.
   `down` turns the thumb's side down.
@@ -792,6 +797,30 @@ number left at 0 is the kind's own: `length width height wheelbase`, `wheel`
 of yours; `wing=1 rack=1 spare=1` add a spoiler, roof rails and a spare wheel;
 `mirror=0 plates=0` leave those off, `plate="AB 12"` writes your own.
 `car_wheel` is one wheel for any other vehicle.
+
+Things that are asked for often and are not among the real ones are pieces
+too. Each is a finished thing, sharp up close and plain enough for voxels; give it
+colours, then add or `drop` parts:
+
+- `part car is=sports_car paint=#5a2a9a`: a front-engined coupe (`roof=0` is open,
+  with seats, wheel and screen), finer than
+  `kind=sports` (a low wedge with its engine behind). `wing=0` none, `1` a lip, `2`
+  a racing wing; `vents=0`, `stripe=white` two stripes over it all, `spokes`,
+  `plate`.
+- `part truck is=pickup paint=#2f5f8a`: a pickup; `bars=0` leaves the hoop off, a
+  load goes on its part `truck_bed`.
+- `use modern_gun kind=rifle` (or `smg`, `marksman`): `sight=dot|scope|none`,
+  `stock=slide|solid|wire|none`, `suppressor=1 foregrip=1 light=1 bipod=1`,
+  `irons=0`, `mag=0`; `guard` and `barrel` are lengths; colours `body furniture
+  metal`.
+- `use bolt_rifle` (wooden stock and scope; `scope=0 mag=0 sling=1 bipod=1
+  brake=1 stock=#50553f`) and `use lever_rifle` (`frame=` colours its receiver).
+  `gun_scope` and `suppressor` are pieces for other guns. In
+  all guns the joint is where the hand closes, the muzzle looks forward: `part
+  rifle in hand_r` with `use modern_gun`.
+- `use office_chair kind=executive` (padded; `task` has a net back, `gaming`
+  is a racing seat with `accent=`): `seat` is its height, `arms=0 head=0` leave
+  those off, `base=` colours the star foot. `caster` is one double wheel.
 
 `body human` also sets numbers to place things with: `head_size`,
 `body_unit`, `arm_thick`, `chest_up chest_front chest_back` (on the chest

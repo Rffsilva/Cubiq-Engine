@@ -1097,7 +1097,10 @@ exactly that, and the engine counts whether it is so.
   `inlay` sets panes, lamps and badges into it, `along=` stands copies on a
   curve and `path NAME helix` winds one (stairs, springs).
   `part car1 is=car kind=saloon paint=red` is a whole car (sports saloon
-  wagon van offroad, every measure can be changed), `scroll` and `vine` are
+  wagon van offroad, every measure can be changed), `is=sports_car`
+  a finer coupe, `use modern_gun kind=rifle sight=scope suppressor=1`,
+  `use bolt_rifle`, `use lever_rifle` and `use office_chair kind=task` finished
+  modern things with settings, `scroll` and `vine` are
   ironwork and gold ornament, `inlay use NAME` lays a drawing of yours onto a
   bent skin, `line ... taper=0.05 forks=5` draws cracks and lightning,
   `open=0.004` makes a tube a pipe and `surface=corrugated` sheet metal. Chrome is
