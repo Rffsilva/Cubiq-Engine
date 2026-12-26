@@ -254,6 +254,33 @@ struct Pass {
     gi: bool,
 }
 
+/// What lighting smooth figures reads and writes, in group 1.
+fn smooth_light_slots() -> Vec<Slot> {
+    let float = wgpu::TextureSampleType::Float { filterable: false };
+    vec![
+        Slot::Tex(float),
+        Slot::Tex(float),
+        Slot::Tex(float),
+        Slot::Tex(float),
+        Slot::Depth,
+        Slot::Storage,
+        Slot::Storage,
+        Slot::Uniform,
+        Slot::StoreTex(wgpu::TextureFormat::Rgba16Float),
+        Slot::StoreTex(wgpu::TextureFormat::R32Float),
+        Slot::Storage,
+    ]
+}
+
+/// The glass of smooth figures: lit into a layer, laid over the picture.
+struct SmoothGlass {
+    light: wgpu::ComputePipeline,
+    light_layout: wgpu::BindGroupLayout,
+    lay: wgpu::RenderPipeline,
+    lay_layout: wgpu::BindGroupLayout,
+    layer: std::cell::RefCell<Image>,
+}
+
 /// What see-through materials need besides the usual passes.
 struct SeeThrough {
     /// Draws the pixels whose first surface is see-through (clear.wgsl).
@@ -361,6 +388,8 @@ pub struct WorldPasses {
     shadow_people: Pass,
     smooth_probe: Pass,
     smooth_light: Pass,
+    /// Made when glass is first seen.
+    smooth_glass: std::cell::OnceCell<SmoothGlass>,
     shade: Pass,
     /// Water and glass (Settings::see_through).
     see: Option<SeeThrough>,
@@ -534,19 +563,7 @@ impl WorldPasses {
             &[Slot::Storage, Slot::Uniform, Slot::StorageRw],
             gi_quality > 0,
         );
-        let mut light_slots = vec![
-            Slot::Tex(float),
-            Slot::Tex(float),
-            Slot::Tex(float),
-            Slot::Tex(float),
-            Slot::Depth,
-            Slot::Storage,
-            Slot::Storage,
-            Slot::Uniform,
-            Slot::StoreTex(F::Rgba16Float),
-            Slot::StoreTex(F::R32Float),
-            Slot::Storage,
-        ];
+        let mut light_slots = smooth_light_slots();
         if see_through {
             light_slots.extend([
                 Slot::Tex(T::Uint),
@@ -681,6 +698,7 @@ impl WorldPasses {
             shadow_people,
             smooth_probe,
             smooth_light,
+            smooth_glass: Default::default(),
             shade,
             see,
             all_solid: false,
@@ -921,6 +939,142 @@ impl WorldPasses {
         let pipeline = self.plain().map_or(&self.smooth_light.pipeline, |s| &s.plain_smooth_light);
         let groups = (size.0.div_ceil(8), size.1.div_ceil(8), 1);
         self.run_layers(enc, (&self.smooth_light, pipeline), parity, groups, "smooth light", tw);
+    }
+
+    fn new_glass(&self, ctx: &GpuContext) -> SmoothGlass {
+        let d = &ctx.device;
+        let float = wgpu::TextureSampleType::Float { filterable: false };
+        let light_layout = layout(d, "smooth glass", &smooth_light_slots());
+        let lay_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("smooth lay"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: float,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("smooth lay"),
+            source: wgpu::ShaderSource::Wgsl(shaders::SMOOTH_LAY.into()),
+        });
+        let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        let lay = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("smooth lay"),
+            layout: Some(&d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("smooth lay"),
+                bind_group_layouts: &[Some(&lay_layout)],
+                immediate_size: 0,
+            })),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                // The picture's alpha is a distance: it stays.
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: Some(over),
+                    write_mask: wgpu::ColorWrites::COLOR,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        SmoothGlass {
+            light: pipeline(
+                ctx,
+                "smooth glass",
+                shaders::smooth_glass(),
+                &self.world_layout,
+                &light_layout,
+                None,
+            ),
+            light_layout,
+            lay,
+            lay_layout,
+            layer: std::cell::RefCell::new(Image::new(d, "smooth glass", self.images.alloc, wgpu::TextureFormat::Rgba16Float)),
+        }
+    }
+
+    /// Lights the glass that `s` has just drawn and lays it over the picture.
+    pub fn smooth_glass(
+        &self,
+        ctx: &GpuContext,
+        enc: &mut wgpu::CommandEncoder,
+        s: &crate::smooth::SmoothGpu,
+        parity: usize,
+        size: (u32, u32),
+    ) {
+        use wgpu::BindingResource::TextureView as V;
+        let Some(g) = s.targets() else { return };
+        let (d, im) = (&ctx.device, &self.images);
+        let own = self.smooth_glass.get_or_init(|| self.new_glass(ctx));
+        if own.layer.borrow().size != im.alloc {
+            *own.layer.borrow_mut() = Image::new(d, "smooth glass", im.alloc, wgpu::TextureFormat::Rgba16Float);
+        }
+        let layer = own.layer.borrow();
+        let light = bind(
+            d,
+            "smooth glass",
+            &own.light_layout,
+            &[
+                V(&g.colour),
+                V(&g.normal),
+                V(&g.extra),
+                V(&g.distance),
+                V(&s.shadow),
+                s.people.as_entire_binding(),
+                s.rods.as_entire_binding(),
+                self.light_buffer.as_entire_binding(),
+                V(&layer.view),
+                V(&im.depth[parity].view),
+                s.probes.as_entire_binding(),
+            ],
+        );
+        {
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("smooth glass"),
+                timestamp_writes: None,
+            });
+            cp.set_pipeline(&own.light);
+            cp.set_bind_group(0, &self.world_bind, &[]);
+            cp.set_bind_group(1, &light, &[]);
+            cp.dispatch_workgroups(size.0.div_ceil(8), size.1.div_ceil(8), 1);
+        }
+        let lay = bind(d, "smooth lay", &own.lay_layout, &[V(&layer.view)]);
+        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("smooth lay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &im.colour.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_scissor_rect(0, 0, size.0, size.1);
+        rp.set_pipeline(&own.lay);
+        rp.set_bind_group(0, &lay, &[]);
+        rp.draw(0..3, 0..1);
     }
 
     fn run(

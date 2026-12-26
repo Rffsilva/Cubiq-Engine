@@ -385,6 +385,52 @@ pub fn smooth_light(see_through: bool) -> String {
     source(&through_world(), &format!("{lib}\n{waves}\n{slots}\n{under}\n{body}"))
 }
 
+/// Lights the glass of smooth figures (a whole module) into a layer of its
+/// own, to be laid over the picture: what it mirrors in full, its own
+/// colour as far as it is solid.
+pub fn smooth_glass() -> String {
+    let body = fill(
+        SMOOTH_LIGHT,
+        &[
+            ("// SEE-THROUGH FIGURE", "textureStore(colour_out, c, vec4<f32>(0.0));"),
+            ("    // DENT\n    let dent = ex.w;", "    let dent = 1.0;\n    let solid = ex.w;"),
+            (
+                "// GLASS",
+                "let own_light = select(albedo * (light.sun_colour * (max(nl, 0.0) * lit) + amb), col, drawn);
+    let mirrored = max(col - own_light, vec3<f32>(0.0));
+    let cover = solid + (1.0 - solid) * sheen_all(vec3<f32>(0.04), rough, nv).x;
+    let haze = fog_amount(t, d);
+    // Clear glass scatters next to nothing: it tints and darkens.
+    let scattered = solid * mix(0.3, 1.0, smoothstep(0.35, 0.85, solid));
+    let laid = mix(own_light * scattered + mirrored, fog_colour(d, haze.y) * cover, haze.x);
+    if (frame.debug_view == 0u) {
+        textureStore(colour_out, c, vec4<f32>(laid, cover));
+    }
+    if (t > 0.0) {
+        return;
+    }",
+            ),
+        ],
+    );
+    let from = SHADE.find("// SKY {").expect("sky start");
+    let to = SHADE.find("// SKY }").expect("sky end");
+    let gi = gi_lib_ambient_only();
+    let sky = &SHADE[from..to];
+    with_world(&format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{sky}\n{SMOOTH_SHADOW}\n{body}"))
+}
+
+/// Lays that layer over the picture (a whole module).
+pub const SMOOTH_LAY: &str = "@group(0) @binding(0) var layer: texture_2d<f32>;
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0.0, 1.0);
+}
+@fragment
+fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(layer, vec2<i32>(at.xy), 0);
+}
+";
+
 /// Light round about each smooth figure (a whole module); with
 /// `see_through` it comes through water and glass.
 pub fn smooth_probe(gi_quality: u32, see_through: bool) -> String {
@@ -705,6 +751,8 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("smooth cast", smooth_cast()));
     v.push(("smooth light", smooth_light(false)));
     v.push(("smooth light through", smooth_light(true)));
+    v.push(("smooth glass", smooth_glass()));
+    v.push(("smooth lay", SMOOTH_LAY.into()));
     v.push(("smooth probe", smooth_probe(1, false)));
     v.push(("smooth probe gi 0", smooth_probe(0, false)));
     v.push(("smooth probe through", smooth_probe(1, true)));

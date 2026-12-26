@@ -142,6 +142,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let own = floor(ex.y * 0.5) * 0.125;
     let metal = ex.y - floor(ex.y * 0.5) * 2.0;
     let open = ex.z;
+    // DENT
     let dent = ex.w;
     let albedo = seen.rgb;
     var rough = seen.a;
@@ -288,6 +289,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
     col += albedo * (own * GLOW_SCALE * light.glow);
+    // GLASS
     let fog = fog_amount(t, d);
     col = mix(col, fog_colour(d, fog.y), fog.x);
     switch frame.debug_view {

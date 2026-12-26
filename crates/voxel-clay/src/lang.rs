@@ -1310,15 +1310,6 @@ impl Reader {
         }
         c.rough = a.num("rough", c.rough)?.clamp(0.0, 1.0);
         c.metal = a.num("metal", 0.0)?.clamp(0.0, 1.0);
-        if a.raw("mirror").is_some() {
-            c.mirror = a.num("mirror", 0.0)?;
-            if c.metal <= 0.5 || !(0.0..=1.0).contains(&c.mirror) {
-                return a.bad(
-                    "mirror",
-                    "goes with metal=1: from 0, one plain tone, to 1, a strong sky and ground in it".into(),
-                );
-            }
-        }
         c.glow = a.num("glow", 0.0)?.clamp(0.0, 1.0);
         c.clear = a.num("clear", 0.0)?;
         if !(0.0..=1.0).contains(&c.clear) {
@@ -1326,6 +1317,15 @@ impl Reader {
         }
         if c.clear > 0.0 && c.metal > 0.5 {
             return a.bad("clear", "metal cannot be see-through: leave out metal=".into());
+        }
+        if a.raw("mirror").is_some() {
+            c.mirror = a.num("mirror", 0.0)?;
+            if c.metal <= 0.5 && c.clear <= 0.0 || !(0.0..=1.0).contains(&c.mirror) {
+                return a.bad(
+                    "mirror",
+                    "goes with metal=1 or clear=: from 0, one plain tone, to 1, strong lights in it".into(),
+                );
+            }
         }
         if let Some(w) = a.word("lines") {
             c.lines = Some(get(&w)?);

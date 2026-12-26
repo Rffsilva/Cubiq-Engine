@@ -307,6 +307,8 @@ go back to if they do not like the result.
   behind and the sunlight that falls through. Characters and
   `game.can_see` look through glass; shots and blasts are stopped. The
   old `window` material is solid.
+  Smooth Clay models have glass too: `color glass #dfe9ea clear=0.8
+  rough=0.05`, with a drink or a candle inside as a part of its own.
 - Always look with
   `material_preview` (a ball and a block per material) before using one.
 - **Grass, leaves and fur** are real strands, not a pattern: built-in

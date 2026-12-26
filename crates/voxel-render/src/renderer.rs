@@ -23,6 +23,10 @@ use crate::world::WorldGpu;
 /// Water waves repeat every this many metres (shade.wgsl WATER_PERIOD).
 const WATER_PERIOD_M: f64 = 1024.0;
 
+/// Layers of smooth glass that show behind each other. Where there are more,
+/// the farthest and the nearest show.
+const GLASS_LAYERS: usize = 4;
+
 /// Light cache rays per tile on a frame that starts from scratch
 /// (teleports, MCP pictures), so the first pictures are not grainy.
 const GI_WARMUP_RAYS: u32 = 48;
@@ -759,7 +763,7 @@ impl Renderer {
             let t = self.timers.pass("smooth probe");
             p.smooth_probe(&mut enc, self.smooth.drawn, self.timers.compute_writes(t));
             split.cut(&mut enc, "smooth probe");
-            self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size);
+            self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size, None);
             split.cut(&mut enc, "smooth draw");
             let t = self.timers.pass("smooth");
             p.smooth_light(&mut enc, parity, size, self.timers.compute_writes(t));
@@ -770,6 +774,18 @@ impl Renderer {
             let t = self.timers.pass("clear");
             p.clear(&mut enc, parity, people, self.timers.compute_writes(t));
             split.cut(&mut enc, "clear");
+        }
+        // Glass of figures goes over all of that.
+        if people && self.smooth.has_glass() {
+            // A bottle, what is in it, and the bottle's far side: from the
+            // farthest to the nearest, each laid over those before.
+            self.smooth.unpeel(&mut enc);
+            for layer in 1..=GLASS_LAYERS {
+                let near = layer == GLASS_LAYERS;
+                self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size, Some(near));
+                p.smooth_glass(&self.ctx, &mut enc, &self.smooth, parity, size);
+            }
+            split.cut(&mut enc, "smooth glass");
         }
         // After people, so that grass stands in front of their feet.
         if strands_on && let Some(s) = &mut self.strands {

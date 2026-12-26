@@ -69,6 +69,8 @@ pub struct Smooth {
     pub lean: Vec<u8>,
     /// Openness to light, roughness, metal.
     pub shine: Vec<u8>,
+    /// How much light goes through, one byte a dot.
+    pub clear: Vec<u8>,
 }
 
 /// How much work to put in.
@@ -603,6 +605,7 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
     (out.width, out.height) = (n, if copies > 1 { n + n / 2 } else { n });
     let size = out.width * out.height * 3;
     (out.colour, out.lean, out.shine) = (vec![0; size], vec![128; size], vec![255; size]);
+    out.clear = vec![0; size / 3];
     let mut looks: Vec<(Kind, usize)> = Vec::new();
     let lifted = lift(&rest);
     let shape = lifted.as_ref().map_or(rest.clone(), |by| moved(&rest, by));
@@ -654,6 +657,7 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
             for (a, v) in [(&mut out.colour, &b.colour), (&mut out.lean, &leans), (&mut out.shine, &b.shine)] {
                 a[to..to + dots * 3].copy_from_slice(&v[row.clone()]);
             }
+            out.clear[to / 3..to / 3 + dots].copy_from_slice(&b.clear[y * dots..(y + 1) * dots]);
         }
         let bound = bind(&b, &m, &own, true);
         let mut known: HashMap<[u32; 13], u32> = HashMap::new();
@@ -802,12 +806,16 @@ fn kinds(faces: &[[u32; 3]], paint: &[Paint]) -> Vec<(Value, Vec<[u32; 3]>)> {
 
 /// Packed harder than pictures to look at: these are kept in files.
 fn png(width: usize, height: usize, rgb: Vec<u8>) -> Vec<u8> {
+    png_of(png::ColorType::Rgb, width, height, &rgb)
+}
+
+fn png_of(kind: png::ColorType, width: usize, height: usize, dots: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut e = png::Encoder::new(&mut out, width as u32, height as u32);
-    e.set_color(png::ColorType::Rgb);
+    e.set_color(kind);
     e.set_depth(png::BitDepth::Eight);
     e.set_compression(png::Compression::High);
-    let ok = e.write_header().and_then(|mut w| w.write_image_data(&rgb));
+    let ok = e.write_header().and_then(|mut w| w.write_image_data(dots));
     debug_assert!(ok.is_ok());
     out
 }
@@ -1034,6 +1042,14 @@ fn file(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>, still: Option<&
             let bytes = png(s.width, s.height, rgb.clone());
             images.push(json!({"bufferView": o.view(bytes), "mimeType": "image/png"}));
         }
+        // Glass has a picture of its own that says how solid each dot is.
+        if s.pieces.iter().any(|p| p.look.clear > 0.0) {
+            let dots: Vec<u8> = (s.colour.as_chunks::<3>().0.iter().zip(&s.clear))
+                .flat_map(|(c, t)| if *t > 0 { [c[0], c[1], c[2], 255 - t] } else { [0; 4] })
+                .collect();
+            let bytes = png_of(png::ColorType::Rgba, s.width, s.height, &dots);
+            images.push(json!({"bufferView": o.view(bytes), "mimeType": "image/png"}));
+        }
         for (i, p) in s.pieces.iter().enumerate() {
             materials.push(json!({"name": format!("clay{i}"),
                 "extras": {"rough": p.look.rough, "metal": p.look.metal},
@@ -1045,7 +1061,7 @@ fn file(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>, still: Option<&
             {
                 m["alphaMode"] = "BLEND".into();
                 m["extras"]["clear"] = p.look.clear.into();
-                m["pbrMetallicRoughness"]["baseColorFactor"] = json!([1, 1, 1, 1.0 - p.look.clear]);
+                m["pbrMetallicRoughness"]["baseColorTexture"]["index"] = 3.into();
             }
             add(&mut o, &format!("clay{i}"), &attributes, &p.levels, materials.len() - 1);
         }

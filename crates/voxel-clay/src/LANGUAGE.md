@@ -762,11 +762,16 @@ dent catches, so that copper is not clay where there is nothing to mirror:
 after the last it starts again. (`i` counts copies from 0, `n` from 1: with
 `n` it would start at white.)
 
-`clear=0.7` lets that much light through: 0 is solid, glass is 0.7, a wing
-0.5, water 0.5. It shows in pictures, in the files `clay glb` and
-`clay smooth` write, and as see-through voxels. A hollow glass has what is
-in it as a part of its own. In a smooth model shown in the game it is solid
-for now: use `output voxels` for glass there.
+`clear=0.7` lets that much light through: 0 is solid, clear glass is 0.75 to
+0.85, a green bottle 0.4, wine 0.25, a wing 0.5, water 0.6. It shows in
+pictures, in the files `clay glb` and `clay smooth` write, in smooth models in
+the game, and as see-through voxels. Make a bottle hollow (`cut` or a `lathe`
+that traces the inside; walls 2 to 5% of its width) and put what is in it in a
+part of its own, a little smaller than the hollow.
+In a smooth model's pictures polished glass (`rough` below 0.2) is denser and
+deeper in colour where it is thick, and mirrors tall bright windows:
+`mirror=0.5` on its `color` line sets how strongly, 0 leaves it plain. Dull
+glass, gauze and wings (`rough` 0.35 and more) stay even.
 
 In a game, bark, fur, hammered, cloth and the six below also give the
 voxels a matching surface texture.
