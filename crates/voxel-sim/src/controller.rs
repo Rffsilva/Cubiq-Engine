@@ -135,6 +135,9 @@ pub struct CharacterParams {
     pub air_drag: f64,
     /// A steady push, flying, gliding or a rope, when a game set one.
     pub motion: Motion,
+    /// What it sits on: it does not walk then, it goes with that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<crate::riding::SeatPoint>,
 }
 
 /// How a body moves besides walking, set by a game (`game.set_motion`).
@@ -220,6 +223,7 @@ impl Default for CharacterParams {
             water_exit: 1.7,
             air_drag: 0.0,
             motion: Motion::default(),
+            seat: None,
         }
     }
 }
@@ -401,6 +405,9 @@ pub fn submerged(w: &mut dyn VoxelWorld, p: &CharacterParams, feet: DVec3) -> f6
 
 /// One tick of movement.
 pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, input: &Input) -> CharacterState {
+    if p.seat.is_some() {
+        return *s;
+    }
     let m = &p.motion;
     let mut vel = DVec3::from_array(s.vel);
     // How deep in water the body starts the tick decides how it moves.

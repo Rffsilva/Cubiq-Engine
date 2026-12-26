@@ -97,6 +97,8 @@ feature an agent should use, consider a task for it.
 (coin hunt, arena, quest village); keep them passing.
 `examples/demos/breakers-yard` shows what blows break and what never
 breaks: `cubiq play examples/demos/breakers-yard`.
+`examples/demos/contraptions` shows joints, vehicles and ragdolls
+(solver: `crates/voxel-sim/src/solver.rs`; try one with `physics_test`).
 
 New behaviour needs new tests. Prefer tests through the public surface: a
 `Session` call, an MCP tool call, or the `cubiq` program.

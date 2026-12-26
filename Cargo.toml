@@ -113,6 +113,10 @@ opt-level = 2
 [profile.dev.package.voxel-human]
 opt-level = 2
 
+# Joined bodies take many small steps a tick.
+[profile.dev.package.voxel-sim]
+opt-level = 2
+
 [profile.dev.package.voxel-animal]
 opt-level = 2
 

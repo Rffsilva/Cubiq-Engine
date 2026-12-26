@@ -12,6 +12,7 @@ use voxel_api::breaking::{Blow, Breaking, Damage, MAX_REACH_M, Strength, USUAL_P
 use voxel_api::collapse::{CollapseSpec, Taken};
 use voxel_api::session::destruction::{Piece, PieceSearch};
 
+use crate::contraption::{PhysicsReport, PhysicsTest, try_out};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -173,5 +174,13 @@ impl VoxelServer {
             Ok(CollapseTest { taken, summary })
         })
         .await
+    }
+
+    #[tool(
+        description = "Try things that physics moves in a copy of the open world, without a game around them, and read what happened: where each went, whether it tipped over, how hard it hit, how far each joint turned and how hard it was pulled. For doors, bridges, cranes, vehicles, seesaws, ragdolls. `things` are placed as entity_place does, with props `body` ({\"mass\": 40}), `joints` ([{\"kind\": \"hinge\", \"at\": [-0.5, 0, 0], \"limits\": [0, 90]}]) and `vehicle` ({\"top_speed\": 15}); `script` is Luau with all of `game` (game.joint, game.set_joint, game.push, game.drive, game.limp). Example: {\"things\": [{\"kind\": \"car\", \"name\": \"van\", \"rig\": \"van\", \"pos\": [0, 0, 0], \"props\": {\"vehicle\": true}}], \"script\": \"game.after(0.5, function() game.drive(game.find('van'), {throttle = 1, steer = 0.5}) end)\", \"seconds\": 6}. Changes nothing. See 'Joints, vehicles and ragdolls' in the guide.",
+        annotations(read_only_hint = true)
+    )]
+    async fn physics_test(&self, ct: CancellationToken, Parameters(a): Parameters<PhysicsTest>) -> Result<Json<PhysicsReport>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, cancel, _| try_out(s, &a, cancel)).await
     }
 }

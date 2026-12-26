@@ -1,0 +1,2550 @@
+# Project materials: ids are permanent, names and colours can change.
+format = 2
+
+[[material]]
+id = 256
+name = "door_0"
+description = "a colour of the model door"
+color = "#2d2d37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 257
+name = "door_1"
+description = "a colour of the model door"
+color = "#2d3237"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 258
+name = "door_2"
+description = "a colour of the model door"
+color = "#323237"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 259
+name = "door_3"
+description = "a colour of the model door"
+color = "#32323c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 260
+name = "door_4"
+description = "a colour of the model door"
+color = "#32373c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 261
+name = "door_5"
+description = "a colour of the model door"
+color = "#373741"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 262
+name = "door_6"
+description = "a colour of the model door"
+color = "#373c41"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 263
+name = "door_7"
+description = "a colour of the model door"
+color = "#373c46"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 264
+name = "door_8"
+description = "a colour of the model door"
+color = "#3c3c46"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 265
+name = "door_9"
+description = "a colour of the model door"
+color = "#3c4146"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 266
+name = "door_10"
+description = "a colour of the model door"
+color = "#3c414b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 267
+name = "door_11"
+description = "a colour of the model door"
+color = "#6e4628"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 268
+name = "door_12"
+description = "a colour of the model door"
+color = "#784b2d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 269
+name = "door_13"
+description = "a colour of the model door"
+color = "#734b28"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 270
+name = "door_14"
+description = "a colour of the model door"
+color = "#734b2d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 271
+name = "door_15"
+description = "a colour of the model door"
+color = "#78502d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 272
+name = "door_16"
+description = "a colour of the model door"
+color = "#7d502d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 273
+name = "door_17"
+description = "a colour of the model door"
+color = "#7d552d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 274
+name = "door_18"
+description = "a colour of the model door"
+color = "#82502d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 275
+name = "door_19"
+description = "a colour of the model door"
+color = "#825032"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 276
+name = "door_20"
+description = "a colour of the model door"
+color = "#82552d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 277
+name = "door_21"
+description = "a colour of the model door"
+color = "#825532"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 278
+name = "door_22"
+description = "a colour of the model door"
+color = "#875532"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 279
+name = "door_23"
+description = "a colour of the model door"
+color = "#875a32"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 280
+name = "door_24"
+description = "a colour of the model door"
+color = "#8c5a32"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 281
+name = "door_25"
+description = "a colour of the model door"
+color = "#8c5a37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 282
+name = "door_26"
+description = "a colour of the model door"
+color = "#8c5f32"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 283
+name = "door_27"
+description = "a colour of the model door"
+color = "#8c5f37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 284
+name = "door_28"
+description = "a colour of the model door"
+color = "#915a37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 285
+name = "door_29"
+description = "a colour of the model door"
+color = "#915f37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 286
+name = "door_30"
+description = "a colour of the model door"
+color = "#965f37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 287
+name = "door_31"
+description = "a colour of the model door"
+color = "#966437"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 288
+name = "bridge_0"
+description = "a colour of the model bridge"
+color = "#4b321e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 289
+name = "bridge_1"
+description = "a colour of the model bridge"
+color = "#4b3223"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 290
+name = "bridge_2"
+description = "a colour of the model bridge"
+color = "#503723"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 291
+name = "bridge_3"
+description = "a colour of the model bridge"
+color = "#503223"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 292
+name = "bridge_4"
+description = "a colour of the model bridge"
+color = "#553723"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 293
+name = "bridge_5"
+description = "a colour of the model bridge"
+color = "#553c23"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 294
+name = "bridge_6"
+description = "a colour of the model bridge"
+color = "#553c28"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 295
+name = "bridge_7"
+description = "a colour of the model bridge"
+color = "#5a3c28"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 296
+name = "bridge_8"
+description = "a colour of the model bridge"
+color = "#7d5532"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 297
+name = "bridge_9"
+description = "a colour of the model bridge"
+color = "#825537"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 298
+name = "bridge_10"
+description = "a colour of the model bridge"
+color = "#825a37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 299
+name = "bridge_11"
+description = "a colour of the model bridge"
+color = "#875a37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 300
+name = "bridge_12"
+description = "a colour of the model bridge"
+color = "#875f37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 301
+name = "bridge_13"
+description = "a colour of the model bridge"
+color = "#8c5f3c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 302
+name = "bridge_14"
+description = "a colour of the model bridge"
+color = "#8c6437"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 303
+name = "bridge_15"
+description = "a colour of the model bridge"
+color = "#8c643c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 304
+name = "bridge_16"
+description = "a colour of the model bridge"
+color = "#915f3c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 305
+name = "bridge_17"
+description = "a colour of the model bridge"
+color = "#91643c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 306
+name = "bridge_18"
+description = "a colour of the model bridge"
+color = "#96643c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 307
+name = "bridge_19"
+description = "a colour of the model bridge"
+color = "#96693c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 308
+name = "bridge_20"
+description = "a colour of the model bridge"
+color = "#9b693c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 309
+name = "bridge_21"
+description = "a colour of the model bridge"
+color = "#9b6941"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 310
+name = "bridge_22"
+description = "a colour of the model bridge"
+color = "#9b6e41"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 311
+name = "bridge_23"
+description = "a colour of the model bridge"
+color = "#a06e41"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 312
+name = "bridge_24"
+description = "a colour of the model bridge"
+color = "#a56e41"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 313
+name = "bridge_25"
+description = "a colour of the model bridge"
+color = "#a57341"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 314
+name = "bridge_26"
+description = "a colour of the model bridge"
+color = "#a57346"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 315
+name = "bridge_27"
+description = "a colour of the model bridge"
+color = "#aa7346"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 316
+name = "bridge_28"
+description = "a colour of the model bridge"
+color = "#aa7846"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 317
+name = "bridge_29"
+description = "a colour of the model bridge"
+color = "#af7846"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 318
+name = "arm_0"
+description = "a colour of the model arm"
+color = "#af7d14"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 319
+name = "arm_1"
+description = "a colour of the model arm"
+color = "#af8214"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 320
+name = "arm_2"
+description = "a colour of the model arm"
+color = "#b48719"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 321
+name = "arm_3"
+description = "a colour of the model arm"
+color = "#b98719"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 322
+name = "arm_4"
+description = "a colour of the model arm"
+color = "#b98c19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 323
+name = "arm_5"
+description = "a colour of the model arm"
+color = "#be8719"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 324
+name = "arm_6"
+description = "a colour of the model arm"
+color = "#be8c19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 325
+name = "arm_7"
+description = "a colour of the model arm"
+color = "#c39119"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 326
+name = "arm_8"
+description = "a colour of the model arm"
+color = "#c38c19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 327
+name = "arm_9"
+description = "a colour of the model arm"
+color = "#c39619"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 328
+name = "arm_10"
+description = "a colour of the model arm"
+color = "#c89119"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 329
+name = "arm_11"
+description = "a colour of the model arm"
+color = "#c89619"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 330
+name = "arm_12"
+description = "a colour of the model arm"
+color = "#cd9619"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 331
+name = "arm_13"
+description = "a colour of the model arm"
+color = "#cd9b19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 332
+name = "arm_14"
+description = "a colour of the model arm"
+color = "#d29b19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 333
+name = "arm_15"
+description = "a colour of the model arm"
+color = "#d2a019"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 334
+name = "arm_16"
+description = "a colour of the model arm"
+color = "#d7a019"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 335
+name = "arm_17"
+description = "a colour of the model arm"
+color = "#d7a519"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 336
+name = "arm_18"
+description = "a colour of the model arm"
+color = "#dca019"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 337
+name = "arm_19"
+description = "a colour of the model arm"
+color = "#dca519"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 338
+name = "arm_20"
+description = "a colour of the model arm"
+color = "#dca51e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 339
+name = "arm_21"
+description = "a colour of the model arm"
+color = "#e1a51e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 340
+name = "arm_22"
+description = "a colour of the model arm"
+color = "#e1aa1e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 341
+name = "arm_23"
+description = "a colour of the model arm"
+color = "#e6aa1e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 342
+name = "arm_24"
+description = "a colour of the model arm"
+color = "#e6af1e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 343
+name = "arm_25"
+description = "a colour of the model arm"
+color = "#ebaf1e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 344
+name = "arm_26"
+description = "a colour of the model arm"
+color = "#ebb41e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 345
+name = "arm_27"
+description = "a colour of the model arm"
+color = "#f0b41e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 346
+name = "arm_28"
+description = "a colour of the model arm"
+color = "#f5b41e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 347
+name = "arm_29"
+description = "a colour of the model arm"
+color = "#f5b91e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 348
+name = "arm_30"
+description = "a colour of the model arm"
+color = "#fab91e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 349
+name = "arm_31"
+description = "a colour of the model arm"
+color = "#fabe1e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 350
+name = "crate_0"
+description = "a colour of the model crate"
+color = "#55371e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 351
+name = "crate_1"
+description = "a colour of the model crate"
+color = "#5a3c23"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 352
+name = "crate_2"
+description = "a colour of the model crate"
+color = "#5f3c23"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 353
+name = "crate_3"
+description = "a colour of the model crate"
+color = "#5f4123"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 354
+name = "crate_4"
+description = "a colour of the model crate"
+color = "#644123"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 355
+name = "crate_5"
+description = "a colour of the model crate"
+color = "#644128"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 356
+name = "crate_6"
+description = "a colour of the model crate"
+color = "#644628"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 357
+name = "crate_7"
+description = "a colour of the model crate"
+color = "#694628"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 358
+name = "crate_8"
+description = "a colour of the model crate"
+color = "#6e4b28"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 359
+name = "crate_9"
+description = "a colour of the model crate"
+color = "#6e4b2d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 360
+name = "crate_10"
+description = "a colour of the model crate"
+color = "#73502d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 361
+name = "crate_11"
+description = "a colour of the model crate"
+color = "#9b6e3c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 362
+name = "crate_12"
+description = "a colour of the model crate"
+color = "#a06e3c"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 363
+name = "crate_13"
+description = "a colour of the model crate"
+color = "#aa7341"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 364
+name = "crate_14"
+description = "a colour of the model crate"
+color = "#aa7841"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 365
+name = "plank_0"
+description = "a colour of the model plank"
+color = "#9b7346"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 366
+name = "plank_1"
+description = "a colour of the model plank"
+color = "#9b734b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 367
+name = "plank_2"
+description = "a colour of the model plank"
+color = "#a07346"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 368
+name = "plank_3"
+description = "a colour of the model plank"
+color = "#a0734b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 369
+name = "plank_4"
+description = "a colour of the model plank"
+color = "#a0784b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 370
+name = "plank_5"
+description = "a colour of the model plank"
+color = "#a5784b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 371
+name = "plank_6"
+description = "a colour of the model plank"
+color = "#a57d4b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 372
+name = "plank_7"
+description = "a colour of the model plank"
+color = "#aa7d4b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 373
+name = "plank_8"
+description = "a colour of the model plank"
+color = "#aa7d50"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 374
+name = "plank_9"
+description = "a colour of the model plank"
+color = "#aa8250"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 375
+name = "plank_10"
+description = "a colour of the model plank"
+color = "#af8250"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 376
+name = "plank_11"
+description = "a colour of the model plank"
+color = "#b48250"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 377
+name = "plank_12"
+description = "a colour of the model plank"
+color = "#b48750"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 378
+name = "plank_13"
+description = "a colour of the model plank"
+color = "#b48755"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 379
+name = "plank_14"
+description = "a colour of the model plank"
+color = "#b98755"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 380
+name = "plank_15"
+description = "a colour of the model plank"
+color = "#b98c55"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 381
+name = "plank_16"
+description = "a colour of the model plank"
+color = "#be8c55"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 382
+name = "plank_17"
+description = "a colour of the model plank"
+color = "#be8c5a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 383
+name = "plank_18"
+description = "a colour of the model plank"
+color = "#be915a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 384
+name = "plank_19"
+description = "a colour of the model plank"
+color = "#c3915a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 385
+name = "plank_20"
+description = "a colour of the model plank"
+color = "#c8915a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 386
+name = "plank_21"
+description = "a colour of the model plank"
+color = "#c8965a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 387
+name = "plank_22"
+description = "a colour of the model plank"
+color = "#c8965f"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 388
+name = "plank_23"
+description = "a colour of the model plank"
+color = "#cd965f"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 389
+name = "plank_24"
+description = "a colour of the model plank"
+color = "#cd9b5f"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 390
+name = "plank_25"
+description = "a colour of the model plank"
+color = "#d29b5f"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 391
+name = "weight_0"
+description = "a colour of the model weight"
+color = "#41414b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 392
+name = "weight_1"
+description = "a colour of the model weight"
+color = "#414150"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 393
+name = "weight_2"
+description = "a colour of the model weight"
+color = "#41464b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 394
+name = "weight_3"
+description = "a colour of the model weight"
+color = "#414650"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 395
+name = "weight_4"
+description = "a colour of the model weight"
+color = "#464650"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 396
+name = "weight_5"
+description = "a colour of the model weight"
+color = "#464655"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 397
+name = "weight_6"
+description = "a colour of the model weight"
+color = "#464b50"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 398
+name = "weight_7"
+description = "a colour of the model weight"
+color = "#464b55"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 399
+name = "weight_8"
+description = "a colour of the model weight"
+color = "#4b4b55"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 400
+name = "weight_9"
+description = "a colour of the model weight"
+color = "#4b4b5a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 401
+name = "weight_10"
+description = "a colour of the model weight"
+color = "#4b5055"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 402
+name = "weight_11"
+description = "a colour of the model weight"
+color = "#4b505a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 403
+name = "weight_12"
+description = "a colour of the model weight"
+color = "#4b555a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 404
+name = "weight_13"
+description = "a colour of the model weight"
+color = "#50555a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 405
+name = "weight_14"
+description = "a colour of the model weight"
+color = "#50555f"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 406
+name = "raft_0"
+description = "a colour of the model raft"
+color = "#785032"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 407
+name = "raft_1"
+description = "a colour of the model raft"
+color = "#785532"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 408
+name = "raft_2"
+description = "a colour of the model raft"
+color = "#7d5032"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 409
+name = "raft_3"
+description = "a colour of the model raft"
+color = "#825a32"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 410
+name = "raft_4"
+description = "a colour of the model raft"
+color = "#916437"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 411
+name = "raft_5"
+description = "a colour of the model raft"
+color = "#a78f71"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 412
+name = "raft_6"
+description = "a colour of the model raft"
+color = "#a89476"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 413
+name = "raft_7"
+description = "a colour of the model raft"
+color = "#ae9a77"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 414
+name = "raft_8"
+description = "a colour of the model raft"
+color = "#b1987a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 415
+name = "raft_9"
+description = "a colour of the model raft"
+color = "#b79e7b"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 416
+name = "raft_10"
+description = "a colour of the model raft"
+color = "#b6a27f"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 417
+name = "raft_11"
+description = "a colour of the model raft"
+color = "#bda981"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 418
+name = "raft_12"
+description = "a colour of the model raft"
+color = "#bfa683"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 419
+name = "raft_13"
+description = "a colour of the model raft"
+color = "#cdb58d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 420
+name = "raft_14"
+description = "a colour of the model raft"
+color = "#cfba8d"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 421
+name = "raft_15"
+description = "a colour of the model raft"
+color = "#dbc295"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 422
+name = "raft_16"
+description = "a colour of the model raft"
+color = "#dec795"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 423
+name = "van_0"
+description = "a colour of the model van"
+color = "#262731"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 424
+name = "van_1"
+description = "a colour of the model van"
+color = "#272c31"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 425
+name = "van_2"
+description = "a colour of the model van"
+color = "#282d37"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 426
+name = "van_3"
+description = "a colour of the model van"
+color = "#70aac6"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 427
+name = "van_4"
+description = "a colour of the model van"
+color = "#79b8d5"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 428
+name = "van_5"
+description = "a colour of the model van"
+color = "#81c7e2"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 429
+name = "van_6"
+description = "a colour of the model van"
+color = "#a7a6b0"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 430
+name = "van_7"
+description = "a colour of the model van"
+color = "#b8bac2"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 431
+name = "van_8"
+description = "a colour of the model van"
+color = "#c68e14"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 432
+name = "van_9"
+description = "a colour of the model van"
+color = "#c4bcba"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 433
+name = "van_10"
+description = "a colour of the model van"
+color = "#c5c9ce"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 434
+name = "van_11"
+description = "a colour of the model van"
+color = "#cdc6c3"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 435
+name = "van_12"
+description = "a colour of the model van"
+color = "#d39518"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 436
+name = "van_13"
+description = "a colour of the model van"
+color = "#d79b19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 437
+name = "van_14"
+description = "a colour of the model van"
+color = "#dccd9a"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 438
+name = "van_15"
+description = "a colour of the model van"
+color = "#dad1d0"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 439
+name = "van_16"
+description = "a colour of the model van"
+color = "#dc9b19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 440
+name = "van_17"
+description = "a colour of the model van"
+color = "#e1a019"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 441
+name = "van_18"
+description = "a colour of the model van"
+color = "#e1a519"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 442
+name = "van_19"
+description = "a colour of the model van"
+color = "#eae5dc"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 443
+name = "van_20"
+description = "a colour of the model van"
+color = "#e6a519"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 444
+name = "van_21"
+description = "a colour of the model van"
+color = "#ebaa19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 445
+name = "van_22"
+description = "a colour of the model van"
+color = "#f6e9aa"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 446
+name = "van_23"
+description = "a colour of the model van"
+color = "#f3efe5"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 447
+name = "van_24"
+description = "a colour of the model van"
+color = "#f2af19"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 448
+name = "van_25"
+description = "a colour of the model van"
+color = "#f8b419"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 449
+name = "van_26"
+description = "a colour of the model van"
+color = "#ffc31e"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 450
+name = "van_27"
+description = "a colour of the model van"
+color = "#fef2af"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0
+
+[[material]]
+id = 451
+name = "van_28"
+description = "a colour of the model van"
+color = "#ffb919"
+roughness = 0.75
+emission = 0.0
+variation = 0.06
+
+[material.surface]
+relief = 1.0
+round = 1.0

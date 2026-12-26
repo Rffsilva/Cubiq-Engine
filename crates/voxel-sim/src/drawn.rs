@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use glam::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,132 @@ pub struct Drawn {
     /// Drawings a second (none: a new one for every picture).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<f64>,
+    /// How a whole figure with a physics body leans: its turn (x, y, z, w)
+    /// about its `pos`, in its own frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lean: Option<[f64; 4]>,
+    /// Parts that physics turns: wheels, the limbs of a ragdoll.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limbs: Vec<Limb>,
+    /// Models that move on it: the wheels of a vehicle without a rig.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Extra>,
+    /// Ropes and springs from it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ropes: Vec<RopeView>,
+    /// Its limbs hang limp: its clips do not move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limp: Option<Limpness>,
+}
+
+/// How a limp figure is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Limpness {
+    /// It gets up: game time that began, seconds, and how long it takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<[f64; 2]>,
+}
+
+impl Limpness {
+    /// The share of its clips in its pose at a game time.
+    pub fn clips(&self, time: f64) -> f64 {
+        self.up.map_or(0.0, |[from, takes]| ease(time - from, takes))
+    }
+}
+
+/// A part of a rig as physics has it, in place of its clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Limb {
+    pub part: String,
+    /// Its turn (x, y, z, w) against the part it hangs from.
+    pub turn: [f64; 4],
+    /// Metres from its joint.
+    #[serde(default, skip_serializing_if = "at_rest")]
+    pub shift: [f64; 3],
+    /// Turned on top of that about its own `z`, degrees: how far a wheel
+    /// has rolled. Counts on past 360.
+    #[serde(default, skip_serializing_if = "not_rolled")]
+    pub roll: f64,
+}
+
+/// A model drawn on a thing, in its frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Extra {
+    pub model: String,
+    /// Metres from the thing's `pos` to the middle of the model.
+    pub at: [f64; 3],
+    pub turn: [f64; 4],
+    /// As for [`Limb::roll`].
+    #[serde(default, skip_serializing_if = "not_rolled")]
+    pub roll: f64,
+    /// Times the model's size.
+    pub scale: f64,
+}
+
+/// A rope between two points, as it is drawn: it hangs when it is slack.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RopeView {
+    /// Its ends, metres from the `pos` of the thing it is on, in the
+    /// world's axes.
+    pub from: [f64; 3],
+    pub to: [f64; 3],
+    pub length: f64,
+    pub thick: f64,
+    /// A material.
+    pub made_of: String,
+}
+
+fn at_rest(v: &[f64; 3]) -> bool {
+    *v == [0.0; 3]
+}
+
+fn not_rolled(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Between two turns, the short way.
+fn mix_turn(a: [f64; 4], b: [f64; 4], w: f64) -> [f64; 4] {
+    let same = a.iter().zip(&b).map(|(a, b)| a * b).sum::<f64>();
+    let s = if same < 0.0 { -1.0 } else { 1.0 };
+    let q: [f64; 4] = std::array::from_fn(|i| a[i] + (b[i] * s - a[i]) * w);
+    let l = q.iter().map(|c| c * c).sum::<f64>().sqrt();
+    if l > 1e-9 { q.map(|c| c / l) } else { b }
+}
+
+fn mix<const N: usize>(a: [f64; N], b: [f64; N], w: f64) -> [f64; N] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * w)
+}
+
+/// Between two turns of a thing, for drawing the time between two updates.
+pub fn turn_between(a: [f64; 4], b: [f64; 4], w: f64) -> [f64; 4] {
+    mix_turn(a, b, w)
+}
+
+impl RopeView {
+    /// The points it goes through, from one end to the other: a straight
+    /// line when it is taut, else a hanging curve as long as the rope.
+    pub fn points(&self) -> Vec<DVec3> {
+        let (a, b) = (DVec3::from_array(self.from), DVec3::from_array(self.to));
+        if a.distance(b) >= self.length * 0.999 {
+            return vec![a, b];
+        }
+        const N: usize = 14;
+        let curve = |sag: f64| -> Vec<DVec3> {
+            (0..=N)
+                .map(|i| {
+                    let t = i as f64 / N as f64;
+                    a.lerp(b, t) - DVec3::Y * (4.0 * sag * t * (1.0 - t))
+                })
+                .collect()
+        };
+        let long = |sag: f64| curve(sag).windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
+        let (mut lo, mut hi) = (0.0, self.length);
+        for _ in 0..24 {
+            let m = (lo + hi) * 0.5;
+            if long(m) < self.length { lo = m } else { hi = m }
+        }
+        curve(lo)
+    }
 }
 
 /// A part turned, shifted and sized on top of its clip.
@@ -108,6 +235,58 @@ impl Drawn {
         *self == Self::default()
     }
 
+    /// What physics moves, `w` of the way from `before` to this.
+    pub fn between(&mut self, before: &Drawn, w: f64) {
+        if let (Some(b), Some(a)) = (&mut self.lean, before.lean) {
+            *b = mix_turn(a, *b, w);
+        }
+        for (b, a) in self.limbs.iter_mut().zip(&before.limbs) {
+            if a.part == b.part {
+                b.turn = mix_turn(a.turn, b.turn, w);
+                b.shift = mix(a.shift, b.shift, w);
+                b.roll = a.roll + (b.roll - a.roll) * w;
+            }
+        }
+        for (b, a) in self.extras.iter_mut().zip(&before.extras) {
+            if a.model == b.model {
+                b.at = mix(a.at, b.at, w);
+                b.turn = mix_turn(a.turn, b.turn, w);
+                b.roll = a.roll + (b.roll - a.roll) * w;
+            }
+        }
+        if self.ropes.len() == before.ropes.len() {
+            for (b, a) in self.ropes.iter_mut().zip(&before.ropes) {
+                b.from = mix(a.from, b.from, w);
+                b.to = mix(a.to, b.to, w);
+                b.length = a.length + (b.length - a.length) * w;
+            }
+        }
+    }
+
+    /// Fewer digits: millimetres, ten-thousandths of a turn, tenths of a
+    /// degree are plenty to draw.
+    pub fn round(&mut self) {
+        let to = |v: &mut [f64], n: f64| v.iter_mut().for_each(|c| *c = (*c * n).round() / n);
+        if let Some(l) = &mut self.lean {
+            to(l, 1e4);
+        }
+        for l in &mut self.limbs {
+            to(&mut l.turn, 1e4);
+            to(&mut l.shift, 1e3);
+            l.roll = (l.roll * 10.0).round() / 10.0;
+        }
+        for x in &mut self.extras {
+            to(&mut x.at, 1e3);
+            to(&mut x.turn, 1e4);
+            x.roll = (x.roll * 10.0).round() / 10.0;
+        }
+        for r in &mut self.ropes {
+            to(&mut r.from, 1e3);
+            to(&mut r.to, 1e3);
+            r.length = (r.length * 1e3).round() / 1e3;
+        }
+    }
+
     /// The moment of the drawing that shows at `time`.
     pub fn moment(&self, time: f64) -> f64 {
         match self.rate {
@@ -142,6 +321,22 @@ impl Drawn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slack_rope_hangs_as_long_as_it_is() {
+        let mut r = RopeView {
+            from: [0.0; 3],
+            to: [3.0, 0.0, 0.0],
+            length: 5.0,
+            thick: 0.05,
+            made_of: "bark".into(),
+        };
+        let p = r.points();
+        let long: f64 = p.windows(2).map(|w| w[0].distance(w[1])).sum();
+        assert!((long - 5.0).abs() < 0.01 && p[7].y < -1.5, "{long} {p:?}");
+        r.length = 3.0;
+        assert_eq!(r.points().len(), 2);
+    }
 
     #[test]
     fn drawings_are_held_and_bends_go_on_from_where_they_are() {
