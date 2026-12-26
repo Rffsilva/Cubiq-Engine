@@ -769,7 +769,7 @@ fn quad_head(q: &Quad) -> Grid {
                     _ => {}
                 }
             }
-            if q.collar && x < 6 && x >= 3 {
+            if q.collar && (3..6).contains(&x) {
                 return RED;
             }
             if q.wool && (y >= s.y - 3 || x < 4) {
