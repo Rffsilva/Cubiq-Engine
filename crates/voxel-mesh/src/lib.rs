@@ -101,6 +101,12 @@ fn to_rgba8(img: &gltf::image::Data) -> Option<Texture> {
     })
 }
 
+/// How clear a material is that Clay wrote as glass.
+fn clay_glass(extras: &gltf::json::Extras) -> Option<f32> {
+    let v: serde_json::Value = serde_json::from_str(extras.as_ref()?.get()).ok()?;
+    Some(v["clear"].as_f64()? as f32)
+}
+
 fn linear_to_srgb(c: f32) -> f32 {
     // Material factors in glTF are linear; textures and our output are
     // sRGB. A gamma of 2.2 is close enough for picking materials.
@@ -186,8 +192,14 @@ pub fn load_gltf(path: &Path) -> Result<Mesh, String> {
             let mat = prim.material();
             let pbr = mat.pbr_metallic_roughness();
             let f = pbr.base_color_factor();
-            let factor = Vec4::new(linear_to_srgb(f[0]), linear_to_srgb(f[1]), linear_to_srgb(f[2]), f[3]);
-            let tex = pbr.base_color_texture();
+            let mut factor = Vec4::new(linear_to_srgb(f[0]), linear_to_srgb(f[1]), linear_to_srgb(f[2]), f[3]);
+            let mut tex = pbr.base_color_texture();
+            // Glass that Clay wrote: its picture tells dot by dot how solid it
+            // is, with reflections; here one number and the plain picture do.
+            if let Some(clear) = clay_glass(mat.extras()) {
+                factor.w = 1.0 - clear;
+                tex = mat.emissive_texture().or(tex);
+            }
             // The file may move, turn and scale the picture on the surface.
             let moved = tex.as_ref().and_then(|t| t.texture_transform());
             let uv_set = moved

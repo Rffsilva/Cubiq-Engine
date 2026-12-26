@@ -1748,7 +1748,9 @@ impl<'a> Field<'a> {
             m = (m - (up - m * up.dot(m))).normalize_or(m);
         }
         let open = (1.0 - round.hid * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
+        let item = paint.item;
         let mut out = self.finish_with(paint, p, n, round, Some((dot, m)));
+        self.glaze(&mut out, item, group, p, m);
         out.rgb = out.rgb.clamp(Vec3::ZERO, Vec3::ONE);
         (out, m, open)
     }
@@ -2266,6 +2268,89 @@ impl<'a> Field<'a> {
         let rub = ramp(0.45, 0.9, round.ridge) * ramp(-0.1, 0.45, uneven) * much * (0.35 + 0.65 * ramp(0.2, 0.5, o.rough));
         c = c.lerp((c * 1.3 + Vec3::splat(0.05)).min(Vec3::ONE), rub.min(1.0) * 0.8);
         o.rgb = c;
+    }
+
+    /// What makes glass more than an even film: it is darker and deeper where
+    /// it is thick and along its edges, and mirrors the bright windows of a
+    /// room. `m`: the way the place faces with all its bumps.
+    fn glaze(&self, o: &mut Paint, item: u32, g: &Group, p: Vec3, m: Vec3) {
+        let Some(it) = self.model.items.get(item as usize) else { return };
+        let c = &self.model.colours[it.colour];
+        if c.clear <= 0.0 || c.mirror <= 0.0 || c.glow > 0.25 || self.detail <= 0.0 {
+            return;
+        }
+        let ramp = |a: f32, b: f32, v: f32| {
+            let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        // Wings, gauze and ice are dull: nothing is mirrored there.
+        let shine = c.mirror * 2.0 * (1.0 - ramp(0.12, 0.35, c.rough));
+        if shine <= 0.0 {
+            return;
+        }
+        // Goes on from the surface until it leaves (`into`) or meets the
+        // glass, and tells how far that was.
+        let go = |g: &Group, way: Vec3, into: f32, most: f32| {
+            let mut t = self.size * 0.002;
+            for _ in 0..14 {
+                let d = self.at(g, p + way * t).d * into;
+                if d < self.size * 1e-4 {
+                    return t;
+                }
+                t += d.max(self.size * 0.0015);
+                if t > most {
+                    break;
+                }
+            }
+            most
+        };
+        if o.clear > 0.0 {
+            let thick = go(g, -m, -1.0, self.size * 0.2) / self.size;
+            // Water and window glass stay clear however deep.
+            let dense = ramp(0.02, 0.12, thick) * (1.0 - 0.75 * ramp(0.45, 0.7, c.clear));
+            let deep = 1.0 + dense;
+            o.clear = c.clear.powf(deep);
+            // Light that goes a longer way through takes on more colour.
+            let grey = o.rgb.dot(Vec3::new(0.3, 0.59, 0.11));
+            let pure = (Vec3::splat(grey) + (o.rgb - Vec3::splat(grey)) * 1.35).max(Vec3::ZERO);
+            o.rgb = pure * (0.9 - 0.14 * dense);
+        }
+        // The far wall of a bottle, seen through the near one, and what is
+        // in it mirror less.
+        let most = self.size * 0.8;
+        let close = self.size * 0.05;
+        let holds = |h: &Group| h.clear && !std::ptr::eq(g, h) && (h.lo - p).max(p - h.hi).max_element() < close;
+        let inside =
+            o.clear > 0.0 && (go(g, m, 1.0, most) < most || self.groups.iter().filter(|h| holds(h)).any(|h| go(h, m, 1.0, close) < close));
+        if inside {
+            o.rough = o.rough.max(0.45);
+        }
+        // Tall windows all round, one wide and one narrow pane each, that
+        // move along a flat side as the eye would.
+        let flat = Vec3::new(m.x, 0.0, m.z);
+        let side = flat.length();
+        if side < 0.3 {
+            return;
+        }
+        let q = (p - (self.lo + self.hi) * 0.5) / self.size;
+        let along = q.dot(Vec3::new(m.z, 0.0, -m.x) / side) + q.y * 0.45;
+        let turn = std::f32::consts::FRAC_PI_2;
+        let a = m.x.atan2(m.z) + along * 0.9 + 0.35;
+        let a = (a / turn - (a / turn).round()) * turn;
+        let soft = 0.02 + c.rough * 0.4;
+        let bar = |mid: f32, half: f32| 1.0 - ramp(half - soft, half + soft, (a - mid).abs());
+        let up = m.y / side;
+        let gate = ramp(-0.55, -0.35, up) * (1.0 - ramp(1.0, 1.3, up));
+        // The bar of the window itself.
+        let gate = gate * (1.0 - 0.8 * (1.0 - ramp(0.03, 0.03 + soft, (up - 0.42).abs())));
+        let lit = (bar(-0.06, 0.11) * 0.65).max(bar(0.15, 0.03) * 0.45) * gate;
+        // Dark lenses stay dark under it.
+        let dark = 1.0 - 0.45 * ramp(0.35, 0.1, o.rgb.max_element());
+        let lit = (lit * shine * dark * if inside { 0.25 } else { 1.0 }).min(0.92);
+        o.rgb = o.rgb.lerp(Vec3::new(0.97, 0.985, 1.0), lit.powf(0.5));
+        if o.clear > 0.0 {
+            o.clear = (o.clear * (1.0 - lit)).max(0.05);
+        }
     }
 
     /// `dot`: where the colour goes into a picture, the size of a dot there

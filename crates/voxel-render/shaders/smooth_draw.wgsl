@@ -23,7 +23,8 @@ struct Look {
     cut: u32,
     has_relief: u32,
     glow: f32,
-    _pad: u32,
+    // Above 0: glass, as solid as the picture's alpha times this.
+    glass: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -76,6 +77,8 @@ fn keep(alpha: f32, px: vec2<f32>, n: u32) -> bool {
 }
 // CAST {
 @group(0) @binding(3) var world_depth: texture_2d<f32>;
+// How far the layer of glass drawn before this one is: 0 nothing there.
+@group(0) @binding(4) var peel: texture_2d<f32>;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -124,17 +127,33 @@ fn oct(n: vec3<f32>) -> vec2<f32> {
 
 @fragment
 fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
+    return seen(v, front, false);
+}
+
+// Glass in front of all that is solid: how solid it is goes where dents do.
+@fragment
+fn fs_glass(v: Out, @builtin(front_facing) front: bool) -> Seen {
+    return seen(v, front, true);
+}
+
+fn seen(v: Out, front: bool, glass: bool) -> Seen {
     let c = textureSample(picture, smp, v.uv);
+    let last = textureLoad(peel, vec2<i32>(v.clip.xy), 0).x;
     let fine = textureSample(relief, smp, v.uv * look.relief_repeat);
     let far = length(v.at);
     let behind = far > textureLoad(world_depth, vec2<i32>(v.clip.xy), 0).x;
-    if (behind && view.through == 0.0) {
+    if (behind && (glass || view.through == 0.0) || !behind && !glass && look.glass > 0.0) {
+        discard;
+    }
+    if (glass && far > last * 0.99999) {
         discard;
     }
     // Hair is nearly whole or nearly nothing: a wide faint edge breaks up
     // into dots. Brows are too fine for that.
-    let whole = select(min(c.a * 1.5, 1.0), smoothstep(0.15, 0.6, c.a), look.surface == 2u);
-    if (look.cut != 0u && !keep(whole, v.clip.xy, view.frame)) {
+    let solid = c.a * look.glass;
+    let edge = select(min(c.a * 1.5, 1.0), smoothstep(0.15, 0.6, c.a), look.surface == 2u);
+    let whole = select(edge, solid, look.glass > 0.0);
+    if (look.cut != 0u && !glass && !keep(whole, v.clip.xy, view.frame)) {
         discard;
     }
     var n = normalize(v.normal);
@@ -155,7 +174,7 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
     o.normal = vec4<f32>(oct(m), oct(select(n, t, look.surface == 2u)));
     // The surface and which figure, as one whole number (exact in 16 bits
     // up to 2048: 8 surfaces, 256 figures).
-    o.extra = vec4<f32>(f32(look.surface + 8u * v.who) + 1.0, look.metal + 2.0 * floor(look.glow * 8.0 + 0.5), v.tint.a, dent);
+    o.extra = vec4<f32>(f32(look.surface + 8u * v.who) + 1.0, look.metal + 2.0 * floor(look.glow * 8.0 + 0.5), v.tint.a, select(dent, solid, glass));
     o.far = select(far, -far, behind);
     return o;
 }

@@ -7,5 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 glam.workspace = true
-gltf = { version = "1.4.1", default-features = false, features = ["import", "utils", "names", "KHR_materials_unlit", "KHR_texture_transform", "KHR_lights_punctual"] }
+serde_json = { workspace = true }
+gltf = { version = "1.4.1", default-features = false, features = ["import", "utils", "names", "KHR_materials_unlit", "KHR_texture_transform", "KHR_lights_punctual", "extras"] }
 tobj = "4"

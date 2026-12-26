@@ -41,6 +41,7 @@ struct PartGpu {
     levels: [Range<u32>; 4],
     bind: wgpu::BindGroup,
     cut: bool,
+    glass: bool,
     two_sided: bool,
 }
 
@@ -62,7 +63,7 @@ struct LookUniform {
     cut: u32,
     has_relief: u32,
     glow: f32,
-    pad: u32,
+    glass: f32,
 }
 
 #[repr(C)]
@@ -125,6 +126,8 @@ pub(crate) struct Targets {
     pub normal: wgpu::TextureView,
     pub extra: wgpu::TextureView,
     pub distance: wgpu::TextureView,
+    /// Distances of the layer of glass drawn last.
+    peel: wgpu::TextureView,
     /// Lit figures behind water and glass, for the clear pass; one pixel
     /// when there is no such pass.
     pub behind: wgpu::TextureView,
@@ -162,9 +165,13 @@ pub struct SmoothGpu {
     /// By cut and two-sided.
     draw: [wgpu::RenderPipeline; 4],
     cast: [wgpu::RenderPipeline; 2],
+    /// Glass, by nearest and two-sided.
+    clear: [wgpu::RenderPipeline; 4],
     sampler: wgpu::Sampler,
     targets: Option<Targets>,
     list: Vec<Draw>,
+    /// Those of glass, drawn once more over all that is solid.
+    glass_list: Vec<Draw>,
     /// The same for the shadow picture.
     shadow_list: Vec<Draw>,
     /// Triangles drawn in the last frame, shadows not counted.
@@ -250,6 +257,7 @@ impl SmoothGpu {
                 entry(1, S::VERTEX, read),
                 entry(2, S::VERTEX, read),
                 entry(3, S::FRAGMENT, tex(false)),
+                entry(4, S::FRAGMENT, tex(false)),
             ],
         });
         let shadow_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -277,7 +285,7 @@ impl SmoothGpu {
         let draw_module = module("smooth draw", shaders::smooth_draw());
         let cast_module = module("smooth cast", shaders::smooth_cast());
         let pipe = |label: &str,
-                    module: &wgpu::ShaderModule,
+                    (module, fs): (&wgpu::ShaderModule, &str),
                     layout: &wgpu::BindGroupLayout,
                     cut: bool,
                     two_sided: bool,
@@ -311,7 +319,7 @@ impl SmoothGpu {
                 multisample: Default::default(),
                 fragment: (cut || !targets.is_empty()).then_some(wgpu::FragmentState {
                     module,
-                    entry_point: Some("fs"),
+                    entry_point: Some(fs),
                     compilation_options: Default::default(),
                     targets,
                 }),
@@ -320,13 +328,37 @@ impl SmoothGpu {
             })
         };
         let g: [Option<wgpu::ColorTargetState>; 4] = [G_COLOUR, G_NORMAL, G_EXTRA, G_DISTANCE].map(|f| Some(f.into()));
-        let draw = [(false, false), (false, true), (true, false), (true, true)]
-            .map(|(c, t)| pipe("smooth draw", &draw_module, &draw_layout, c, t, &g, wgpu::CompareFunction::Greater));
+        let draw = [(false, false), (false, true), (true, false), (true, true)].map(|(c, t)| {
+            pipe(
+                "smooth draw",
+                (&draw_module, "fs"),
+                &draw_layout,
+                c,
+                t,
+                &g,
+                wgpu::CompareFunction::Greater,
+            )
+        });
+        let clear = [(false, false), (false, true), (true, false), (true, true)].map(|(near, t)| {
+            pipe(
+                "smooth glass",
+                (&draw_module, "fs_glass"),
+                &draw_layout,
+                true,
+                t,
+                &g,
+                if near {
+                    wgpu::CompareFunction::Greater
+                } else {
+                    wgpu::CompareFunction::Less
+                },
+            )
+        });
         // Both sides cast: clothes are open shells.
         let cast = [false, true].map(|c| {
             pipe(
                 "smooth cast",
-                &cast_module,
+                (&cast_module, "fs"),
                 &shadow_layout,
                 c,
                 true,
@@ -382,9 +414,11 @@ impl SmoothGpu {
             shadow_bind,
             draw,
             cast,
+            clear,
             sampler,
             targets: None,
             list: Vec::new(),
+            glass_list: Vec::new(),
             shadow_list: Vec::new(),
             triangles: 0,
             sky_rays: 1,
@@ -461,10 +495,10 @@ impl SmoothGpu {
                     surface: l.surface as u32,
                     relief_repeat: l.relief_repeat,
                     relief_depth: l.relief_depth,
-                    cut: l.cut as u32,
+                    cut: (l.cut || l.glass > 0.0) as u32,
                     has_relief: l.relief.is_some() as u32,
                     glow: l.glow,
-                    pad: 0,
+                    glass: l.glass,
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
@@ -494,7 +528,8 @@ impl SmoothGpu {
             parts.push(PartGpu {
                 levels,
                 bind,
-                cut: l.cut,
+                cut: l.cut || l.glass > 0.0,
+                glass: l.glass > 0.0,
                 two_sided: l.two_sided,
             });
         }
@@ -567,7 +602,8 @@ impl SmoothGpu {
             colour: view_of(ctx, "smooth colour", alloc, G_COLOUR, u),
             normal: view_of(ctx, "smooth normal", alloc, G_NORMAL, u),
             extra: view_of(ctx, "smooth extra", alloc, G_EXTRA, u),
-            distance: view_of(ctx, "smooth distance", alloc, G_DISTANCE, u),
+            distance: view_of(ctx, "smooth distance", alloc, G_DISTANCE, u | wgpu::TextureUsages::COPY_SRC),
+            peel: view_of(ctx, "smooth peel", alloc, G_DISTANCE, u | wgpu::TextureUsages::COPY_DST),
             behind: view_of(
                 ctx,
                 "smooth behind",
@@ -676,6 +712,7 @@ impl SmoothGpu {
         let mut joints: Vec<[Vec4; JOINT_ROWS]> = Vec::new();
         let mut rods: Vec<[Vec4; 2]> = Vec::new();
         self.list.clear();
+        self.glass_list.clear();
         self.shadow_list.clear();
         self.triangles = 0;
         for (slot, (far, i, m)) in order.iter().enumerate() {
@@ -727,17 +764,25 @@ impl SmoothGpu {
                         level,
                     };
                     if seen && !p.levels[level].is_empty() {
-                        self.list.push(one(level));
+                        if p.glass {
+                            self.glass_list.push(one(level));
+                        }
+                        // Glass that stands behind the world's own glass is
+                        // drawn with the solid things there.
+                        if !p.glass || through {
+                            self.list.push(one(level));
+                        }
                         self.triangles += p.levels[level].len() as u64 / 3;
                     }
-                    if slot < tiles && !p.levels[shadow_level].is_empty() {
+                    // Light goes through glass.
+                    if slot < tiles && !p.glass && !p.levels[shadow_level].is_empty() {
                         self.shadow_list.push(one(shadow_level));
                     }
                 }
             }
         }
         // Same meshes one after another draw as one.
-        for list in [&mut self.list, &mut self.shadow_list] {
+        for list in [&mut self.list, &mut self.glass_list, &mut self.shadow_list] {
             list.sort_by_key(|d| (d.mesh, d.part, d.level, d.figure));
         }
         let need = |b: &wgpu::Buffer, n: usize| (n as u64) > b.size();
@@ -800,8 +845,46 @@ impl SmoothGpu {
         self.draws(&mut pass, &self.shadow_list, |p| p.cut as usize, &self.cast);
     }
 
-    /// What is seen of the figures in front of the world (`depth`).
-    pub(crate) fn see(&self, ctx: &GpuContext, enc: &mut wgpu::CommandEncoder, depth: &wgpu::TextureView, size: (u32, u32)) {
+    /// Whether glass is drawn this frame.
+    pub(crate) fn has_glass(&self) -> bool {
+        !self.glass_list.is_empty()
+    }
+
+    /// Before the first layer of glass: nothing is drawn yet.
+    pub(crate) fn unpeel(&self, enc: &mut wgpu::CommandEncoder) {
+        let Some(t) = &self.targets else { return };
+        enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("smooth unpeel"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &t.peel,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 1e9,
+                        ..wgpu::Color::TRANSPARENT
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+
+    /// What is seen of the figures in front of the world (`depth`);
+    /// `glass`: a layer of their glass alone, the farthest that is nearer
+    /// than the layer before, or the nearest of all if that is true.
+    pub(crate) fn see(
+        &self,
+        ctx: &GpuContext,
+        enc: &mut wgpu::CommandEncoder,
+        depth: &wgpu::TextureView,
+        size: (u32, u32),
+        glass: Option<bool>,
+    ) {
         let Some(t) = &self.targets else { return };
         let bind = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("smooth draw"),
@@ -823,6 +906,10 @@ impl SmoothGpu {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(depth),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&t.peel),
+                },
             ],
         });
         let into = |view| {
@@ -842,7 +929,7 @@ impl SmoothGpu {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &t.depth,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0),
+                    load: wgpu::LoadOp::Clear(if glass == Some(false) { 1.0 } else { 0.0 }),
                     store: wgpu::StoreOp::Discard,
                 }),
                 stencil_ops: None,
@@ -854,7 +941,21 @@ impl SmoothGpu {
         pass.set_viewport(0.0, 0.0, size.0 as f32, size.1 as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, size.0, size.1);
         pass.set_bind_group(0, &bind, &[]);
-        self.draws(&mut pass, &self.list, |p| p.cut as usize * 2 + p.two_sided as usize, &self.draw);
+        if let Some(near) = glass {
+            let pick = |p: &PartGpu| near as usize * 2 + p.two_sided as usize;
+            self.draws(&mut pass, &self.glass_list, pick, &self.clear);
+            drop(pass);
+            let all = wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            };
+            if !near {
+                enc.copy_texture_to_texture(t.distance.texture().as_image_copy(), t.peel.texture().as_image_copy(), all);
+            }
+        } else {
+            self.draws(&mut pass, &self.list, |p| p.cut as usize * 2 + p.two_sided as usize, &self.draw);
+        }
     }
 }
 

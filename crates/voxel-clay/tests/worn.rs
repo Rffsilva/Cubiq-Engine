@@ -457,3 +457,32 @@ fn polished_metal_shows_a_light() {
     let (polished, dull) = (span(0.15), span(0.8));
     assert!(polished > 1.6 && polished > dull * 1.2, "{polished} {dull}");
 }
+
+#[test]
+fn glass_shows_windows_and_is_denser_where_it_is_thick() {
+    let ways: Vec<_> = (0..120)
+        .map(|i| i as f32 * 0.05236)
+        .map(|a| Vec3::new(a.cos(), 0.0, a.sin()))
+        .map(|d| (d * 0.5, d))
+        .collect();
+    let span = |clear: f32, glass: &str, thin: bool| {
+        let cut = if thin { "\ncut ball size=0.98" } else { "" };
+        let c = seen(
+            &format!("style plain\ncolor g #a0c8d0 clear={clear} {glass}\nball size=1 color=g{cut}"),
+            0.002,
+            &ways,
+        );
+        let l: Vec<f32> = c.iter().map(|c| c.clear).collect();
+        (l.iter().cloned().fold(9.0, f32::min), l.iter().cloned().fold(0.0, f32::max))
+    };
+    let (window, plain) = span(0.8, "rough=0.05", true);
+    assert!(window < 0.4 && plain > 0.75, "{window} {plain}");
+    let deep = |clear| span(clear, "rough=0.05", true).1 - span(clear, "rough=0.05", false).1;
+    let (green, water) = (deep(0.4), deep(0.8));
+    assert!(green > 0.15 && water < 0.08, "{green} {water}");
+    // Gauze and wings mirror nothing, and `mirror=0` leaves it all out.
+    for g in ["rough=0.6", "rough=0.05 mirror=0"] {
+        let (a, b) = span(0.8, g, true);
+        assert!((a - 0.8).abs() < 0.01 && (b - 0.8).abs() < 0.01, "{g}: {a} {b}");
+    }
+}

@@ -50,6 +50,9 @@ pub struct SmoothLook {
     pub relief_depth: f32,
     /// See-through edges come from the picture's alpha.
     pub cut: bool,
+    /// Glass, above 0: one sees through it as far as the picture's alpha,
+    /// times this, says.
+    pub glass: f32,
     pub two_sided: bool,
 }
 
@@ -66,6 +69,7 @@ impl Default for SmoothLook {
             relief_repeat: 1.0,
             relief_depth: 1.0,
             cut: false,
+            glass: 0.0,
             two_sided: false,
         }
     }

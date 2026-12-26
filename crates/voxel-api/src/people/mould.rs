@@ -154,6 +154,12 @@ fn look(m: &Value, pictures: &[Named<Picture>]) -> SmoothLook {
             glow: of(&m["emissiveFactor"][0], 0.0),
             picture: pictures.first().map(|p| p.key),
             relief: pictures.get(1).map(|p| p.key),
+            // Older files say it once for all of a glass.
+            glass: if m["alphaMode"] == "BLEND" {
+                of(&pbr["baseColorFactor"][3], 1.0)
+            } else {
+                0.0
+            },
             ..own
         },
     }
@@ -201,7 +207,20 @@ impl Mould {
         let mut pictures = Vec::new();
         if let (Some(colour), Some(lean), Some(shine)) = (f.picture(0), f.picture(1), f.picture(2)) {
             let size = colour.dimensions();
-            let rgba = colour.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2], 255]).collect();
+            // How solid each dot of glass is.
+            let solid = f
+                .view(&f.j["images"][3]["bufferView"])
+                .and_then(|b| image::load_from_memory(b).ok());
+            let solid = solid.map(|p| p.into_rgba8()).filter(|p| p.dimensions() == size);
+            let rgba = colour
+                .enumerate_pixels()
+                .flat_map(|(x, y, p)| {
+                    let a = solid.as_ref().map_or(255, |s| s.get_pixel(x, y).0[3]);
+                    // Nothing there stands for what is no glass.
+                    let a = if a == 0 { 255 } else { a };
+                    [p.0[0], p.0[1], p.0[2], a]
+                })
+                .collect();
             // The renderer adds x and y to the face's own way out.
             let slope = |v: u8, z: f32| (((v as f32 / 127.5 - 1.0) / z).clamp(-1.0, 1.0) * 127.5 + 127.5).round() as u8;
             let relief = lean

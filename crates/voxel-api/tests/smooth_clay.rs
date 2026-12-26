@@ -176,3 +176,19 @@ fn a_big_model_with_a_moving_part_is_saved() {
     let saved = s.clay_save("chest", &b, 16, true).unwrap();
     assert!(saved.rig.is_some(), "{saved:?}");
 }
+
+#[test]
+fn glass_of_a_smooth_model_is_see_through_in_a_game() {
+    let text = "model jar\noutput smooth\ncolor glass #a0d0d8 clear=0.75 rough=0.05\ncolor red #c02020\npart jar\n  \
+                cyl r=0.1 height=0.3 at=0,0.15,0 color=glass\n  cut cyl r=0.09 height=0.3 at=0,0.16,0\npart ball at=0,0.1,0\n  \
+                ball size=0.1 color=red";
+    let b = clay::build(text, Default::default(), true).unwrap();
+    let bytes = clay::smooth_glb(&b.model, None).unwrap().0;
+    let m = voxel_api::people::mould::Mould::read(&bytes).unwrap();
+    let p = m.still(DAffine3::IDENTITY);
+    let looks: Vec<_> = p.meshes.iter().flat_map(|m| &m.is.parts).map(|p| p.look).collect();
+    assert!(looks.iter().any(|l| l.glass > 0.0) && looks.iter().any(|l| l.glass == 0.0));
+    // The picture says how solid each dot is: thin walls little, the rest all.
+    let solid: Vec<u8> = p.pictures[0].is.rgba.chunks(4).map(|c| c[3]).collect();
+    assert!(solid.iter().any(|a| *a < 90) && solid.contains(&255));
+}

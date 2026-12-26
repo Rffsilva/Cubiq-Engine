@@ -5142,6 +5142,7 @@ version = "0.17.0"
 dependencies = [
  "glam",
  "gltf",
+ "serde_json",
  "tobj",
 ]
 
