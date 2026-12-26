@@ -1081,6 +1081,11 @@ impl ScriptRules {
                         self.call(ac, &s, &f, (entity.0, *speed), "'impact'");
                     }
                 }
+                SimEvent::RunInto { entity, by, speed } => {
+                    for (s, f) in self.handlers("run_into") {
+                        self.call(ac, &s, &f, (entity.0, by.0, *speed), "'run_into'");
+                    }
+                }
                 SimEvent::FellOut { .. } => {}
                 SimEvent::Action { entity, which, aim, from } => self.on_action(ac, *entity, *which, *aim, *from),
                 SimEvent::Pointer { entity, pointer } => self.on_pointer(ac, *entity, pointer),
@@ -2248,7 +2253,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     }
                     Ok(b.mass())
                 }
-                None => Err(rt_err(format!("game.impulse: entity {id} has no physics body; give it one with game.set_body({id})"))),
+                None => Err(rt_err(format!(
+                    "game.impulse: entity {id} has no physics body; give it one with game.set_body({id})"
+                ))),
             }
         })?,
     )?;

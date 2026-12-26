@@ -37,6 +37,8 @@ pub const MAX_BOT_TICKS: u64 = 300_000;
 const KEEP_LOG: usize = 5000;
 /// A bot walking `toward` a point stops this close to it, metres.
 pub const ARRIVE_M: f64 = 0.35;
+/// The same at the wheel of a vehicle.
+const ARRIVE_DRIVING_M: f64 = 2.5;
 
 // ------------------------------------------------------------------ inputs
 
@@ -1851,6 +1853,7 @@ impl PlaySession {
                     | SimEvent::JointBroke { a: entity, .. }
                     | SimEvent::BrokeOff { entity, .. }
                     | SimEvent::FellOut { entity }
+                    | SimEvent::RunInto { entity, .. }
                     | SimEvent::Impact { entity, .. } => {
                         format!("#{}", entity.0)
                     }
@@ -2447,6 +2450,7 @@ impl PlaySession {
             SimEvent::Collapse { entity, name, .. } => ("collapse", Some(name.as_str()), *entity),
             SimEvent::FellOut { entity } => ("fell_out", None, *entity),
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
+            SimEvent::RunInto { entity, .. } => ("run_into", None, *entity),
             SimEvent::Arrived { entity } => ("arrived", None, *entity),
             SimEvent::Stuck { entity } => ("stuck", None, *entity),
             SimEvent::NoWay { entity } => ("no_way", None, *entity),
@@ -2476,7 +2480,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 22] = [
+        const EVENTS: [&str; 23] = [
             "action",
             "chat",
             "track",
@@ -2491,6 +2495,7 @@ impl PlaySession {
             "collapse",
             "fell_out",
             "impact",
+            "run_into",
             "arrived",
             "stuck",
             "enter_water",
@@ -2733,8 +2738,38 @@ fn look_dir(yaw: f64, pitch: f64) -> DVec3 {
     DVec3::new(y.cos() * p.cos(), p.sin(), y.sin() * p.cos())
 }
 
+/// A bot at the wheel: `toward` drives there and stops, `move` drives that
+/// way of the world.
+fn pedals(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool, yaw: f64, speed: f64) -> Controls {
+    use voxel_sim::vehicle::Controls as Pedals;
+    let mut out = Controls {
+        yaw_deg: yaw,
+        ..Default::default()
+    };
+    let Some(p) = p else { return out };
+    let mut to = Pedals::default();
+    if let Some(m) = p.r#move {
+        to = Pedals::toward(DVec3::new(m[0], 0.0, m[1]), yaw, speed);
+    }
+    if let Some(t) = p.toward {
+        match Pedals::to_place(DVec3::from_array(t) - c.feet(), yaw, speed, ARRIVE_DRIVING_M) {
+            Some(d) if !*arrived => to = d,
+            _ => *arrived = true,
+        }
+    }
+    out.yaw_deg = p.yaw.unwrap_or(yaw);
+    out.pitch_deg = p.pitch.unwrap_or(0.0);
+    out.dir_xz = to.as_walk(out.yaw_deg);
+    (out.jump, out.run) = (p.jump, p.run);
+    (out.primary, out.secondary) = (p.hold_primary, p.hold_secondary);
+    out
+}
+
 /// The controls for one bot this tick.
 fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool) -> Controls {
+    if let Some((yaw, speed)) = c.driving() {
+        return pedals(c, p, arrived, yaw, speed);
+    }
     let Some(p) = p else {
         let (yaw, pitch) = c.look();
         return Controls {

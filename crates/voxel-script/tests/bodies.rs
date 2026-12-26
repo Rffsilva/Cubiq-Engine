@@ -124,7 +124,10 @@ fn a_rope_is_drawn_and_holds_until_it_breaks() {
     let e = named(&core, "ball").next().unwrap();
     let ropes = &e.drawn.as_ref().unwrap().ropes;
     assert_eq!(ropes.len(), 1);
-    assert!((ropes[0].length - 3.0).abs() < 1e-9 && (ropes[0].to[1] - 4.0).abs() < 0.2, "{ropes:?}");
+    assert!(
+        (ropes[0].length - 3.0).abs() < 1e-9 && (ropes[0].to[1] - 4.0).abs() < 0.2,
+        "{ropes:?}"
+    );
     let out = run(&mut core, 90);
     assert_eq!(out, ["true 14 5", "broke rope true"], "{out:?}");
     assert!(named(&core, "ball").next().unwrap().drawn.is_none());

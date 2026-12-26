@@ -350,7 +350,12 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
         let reach = DVec3::splat(b.radius + m[i].vel.length() * dt + 0.1);
         let (lo, hi) = (((b.pos - reach) / vs).floor().as_ivec3(), ((b.pos + reach) / vs).ceil().as_ivec3());
         near_world[i] = w.any_solid(lo, hi);
-        lift[i] = b.points.iter().copied().filter(|p| w.liquid((m[i].at(*p) / vs).floor().as_ivec3())).collect();
+        lift[i] = b
+            .points
+            .iter()
+            .copied()
+            .filter(|p| w.liquid((m[i].at(*p) / vs).floor().as_ivec3()))
+            .collect();
         b.wet = lift[i].len() as f64 / b.points.len().max(1) as f64;
         b.pushes.retain(|p| p.until.is_none_or(|u| now <= u));
     }
@@ -437,7 +442,11 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
                 }
             }
             for p in &b.pushes {
-                let (f, t) = if p.own { (m[i].rot * p.force, m[i].rot * p.torque) } else { (p.force, p.torque) };
+                let (f, t) = if p.own {
+                    (m[i].rot * p.force, m[i].rot * p.torque)
+                } else {
+                    (p.force, p.torque)
+                };
                 let at = p.at.map_or(m[i].c, |a| m[i].at(a));
                 m[i].push(f * h, at);
                 let spin = m[i].ii * t * h;
@@ -645,7 +654,11 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
                 if k < n {
                     hits[k] = hits[k].max(t.hit);
                 }
-                let bounce = if k == n { g.bodies[i].bounce } else { g.bodies[i].bounce.max(g.bodies[k].bounce) };
+                let bounce = if k == n {
+                    g.bodies[i].bounce
+                } else {
+                    g.bodies[i].bounce.max(g.bodies[k].bounce)
+                };
                 if t.hit > BOUNCE_FROM && bounce > 0.0 {
                     let nw = plane(t, k, n, &m).0;
                     let p = m[i].at(g.bodies[i].points[t.point as usize]);
@@ -695,7 +708,16 @@ fn plane(t: &Touch, k: usize, n: usize, m: &[Moving]) -> (DVec3, DVec3) {
 
 /// The touch of a point at `p` with body `k` or the world (`n`).
 #[allow(clippy::too_many_arguments)]
-fn touch(w: &mut dyn VoxelWorld, bodies: &[&mut Body], m: &[Moving], n: usize, k: usize, p: DVec3, motion: DVec3, vs: f64) -> Option<Touch> {
+fn touch(
+    w: &mut dyn VoxelWorld,
+    bodies: &[&mut Body],
+    m: &[Moving],
+    n: usize,
+    k: usize,
+    p: DVec3,
+    motion: DVec3,
+    vs: f64,
+) -> Option<Touch> {
     let (nn, q, at, voxel) = if k == n {
         let v = (p / vs).floor().as_ivec3();
         if !w.solid(v) {
@@ -806,7 +828,9 @@ fn read(j: &mut Joint, a: &Moving, b: &Moving, dt: f64) {
 
 /// A winch winds its rope in or out.
 fn wind(j: &mut Joint, dt: f64) {
-    let (JointKind::Rope, Some(motor)) = (j.spec.kind, j.spec.motor) else { return };
+    let (JointKind::Rope, Some(motor)) = (j.spec.kind, j.spec.motor) else {
+        return;
+    };
     let step = match motor.to {
         Some(to) => {
             let most = if motor.speed == 0.0 { 1.0 } else { motor.speed.abs() } * dt;
@@ -870,7 +894,11 @@ fn joint_rows(j: &mut Joint, a: &Moving, b: &Moving, h: f64, load: f64) -> [Opti
                 let most = motor.force.unwrap_or(usual) * h;
                 let speed = match motor.to {
                     Some(to) => {
-                        let top = if motor.speed == 0.0 { 90.0 / 57.3 / unit } else { motor.speed.abs() };
+                        let top = if motor.speed == 0.0 {
+                            90.0 / 57.3 / unit
+                        } else {
+                            motor.speed.abs()
+                        };
                         ((to - now) * 12.0).clamp(-top, top)
                     }
                     None => motor.speed,

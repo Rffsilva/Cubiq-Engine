@@ -1082,8 +1082,20 @@ impl PlaySession {
                     })
                 }
                 SimEvent::JointBroke { name, a, .. } => {
-                    let what = if name.is_empty() { "a joint".into() } else { format!("the joint '{name}'") };
+                    let what = if name.is_empty() {
+                        "a joint".into()
+                    } else {
+                        format!("the joint '{name}'")
+                    };
                     Some(format!("{what} of {} was pulled apart", self.entity_name(a.0)))
+                }
+                SimEvent::RunInto { entity, by, speed } => {
+                    let by = self.entity_name(by.0);
+                    Some(if me_is(entity) {
+                        format!("{by} ran into you at {speed:.1} m/s")
+                    } else {
+                        format!("{by} ran into {} at {speed:.1} m/s", self.entity_name(entity.0))
+                    })
                 }
                 SimEvent::BrokeOff { voxels, .. } => Some(format!("a piece of the world broke off ({voxels} voxels)")),
                 SimEvent::ProjectileHit { owner, target, damage, .. } => {

@@ -114,7 +114,10 @@ impl Sim {
                 d.ropes.clear();
             }
         }
-        let ropes = self.joints.iter().filter(|j| matches!(j.1.spec.kind, JointKind::Rope | JointKind::Spring));
+        let ropes = self
+            .joints
+            .iter()
+            .filter(|j| matches!(j.1.spec.kind, JointKind::Rope | JointKind::Spring));
         let mut views = Vec::new();
         for (id, j) in ropes {
             let thick = j.spec.thick.unwrap_or(0.05);
@@ -389,7 +392,11 @@ impl Sim {
         }
         for i in 0..n {
             let b = &mut bodies[i].1;
-            let sleeps = if b.exact { tired.get(&sets.of(i)) == Some(&true) } else { b.still >= SLEEP_TICKS };
+            let sleeps = if b.exact {
+                tired.get(&sets.of(i)) == Some(&true)
+            } else {
+                b.still >= SLEEP_TICKS
+            };
             if mine[i] && !b.fixed && !b.sleeping && sleeps {
                 b.sleeping = true;
                 (b.vel, b.ang) = (DVec3::ZERO, DVec3::ZERO);

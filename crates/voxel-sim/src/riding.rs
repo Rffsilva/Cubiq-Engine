@@ -47,6 +47,8 @@ pub struct SeatPoint {
     pub eye: f64,
     /// Forward, back, left and right are pedals and steering.
     pub drives: bool,
+    /// The view turns with what it sits on.
+    pub turns: bool,
 }
 
 /// Eyes of one that sits, metres above its feet.
@@ -84,6 +86,55 @@ impl Controls {
         }
     }
 
+    /// Drive to a place `d` away (world axes) and stop there. `near`: metres
+    /// that count as there. None once it is there and stands.
+    pub fn to_place(d: DVec3, yaw: f64, speed: f64, near: f64) -> Option<Self> {
+        let far = d.with_y(0.0).length();
+        let stop = Self {
+            throttle: if speed.abs() > 0.4 {
+                -speed.signum() * (speed.abs() / 2.0).min(1.0)
+            } else {
+                0.0
+            },
+            ..Default::default()
+        };
+        if far <= near {
+            return (speed.abs() > 0.4).then_some(stop);
+        }
+        let ahead = exact::facing(yaw) * DVec3::X;
+        let along = d.dot(ahead) / far;
+        // Inside its own turning circle: back off first.
+        if along < 0.5 && far < 8.0 && speed < 3.0 {
+            let right = d.dot(DVec3::new(-ahead.z, 0.0, ahead.x));
+            return Some(Self {
+                throttle: -0.6,
+                steer: -right.signum(),
+                ..Default::default()
+            });
+        }
+        let mut c = Self::toward(d / far, yaw, speed);
+        // Slow enough to stop in time.
+        if speed > 1.5 && speed * speed / 10.0 > far - near * 0.5 {
+            c.throttle = stop.throttle;
+        } else if along < 0.8 && speed > 6.0 {
+            c.throttle = c.throttle.min(0.0);
+        }
+        Some(c)
+    }
+
+    /// The way to walk that gives these pedals to one that looks `yaw`:
+    /// x and z, what [`Input`] takes.
+    pub fn as_walk(&self, yaw: f64) -> [f64; 2] {
+        let most = self.throttle.abs().max(self.steer.abs());
+        let l = (self.throttle * self.throttle + self.steer * self.steer).sqrt();
+        if l < 1e-6 {
+            return [0.0; 2];
+        }
+        let (look, k) = (exact::facing(yaw) * DVec3::X, most / l);
+        let (t, s) = (self.throttle * k, self.steer * k);
+        [look.x * t - look.z * s, look.z * t + look.x * s]
+    }
+
     /// What a player's keys say: `input` has the direction in the world and
     /// where they look.
     fn of(input: &Input, seat: &Seat, b: &Body) -> Self {
@@ -92,14 +143,16 @@ impl Controls {
             Self::toward(wish, exact::heading(b.rot).0, b.vel.dot(b.rot * DVec3::X))
         } else {
             let look = exact::facing(input.yaw_deg()) * DVec3::X;
+            let (t, s) = (wish.dot(look), wish.dot(DVec3::new(-look.z, 0.0, look.x)));
+            // Forward and right together are all of both, not 0.7 of each.
+            let k = wish.length() / t.abs().max(s.abs()).max(1e-6);
+            let part = |v: f64| ((v * k * 100.0).round() / 100.0).clamp(-1.0, 1.0);
             Self {
-                throttle: (wish.dot(look) * 100.0).round() / 100.0,
-                steer: (wish.dot(DVec3::new(-look.z, 0.0, look.x)) * 100.0).round() / 100.0,
+                throttle: part(t),
+                steer: part(s),
                 ..Default::default()
             }
         };
-        c.throttle = c.throttle.clamp(-1.0, 1.0);
-        c.steer = c.steer.clamp(-1.0, 1.0);
         c.handbrake = input.jump();
         c
     }
@@ -182,7 +235,12 @@ impl Sim {
             ];
             let mut free = |at: DVec3| !overlaps_solid(w, &Aabb::standing(at, p.half_width, p.height)) && !b.contains(at + DVec3::Y);
             let up = |k: i32| DVec3::Y * (k as f64 * 0.25);
-            let found = (0..8).find_map(|k| places.iter().map(|q| b.pos + b.rot * *q + up(k) + DVec3::Y * 0.05).find(|q| free(*q)));
+            let found = (0..8).find_map(|k| {
+                places
+                    .iter()
+                    .map(|q| b.pos + b.rot * *q + up(k) + DVec3::Y * 0.05)
+                    .find(|q| free(*q))
+            });
             // Else on top of it.
             feet = found.unwrap_or(b.pos + DVec3::Y * (b.radius + 0.1));
         }
@@ -238,12 +296,12 @@ impl Sim {
             let on = self.entities.get(&s.on).and_then(|o| Some((o, o.body.as_deref()?)));
             to.push((
                 e.id,
-                on.map(|(o, b)| (b.pos + b.rot * (foot(o, b) + s.at), b.rot * exact::facing(s.yaw), b.vel)),
+                on.map(|(o, b)| (b.pos + b.rot * (foot(o, b) + s.at), b.rot * exact::facing(s.yaw))),
             ));
         }
         for (id, at) in to {
             let Some(e) = self.entities.get_mut(&id) else { continue };
-            let Some((pos, rot, vel)) = at else {
+            let Some((pos, rot)) = at else {
                 // What it sat on is gone.
                 e.seat = None;
                 if let Some(d) = &mut e.drawn {
@@ -260,7 +318,6 @@ impl Sim {
                 };
                 c.vel = [0.0; 3];
             }
-            let _ = vel;
             if e.rig.is_some() {
                 let lean = (exact::facing(e.yaw).inverse() * rot).normalize();
                 e.drawn.get_or_insert_default().lean = Some(lean.to_array());
@@ -280,6 +337,7 @@ impl Sim {
             yaw: s.yaw,
             eye: s.eye,
             drives: s.drives && !s.toward,
+            turns: !s.toward,
         })
     }
 

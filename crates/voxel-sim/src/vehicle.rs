@@ -33,14 +33,18 @@ pub enum VehicleKind {
 }
 
 /// One wheel.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WheelSpec {
     /// The middle of the wheel, metres from the foot of the vehicle in its
-    /// own frame: x forward, y up, z to the right.
+    /// own frame: x forward, y up, z to the right. Left out: the joint of
+    /// its `part`.
+    #[serde(default)]
     pub at: [f64; 3],
+    /// Metres. Left out: as its `part` or `model` is big.
+    #[serde(default)]
     pub radius: f64,
-    /// Metres. Left out: 0.6 of the radius.
+    /// Metres. Left out: as its `part` or `model`, else 0.6 of the radius.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
     /// How far it turns with the steering: 1 fully, 0 not, -0.3 a little
@@ -178,7 +182,11 @@ pub struct Controls {
 
 impl Controls {
     pub fn check(&self) -> Result<(), String> {
-        for (what, v, lo) in [("throttle", self.throttle, -1.0), ("steer", self.steer, -1.0), ("brake", self.brake, 0.0)] {
+        for (what, v, lo) in [
+            ("throttle", self.throttle, -1.0),
+            ("steer", self.steer, -1.0),
+            ("brake", self.brake, 0.0),
+        ] {
             if !(lo..=1.0).contains(&v) {
                 return Err(format!("{what} must be a number from {lo} to 1"));
             }
@@ -261,7 +269,11 @@ impl Vehicle {
             let v = wheels.iter().map(|w| f(w.at));
             v.clone().fold(f64::MIN, f64::max) - v.fold(f64::MAX, f64::min)
         };
-        let (base, track) = if wheels.is_empty() { (1.0, 1.0) } else { (over(|p| p.x), over(|p| p.z)) };
+        let (base, track) = if wheels.is_empty() {
+            (1.0, 1.0)
+        } else {
+            (over(|p| p.x), over(|p| p.z))
+        };
         for (w, s) in wheels.iter().zip(&spec.wheels) {
             let half = s.width.unwrap_or(s.radius * 0.6) * 0.5;
             for p in [
@@ -286,13 +298,26 @@ impl Vehicle {
         })
     }
 
+    /// Drive by other numbers from now on; the wheels stay as they are.
+    pub fn change(&mut self, spec: VehicleSpec) -> Result<(), String> {
+        spec.check()?;
+        self.balance = spec.balance.unwrap_or(self.balance);
+        self.spec = VehicleSpec {
+            wheels: std::mem::take(&mut self.spec.wheels),
+            ..spec
+        };
+        Ok(())
+    }
+
     /// Somebody drives, so it does not fall asleep.
     pub(crate) fn driven(&self) -> bool {
         self.controls.is_some_and(|c| c.throttle != 0.0) || self.speed.abs() > 0.3
     }
 
     fn steers(&self, i: usize) -> f64 {
-        self.spec.wheels[i].steer.unwrap_or(if self.wheels[i].at.x > self.middle() { 1.0 } else { 0.0 })
+        self.spec.wheels[i]
+            .steer
+            .unwrap_or(if self.wheels[i].at.x > self.middle() { 1.0 } else { 0.0 })
     }
 
     fn middle(&self) -> f64 {
@@ -309,7 +334,15 @@ impl Vehicle {
 
     /// One small step of the solver for the vehicle that is number `i`:
     /// what its wheels, its engine or its propeller do to the speeds.
-    pub(crate) fn step(&mut self, w: &mut dyn VoxelWorld, m: &mut [Moving], bodies: &[&mut Body], near: &[usize], me: (usize, f64), h: f64) {
+    pub(crate) fn step(
+        &mut self,
+        w: &mut dyn VoxelWorld,
+        m: &mut [Moving],
+        bodies: &[&mut Body],
+        near: &[usize],
+        me: (usize, f64),
+        h: f64,
+    ) {
         let (i, pull) = me;
         let rot = m[i].rot;
         let (ahead, up) = (rot * DVec3::X, rot * DVec3::Y);
@@ -334,7 +367,11 @@ impl Vehicle {
         let against = c.throttle * self.speed < 0.0 && self.speed.abs() > 0.5;
         let brake = c.brake.max(if against { c.throttle.abs() } else { 0.0 });
         let throttle = if against || c.handbrake { 0.0 } else { c.throttle };
-        let top = if throttle < 0.0 { self.spec.reverse_speed } else { self.spec.top_speed };
+        let top = if throttle < 0.0 {
+            self.spec.reverse_speed
+        } else {
+            self.spec.top_speed
+        };
         let x = (self.speed.abs() / top.max(0.01)).min(1.0);
         // More pull from standing, none at top speed.
         let engine = throttle * self.spec.accel * (1.0 + 0.5 * (1.0 - x * 3.0).max(0.0)) * (1.0 - x * x * x * x);

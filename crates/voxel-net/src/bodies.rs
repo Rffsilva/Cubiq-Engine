@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_api::fracture::Style;
 use voxel_sim::body::{Body, WATER_DENSITY};
+use voxel_sim::vehicle::{Vehicle, VehicleKind, VehicleSpec, WheelSpec};
 use voxel_sim::{Entity, EntityId, JointSpec, exact};
 
 use crate::breaking::BREAKS;
@@ -22,6 +23,8 @@ use crate::core::{CoreAccess, LogLine};
 pub const BODY: &str = "body";
 /// The property that joins it to others.
 pub const JOINTS: &str = "joints";
+/// The property that makes it a vehicle.
+pub const VEHICLE: &str = "vehicle";
 /// Most cells in the grid of a body: finer models are taken in bigger
 /// steps.
 const MAX_CELLS: usize = 150_000;
@@ -59,6 +62,10 @@ pub struct BodySpec {
     /// it faces, y up). Lower makes it harder to tip over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centre: Option<[f64; 3]>,
+    /// Parts of its rig that are only drawn and bump into nothing: an
+    /// arrow over a car, a flame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<String>,
 }
 
 impl BodySpec {
@@ -69,7 +76,7 @@ impl BodySpec {
             // An empty Lua table arrives as a list.
             serde_json::Value::Array(a) if a.is_empty() => Self::default(),
             v => serde_json::from_value(v.clone())
-                .map_err(|e| format!("body: {e} (fields: mass, density, friction, bounce, gravity, drag, fixed, centre)"))?,
+                .map_err(|e| format!("body: {e} (fields: mass, density, friction, bounce, gravity, drag, fixed, centre, without)"))?,
         };
         s.check()?;
         Ok(s)
@@ -140,7 +147,26 @@ pub struct Shape {
     pub material: Option<String>,
 }
 
+/// A wheel's middle, radius and width as its part or model is made.
+type Made = ([f64; 3], f64, f64);
+
 impl Shape {
+    /// Cubic metres with the hollow inside, column by column: how big a
+    /// car is for its weight.
+    fn hull(&self) -> f64 {
+        let s = self.size;
+        let mut n = 0;
+        for z in 0..s.z {
+            for x in 0..s.x {
+                let full = |y: &i32| self.solid[(x + s.x * (y + s.y * z)) as usize];
+                if let (Some(lo), Some(hi)) = ((0..s.y).find(full), (0..s.y).rev().find(full)) {
+                    n += hi - lo + 1;
+                }
+            }
+        }
+        n as f64 * self.cell.powi(3)
+    }
+
     /// The lowest and highest corner in the thing's own frame.
     pub fn bounds(&self) -> [DVec3; 2] {
         let half = self.size.as_dvec3() * self.cell * 0.5;
@@ -267,10 +293,7 @@ impl CoreAccess<'_> {
             cell,
             middle: lo + size.as_dvec3() * cell * 0.5,
             volume,
-            material: made
-                .into_iter()
-                .max_by_key(|m| m.1)
-                .map(|m| self.session.materials().label(m.0)),
+            material: made.into_iter().max_by_key(|m| m.1).map(|m| self.session.materials().label(m.0)),
         })
     }
 
@@ -281,11 +304,7 @@ impl CoreAccess<'_> {
 
     pub(crate) fn set_body_without(&mut self, id: EntityId, spec: &BodySpec, without: impl Fn(&str) -> bool) -> Result<f64, String> {
         spec.check()?;
-        let e = self
-            .sim
-            .entities
-            .get(&id)
-            .ok_or_else(|| format!("there is no entity {}", id.0))?;
+        let e = self.sim.entities.get(&id).ok_or_else(|| format!("there is no entity {}", id.0))?;
         if e.player.is_some() || e.character.is_some() {
             return Err("characters move by themselves and have no body (game.limp makes one go limp)".into());
         }
@@ -297,7 +316,7 @@ impl CoreAccess<'_> {
                     return Err(format!("the game already has {MAX_BODIES} physics bodies"));
                 }
                 let e = &self.sim.entities[&id];
-                let shape = self.shape_of(e, without)?;
+                let shape = self.shape_of(e, |p| without(p) || spec.without.iter().any(|w| w == p))?;
                 let (middle, facing) = (shape.middle, exact::facing(e.yaw));
                 // A thing with a model is then placed by the middle of its
                 // box, a figure stays on its foot.
@@ -335,6 +354,207 @@ impl CoreAccess<'_> {
         Ok(mass)
     }
 
+    /// [`voxel_sim::Sim::stand`], in this world.
+    pub fn stand(&mut self, id: EntityId, to: Option<DVec3>) -> Option<DVec3> {
+        self.sim.stand(self.world, id, to)
+    }
+
+    /// Take the body away: it stands where it lay, upright.
+    pub fn drop_body(&mut self, id: EntityId) {
+        let Some(e) = self.sim.entities.get_mut(&id) else { return };
+        if let Some(b) = e.body.take()
+            && e.rig.is_none()
+        {
+            e.pos[1] -= e.size.map_or(0.0, |s| s[1]) * 0.5;
+            e.yaw = exact::heading(b.rot).0;
+            e.rot = None;
+        }
+        if let Some(d) = &mut e.drawn {
+            d.lean = None;
+        }
+    }
+
+    /// Make a thing a vehicle, or change how it drives: the fields of
+    /// [`VehicleSpec`], and `body` with those of [`BodySpec`]. What is left
+    /// out is as usual, or as it was on something that is a vehicle.
+    pub fn set_vehicle(&mut self, id: EntityId, v: &serde_json::Value) -> Result<(), String> {
+        let mut map = match v {
+            serde_json::Value::Bool(true) => Default::default(),
+            serde_json::Value::Array(a) if a.is_empty() => Default::default(),
+            serde_json::Value::Object(m) => m.clone(),
+            _ => return Err("vehicle must be true or a table like {accel = 7, top_speed = 18}".into()),
+        };
+        let read = |m: serde_json::Map<String, serde_json::Value>| -> Result<VehicleSpec, String> {
+            let s: VehicleSpec = serde_json::from_value(m.into()).map_err(|e| format!("vehicle: {e}"))?;
+            Ok(s)
+        };
+        let body = map.remove("body").map(|b| BodySpec::read(&b)).transpose()?;
+        let e = self
+            .sim
+            .entities
+            .get_mut(&id)
+            .ok_or_else(|| format!("there is no entity {}", id.0))?;
+        let same = !map.contains_key("wheels") && !map.contains_key("kind") && body.is_none();
+        if same
+            && let Some(b) = e.body.as_deref_mut()
+            && let Some(v) = b.vehicle.as_deref_mut()
+        {
+            let old = serde_json::to_value(&v.spec).map_err(|e| e.to_string())?;
+            let mut all = old.as_object().cloned().unwrap_or_default();
+            all.extend(map);
+            v.change(read(all)?).map_err(|e| format!("vehicle: {e}"))?;
+            b.wake();
+            return Ok(());
+        }
+        if e.player.is_some() || e.character.is_some() {
+            return Err(
+                "a character cannot be a vehicle; make the vehicle an entity of its own and seat the character on it (game.sit)".into(),
+            );
+        }
+        let mut spec = read(map)?;
+        let was = e.body.as_ref().map(|b| (b.vel, b.ang, b.vehicle.as_ref().and_then(|v| v.controls)));
+        let own = e.props.get(BODY).filter(|b| b.is_object()).map(BodySpec::read).transpose()?;
+        let body = body.or(own).unwrap_or_default();
+        let e = &self.sim.entities[&id];
+        let (rig, scale) = (e.rig.clone(), e.scale.unwrap_or(1.0));
+        let wheels = self.find_wheels(&mut spec, rig.as_deref(), scale)?;
+        spec.check().map_err(|e| format!("vehicle: {e}"))?;
+        let without = |p: &str| wheels.iter().any(|w| w == p) || body.without.iter().any(|w| w == p);
+        let hull = self.shape_of(&self.sim.entities[&id], without)?.hull();
+        self.drop_body(id);
+        self.set_body_without(id, &body, without)?;
+        let foot = self.foot_of(id);
+        let e = self.sim.entities.get_mut(&id).ok_or("it is gone")?;
+        let b = e.body.as_deref_mut().ok_or("it has no body")?;
+        let boat = spec.kind == VehicleKind::Boat;
+        if body.mass.is_none() && body.density.is_none() {
+            b.set_mass(hull * if boat { 80.0 } else { 120.0 });
+        }
+        if body.density.is_none() {
+            b.density = if boat { 350.0 } else { 1200.0 };
+        }
+        if body.centre.is_none() {
+            // Engines and floors are heavy, roofs are not.
+            let n = spec.wheels.len().max(1) as f64;
+            let axle = spec.wheels.iter().map(|w| w.at[1]).sum::<f64>() / n + foot.y;
+            let low = if spec.wheels.is_empty() {
+                -b.size.y as f64 * b.voxel_size * 0.5
+            } else {
+                axle
+            };
+            let share = if spec.wheels.is_empty() { 0.5 } else { 0.35 };
+            b.com.y = low + (b.com.y - low) * share;
+            if !spec.wheels.is_empty() {
+                let xs = spec.wheels.iter().map(|w| w.at[0] + foot.x);
+                let (lo, hi) = (xs.clone().fold(f64::MAX, f64::min), xs.fold(f64::MIN, f64::max));
+                let rest = (hi - lo) * 0.35;
+                b.com.x = b.com.x.clamp(lo + rest, hi - rest);
+                b.com.z = 0.5 * (b.com.z + spec.wheels.iter().map(|w| w.at[2]).sum::<f64>() / n + foot.z);
+            }
+        }
+        b.make_exact();
+        let mut v = Vehicle::new(spec, b, foot)?;
+        if let Some((vel, ang, controls)) = was {
+            (b.vel, b.ang, v.controls) = (vel, ang, controls);
+        }
+        b.vehicle = Some(Box::new(v));
+        b.wake();
+        Ok(())
+    }
+
+    /// Fill in what the wheels do not say from the rig or their models, and
+    /// find them by name when none are given. Returns the parts of the rig
+    /// that are wheels, with all that hangs on them.
+    fn find_wheels(&self, spec: &mut VehicleSpec, rig: Option<&str>, scale: f64) -> Result<Vec<String>, String> {
+        let sized = |model: &str| -> Result<(f64, f64), String> {
+            let (_, m, vs) = self.session.prefab_object(model).map_err(|e| e.message)?;
+            let s = m.size().as_dvec3() * vs;
+            Ok((s.x.max(s.y) * 0.5, s.z))
+        };
+        let mut parts: BTreeMap<String, Made> = BTreeMap::new();
+        let rig = rig.map(|r| self.session.rig_shared(r)).transpose().map_err(|e| e.message)?;
+        if let Some(rig) = &rig {
+            let named = |n: &str| {
+                let n = n.to_lowercase();
+                n.contains("wheel") && !n.contains("steering")
+            };
+            for (p, at) in rig.parts.iter().zip(rig.pose(&rig.rest())) {
+                let asked = spec.wheels.iter().any(|w| w.part.as_deref() == Some(&p.name));
+                let within = p.parent.as_ref().is_some_and(|n| parts.contains_key(n));
+                if p.model.is_empty() || !(asked || spec.wheels.is_empty() && named(&p.name) && !within) {
+                    continue;
+                }
+                let (r, wide) = sized(&p.model)?;
+                parts.insert(p.name.clone(), ((at.joint(p.offset) * scale).to_array(), r * scale, wide * scale));
+            }
+            if spec.wheels.is_empty() {
+                spec.wheels = parts
+                    .keys()
+                    .map(|n| WheelSpec {
+                        part: Some(n.clone()),
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+        }
+        for (i, w) in spec.wheels.iter_mut().enumerate() {
+            let made: Option<Made> = match (&w.part, &w.model) {
+                (Some(p), _) => Some(*parts.get(p).ok_or_else(|| {
+                    let all: Vec<&str> = rig.iter().flat_map(|r| &r.parts).map(|p| p.name.as_str()).collect();
+                    format!(
+                        "vehicle: wheels[{}].part: its rig has no part '{p}' with a model; it has: {}",
+                        i + 1,
+                        all.join(", ")
+                    )
+                })?),
+                (None, Some(m)) => Some(
+                    sized(m)
+                        .map(|(r, wide)| (w.at, r, wide))
+                        .map_err(|e| format!("vehicle: wheels[{}].model: {e}", i + 1))?,
+                ),
+                _ => None,
+            };
+            if let Some((at, r, wide)) = made {
+                if w.at == [0.0; 3] {
+                    w.at = at;
+                }
+                if w.radius == 0.0 {
+                    w.radius = r;
+                }
+                w.width = w.width.or(Some(wide));
+            }
+        }
+        // What hangs on a wheel turns with it.
+        let mut on: Vec<String> = spec.wheels.iter().filter_map(|w| w.part.clone()).collect();
+        for p in rig.iter().flat_map(|r| &r.parts) {
+            if p.parent.as_ref().is_some_and(|n| on.contains(n)) && !on.contains(&p.name) {
+                on.push(p.name.clone());
+            }
+        }
+        Ok(on)
+    }
+
+    /// Where one sits on a thing when nobody says: at the part of its rig
+    /// with "seat" in the name, else in the middle, a third of the way up.
+    pub fn seat_of(&self, on: EntityId) -> [f64; 3] {
+        let Some(e) = self.sim.entities.get(&on) else { return [0.0; 3] };
+        let rig = e.rig.as_deref().and_then(|r| self.session.rig_shared(r).ok());
+        if let Some(rig) = &rig
+            && let Some((p, at)) = rig
+                .parts
+                .iter()
+                .zip(rig.pose(&rig.rest()))
+                .find(|(p, _)| p.name.to_lowercase().contains("seat"))
+        {
+            return (at.joint(p.offset) * e.scale.unwrap_or(1.0)).to_array();
+        }
+        let Some(b) = e.body.as_deref() else { return [0.0; 3] };
+        let half = b.size.y as f64 * b.voxel_size * 0.5;
+        let foot = self.foot_of(on);
+        let up = if b.vehicle.is_some() { half * 2.0 / 3.0 } else { half * 2.0 };
+        [-foot.x, -half - foot.y + up, -foot.z]
+    }
+
     /// Where the foot of a thing is from the middle of its body, in body
     /// axes: what offsets in its own frame count from.
     pub fn foot_of(&self, id: EntityId) -> DVec3 {
@@ -347,12 +567,18 @@ impl CoreAccess<'_> {
     /// Bodies and joints that properties ask for. Once a tick.
     pub(crate) fn tend_bodies(&mut self) {
         let mut bodies = Vec::new();
+        let mut vehicles = Vec::new();
         let mut joints = Vec::new();
         for e in self.sim.entities.values() {
             if self.breaking.wrong.contains(&e.id) {
                 continue;
             }
-            if let Some(v) = e.props.get(BODY)
+            if let Some(v) = e.props.get(VEHICLE)
+                && e.body.as_ref().is_none_or(|b| b.vehicle.is_none())
+                && *v != serde_json::Value::Bool(false)
+            {
+                vehicles.push((e.id, v.clone()));
+            } else if let Some(v) = e.props.get(BODY)
                 && e.body.is_none()
                 && *v != serde_json::Value::Bool(false)
             {
@@ -366,6 +592,11 @@ impl CoreAccess<'_> {
         }
         for (id, spec) in bodies {
             if let Err(why) = spec.and_then(|s| self.set_body(id, &s)) {
+                self.wrong(id, &why);
+            }
+        }
+        for (id, v) in vehicles {
+            if let Err(why) = self.set_vehicle(id, &v) {
                 self.wrong(id, &why);
             }
         }

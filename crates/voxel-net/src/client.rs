@@ -952,11 +952,15 @@ impl ClientCore {
     /// Degrees the seat turned since this was asked last: the view turns
     /// with a vehicle.
     pub fn seat_turn(&mut self, now: f64) -> f64 {
-        let yaw = self.seat(now).map(|s| voxel_sim::exact::heading(s.1).0);
-        match (std::mem::replace(&mut self.seat_yaw, yaw), yaw) {
-            (Some(was), Some(is)) => (is - was + 540.0).rem_euclid(360.0) - 180.0,
-            _ => 0.0,
-        }
+        let turns = self.params.seat.as_ref().is_some_and(|s| s.turns);
+        let yaw = self.seat(now).filter(|_| turns).map(|s| voxel_sim::exact::heading(s.1).0);
+        let Some(is) = yaw else {
+            self.seat_yaw = None;
+            return 0.0;
+        };
+        // Getting in turns the view the way the seat faces.
+        let was = self.seat_yaw.replace(is).unwrap_or(self.look.0);
+        (is - was + 540.0).rem_euclid(360.0) - 180.0
     }
 
     /// What it sits on: how it faces, degrees, and how fast it goes that
@@ -967,10 +971,16 @@ impl ClientCore {
         let last = self.snaps.back()?;
         let now = find(last)?;
         let turn = turn_of(&now);
-        let speed = self.snaps.iter().rev().nth(1).and_then(|n| Some((n.tick, find(n)?))).map_or(0.0, |(t, was)| {
-            let far = DVec3::from_array(now.pos) - DVec3::from_array(was.pos);
-            far.dot(turn * DVec3::X) / ((last.tick - t).max(1) as f64 * DT)
-        });
+        let speed = self
+            .snaps
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|n| Some((n.tick, find(n)?)))
+            .map_or(0.0, |(t, was)| {
+                let far = DVec3::from_array(now.pos) - DVec3::from_array(was.pos);
+                far.dot(turn * DVec3::X) / ((last.tick - t).max(1) as f64 * DT)
+            });
         Some((voxel_sim::exact::heading(turn).0, speed))
     }
 

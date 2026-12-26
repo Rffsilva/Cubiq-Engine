@@ -713,7 +713,11 @@ impl Sim {
             let own = own_params(e, &self.params);
             let params = own.as_ref().unwrap_or(&self.params);
             // One that sits goes with its seat.
-            let c = if e.seat.is_some() { c } else { controller::step(&mut bw, params, &c, &input) };
+            let c = if e.seat.is_some() {
+                c
+            } else {
+                controller::step(&mut bw, params, &c, &input)
+            };
             e.character = Some(c);
             e.pos = c.pos;
             if e.seat.is_none() {
@@ -1074,9 +1078,7 @@ impl Sim {
     /// How `id` moves: everyone's settings with its own changes.
     pub fn params_of(&self, id: EntityId) -> CharacterParams {
         let e = self.entities.get(&id);
-        let mut p = e
-            .and_then(|e| own_params(e, &self.params))
-            .unwrap_or_else(|| self.params.clone());
+        let mut p = e.and_then(|e| own_params(e, &self.params)).unwrap_or_else(|| self.params.clone());
         p.seat = e.and_then(|e| self.seat_point(e));
         p
     }

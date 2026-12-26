@@ -62,7 +62,9 @@ fn a_box_lands_flat_and_sleeps() {
 #[test]
 fn a_stack_stands() {
     let (mut sim, mut w) = (Sim::new(&[], DVec3::ZERO), world(Some(0)));
-    let ids: Vec<u32> = (0..6).map(|i| put(&mut sim, [0.5; 3], [0.0, 0.26 + 0.51 * i as f64, 0.0])).collect();
+    let ids: Vec<u32> = (0..6)
+        .map(|i| put(&mut sim, [0.5; 3], [0.0, 0.26 + 0.51 * i as f64, 0.0]))
+        .collect();
     run(&mut sim, &mut w, 200);
     for (i, id) in ids.iter().enumerate() {
         let b = body(&sim, *id);
@@ -81,7 +83,13 @@ fn a_door_swings_on_its_hinge_and_stops_at_its_limit() {
             ..joint(JointKind::Hinge, door, None, [0.0, 1.0, 0.0])
         })
         .unwrap();
-    sim.entities.get_mut(&EntityId(door)).unwrap().body.as_mut().unwrap().impulse_at(DVec3::Z * -60.0, DVec3::new(1.0, 1.0, 0.0));
+    sim.entities
+        .get_mut(&EntityId(door))
+        .unwrap()
+        .body
+        .as_mut()
+        .unwrap()
+        .impulse_at(DVec3::Z * -60.0, DVec3::new(1.0, 1.0, 0.0));
     let mut most: f64 = 0.0;
     for t in 0..120 {
         run(&mut sim, &mut w, 1);
@@ -104,7 +112,11 @@ fn a_motor_lifts_a_drawbridge_and_holds_it() {
     let j = sim
         .add_joint(JointSpec {
             axis: Some([0.0, 0.0, 1.0]),
-            motor: Some(Motor { speed: 45.0, to: Some(80.0), force: None }),
+            motor: Some(Motor {
+                speed: 45.0,
+                to: Some(80.0),
+                force: None,
+            }),
             ..joint(JointKind::Hinge, bridge, None, [0.0, 0.0, 0.0])
         })
         .unwrap();
@@ -128,7 +140,11 @@ fn a_wheel_keeps_turning_for_many_turns() {
     let j = sim
         .add_joint(JointSpec {
             axis: Some([1.0, 0.0, 0.0]),
-            motor: Some(Motor { speed: 120.0, to: None, force: None }),
+            motor: Some(Motor {
+                speed: 120.0,
+                to: None,
+                force: None,
+            }),
             ..joint(JointKind::Hinge, wheel, None, [0.0, 5.0, 0.0])
         })
         .unwrap();
@@ -145,7 +161,10 @@ fn a_chain_of_twenty_holds_a_heavy_ball() {
     let mut joints = Vec::new();
     for i in 0..20 {
         let link = put(&mut sim, [0.25, 0.0625, 0.0625], [0.125 + 0.25 * i as f64, 0.0, 0.0]);
-        joints.push(sim.add_joint(joint(JointKind::Ball, link, last, [0.25 * i as f64, 0.0, 0.0])).unwrap());
+        joints.push(
+            sim.add_joint(joint(JointKind::Ball, link, last, [0.25 * i as f64, 0.0, 0.0]))
+                .unwrap(),
+        );
         last = Some(link);
     }
     let ball = put(&mut sim, [0.5; 3], [5.25, 0.0, 0.0]);
@@ -170,7 +189,11 @@ fn a_winch_winds_its_load_up_and_a_weak_rope_breaks() {
     let j = sim
         .add_joint(JointSpec {
             to: Some([0.0, 8.0, 0.0]),
-            motor: Some(Motor { speed: 1.0, to: Some(3.0), force: None }),
+            motor: Some(Motor {
+                speed: 1.0,
+                to: Some(3.0),
+                force: None,
+            }),
             strength: Some(20_000.0),
             ..joint(JointKind::Rope, load, None, [0.0, 1.0, 0.0])
         })
@@ -203,7 +226,11 @@ fn a_spring_settles_and_a_lift_slides() {
     let l = sim
         .add_joint(JointSpec {
             limits: Some([0.0, 3.0]),
-            motor: Some(Motor { speed: 1.0, to: Some(5.0), force: None }),
+            motor: Some(Motor {
+                speed: 1.0,
+                to: Some(5.0),
+                force: None,
+            }),
             ..joint(JointKind::Slider, lift, None, [10.0, 0.0, 0.0])
         })
         .unwrap();
@@ -212,7 +239,13 @@ fn a_spring_settles_and_a_lift_slides() {
     run(&mut sim, &mut w, 240);
     let (b, lj) = (body(&sim, hung), &sim.joints[&l]);
     // It hangs g / w^2 lower: 14 / (2 pi 2)^2 = 9 cm.
-    println!("spring {:.3} {:.3}, lift {:.3}, cargo {:?}", sim.joints[&s].now, b.pos.y, lj.now, body(&sim, cargo).pos);
+    println!(
+        "spring {:.3} {:.3}, lift {:.3}, cargo {:?}",
+        sim.joints[&s].now,
+        b.pos.y,
+        lj.now,
+        body(&sim, cargo).pos
+    );
     assert!((b.pos.y + 0.0887).abs() < 0.03, "{}", b.pos.y);
     assert!((lj.now - 3.0).abs() < 0.02, "{}", lj.now);
     assert!((body(&sim, cargo).pos.y - 3.375).abs() < 0.05);
@@ -227,7 +260,12 @@ fn a_heavy_thing_shoves_a_light_one_aside() {
     let b = sim.entities.get_mut(&EntityId(car)).unwrap().body.as_mut().unwrap();
     b.vel = DVec3::X * 12.0;
     run(&mut sim, &mut w, 12);
-    println!("car {:?} bin {:?} {:?}", body(&sim, car).vel, body(&sim, bin).pos, body(&sim, bin).vel);
+    println!(
+        "car {:?} bin {:?} {:?}",
+        body(&sim, car).vel,
+        body(&sim, bin).pos,
+        body(&sim, bin).vel
+    );
     assert!(body(&sim, car).vel.x > 5.0 && body(&sim, bin).pos.x > 5.0);
 }
 
@@ -239,7 +277,8 @@ fn the_same_start_gives_the_same_end() {
         for i in 0..5 {
             let id = put(&mut sim, [0.5, 0.25, 0.25], [0.6 * i as f64, 2.0, 0.0]);
             if let Some(l) = last {
-                sim.add_joint(joint(JointKind::Ball, id, Some(l), [0.6 * i as f64 - 0.3, 2.0, 0.0])).unwrap();
+                sim.add_joint(joint(JointKind::Ball, id, Some(l), [0.6 * i as f64 - 0.3, 2.0, 0.0]))
+                    .unwrap();
             }
             last = Some(id);
         }

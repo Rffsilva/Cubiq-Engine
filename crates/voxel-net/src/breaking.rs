@@ -574,7 +574,11 @@ impl CoreAccess<'_> {
             let Some(v) = e.props.get(BREAKS) else { continue };
             match &mut e.body {
                 None => {
-                    if e.model.is_some() && !e.props.contains_key(crate::bodies::BODY) && e.character.is_none() && !self.breaking.wrong.contains(&e.id) {
+                    if e.model.is_some()
+                        && !e.props.contains_key(crate::bodies::BODY)
+                        && e.character.is_none()
+                        && !self.breaking.wrong.contains(&e.id)
+                    {
                         new.push((e.id, Breaks::read(v)));
                     }
                 }

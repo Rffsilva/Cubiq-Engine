@@ -12,6 +12,8 @@ use voxel_net::bodies::BodySpec;
 use voxel_net::core::CoreAccess;
 use voxel_sim::body::{Body, Push};
 use voxel_sim::joint::MAX_JOINTS;
+use voxel_sim::riding::{SEATED_EYE, Seat};
+use voxel_sim::vehicle::Controls;
 use voxel_sim::{EntityId, JointKind, JointSpec, Motor, TICK_HZ, exact};
 
 use super::{ScriptRules, pos_table, rt_err, vec3};
@@ -38,7 +40,9 @@ pub(super) fn json(v: &Value, what: &str, depth: usize) -> mlua::Result<Json> {
             }
             let n = t.raw_len();
             if n > 0 {
-                (1..=n).map(|i| json(&t.raw_get(i)?, what, depth - 1)).collect::<mlua::Result<_>>()?
+                (1..=n)
+                    .map(|i| json(&t.raw_get(i)?, what, depth - 1))
+                    .collect::<mlua::Result<_>>()?
             } else {
                 let mut m = serde_json::Map::new();
                 for pair in t.clone().pairs::<String, Value>() {
@@ -70,7 +74,11 @@ pub(super) fn body_of<'a>(a: &'a mut CoreAccess<'_>, id: u32, what: &str) -> mlu
         .ok_or_else(|| rt_err(format!("{what}: there is no entity {id}")))?
         .body
         .as_deref_mut()
-        .ok_or_else(|| rt_err(format!("{what}: entity {id} has no physics body; give it one with game.set_body({id})")))
+        .ok_or_else(|| {
+            rt_err(format!(
+                "{what}: entity {id} has no physics body; give it one with game.set_body({id})"
+            ))
+        })
 }
 
 fn joint_table(lua: &Lua, a: &CoreAccess<'_>, id: u32) -> mlua::Result<Option<Table>> {
@@ -116,20 +124,10 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             const W: &str = "game.set_body";
             let mut a = ac.borrow_mut();
             if let Value::Boolean(false) = spec {
-                let e = a
-                    .sim
-                    .entities
-                    .get_mut(&EntityId(id))
-                    .ok_or_else(|| rt_err(format!("{W}: there is no entity {id}")))?;
-                if let Some(b) = e.body.take()
-                    && e.rig.is_none()
-                {
-                    // It stands where it lay, upright.
-                    let h = e.size.map_or(0.0, |s| s[1]);
-                    e.pos[1] -= h * 0.5;
-                    e.yaw = exact::heading(b.rot).0;
-                    e.rot = None;
+                if !a.sim.entities.contains_key(&EntityId(id)) {
+                    return Err(rt_err(format!("{W}: there is no entity {id}")));
                 }
+                a.drop_body(EntityId(id));
                 return Ok(None);
             }
             let spec = match spec {
@@ -164,6 +162,191 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             t.raw_set("resting", b.sleeping)?;
             t.raw_set("fixed", b.fixed)?;
             t.raw_set("wet", b.wet)?;
+            Ok(Some(t))
+        })?,
+    )?;
+    set(
+        "set_vehicle",
+        scope.create_function(move |_, (id, spec): (u32, Value)| {
+            const W: &str = "game.set_vehicle";
+            let spec = if spec.is_nil() { Json::Bool(true) } else { json(&spec, W, 6)? };
+            let mut a = ac.borrow_mut();
+            if spec == Json::Bool(false) {
+                let b = body_of(&mut a, id, W)?;
+                b.vehicle = None;
+                b.wake();
+                return Ok(());
+            }
+            this.untimed(|| a.set_vehicle(EntityId(id), &spec))
+                .map_err(|e| rt_err(format!("{W}: {e}")))
+        })?,
+    )?;
+    set(
+        "vehicle",
+        scope.create_function(move |lua, id: u32| {
+            let a = ac.borrow();
+            let e = a.sim.entities.get(&EntityId(id));
+            let Some(b) = e.and_then(|e| e.body.as_deref()) else {
+                return Ok(None);
+            };
+            let Some(v) = b.vehicle.as_deref() else { return Ok(None) };
+            let t = lua.create_table()?;
+            t.raw_set("speed", v.speed)?;
+            t.raw_set("steer", v.steered)?;
+            t.raw_set("lean", exact::heading(b.rot).1)?;
+            t.raw_set("wheels", v.wheels.len())?;
+            t.raw_set("on_ground", v.wheels.iter().filter(|w| w.ground).count())?;
+            t.raw_set("sliding", v.wheels.iter().filter(|w| w.slips).count())?;
+            t.raw_set("wet", b.wet)?;
+            let mut riders = Vec::new();
+            for r in a.sim.entities.values() {
+                if let Some(s) = r.seat.as_deref().filter(|s| s.on.0 == id) {
+                    riders.push(r.id.0);
+                    if s.drives {
+                        t.raw_set("driver", r.id.0)?;
+                    }
+                }
+            }
+            t.raw_set("riders", riders)?;
+            t.raw_set("settings", lua.to_value(&v.spec)?)?;
+            Ok(Some(t))
+        })?,
+    )?;
+    set(
+        "drive",
+        scope.create_function(move |_, (id, how): (u32, Option<Table>)| {
+            const W: &str = "game.drive";
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct How {
+                #[serde(default)]
+                throttle: f64,
+                #[serde(default)]
+                steer: f64,
+                #[serde(default)]
+                brake: f64,
+                #[serde(default)]
+                handbrake: bool,
+                to: Option<[f64; 3]>,
+                near: Option<f64>,
+                max_speed: Option<f64>,
+            }
+            let how: Option<How> = how
+                .map(|t| {
+                    read(
+                        &Value::Table(t),
+                        &format!("{W} (it takes throttle, steer, brake, handbrake, to, near and max_speed)"),
+                    )
+                })
+                .transpose()?;
+            let mut a = ac.borrow_mut();
+            let foot = a.foot_of(EntityId(id));
+            let b = body_of(&mut a, id, W)?;
+            let (at, rot) = (b.pos + b.rot * foot, b.rot);
+            let v = b
+                .vehicle
+                .as_deref_mut()
+                .ok_or_else(|| rt_err(format!("{W}: entity {id} is no vehicle; make it one with game.set_vehicle({id})")))?;
+            let mut there = false;
+            v.controls = match how {
+                None => None,
+                Some(h) => {
+                    let mut c = Controls {
+                        throttle: h.throttle,
+                        steer: h.steer,
+                        brake: h.brake,
+                        handbrake: h.handbrake,
+                    };
+                    if let Some(to) = h.to {
+                        let near = h.near.unwrap_or(2.5);
+                        let speed = v.speed;
+                        match Controls::to_place(DVec3::from_array(to) - at, exact::heading(rot).0, speed, near) {
+                            Some(d) => c = d,
+                            None => {
+                                there = true;
+                                c.brake = 1.0;
+                            }
+                        }
+                    }
+                    if h.max_speed.is_some_and(|m| v.speed.abs() > m && v.speed * c.throttle > 0.0) {
+                        c.throttle = 0.0;
+                    }
+                    c.check().map_err(|e| rt_err(format!("{W}: {e}")))?;
+                    Some(c)
+                }
+            };
+            b.wake();
+            Ok(there)
+        })?,
+    )?;
+    set(
+        "sit",
+        scope.create_function(move |_, (id, on, how): (u32, u32, Option<Table>)| {
+            const W: &str = "game.sit";
+            #[derive(Default, serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct How {
+                at: Option<[f64; 3]>,
+                #[serde(default)]
+                yaw: f64,
+                drive: Option<bool>,
+                #[serde(default)]
+                toward: bool,
+                eye: Option<f64>,
+            }
+            let how: How = how
+                .map(|t| read(&Value::Table(t), &format!("{W} (it takes at, yaw, drive, toward and eye)")))
+                .transpose()?
+                .unwrap_or_default();
+            let mut a = ac.borrow_mut();
+            let on = EntityId(on);
+            let free = !a
+                .sim
+                .entities
+                .values()
+                .any(|e| e.id.0 != id && e.seat.as_ref().is_some_and(|s| s.on == on && s.drives));
+            let vehicle = a
+                .sim
+                .entities
+                .get(&on)
+                .and_then(|e| e.body.as_ref())
+                .is_some_and(|b| b.vehicle.is_some());
+            let at = how.at.unwrap_or_else(|| a.seat_of(on));
+            if !at.iter().chain([&how.yaw]).all(|c| c.is_finite() && c.abs() < 1e4) {
+                return Err(rt_err(format!("{W}: at must be metres from the foot of the vehicle, yaw degrees")));
+            }
+            let seat = Seat {
+                on,
+                at: DVec3::from_array(at),
+                yaw: how.yaw,
+                drives: how.drive.unwrap_or(vehicle && free),
+                toward: how.toward,
+                eye: how.eye.unwrap_or(SEATED_EYE).clamp(0.0, 20.0),
+            };
+            a.sim.sit(EntityId(id), seat).map_err(|e| rt_err(format!("{W}: {e}")))
+        })?,
+    )?;
+    set(
+        "stand",
+        scope.create_function(move |lua, (id, to): (u32, Value)| {
+            let to = if to.is_nil() { None } else { Some(vec3(&to, "game.stand: pos")?) };
+            let mut a = ac.borrow_mut();
+            let at = a.stand(EntityId(id), to);
+            at.map(|p| pos_table(lua, p.to_array())).transpose()
+        })?,
+    )?;
+    set(
+        "seat",
+        scope.create_function(move |lua, id: u32| {
+            let a = ac.borrow();
+            let Some(s) = a.sim.entities.get(&EntityId(id)).and_then(|e| e.seat.as_deref()) else {
+                return Ok(None);
+            };
+            let t = lua.create_table()?;
+            t.raw_set("on", s.on.0)?;
+            t.raw_set("at", pos_table(lua, s.at.to_array())?)?;
+            t.raw_set("yaw", s.yaw)?;
+            t.raw_set("drive", s.drives)?;
             Ok(Some(t))
         })?,
     )?;
@@ -334,7 +517,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                         "person" => p.person = within(0.0, 10_000.0)?,
                         "push" => p.push = within(0.0, 1e6)?,
                         _ => {
-                            return Err(rt_err(format!("{W}: unknown setting '{k}'; it takes gravity, steps, max_speed, person and push")));
+                            return Err(rt_err(format!(
+                                "{W}: unknown setting '{k}'; it takes gravity, steps, max_speed, person and push"
+                            )));
                         }
                     }
                 }
@@ -345,7 +530,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     }
                 }
             }
-            lua.to_value(&serde_json::json!({"gravity": p.gravity, "steps": p.steps, "max_speed": p.max_speed, "person": p.person, "push": p.push}))
+            lua.to_value(
+                &serde_json::json!({"gravity": p.gravity, "steps": p.steps, "max_speed": p.max_speed, "person": p.person, "push": p.push}),
+            )
         })?,
     )?;
     Ok(())
