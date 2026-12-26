@@ -160,6 +160,10 @@ fn saved_tests_round_trip() {
     assert_eq!(back.goldens, vec!["hut-front".to_string()]);
     assert!(checks::run(&s, &back.checks, &Cancel::new(None)).unwrap().passed);
 
+    // A world's game_check settings share the folder and are no test.
+    std::fs::write(root.join("tests/checks/main.json"), r#"{"win": "all", "run": true}"#).unwrap();
+    assert_eq!(checks::test_list(&root, s.materials()).unwrap().len(), 1);
+
     // A broken file is listed as broken, not hidden; loading it is `corrupt`.
     std::fs::write(root.join("tests/checks/broken.json"), "{ nope").unwrap();
     let l = checks::test_list(&root, s.materials()).unwrap();

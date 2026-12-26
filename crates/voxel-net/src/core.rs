@@ -227,6 +227,8 @@ impl Talk {
 
 /// Most characters of a screen value.
 pub const MAX_UI_TEXT: usize = 300;
+/// Longest list or table a screen shows, in bytes of JSON.
+pub const MAX_UI_TABLE: usize = 16 * 1024;
 
 /// Most sounds sent in one state (the rest are dropped).
 pub const MAX_SOUNDS_PER_STATE: usize = 24;
@@ -555,6 +557,14 @@ impl CoreAccess<'_> {
             && s.chars().count() > MAX_UI_TEXT
         {
             return Err(format!("text values are at most {MAX_UI_TEXT} characters"));
+        }
+        if let Some(v @ (serde_json::Value::Array(_) | serde_json::Value::Object(_))) = &value {
+            let bytes = v.to_string().len();
+            if bytes > MAX_UI_TABLE {
+                return Err(format!(
+                    "a table is at most {MAX_UI_TABLE} bytes, this one is {bytes}: send only the entries the screen shows"
+                ));
+            }
         }
         for s in self.clients.values_mut() {
             if entity.is_none_or(|e| s.entity == e) {

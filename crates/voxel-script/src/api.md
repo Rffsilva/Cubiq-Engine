@@ -364,10 +364,17 @@ sees at most one screen at a time.
 - `game.ui_set(player, key, value)`: set a value the screen shows, for
   one player or everyone (`nil`). Text shows it with `{key}` (`"Score:
   {score}"`), bars fill from it, and elements with `show_if = "key"`
-  appear only while it is set and not `0`, `""` or `false`. Values are
-  numbers, text or true/false; `nil` removes one. Only changes are sent,
+  appear only while it is set and not `0`, `""`, `false` or an empty
+  list. Values are numbers, text, true/false or tables of these (up to
+  16 KB each); `nil` removes one. Only changes are sent,
   so setting the same value every tick costs nothing. Up to 1024 values
   per player by default (`game.set_limits{screen_values = n}`).
+- Lists: a Glass screen repeats a thing for every entry of a list with
+  `each=items`: `game.ui_set(p, "goods", {{name = "Salt", price = 4},
+  {name = "Wool", price = 9}})` fills `each=goods` with `{it.name}` and
+  `{it.price}`. A table with fields, `game.ui_set(p, "hero", {name =
+  "Ada", hp = 12})`, is shown with `{hero.name}`. Set the whole list
+  again when an entry changes.
 - Clicks with a free pointer (`game.set_pointer{world_clicks = true}`):
   panels, buttons, slots, bars and icons keep clicks on the screen; text
   only on a background. An element's `catch_clicks = false` lets them

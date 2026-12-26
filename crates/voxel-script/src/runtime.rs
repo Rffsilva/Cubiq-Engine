@@ -1648,14 +1648,22 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Value::Integer(n) => Some(serde_json::json!(n)),
                 Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
                 Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
-                // What a slot shows: {icon, count, left, tip, on, dim}.
+                // A list (Glass repeats a thing for each entry), an entry
+                // with fields, or what a slot shows.
                 t @ Value::Table(_) => {
-                    let item: voxel_ui::SlotItem = lua
-                        .from_value(t)
-                        .map_err(|e| rt_err(format!("game.ui_set: a slot's table is {{icon, count, left, tip, on, dim}}: {e}")))?;
-                    Some(serde_json::to_value(item).map_err(|e| rt_err(e.to_string()))?)
+                    let options = mlua::serde::DeserializeOptions::new().encode_empty_tables_as_array(true);
+                    let v: serde_json::Value = lua.from_value_with(t, options).map_err(|e| {
+                        rt_err(format!(
+                            "game.ui_set: tables hold numbers, text, true/false and more such tables: {e}"
+                        ))
+                    })?;
+                    if v.get("icon").is_some() {
+                        serde_json::from_value::<voxel_ui::SlotItem>(v.clone())
+                            .map_err(|e| rt_err(format!("game.ui_set: a slot's table is {{icon, count, left, tip, on, dim}}: {e}")))?;
+                    }
+                    Some(v)
                 }
-                _ => return Err(rt_err("game.ui_set: values are numbers, text, true/false, a slot's table or nil")),
+                _ => return Err(rt_err("game.ui_set: values are numbers, text, true/false, tables or nil")),
             };
             ac.borrow_mut()
                 .ui_set(player.map(EntityId), &key, v)
