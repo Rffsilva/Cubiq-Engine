@@ -181,7 +181,8 @@ around that place; then the next place with its points, and so on:
   on the right side, `0,0,180` on the back, `turn=-90,0,0` on top.
   `by=0.003` raises it, below 0 presses it in; `plain` leaves the colour as
   it was; `deep=` is how far in and out it looks for the skin (else 0.4 of
-  its size): more on a strong bend, less on something thin.
+  its size): more on a strong bend, less on something thin,
+  or it shows on the far side too (a picture on a laptop's lid).
 
       def star
         plate 0,0.05 0.012,0.016 0.048,0.016 0.019,-0.006 0.03,-0.04 0,-0.02 \
@@ -381,8 +382,8 @@ every voxel as it falls (1 is the default). `output voxels colours=12` (2 to
 is a voxel wide or more, and let small things stand two voxels apart.
 
 A smooth model's picture is as fine as the thing needs: people and
-creatures get 2048 dots across it, things up to 0.5 m 512 and things up to
-2.5 m 1024. `output smooth size=1024 faces=12000` chooses for itself (size
+creatures get 2048 dots across it, things up to 2.5 m 1024 and larger ones
+2048. Sides that look down or stand against others get fewer dots. `output smooth size=1024 faces=12000` chooses for itself (size
 256, 512, 1024, 2048 or 4096; faces 500 to 100000 in the finest copy). Each
 step down needs a quarter of the memory: a picture of 2048 costs about
 60 MB while drawn, so a room of 60 props wants 1024 or less.
@@ -649,8 +650,8 @@ floor. A pattern too fine for faces or voxels fades out there.
 - `scales`: rows of round scales, each over the next, that point away from
   the head: fish, snakes, dragons. `size` is the width of one.
 
-- `wood`: grain that runs along the piece, with rings on its ends. For
-  furniture, handles, stocks. It is flat until `depth=0.002` lets the grain
+- `wood`: grain that runs along the piece, with rings on its ends; smooth
+  models show its fibres and pores too. For furniture, handles, stocks. It is flat until `depth=0.002` lets the grain
   stand out, as on old boards.
 - Grown and broken things, in shape and colour: `bark` (plates with deep
   cracks along the piece), `driftwood` (dead grey wood, split, with knots),
@@ -770,6 +771,14 @@ Bodies from the kit take their proportions from it (`heads`, `hands`,
 STYLES_TABLE
 
 Settings: STYLE_KEYS
+
+Smooth models get small marks of use in their pictures: grit and stains on
+dull surfaces (`rough=0.6` and up), dirt in narrow corners, scratches on
+metal, edges rubbed pale. Paint and polish (`rough` below 0.3), pale cloth,
+fur, skin and what shines stay clean, so give each colour the `rough` it has.
+`patina=` says how much: 0.8 with no style, 1 in `realistic`, none in cartoon
+styles. A new, spotless thing: `style plain patina=0`; an old one:
+`style realistic patina=1.5`, and `weather` lines for rust and moss.
 
 A style word changes proportions, colour and light. It does not redesign.
 For a style people know at once, design again for it: low-poly from `hull`,

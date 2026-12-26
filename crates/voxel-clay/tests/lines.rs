@@ -285,7 +285,15 @@ fn the_files_say_how_polished_it_is() {
     ] {
         assert!(said.contains(v), "{v}");
     }
-    let s = smooth::smooth(&m, smooth::Care { faces: 2000, dots: 256 }).unwrap();
+    let s = smooth::smooth(
+        &m,
+        smooth::Care {
+            faces: 2000,
+            dots: 256,
+            copies: 4,
+        },
+    )
+    .unwrap();
     let share = |rough: u8, metal: u8| {
         let near = |d: &&[u8]| d[1].abs_diff(rough) < 4 && d[2].abs_diff(metal) < 4;
         s.shine.chunks(3).filter(near).count() * 3 * 5 > s.shine.len()
@@ -314,4 +322,43 @@ fn feathers_are_a_surface() {
     let (lo, hi) = light.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
     assert!(hi > lo * 1.3, "{lo} {hi}");
     assert!(refused("model t\ncolor f #808080 surface=fethers\nball size=1").contains("feathers"));
+}
+
+#[test]
+fn pictures_show_use_where_the_style_wants_it() {
+    // How much the brightness changes from dot to dot of the same colour.
+    let uneven = |text: &str| {
+        let care = smooth::Care {
+            faces: 500,
+            dots: 256,
+            copies: 1,
+        };
+        let s = smooth::smooth(&read(text), care).unwrap();
+        let dots: Vec<f32> = s.colour.chunks(3).map(|c| c[1] as f32).collect();
+        let near: Vec<f32> = dots.windows(2).map(|w| (w[0] - w[1]).abs()).filter(|d| *d < 40.0).collect();
+        near.iter().sum::<f32>() / near.len() as f32
+    };
+    let made = |patina: &str, rough: &str| {
+        uneven(&format!(
+            "model t\nstyle realistic {patina}\ncolor c #6a5a50 rough={rough}\nbox size=1 color=c"
+        ))
+    };
+    let (used, new) = (made("", "0.9"), made("patina=0", "0.9"));
+    assert!(used > new * 1.3, "{used} {new}");
+    // Paint that shines stays clean.
+    let shiny = made("", "0.2");
+    assert!(shiny < used * 0.7, "{shiny} {used}");
+}
+
+#[test]
+fn a_still_file_has_a_figure_and_no_joints() {
+    let m = read("model t\nperson man\nwear shirt\npose on_hip");
+    let care = smooth::Care {
+        faces: 2000,
+        dots: 256,
+        copies: 1,
+    };
+    let s = smooth::smooth(&m, care).unwrap();
+    let said = String::from_utf8_lossy(&smooth::still(&m, &s)).into_owned();
+    assert!(said.contains("\"meshes\"") && !said.contains("\"skins\""));
 }

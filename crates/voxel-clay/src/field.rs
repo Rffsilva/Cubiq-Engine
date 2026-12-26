@@ -172,6 +172,8 @@ pub struct Around {
     pub corner: f32,
     /// Out on a ridge.
     pub ridge: f32,
+    /// Right beside something that stands up: where dirt stays.
+    pub tight: f32,
     /// For wear: low between other surfaces, out on an edge, and under a
     /// ledge that water drips from.
     pub low: f32,
@@ -186,6 +188,7 @@ impl Around {
             hid: f(|a| a.hid),
             corner: f(|a| a.corner),
             ridge: f(|a| a.ridge),
+            tight: f(|a| a.tight),
             low: f(|a| a.low),
             out: f(|a| a.out),
             drip: f(|a| a.drip),
@@ -1516,6 +1519,12 @@ impl<'a> Field<'a> {
                 } else {
                     crate::grain::shown(size, least)
                 };
+                // Coarse stone is uneven, not speckled: its bumps make light enough.
+                let seen = if c.surface == Surface::Rough && self.calm == 0.0 && size < self.size * 0.03 {
+                    seen * 0.35
+                } else {
+                    seen
+                };
                 rgb *= 1.0 + relief(c.surface, local / size, c.run).1 * much * seen;
                 if c.surface == Surface::Leather {
                     rgb *= 1.0 + crate::deep::folds(local / self.folds(c)).1 * much;
@@ -1684,11 +1693,17 @@ impl<'a> Field<'a> {
         let mut rise = 0.0;
         if c.surface.is_deep() && self.detail > 0.0 {
             let spot = |p: Vec3| self.spot(i, p);
-            let depth = c.depth * self.detail;
+            // A sleek, wet skin has few folds: a shark is no old demon.
+            let sleek = ((0.65 - c.rough) / 0.25).clamp(0.0, 1.0);
+            let much = if c.surface == Surface::Skin { 1.0 - 0.8 * sleek } else { 1.0 };
+            let depth = c.depth * self.detail * much;
             let h = |p: Vec3| crate::deep::deep(c.surface, spot(p), c.size, None);
             let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (depth / (4.0 * e));
             m = (m - (up - m * up.dot(m))).normalize_or(m);
-            rise = crate::deep::deep(c.surface, spot(p), c.size, Some(&mut paint));
+            let before = paint;
+            rise = crate::deep::deep(c.surface, spot(p), c.size, Some(&mut paint)) * much;
+            paint.rgb = before.rgb.lerp(paint.rgb, much);
+            paint.rough = before.rough + (paint.rough - before.rough) * much;
         }
         if c.surface == Surface::Fur && self.detail > 0.0 {
             let (way, size) = (self.coat.way(self.model, i, p), (self.lie[i].size(c) * 0.5).max(dot * 1.3));
@@ -1704,7 +1719,7 @@ impl<'a> Field<'a> {
             m = (m - (up - m * up.dot(m))).normalize_or(m);
         }
         let open = (1.0 - round.hid * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
-        let mut out = self.finish_with(paint, p, n, round);
+        let mut out = self.finish_with(paint, p, n, round, Some(dot));
         out.rgb = out.rgb.clamp(Vec3::ZERO, Vec3::ONE);
         (out, m, open)
     }
@@ -1899,12 +1914,12 @@ impl<'a> Field<'a> {
 
     /// Colour with the style laid over it. `n` points out of the surface.
     pub fn finish(&self, paint: Paint, p: Vec3, n: Vec3) -> Paint {
-        self.finish_with(paint, p, n, self.corners(p, n))
+        self.finish_with(paint, p, n, self.corners(p, n, false), None)
     }
 
     /// [`Field::finish`] as if nothing stood around the place.
     pub fn finish_open(&self, paint: Paint, p: Vec3, n: Vec3) -> Paint {
-        self.finish_with(paint, p, n, Around::default())
+        self.finish_with(paint, p, n, Around::default(), None)
     }
 
     /// What stands around a place on the surface of the groups `near`. It
@@ -1917,20 +1932,27 @@ impl<'a> Field<'a> {
         let p = if d == f32::MAX { p } else { p - n * d.clamp(-far, far) };
         // Light that comes in from all around, near and far.
         let (mut hid, mut w, mut all) = (0.0, 1.0, 0.0);
+        let mut tight = 0.0f32;
         for k in [0.004f32, 0.012, 0.03, 0.07] {
             let h = self.size * k;
-            hid += w * (1.0 - (self.solid(p + n * h, h) / h).clamp(0.0, 1.0));
+            let shut = 1.0 - (self.solid(p + n * h, h) / h).clamp(0.0, 1.0);
+            if k < 0.02 {
+                tight = tight.max(shut * if k < 0.01 { 1.0 } else { 0.5 });
+            }
+            hid += w * shut;
             all += w;
             w *= 0.8;
         }
         Around {
             hid: hid / all,
-            ..self.corners(p, n)
+            tight,
+            ..self.corners(p, n, self.model.style.get("patina") > 0.0)
         }
     }
 
     /// Corners to darken and ridges to brighten, as far as the style asks.
-    fn corners(&self, p: Vec3, n: Vec3) -> Around {
+    /// `ridges`: feel for them whatever the style says.
+    fn corners(&self, p: Vec3, n: Vec3, ridges: bool) -> Around {
         let s = &self.model.style;
         let k = self.size;
         let mut o = Around::default();
@@ -1946,7 +1968,7 @@ impl<'a> Field<'a> {
                 w *= 0.75;
             }
         }
-        if s.get("edges") > 0.0 {
+        if ridges || s.get("edges") > 0.0 {
             let h = k * 0.006;
             let d = self.solid(p - n * h, h);
             // On a ridge the way in is short on all sides.
@@ -2073,11 +2095,88 @@ impl<'a> Field<'a> {
         o.rough += (o.rough.min(0.42) - o.rough) * much;
     }
 
-    fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around) -> Paint {
+    /// What use leaves on a surface, too small for faces and voxels: grit
+    /// and small stains on what is dull, dirt in narrow corners, bright
+    /// scratches on metal, edges rubbed pale. `dot`: the size of the
+    /// picture's dots; nothing finer is laid on.
+    fn patina(&self, o: &mut Paint, p: Vec3, n: Vec3, round: &Around, dot: f32) {
+        let much = self.model.style.get("patina");
+        let Some(it) = self.model.items.get(o.item as usize) else { return };
+        // A real thing's picture has its own.
+        if much <= 0.0 || o.glow > 0.25 || o.clear > 0.0 || matches!(it.shape, Shape::Skin(_)) {
+            return;
+        }
+        let ramp = |a: f32, b: f32, v: f32| {
+            let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        // Leaves and blades of grass crowd each other, but gather no dirt.
+        let leaf = matches!(it.shape, Shape::Plate { .. } | Shape::Tube { .. })
+            && o.metal < 0.5
+            && it.shape.thinnest() * it.stretch < self.size * 0.004
+            && o.rgb.y > o.rgb.x.max(o.rgb.z) * 1.08;
+        if leaf {
+            return;
+        }
+        // Paint and polish stay clean.
+        let dull = ramp(0.25, 0.6, o.rough) * much;
+        // Dark marks on pale cloth and plaster look like mould.
+        let light = o.rgb.dot(Vec3::new(0.3, 0.59, 0.11));
+        let dull = dull * (1.0 - 0.65 * ramp(0.5, 0.8, light));
+        // Surfaces with a pattern keep it clear to see.
+        let plain = match o.surface {
+            Surface::Smooth => 1.0,
+            Surface::Wood | Surface::Planks | Surface::Marble | Surface::Knit | Surface::Cloth => 0.35,
+            s if s.is_deep() || matches!(s, Surface::Fur | Surface::Feathers | Surface::Scales) => 0.0,
+            _ => 0.7,
+        };
+        let q = p / self.size;
+        let grit = |every: f32, seed: u32| {
+            let seen = ramp(1.2, 2.4, 1.0 / every * self.size / dot);
+            if seen > 0.0 { noise::smooth(q * every, seed) * seen } else { 0.0 }
+        };
+        let fine = grit(420.0, 2101) * 0.45 + grit(190.0, 2102) * 0.4 + grit(70.0, 2103) * 0.35;
+        let patch = noise::rough(q * 5.0, 2105) + noise::rough(q * 37.0, 2109) * 0.45;
+        let stain = ramp(0.22, 0.4, patch);
+        // Small pits and splashes with a clean rim, a few of them.
+        let (a, _, id) = noise::cells(q * 60.0, 2113);
+        let speck = (1.0 - ramp(0.1, 0.2, a * (1.4 - id * 0.6))) * ramp(0.45, 0.6, id);
+        // Water runs down what stands upright.
+        let run = ramp(0.2, 0.6, noise::smooth(q * Vec3::new(75.0, 4.0, 75.0), 2117)) * (1.0 - n.y.abs());
+        let mut c = o.rgb;
+        c *= 1.0 + dull * plain * (fine * 0.24 - stain * 0.08 - speck * 0.24 - run * 0.08);
+        o.rough += dull * plain * (stain * 0.1 + fine * 0.08);
+        if o.metal > 0.5 {
+            let scratch = [(0.94, 0.05, 0.35), (0.08, 0.86, 0.5), (0.6, 0.5, 0.05)]
+                .iter()
+                .enumerate()
+                .map(|(i, d)| {
+                    let line = noise::smooth(q * Vec3::from(*d) * 130.0, 2121 + i as u32).abs();
+                    (1.0 - ramp(0.0, 0.07, line)) * ramp(0.15, 0.5, noise::smooth(q * 9.0, 2131 + i as u32))
+                })
+                .fold(0.0, f32::max);
+            c *= 1.0 + much * plain * (scratch * 0.22 - stain * 0.12);
+        }
+        let uneven = noise::rough(q * 42.0, 2141);
+        let dirt = (round.tight * (1.0 + 0.6 * uneven)).clamp(0.0, 1.0) * much.min(1.0);
+        c = c.lerp(c * Vec3::new(0.4, 0.35, 0.31), dirt * 0.6);
+        let rub = round.ridge * ramp(-0.25, 0.45, uneven) * much * (0.35 + 0.65 * ramp(0.2, 0.5, o.rough));
+        c = c.lerp((c * 1.4 + Vec3::splat(0.1)).min(Vec3::ONE), rub.min(1.0));
+        o.rgb = c;
+    }
+
+    /// `dot`: the size of a dot where the colour goes into a picture.
+    fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around, dot: Option<f32>) -> Paint {
         let s = &self.model.style;
         let mut o = paint;
         self.sheen(&mut o, n);
         self.worn(&mut o, p, n, &round);
+        // Shine and pictures want clean colour: no clouds on a car's paint.
+        let mut clouds = 1.0;
+        if let Some(dot) = dot {
+            clouds = 0.45 * ((o.rough - 0.25) / 0.35).clamp(0.0, 1.0);
+            self.patina(&mut o, p, n, &round, dot);
+        }
         o.item = u32::MAX;
         let k = self.size;
         let mut c = o.rgb;
@@ -2108,7 +2207,7 @@ impl<'a> Field<'a> {
         let grain = s.get("grain");
         if grain > 0.0 {
             let v = noise::rough(p * (9.0 / k), 61) * 0.7 + noise::rough(p * (34.0 / k), 62) * 0.3;
-            c *= 1.0 + v * grain * 2.0;
+            c *= 1.0 + v * grain * 2.0 * clouds;
         }
         let light = s.get("light");
         if light > 0.0 {

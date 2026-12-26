@@ -343,7 +343,11 @@ fn a_person_wears_what_the_text_puts_on() {
         assert!(deep[i] > 0.005, "{n}: {}", deep[i]);
     }
 
-    let care = smooth::Care { faces: 4000, dots: 256 };
+    let care = smooth::Care {
+        faces: 4000,
+        dots: 256,
+        copies: 4,
+    };
     let s = smooth::smooth(&m, care).unwrap();
     assert_eq!(s.joints.len(), m.parts.len());
     for c in &s.corners {
@@ -489,7 +493,15 @@ fn an_arm_that_lies_on_the_hip_comes_off_whole() {
     // How much skin the arm has.
     let area = |text: &str| {
         let m = read(text);
-        let s = smooth::smooth(&m, smooth::Care { faces: 6000, dots: 256 }).unwrap();
+        let s = smooth::smooth(
+            &m,
+            smooth::Care {
+                faces: 6000,
+                dots: 256,
+                copies: 4,
+            },
+        )
+        .unwrap();
         let arm = |i: u32| m.parts[s.corners[i as usize].joint[0] as usize].name != "hips";
         s.pieces
             .iter()
@@ -510,7 +522,15 @@ fn light_in_the_middle_of_a_wide_face_stays_there() {
     let m = read(
         "model t\noutput smooth\ncolor a #808080\ncolor lamp #ffcc44 glow=1\nplate -1,-1 -1,1 1,1 1,-1 plane=side thick=0.1 color=a\npaint ball size=0.6,0.6,1 color=lamp",
     );
-    let s = smooth::smooth(&m, smooth::Care { faces: 200, dots: 512 }).unwrap();
+    let s = smooth::smooth(
+        &m,
+        smooth::Care {
+            faces: 200,
+            dots: 512,
+            copies: 4,
+        },
+    )
+    .unwrap();
     let area = |glow: bool| {
         s.pieces
             .iter()
@@ -657,7 +677,11 @@ fn glass_lets_what_is_behind_it_through() {
     assert_eq!(made.part[solid as usize], 1);
     // Both files say how it blends, and give it back.
     let dir = tempfile::tempdir().unwrap();
-    let care = smooth::Care { faces: 2000, dots: 256 };
+    let care = smooth::Care {
+        faces: 2000,
+        dots: 256,
+        copies: 4,
+    };
     let s = smooth::smooth(&m, care).unwrap();
     for (name, bytes) in [
         ("a.glb", voxel_clay::glb::glb(&made, &m)),
@@ -828,9 +852,12 @@ fn several_people_stand_in_one_model() {
 #[test]
 fn smooth_pictures_are_sized_by_the_thing() {
     let cup = read("model cup\noutput smooth\ncolor a #808080\nball size=0.1 color=a");
-    assert_eq!(smooth::Care::fit(&cup).dots, 512);
+    let c = smooth::Care::fit(&cup);
+    assert_eq!((c.dots, c.faces), (1024, 10_000));
     let table = read("model table\noutput smooth\ncolor a #808080\nbox size=1.5,0.8,0.9 color=a");
     assert_eq!(smooth::Care::fit(&table).dots, 1024);
+    let house = read("model house\noutput smooth\ncolor a #808080\nbox size=8 color=a");
+    assert_eq!(smooth::Care::fit(&house).dots, 2048);
     let own = read("model cup\noutput smooth size=256 faces=2000\ncolor a #808080\nball size=0.1 color=a");
     let c = smooth::Care::fit(&own);
     assert_eq!((c.dots, c.faces), (256, 2000));

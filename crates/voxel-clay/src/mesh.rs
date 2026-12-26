@@ -513,9 +513,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         let tint: Vec<Vec3> = tints(f, g, &mesh);
         let few = fewer(&mesh.at, &mesh.faces, &|a, b| line(tint[a], tint[b]), want, f32::MAX);
         let mut few = few;
-        if fine.lines {
-            crate::score::score(f, g, &mut few.0, &mut few.1, false);
-        }
+        crate::score::score(f, g, &mut few.0, &mut few.1, false, fine.lines);
         let lift = crate::score::lift(f, g, &few.0, fine.lines);
         let mut o = Mesh::default();
         for t in &few.1 {
@@ -551,9 +549,7 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         );
         (mesh.at, mesh.faces) = (p, t);
     }
-    if fine.lines {
-        crate::score::score(f, g, &mut mesh.at, &mut mesh.faces, !exact);
-    }
+    crate::score::score(f, g, &mut mesh.at, &mut mesh.faces, !exact, fine.lines);
     if fine.finish && fine.lines && !m.weather.is_empty() {
         wear_out(f, g, &mut mesh, !exact, fine.cells);
     }
