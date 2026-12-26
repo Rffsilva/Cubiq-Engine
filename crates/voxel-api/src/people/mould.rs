@@ -216,6 +216,8 @@ impl Mould {
                 .enumerate_pixels()
                 .flat_map(|(x, y, p)| {
                     let a = solid.as_ref().map_or(255, |s| s.get_pixel(x, y).0[3]);
+                    // Nothing there stands for what is no glass.
+                    let a = if a == 0 { 255 } else { a };
                     [p.0[0], p.0[1], p.0[2], a]
                 })
                 .collect();
