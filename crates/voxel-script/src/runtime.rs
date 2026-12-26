@@ -2127,6 +2127,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 hidden_until: None,
                 untouchable: false,
                 attached: Vec::new(),
+                seat: None,
             });
             Ok(id.0)
         })?,

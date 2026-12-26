@@ -20,9 +20,11 @@ pub mod joined;
 pub mod nav;
 pub mod platform;
 pub mod projectile;
+pub mod riding;
 pub mod sim;
 pub mod solver;
 pub mod time;
+pub mod vehicle;
 
 pub use collide::{Aabb, VoxelWorld};
 pub use controller::{CharacterParams, CharacterState, Input, MoveEffect, Moves};

@@ -331,8 +331,10 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                         "gravity" => p.gravity = within(-100.0, 100.0)?,
                         "steps" => p.steps = within(2.0, 32.0)?.round() as u32,
                         "max_speed" => p.max_speed = within(1.0, 500.0)?,
+                        "person" => p.person = within(0.0, 10_000.0)?,
+                        "push" => p.push = within(0.0, 1e6)?,
                         _ => {
-                            return Err(rt_err(format!("{W}: unknown setting '{k}'; it takes gravity, steps and max_speed")));
+                            return Err(rt_err(format!("{W}: unknown setting '{k}'; it takes gravity, steps, max_speed, person and push")));
                         }
                     }
                 }
@@ -343,7 +345,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     }
                 }
             }
-            lua.to_value(&serde_json::json!({"gravity": p.gravity, "steps": p.steps, "max_speed": p.max_speed}))
+            lua.to_value(&serde_json::json!({"gravity": p.gravity, "steps": p.steps, "max_speed": p.max_speed, "person": p.person, "push": p.push}))
         })?,
     )?;
     Ok(())

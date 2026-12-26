@@ -102,7 +102,7 @@ pub struct Player {
     pub name: String,
     pub entity: EntityId,
     queue: VecDeque<Input>,
-    last: Input,
+    pub(crate) last: Input,
     /// The newest input applied (what the client is told it can forget).
     pub acked: u32,
     inside: BTreeSet<EntityId>,
@@ -174,6 +174,12 @@ pub enum SimEvent {
         a: EntityId,
         b: Option<EntityId>,
         pos: [f64; 3],
+    },
+    /// A moving body ran into a character, `speed` m/s faster than it.
+    RunInto {
+        entity: EntityId,
+        by: EntityId,
+        speed: f64,
     },
     /// A walking character reached where it was sent (or, following,
     /// came close enough).
@@ -516,6 +522,7 @@ impl Sim {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            seat: None,
         });
         self.players.insert(
             pid,
@@ -705,10 +712,13 @@ impl Sim {
             expire_motion(e, self.tick);
             let own = own_params(e, &self.params);
             let params = own.as_ref().unwrap_or(&self.params);
-            let c = controller::step(&mut bw, params, &c, &input);
+            // One that sits goes with its seat.
+            let c = if e.seat.is_some() { c } else { controller::step(&mut bw, params, &c, &input) };
             e.character = Some(c);
             e.pos = c.pos;
-            e.yaw = input.yaw_deg();
+            if e.seat.is_none() {
+                e.yaw = input.yaw_deg();
+            }
             e.pitch = input.pitch_deg();
             let body = c.aabb(params);
             for (tid, tname, zone) in &triggers {
@@ -735,6 +745,8 @@ impl Sim {
         self.run_searches(&mut bw);
         self.step_walkers(&mut bw, &mut events);
         let w = bw.w;
+        self.meet_people(w, &mut bodies, &mut events);
+        self.drive_seated(&mut bodies);
         // Awake bodies wake the sleeping ones they touch.
         for i in 0..bodies.len() {
             if bodies[i].1.sleeping || bodies[i].1.fixed || bodies[i].1.exact {
@@ -748,8 +760,8 @@ impl Sim {
             }
         }
         let solved = self.solve_joined(w, &mut bodies, &body_slow, &mut events);
-        for i in 0..bodies.len() {
-            if solved[i] {
+        for (i, solved) in solved.into_iter().enumerate() {
+            if solved {
                 continue;
             }
             let (before, rest) = bodies.split_at_mut(i);
@@ -790,6 +802,7 @@ impl Sim {
             }
         }
         self.show_bodies();
+        self.place_seated();
         self.step_projectiles(w, &mut events);
         self.water_events(w, &mut events);
         events
@@ -952,7 +965,7 @@ impl Sim {
         let ids: Vec<EntityId> = self
             .entities
             .values()
-            .filter(|e| e.player.is_none() && e.character.is_some())
+            .filter(|e| e.player.is_none() && e.character.is_some() && e.seat.is_none())
             .map(|e| e.id)
             .collect();
         if ids.is_empty() {
@@ -1049,6 +1062,9 @@ impl Sim {
 
     /// Height of `id`'s eyes above its feet.
     pub fn eye_height_of(&self, id: EntityId) -> f64 {
+        if let Some(s) = self.entities.get(&id).and_then(|e| e.seat.as_deref()) {
+            return s.eye;
+        }
         match self.entities.get(&id).and_then(|e| e.moves) {
             Some(m) if m.height.is_some() || m.eye.is_some() => m.apply(&self.params).eye_height,
             _ => self.params.eye_height,
@@ -1057,10 +1073,12 @@ impl Sim {
 
     /// How `id` moves: everyone's settings with its own changes.
     pub fn params_of(&self, id: EntityId) -> CharacterParams {
-        self.entities
-            .get(&id)
+        let e = self.entities.get(&id);
+        let mut p = e
             .and_then(|e| own_params(e, &self.params))
-            .unwrap_or_else(|| self.params.clone())
+            .unwrap_or_else(|| self.params.clone());
+        p.seat = e.and_then(|e| self.seat_point(e));
+        p
     }
 
     /// The box a character's body fills now, width x height x width

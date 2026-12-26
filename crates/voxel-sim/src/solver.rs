@@ -17,6 +17,7 @@ use crate::collide::VoxelWorld;
 use crate::entity::EntityId;
 use crate::exact;
 use crate::joint::{Joint, JointKind, ROWS};
+use crate::vehicle::VehicleKind;
 
 /// How bodies of a game move; a script can change it
 /// (`game.set_physics`).
@@ -28,6 +29,10 @@ pub struct Physics {
     pub steps: u32,
     /// Fastest a body of the solver may move, m/s.
     pub max_speed: f64,
+    /// What a character weighs on what it stands on, kg.
+    pub person: f64,
+    /// How hard a player pushes what they walk against, newtons.
+    pub push: f64,
 }
 
 impl Default for Physics {
@@ -36,6 +41,8 @@ impl Default for Physics {
             gravity: crate::body::BODY_GRAVITY,
             steps: 8,
             max_speed: 100.0,
+            person: 75.0,
+            push: 500.0,
         }
     }
 }
@@ -227,7 +234,7 @@ struct Row {
 }
 
 /// Two of the list at once.
-fn two<T>(v: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
+pub(crate) fn two<T>(v: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
     if a < b {
         let (x, y) = v.split_at_mut(b);
         (&mut x[a], &mut y[0])
@@ -314,6 +321,7 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
     let mut m: Vec<Moving> = g.bodies.iter().map(|b| Moving::of(b)).collect();
     m.push(Moving::world());
     let start: Vec<(DVec3, DQuat)> = m.iter().map(|m| (m.c, m.rot)).collect();
+    let before: Vec<DVec3> = m.iter().map(|m| m.vel).collect();
     // Fast things take more steps, so that they do not jump through walls.
     let fastest = m.iter().map(|m| m.vel.length()).fold(0.0, f64::max).min(set.max_speed);
     let steps = set.steps.max((fastest * dt / vs * 0.75).ceil() as u32).min(set.steps.max(32));
@@ -396,6 +404,17 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
     let mut rows: Vec<[Option<Row>; ROWS]> = vec![[None; ROWS]; g.joints.len()];
     let mut taken: Vec<Vec<bool>> = g.bodies.iter().map(|b| vec![false; b.points.len()]).collect();
 
+    let mut vehicles: Vec<_> = g.bodies.iter_mut().map(|b| b.vehicle.take()).collect();
+    // What a wheel may stand on, besides the world.
+    let floors: Vec<Vec<usize>> = (0..n)
+        .map(|i| {
+            if vehicles[i].is_none() {
+                return Vec::new();
+            }
+            pairs.iter().filter(|p| p.0 == i).map(|p| p.1).collect()
+        })
+        .collect();
+
     for _ in 0..steps {
         // Speeds.
         for (i, b) in g.bodies.iter().enumerate() {
@@ -410,9 +429,12 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
                 for p in &lift[i] {
                     m[i].push(DVec3::Y * each, k.at(*p));
                 }
-                let keep = 1.0 - (WATER_DRAG * b.wet * h).min(1.0);
-                m[i].vel *= keep;
-                m[i].ang *= keep;
+                // A boat's hull is made for the water.
+                if !vehicles[i].as_ref().is_some_and(|v| v.spec.kind == VehicleKind::Boat) {
+                    let keep = 1.0 - (WATER_DRAG * b.wet * h).min(1.0);
+                    m[i].vel *= keep;
+                    m[i].ang *= keep;
+                }
             }
             for p in &b.pushes {
                 let (f, t) = if p.own { (m[i].rot * p.force, m[i].rot * p.torque) } else { (p.force, p.torque) };
@@ -432,11 +454,16 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
                 m[i].ang *= 60.0 / spin;
             }
         }
+        for (i, v) in vehicles.iter_mut().enumerate() {
+            if let Some(v) = v
+                && m[i].im > 0.0
+            {
+                v.step(w, &mut m, &g.bodies, &floors[i], (i, weight(g.bodies[i])), h);
+            }
+        }
         // Where things touch now.
         for i in 0..n {
-            for x in &mut taken[i] {
-                *x = false;
-            }
+            taken[i].fill(false);
             let b = &*g.bodies[i];
             let list = &mut touches[i];
             list.retain_mut(|t| {
@@ -602,6 +629,9 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
             j.pull += pull.length() / dt;
         }
     }
+    for (b, v) in g.bodies.iter_mut().zip(vehicles) {
+        b.vehicle = v;
+    }
     // Hard hits bounce.
     let mut hits = vec![0.0f64; n];
     for i in 0..n {
@@ -628,6 +658,12 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
                 }
             }
             t.hit = 0.0;
+        }
+    }
+    // What let go again within the tick shows in the speed.
+    for i in 0..n {
+        if !touches[i].is_empty() || hits[i] > 0.0 {
+            hits[i] = hits[i].max(m[i].vel.distance(before[i]));
         }
     }
     for (a, b, j) in &mut g.joints {

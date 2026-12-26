@@ -243,6 +243,10 @@ pub struct Entity {
     /// seen by everyone (`game.attach`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attached: Vec<Attachment>,
+    /// What it sits on (server only; it moves with that).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub seat: Option<Box<crate::riding::Seat>>,
     /// How it flies, for projectiles (server only; clients get the launch).
     #[serde(skip)]
     #[schemars(skip)]
@@ -358,6 +362,7 @@ impl Entity {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            seat: None,
         }
     }
 
@@ -392,6 +397,7 @@ impl Entity {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            seat: None,
         }
     }
 

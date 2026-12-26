@@ -92,6 +92,8 @@ pub struct Body {
     pub drag: f64,
     /// Steady pushes on it, by name.
     pub pushes: Vec<Push>,
+    /// Its wheels and engine.
+    pub vehicle: Option<Box<crate::vehicle::Vehicle>>,
     /// Where it touches things, kept from tick to tick so that what rests
     /// stays at rest.
     pub(crate) touches: Vec<crate::solver::Touch>,
@@ -286,6 +288,7 @@ impl Body {
             gravity: 1.0,
             drag: 0.0,
             pushes: Vec::new(),
+            vehicle: None,
             touches: Vec::new(),
         })
     }

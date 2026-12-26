@@ -8,12 +8,13 @@ use glam::DVec3;
 use crate::DT;
 use crate::body::{Body, SLEEP_TICKS};
 use crate::collide::VoxelWorld;
-use crate::drawn::RopeView;
+use crate::drawn::{Drawn, Extra, Limb, RopeView};
 use crate::entity::EntityId;
 use crate::exact;
 use crate::joint::{Joint, JointKind, JointSpec, MAX_JOINTS, Motor};
 use crate::sim::{IMPACT_SPEED, Sim, SimEvent};
 use crate::solver::{self, Group};
+use crate::vehicle::Vehicle;
 
 /// Sets of things that belong together.
 struct Sets(Vec<usize>);
@@ -105,6 +106,9 @@ impl Sim {
                 if !level || e.drawn.as_ref().is_some_and(|d| d.lean.is_some()) {
                     e.drawn.get_or_insert_default().lean = Some(lean.to_array());
                 }
+            }
+            if let Some(v) = &b.vehicle {
+                show_wheels(e.drawn.get_or_insert_default(), b, v);
             }
             if let Some(d) = &mut e.drawn {
                 d.ropes.clear();
@@ -214,6 +218,11 @@ impl Sim {
                 }
             }
         }
+        for (_, b) in bodies.iter_mut() {
+            if b.vehicle.as_ref().is_some_and(|v| v.driven()) {
+                b.wake();
+            }
+        }
         // What moves wakes what it comes near, and what is joined wakes
         // together.
         let moves = |b: &Body| b.exact && !b.sleeping && !b.fixed && b.still == 0;
@@ -282,11 +291,9 @@ impl Sim {
                 }
             }
         }
-        for i in 0..n {
+        for i in (0..n).filter(|i| mine[*i]) {
             let s = sets.of(i);
-            if mine[i] {
-                groups.join(i, s);
-            }
+            groups.join(i, s);
         }
         let mut heads: Vec<usize> = list
             .iter()
@@ -367,10 +374,9 @@ impl Sim {
         }
         // Things that are joined fall asleep together.
         let mut tired: BTreeMap<usize, bool> = BTreeMap::new();
-        for i in 0..n {
-            let b = &bodies[i].1;
+        for (i, (_, b)) in bodies.iter().enumerate() {
             if b.exact && !b.fixed {
-                let t = b.sleeping || (b.still >= SLEEP_TICKS && b.pushes.is_empty());
+                let t = b.sleeping || (b.still >= SLEEP_TICKS && b.pushes.is_empty() && !b.vehicle.as_ref().is_some_and(|v| v.driven()));
                 let all = tired.entry(sets.of(i)).or_insert(true);
                 *all &= t;
             }
@@ -398,5 +404,33 @@ pub fn motor_words(m: &Motor) -> String {
     match m.to {
         Some(t) => format!("to {t}"),
         None => format!("at {} a second", m.speed),
+    }
+}
+
+/// The wheels as parts of its rig or as models on it.
+fn show_wheels(d: &mut Drawn, b: &Body, v: &Vehicle) {
+    d.limbs.clear();
+    d.extras.clear();
+    for (i, w) in v.spec.wheels.iter().enumerate() {
+        let (at, turned) = v.wheel(i);
+        let turn = exact::facing(turned).to_array();
+        // A wheel turns against its own z when it rolls forward.
+        let roll = -v.wheels[i].rolled;
+        if let Some(part) = &w.part {
+            d.limbs.push(Limb {
+                part: part.clone(),
+                turn,
+                shift: [0.0, v.wheels[i].up, 0.0],
+                roll,
+            });
+        } else if let Some(model) = &w.model {
+            d.extras.push(Extra {
+                model: model.clone(),
+                at: (at - b.origin).to_array(),
+                turn,
+                roll,
+                scale: 1.0,
+            });
+        }
     }
 }
