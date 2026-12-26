@@ -30,7 +30,7 @@ const MAX_SOURCE: usize = 16 << 20;
 pub const CLAY: &str = "clay/";
 /// Whether people in voxels are plain boxes when neither their text nor the
 /// game says.
-const BLOCKY: bool = false;
+const BLOCKY: bool = true;
 /// Said by the prefab of a model whose person is blocky.
 const AS_BLOCKY: &str = ", blocky people";
 /// Most parts a rig made from a model gets; small ones join their parent.

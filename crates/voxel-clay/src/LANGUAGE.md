@@ -363,7 +363,7 @@ you write one: `{"example": "real"}` has the guide and every name,
 (tool `project_look`; voxels unless it was changed). `voxels`: cubes like the
 world's. `smooth`: one skin with fine pictures on it that bends at
 the joints, for people and other things that move and are seen up close.
-`voxels blocky` draws a `person` in plain boxes with a simple face, flat
+`voxels blocky` (the usual) draws a `person` in plain boxes with a simple face, flat
 colours and clean clothes that armour fits over, `voxels lifelike` as a real
 body cut into small cubes; without either word the game decides.
 The rest of the text is the same for all. In a smooth model parts that
