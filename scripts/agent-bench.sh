@@ -61,7 +61,7 @@ JSON
     start=$(date +%s)
     (cd "$dir" && claude -p "$("$CUBIQ" agent-bench prompt "$t")" \
         --mcp-config "$OUT/$t/mcp.json" --strict-mcp-config \
-        --allowedTools "mcp__cubiq" --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch" \
+        --allowedTools "mcp__cubiq" --disallowedTools "mcp__cubiq__agent_bench_list,mcp__cubiq__agent_bench_score,Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch" \
         --max-turns "${AGENT_MAX_TURNS:-120}" \
         --output-format json "${model_args[@]}") >"$OUT/$t/agent.json" 2>"$OUT/$t/agent.err"
     secs=$(( $(date +%s) - start ))

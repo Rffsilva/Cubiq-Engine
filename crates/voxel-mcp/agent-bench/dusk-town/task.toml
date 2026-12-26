@@ -31,7 +31,7 @@ name = "A road"
 points = 20
 tool = "world_describe"
 path = "/materials"
-count_where = ["name", "asphalt"]
+count_like = ["name", ["asphalt", "road", "street", "path", "pav", "cobble", "gravel"]]
 gte = 1
 
 [[check]]

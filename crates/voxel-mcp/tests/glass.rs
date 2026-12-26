@@ -133,3 +133,71 @@ async fn a_menu_from_text_to_play() {
     let s = ok(&mut c, "play_step", does("click", json!("play"))).await;
     assert!(s["log"].to_string().contains("click play on menu"), "{s}");
 }
+
+/// A shop fills its rows from a script's list, and each row's button works.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_script_fills_a_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+    ok(
+        &mut c,
+        "world_create",
+        json!({"name": "main", "generator": "flat", "params": {"height": 0}, "make_default": true}),
+    )
+    .await;
+    ok(&mut c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]})).await;
+    let shop = r#"glass shop "A trader's goods."
+look plain
+menu
+preview goods=[{"name":"Salt","price":4}] owner={"name":"Ada"}
+
+panel at=center w=560
+  heading "{owner.name}"
+  col gap=8
+    button buy "{it.name} for {it.price}" each=goods
+"#;
+    ok(&mut c, "glass_save", json!({"name": "shop", "text": shop})).await;
+    let source = r#"
+game.on("join", function(p)
+    game.ui(p, "shop")
+    game.ui_set(p, "owner", {name = "Ada", purse = {gold = 12}})
+    game.ui_set(p, "goods", {{name = "Salt", price = 4}, {name = "Wool", price = 9.5}})
+    local fits, why = pcall(game.ui_set, p, "goods", {string.rep("x", 20000)})
+    game.log("too long", tostring(fits), why)
+    game.log("a slot", tostring(pcall(game.ui_set, p, "s1", {icon = "pick", count = "many"})))
+end)
+game.on("ui_click", function(p, id)
+    game.log("bought " .. id)
+    game.ui_set(p, "goods", {})
+end)
+"#;
+    ok(&mut c, "script_write", json!({"name": "game", "source": source})).await;
+    let s = ok(&mut c, "play_start", json!({"bots": ["ana"]})).await;
+    let s2 = ok(&mut c, "play_step", json!({"ticks": 3})).await;
+    let log = format!("{s}{s2}");
+    assert!(log.contains("too long false") && log.contains("a slot false"), "{log}");
+    let st = ok(&mut c, "play_state", json!({})).await;
+    let buttons = st["bots"][0]["buttons"].to_string();
+    assert!(
+        buttons.contains("buy.1") && buttons.contains("buy.2") && !buttons.contains("buy.3"),
+        "{st}"
+    );
+    let s = ok(
+        &mut c,
+        "play_step",
+        json!({"ticks": 4, "inputs": [{"bot": "ana", "click": "buy.2"}]}),
+    )
+    .await;
+    assert!(s["log"].to_string().contains("bought buy.2"), "{s}");
+    let st = ok(&mut c, "play_state", json!({})).await;
+    assert!(
+        !st["bots"][0]["buttons"].to_string().contains("buy."),
+        "an empty list shows nothing: {st}"
+    );
+}

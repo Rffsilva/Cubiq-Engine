@@ -120,6 +120,9 @@ pub struct Check {
     /// The value there must equal this.
     #[serde(default)]
     pub eq: Option<Value>,
+    /// The value there must equal one of these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub one_of: Vec<Value>,
     /// The number there (or an array's or object's length) must be at least this.
     #[serde(default)]
     pub gte: Option<f64>,
@@ -134,8 +137,12 @@ pub struct Check {
     /// compare the count with eq/gte/lte.
     #[serde(default)]
     pub count_where: Option<(String, Value)>,
+    /// Count only the array items whose field `count_like.0`, as text,
+    /// contains any of the words `count_like.1` (case ignored).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count_like: Option<(String, Vec<String>)>,
     /// With an array: add up this numeric field of its items (after
-    /// `count_where`, if given) instead of counting them.
+    /// `count_where` and `count_like`, if given) instead of counting them.
     #[serde(default)]
     pub sum: Option<String>,
 }
@@ -436,13 +443,20 @@ pub fn judge(check: &Check, answer: &ToolAnswer) -> (bool, String) {
     let Some(v) = pointer(&answer.structured, &check.path) else {
         return (false, format!("the answer has nothing at {}", check.path));
     };
-    let v = if check.count_where.is_some() || check.sum.is_some() {
+    let v = if check.count_where.is_some() || check.count_like.is_some() || check.sum.is_some() {
         let items: Vec<&Value> = v
             .as_array()
             .map(|a| {
                 a.iter()
                     .filter(|it| match &check.count_where {
                         Some((field, want)) => field_of(it, field).is_some_and(|f| same(f, want)),
+                        None => true,
+                    })
+                    .filter(|it| match &check.count_like {
+                        Some((field, words)) => field_of(it, field).and_then(Value::as_str).is_some_and(|f| {
+                            let f = f.to_lowercase();
+                            words.iter().any(|w| f.contains(&w.to_lowercase()))
+                        }),
                         None => true,
                     })
                     .collect()
@@ -459,6 +473,13 @@ pub fn judge(check: &Check, answer: &ToolAnswer) -> (bool, String) {
         && !same(&v, eq)
     {
         return (false, format!("{} is {}, wanted {}", path_name(check), brief(&v), brief(eq)));
+    }
+    if !check.one_of.is_empty() && !check.one_of.iter().any(|w| same(&v, w)) {
+        let want: Vec<String> = check.one_of.iter().map(brief).collect();
+        return (
+            false,
+            format!("{} is {}, wanted one of {}", path_name(check), brief(&v), want.join(", ")),
+        );
     }
     if let Some(min) = check.gte {
         match as_number(&v) {
@@ -501,7 +522,7 @@ fn field_of<'a>(v: &'a Value, field: &str) -> Option<&'a Value> {
 fn path_name(c: &Check) -> String {
     let what = if c.sum.is_some() {
         " (sum)"
-    } else if c.count_where.is_some() {
+    } else if c.count_where.is_some() || c.count_like.is_some() {
         " (matching)"
     } else {
         ""
@@ -619,7 +640,7 @@ mod tests {
             assert!((1..=5).contains(&t.level), "{} level", t.id);
             for c in &t.checks {
                 assert!(
-                    c.eq.is_some() || c.gte.is_some() || c.lte.is_some() || c.contains.is_some() || c.ok.is_some(),
+                    c.eq.is_some() || !c.one_of.is_empty() || c.gte.is_some() || c.lte.is_some() || c.contains.is_some() || c.ok.is_some(),
                     "{}: check {:?} tests nothing",
                     t.id,
                     c.name
@@ -644,10 +665,12 @@ mod tests {
             path: "/passed".into(),
             ok: None,
             eq: Some(json!(true)),
+            one_of: vec![],
             gte: None,
             lte: None,
             contains: None,
             count_where: None,
+            count_like: None,
             sum: None,
         };
         assert!(judge(&c, &a).0);
@@ -666,6 +689,19 @@ mod tests {
         assert!(judge(&c, &a).0);
         c.count_where = None;
         c.sum = None;
+        c.count_like = Some(("kind".into(), vec!["gravel".into(), "COI".into()]));
+        c.gte = Some(2.0);
+        assert!(judge(&c, &a).0);
+        c.count_like = Some(("kind".into(), vec!["gravel".into()]));
+        assert!(!judge(&c, &a).0);
+        c.count_like = None;
+        c.gte = None;
+        c.path = "/passed".into();
+        c.one_of = vec![json!("no"), json!(true)];
+        assert!(judge(&c, &a).0);
+        c.one_of = vec![json!("no")];
+        assert!(!judge(&c, &a).0);
+        c.one_of.clear();
         c.path = "/missing".into();
         assert!(!judge(&c, &a).0);
     }

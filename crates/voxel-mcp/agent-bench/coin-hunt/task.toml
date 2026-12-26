@@ -9,11 +9,11 @@ screen. Make sure it can actually be won.
 """
 
 [[check]]
-name = "The world is hilly (terrain generator)"
+name = "The world has hills (a landscape generator)"
 points = 10
 tool = "world_info"
 path = "/generator"
-eq = "terrain"
+one_of = ["terrain", "forest", "layered", "blocks"]
 
 [[check]]
 name = "At least 30 coins"

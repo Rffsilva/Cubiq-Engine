@@ -342,10 +342,12 @@ fn check(tool: &str, args: Value, path: &str) -> Check {
         path: path.into(),
         ok: None,
         eq: None,
+        one_of: vec![],
         gte: None,
         lte: None,
         contains: None,
         count_where: None,
+        count_like: None,
         sum: None,
     }
 }

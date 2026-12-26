@@ -239,8 +239,10 @@ impl Session {
                 let mut hi = [f64::NEG_INFINITY; 3];
                 let mut missing: BTreeSet<String> = BTreeSet::new();
                 for op in h.active_ops() {
+                    // A stamp keeps the model it placed, by content: it stays
+                    // whole when the prefab is changed or deleted.
                     if let crate::ops::StoredOp::Stamp { model, .. } = op
-                        && !prefabs.contains(model)
+                        && self.models.get(model).is_err()
                     {
                         missing.insert(model.clone());
                         continue;
@@ -255,7 +257,7 @@ impl Session {
                     }
                 }
                 for mdl in missing {
-                    warnings.push(format!("world '{w}': stamps prefab '{mdl}', which does not exist"));
+                    warnings.push(format!("world '{w}': a stamped model ({mdl}) is missing from the project's files"));
                 }
                 if lo[0].is_finite() {
                     st.content = Some([lo.map(r2), hi.map(r2)]);

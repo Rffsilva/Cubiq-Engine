@@ -39,6 +39,10 @@ async fn score_over_mcp_with_a_call_log() {
     let list = c.call("agent_bench_list", json!({})).await.unwrap();
     assert!(list.ok, "{}", list.text);
     assert!(list.structured["tasks"].as_array().unwrap().len() >= 6);
+    // An agent at work on a task must not read its answers here.
+    for t in list.structured["tasks"].as_array().unwrap() {
+        assert!(t["brief"].is_string() && t.get("checks").is_none(), "{t}");
+    }
     let bad = c.call("world_open", json!({"name": "no-such-world"})).await.unwrap();
     assert!(!bad.ok);
     c.call("world_create", json!({"name": "town", "generator": "flat", "make_default": true}))
