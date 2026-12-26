@@ -790,12 +790,11 @@ impl Session {
         let config = p.read_world(name).map_err(|e| ApiError::from(e).with_field("name"))?;
         let params = serde_json::to_value(&config.params).map_err(|e| ApiError::internal(e.to_string()))?;
         let (generator, _) = self.build_generator(&config.generator, &params).map_err(|e| {
-            ApiError::new(ErrorCode::Corrupt, format!("worlds/{name}/world.toml: {}", e.message))
-                .with_hint(match e.field {
-                    // A prefab that places name was deleted.
-                    Some(f) => format!("{f}: {}; or fix the file by hand", e.hint.unwrap_or_default()),
-                    None => "fix the file by hand, or run project_validate".into(),
-                })
+            ApiError::new(ErrorCode::Corrupt, format!("worlds/{name}/world.toml: {}", e.message)).with_hint(match e.field {
+                // A prefab that places name was deleted.
+                Some(f) => format!("{f}: {}; or fix the file by hand", e.hint.unwrap_or_default()),
+                None => "fix the file by hand, or run project_validate".into(),
+            })
         })?;
         let (mut journal, entries, report) = Journal::<Record>::open(&p.journal_path(name), p.writable())?;
         journal.set_durable(self.durable);
