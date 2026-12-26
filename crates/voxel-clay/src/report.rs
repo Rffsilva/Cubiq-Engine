@@ -864,7 +864,7 @@ fn torn(r: &mut Report, m: &Model) {
     let mut told: Vec<usize> = Vec::new();
     for (k, cut) in m.items.iter().enumerate() {
         // A pipe's own bore, and rows of holes in a thin sheet, are meant.
-        if cut.op != Op::Cut || told.contains(&cut.line) || told.len() >= 6 {
+        if cut.op != Op::Cut || cut.depth > 0.0 || told.contains(&cut.line) || told.len() >= 6 {
             continue;
         }
         let adds: Vec<&Item> = m.items[..k]

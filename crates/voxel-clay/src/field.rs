@@ -179,6 +179,12 @@ pub struct Around {
     pub low: f32,
     pub out: f32,
     pub drip: f32,
+    /// Metres to the nearest sharp edge, where one is close by, how much of
+    /// the way out is shut right here, as in a groove, and the finest that
+    /// can be shown. Felt for each dot, not spread over a face.
+    pub rim: Option<f32>,
+    pub pit: f32,
+    pub least: f32,
 }
 
 impl Around {
@@ -192,6 +198,7 @@ impl Around {
             low: f(|a| a.low),
             out: f(|a| a.out),
             drip: f(|a| a.drip),
+            ..Around::default()
         }
     }
 }
@@ -1272,6 +1279,8 @@ impl<'a> Field<'a> {
                     }
                     // The rounding added at the end must not fill the cut.
                     let e = soft * 0.35 - it.distance(q);
+                    // A recess: its floor lies so far under the skin.
+                    let e = if it.depth > 0.0 { e.min(d + it.depth) } else { e };
                     let h = if k > 0.0 { (k - (d - e).abs()).max(0.0) / k } else { 0.0 };
                     if e > d {
                         item = if it.colour == m.items[item].colour { item } else { i };
@@ -1494,6 +1503,20 @@ impl<'a> Field<'a> {
                 rgb = to;
             }
         }
+        if let Some(camo) = self.model.camo(it) {
+            // In the space of its part: it goes with it, and runs on from
+            // shape to shape.
+            let frame = &self.model.parts[it.part].frame;
+            let q = frame.inverse().transform_point3(p) * frame.matrix3.x_axis.length();
+            let new = camo.colour(rgb, q, self.size, least.max(self.grid));
+            // A real thing keeps the light and dark of its picture.
+            let shade = if matches!(it.shape, Shape::Skin(_)) {
+                (0.55 + rgb.dot(Vec3::new(0.3, 0.59, 0.11))).clamp(0.5, 1.25)
+            } else {
+                1.0
+            };
+            rgb = (new * shade).min(Vec3::ONE);
+        }
         if c.surface != Surface::Smooth && self.detail > 0.0 {
             let much = self.detail.min(1.5);
             if c.surface.is_grain() {
@@ -1712,7 +1735,13 @@ impl<'a> Field<'a> {
             let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (size * 0.3 * self.detail.min(1.5) / (4.0 * e));
             m = (m - (up - m * up.dot(m))).normalize_or(m);
         }
+        let mut round = round;
         if !self.model.weather.is_empty() {
+            let old = self.model.weather.iter().any(|w| w.way == crate::weather::Way::Antique) && paint.metal > 0.3;
+            let near = round.out > 0.01;
+            if old || near && self.model.weather.iter().any(|w| w.by_edge()) {
+                self.edges(p, n, &mut round, near);
+            }
             let e = e.max(dot);
             let h = |p: Vec3| self.eaten(paint.item, p, n, &round);
             let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() / (4.0 * e);
@@ -1858,6 +1887,7 @@ impl<'a> Field<'a> {
                         by = i;
                         top = it.colour;
                     }
+                    let e = if it.depth > 0.0 { e.min(d + it.depth) } else { e };
                     d = d.max(e);
                     own = own.max(e);
                 }
@@ -2010,8 +2040,12 @@ impl<'a> Field<'a> {
         let mean = falls(h);
         o.out = (mean * 3.0).clamp(0.0, 1.0);
         // Knocks reach a little way in from an edge.
-        if all.iter().any(|w| w.kind == "edges") {
+        if all.iter().any(|w| w.by_edge()) {
             o.out = o.out.max((falls(h * 3.5) * 3.0).clamp(0.0, 0.75));
+        }
+        // Faces feel edges at their corners, pictures for each dot.
+        if self.grid == 0.0 && self.soft == 0.0 {
+            self.edges(p, n, o, true);
         }
         // Farther out: how much of the way out is blocked.
         let reach = all.iter().filter_map(|w| w.reach).fold(0.0, f32::max);
@@ -2049,6 +2083,49 @@ impl<'a> Field<'a> {
         for w in self.model.weather.iter().filter(|w| w.takes(i.colour, i.part)) {
             w.over(c, p, n, round, self.size, self.grid);
         }
+    }
+
+    /// Feels a place for wear that follows single edges and grooves. `n`
+    /// looks out of the surface; `near`: an edge may be close by.
+    fn edges(&self, p: Vec3, n: Vec3, o: &mut Around, near: bool) {
+        let all = self.model.weather.iter().filter(|w| w.by_edge());
+        // As fine as dots, or faces, can show it.
+        o.least = if self.soft > 0.0 { self.soft * 1.25 } else { self.size / 320.0 };
+        let w = all.map(|w| w.width(self.size, o.least)).fold(0.0, f32::max);
+        if w <= 0.0 {
+            return;
+        }
+        let out = w * 2.0;
+        o.pit = 1.0 - (self.solid(p + n * out, out) / out).clamp(0.0, 1.0);
+        if !near {
+            return;
+        }
+        let h = w * crate::weather::REACH;
+        let side = n.any_orthonormal_vector();
+        let up = n.cross(side);
+        // Straight on from here: over an edge the surface is left behind.
+        let (mut far, mut both, mut way) = (0.0f32, 0.0f32, Vec3::ZERO);
+        for v in [
+            side,
+            up,
+            (side + up) * std::f32::consts::FRAC_1_SQRT_2,
+            (side - up) * std::f32::consts::FRAC_1_SQRT_2,
+        ] {
+            let d = [v, -v].map(|v| {
+                let d = self.solid(p + v * h, h).clamp(0.0, h);
+                way += v * d;
+                d
+            });
+            far = far.max(d[0]).max(d[1]);
+            both = both.max(d[0].min(d[1]));
+        }
+        if way.length() > h * 0.2 {
+            far = far.max(self.solid(p + way.normalize() * h, h).clamp(0.0, h));
+        }
+        // On a rounded edge it falls away to both sides.
+        let round = w * (1.5 - 2.2 * both / h);
+        let rim = if both / h > 0.16 { (h - far).min(round) } else { h - far };
+        o.rim = (rim < h * 0.97).then_some(rim.max(0.0));
     }
 
     /// How far wear moves a place on an item out or in.
@@ -2147,6 +2224,16 @@ impl<'a> Field<'a> {
         c *= 1.0 + dull * plain * (fine * 0.24 - stain * 0.08 - speck * 0.24 - run * 0.08);
         o.rough += dull * plain * (stain * 0.1 + fine * 0.08);
         if o.metal > 0.5 {
+            // What a polished metal would mirror: pale from above, darkest
+            // just under the horizon. In a plain light it is one flat tone.
+            let shine = self.model.colours[it.colour].mirror * (1.0 - ramp(0.2, 0.55, o.rough));
+            let tilt = n.y + noise::smooth(q * 7.0, 2151) * 0.14;
+            let ground = ramp(0.12, -0.16, tilt) * (1.0 - 0.6 * ramp(-0.2, -0.95, tilt));
+            c *= 1.0 - shine * (ground * 0.75 + ramp(0.9, 0.1, tilt) * 0.16);
+            // Where no cloth comes to rub it, metal goes dark.
+            let deep = ramp(0.12, 0.6, round.hid) * much.min(1.5);
+            c = c.lerp(c * Vec3::new(0.42, 0.37, 0.33), deep * 0.6);
+            c *= 1.0 - much * plain * 0.1 * ramp(-0.1, 0.5, noise::rough(q * 11.0, 2153));
             let scratch = [(0.94, 0.05, 0.35), (0.08, 0.86, 0.5), (0.6, 0.5, 0.05)]
                 .iter()
                 .enumerate()
@@ -2155,6 +2242,8 @@ impl<'a> Field<'a> {
                     (1.0 - ramp(0.0, 0.07, line)) * ramp(0.15, 0.5, noise::smooth(q * 9.0, 2131 + i as u32))
                 })
                 .fold(0.0, f32::max);
+            // Polish has fewer, or they look like cracks.
+            let scratch = scratch * ramp(0.12, 0.38, o.rough);
             c *= 1.0 + much * plain * (scratch * 0.22 - stain * 0.12);
         }
         let uneven = noise::rough(q * 42.0, 2141);

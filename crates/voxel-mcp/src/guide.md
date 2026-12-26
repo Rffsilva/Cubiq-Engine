@@ -1114,7 +1114,16 @@ exactly that, and the engine counts whether it is so.
   wagon van offroad, every measure can be changed), `is=sports_car`
   a finer coupe, `use modern_gun kind=rifle sight=scope suppressor=1`,
   `use bolt_rifle`, `use lever_rifle` and `use office_chair kind=task` finished
-  modern things with settings, `scroll` and `vine` are
+  modern things with settings; so are `use roadster`, `use armoured_vehicle
+  kind=battle_tank|carrier|scout`, `part m is=robot kind=heavy|trooper|worker
+  pose=guard`, `use tree_frog`, `use ornate_armour` with `wing_plates` and
+  `stepped_plinth` (a gilded winged warrior) and `use totem_block` (carved
+  stone, with `carved_head`, `carved_figure`, `headdress`), and what they are
+  made of (`tank_track`, `ram`, `hose`, `robot_hand`). `camo=woodland` goes on
+  any shape, part, piece or colour; `carve=0.003 fill=#1a120a` on a `line` or
+  `inlay` engraves it; `cut ... depth=0.02` makes a recess with a flat floor;
+  `strands=3` or `plait` make a tube a rope; `weather antique` gives old gold
+  and armour dark hollows and bright edges. `scroll` and `vine` are
   ironwork and gold ornament, `inlay use NAME` lays a drawing of yours onto a
   bent skin, `line ... taper=0.05 forks=5` draws cracks and lightning,
   `open=0.004` makes a tube a pipe and `surface=corrugated` sheet metal. Chrome is

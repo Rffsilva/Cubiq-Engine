@@ -368,7 +368,12 @@ fn busy(f: &Field, g: &Group) -> Option<f32> {
         let seen = waves
             || c.surface != crate::model::Surface::Smooth && grain && g.thin > f.pattern(i) * if c.surface.is_deep() { 8.0 } else { 0.7 };
         let bumps = seen.then(|| f.pattern(i) / 8.0);
-        marks.into_iter().chain(bumps).reduce(f32::min)
+        // Ragged edges need finer faces than round spots.
+        let camo = f
+            .model
+            .camo(&f.model.items[i])
+            .map(|c| (c.patch(f.size) / 14.0).max(f.size / 260.0));
+        marks.into_iter().chain(bumps).chain(camo).reduce(f32::min)
     };
     g.items.iter().filter_map(of).reduce(f32::min)
 }
@@ -439,6 +444,10 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         .min(g.thin / if polished { 4.0 } else { 1.7 })
         .max(ext / (fine.most * g.detail))
         .max(f.size / 1400.0);
+    // A shallow recess needs a step or two of its own.
+    for i in g.items.iter().filter(|i| m.items[**i].depth > 0.0) {
+        cell = cell.min((m.items[*i].depth / 1.5).max(ext / 180.0));
+    }
     let facets = st.get("facets") * f.size;
     // The grid lies along the first shape, so its flat sides stay flat.
     let first = &m.items[g.items[0]];
@@ -984,6 +993,7 @@ fn twins(f: &Field) -> Vec<usize> {
         let it = &f.model.items[k];
         if it.hollow > 0.0
             || f.model.colours[it.colour].marks.is_some()
+            || f.model.camo(it).is_some()
             || f.model.colours[it.colour].surface.is_grain()
             || matches!(it.shape, Shape::Skin(_) | Shape::Many(_))
         {
