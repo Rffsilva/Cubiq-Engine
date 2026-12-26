@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod aim;
 pub mod builtin;
+pub mod figure;
 pub mod human;
 pub mod kata;
 pub use builtin::{LOOKS, PLAYER_RIG, builtin_models, builtin_rig, builtin_rig_names, is_builtin};

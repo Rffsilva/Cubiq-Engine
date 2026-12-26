@@ -29,7 +29,7 @@ impl From<&str> for MaterialRef {
     }
 }
 
-const BUILTIN: [(u16, &str, &str); 37] = [
+const BUILTIN: [(u16, &str, &str); 40] = [
     (id::GRASS, "grass", "grass turf"),
     (id::DIRT, "dirt", "soil under grass"),
     (id::ROCK, "rock", "grey stone"),
@@ -79,6 +79,9 @@ const BUILTIN: [(u16, &str, &str); 37] = [
     (id::FIGURE_FUR_GREY, "figure_fur_grey", "grey fur"),
     (id::FIGURE_FUR_DARK, "figure_fur_dark", "dark grey fur"),
     (id::FIGURE_FUR_BROWN, "figure_fur_brown", "brown fur"),
+    (id::FIGURE_WHITE, "figure_white", "the white of eyes"),
+    (id::FIGURE_IRIS, "figure_iris", "blue eyes"),
+    (id::FIGURE_LIP, "figure_lip", "a mouth"),
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

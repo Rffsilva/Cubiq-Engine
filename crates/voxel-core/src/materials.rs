@@ -119,6 +119,9 @@ pub const FIGURES: [(u16, u32, u8, Option<&str>); id::COUNT - id::FIGURE_SKIN as
     (id::FIGURE_FUR_GREY, 0x7d7a76, 230, Some("fur")),
     (id::FIGURE_FUR_DARK, 0x4c4a48, 230, Some("fur")),
     (id::FIGURE_FUR_BROWN, 0x7a5a3c, 230, Some("fur")),
+    (id::FIGURE_WHITE, 0xf4f4f0, 200, None),
+    (id::FIGURE_IRIS, 0x3f74ad, 150, None),
+    (id::FIGURE_LIP, 0x8f5242, 200, None),
 ];
 
 /// Is this a built-in material for figures, not for the world?
@@ -205,7 +208,10 @@ pub mod id {
     pub const FIGURE_FUR_GREY: u16 = 35;
     pub const FIGURE_FUR_DARK: u16 = 36;
     pub const FIGURE_FUR_BROWN: u16 = 37;
-    pub const COUNT: usize = 38;
+    pub const FIGURE_WHITE: u16 = 38;
+    pub const FIGURE_IRIS: u16 = 39;
+    pub const FIGURE_LIP: u16 = 40;
+    pub const COUNT: usize = 41;
 }
 
 fn srgb(c: u32) -> [f32; 3] {
