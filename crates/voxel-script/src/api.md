@@ -1316,37 +1316,37 @@ end)
   (200 if left out): `{from, to, length_m, steepest, points, bridges}`.
   `points` lie about 4 m apart on the road, for carts and travellers.
 
-  People move in as players come near, and out again behind them:
+People move in as players come near, and out again behind them:
 
-  ```luau
-  local living = {}  -- place id -> ids of who lives there
-  game.every(1, function()
-      local near = {}
-      for _, p in game.players() do
-          local at = game.entity(p).pos
-          for _, v in game.places(at.x, at.z, {kind = "village", within = 150}) do
-              near[v.id] = true
-              if not living[v.id] then
-                  living[v.id] = {}
-                  for _, q in game.place(v.id).pieces do
-                      if q.tag == "shop" then
-                          table.insert(living[v.id], game.spawn({
-                              kind = "npc", name = "trader of " .. v.name,
-                              pos = q.door, yaw = q.yaw,
-                          }))
-                      end
-                  end
-              end
-          end
-      end
-      for id, who in living do
-          if not near[id] then
-              for _, e in who do game.remove(e) end
-              living[id] = nil
-          end
-      end
-  end)
-  ```
+```lua
+local living = {}  -- place id -> ids of who lives there
+game.every(1, function()
+    local near = {}
+    for _, p in game.players() do
+        local at = game.entity(p).pos
+        for _, v in game.places(at.x, at.z, {kind = "village", within = 150}) do
+            near[v.id] = true
+            if not living[v.id] then
+                living[v.id] = {}
+                for _, q in game.place(v.id).pieces do
+                    if q.tag == "shop" then
+                        table.insert(living[v.id], game.spawn({
+                            kind = "npc", name = "trader of " .. v.name,
+                            pos = q.door, yaw = q.yaw,
+                        }))
+                    end
+                end
+            end
+        end
+    end
+    for id, who in living do
+        if not near[id] then
+            for _, e in who do game.remove(e) end
+            living[id] = nil
+        end
+    end
+end)
+```
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
   Under water this is the bed, not the surface. Under a tree it is the
   ground the tree stands on, not its leaves (to spawn animals on the
