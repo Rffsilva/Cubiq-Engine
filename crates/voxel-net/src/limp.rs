@@ -279,6 +279,7 @@ impl CoreAccess<'_> {
             })
             .collect();
         let mut limp = Limp {
+            told: None,
             limbs,
             parts,
             scale,

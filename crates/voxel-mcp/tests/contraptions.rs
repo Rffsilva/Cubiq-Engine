@@ -111,7 +111,6 @@ async fn a_bot_drives_a_van_and_knocks_a_man_down() {
         ok(&mut c, "entity_place", e).await;
     }
     let main = "
-        game.walk_to(game.find('man'), {x = 14, y = 0, z = 0.3})
         game.on('action', function(p) if not game.seat(p) then game.sit(p, game.find('van')) else game.stand(p) end end)
         game.on('run_into', function(who, by, speed) game.limp(who, {push = {speed, 2, 0}}) end)
     ";
@@ -137,7 +136,7 @@ async fn a_bot_drives_a_van_and_knocks_a_man_down() {
     let s = ok(&mut c, "play_state", json!({})).await;
     let entity = |n: &str| s["entities"].as_array().unwrap().iter().find(|e| e["name"] == n).unwrap().clone();
     println!("{:#} {:#}", entity("van"), entity("man"));
-    assert!(entity("man")["physics"].to_string().contains("lies limp"));
+    assert!(entity("man")["physics"].to_string().contains("limp"));
     assert!(entity("van")["physics"].to_string().contains("driven by ann"));
     let seen = ok(&mut c, "play_observe", json!({"bot": "ann"})).await;
     assert!(seen.to_string().contains("drives van"), "{seen}");

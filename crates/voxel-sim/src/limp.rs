@@ -72,7 +72,12 @@ pub struct Limp {
     pub rise: f64,
     /// The box all of it is in.
     pub bounds: Option<Aabb>,
+    /// The last blow that was told of: the tick and m/s.
+    pub told: Option<(u64, f64)>,
 }
+
+/// Ticks in which only a blow half as hard again as the last is news.
+const NEWS_TICKS: u64 = 15;
 
 impl Limp {
     pub fn bodies(&self) -> impl Iterator<Item = &Body> {
@@ -81,6 +86,16 @@ impl Limp {
 
     pub fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Body> {
         self.limbs.iter_mut().flatten().map(|b| &mut **b)
+    }
+
+    /// Whether a blow of `speed` is worth an event: a figure that tumbles
+    /// or lies under a wheel bumps into something nearly every tick.
+    pub fn is_news(&mut self, speed: f64, tick: u64) -> bool {
+        let news = self.told.is_none_or(|(at, was)| tick >= at + NEWS_TICKS || speed > was * 1.5);
+        if news {
+            self.told = Some((tick, speed));
+        }
+        news
     }
 
     pub fn trunk(&self) -> Option<&Body> {

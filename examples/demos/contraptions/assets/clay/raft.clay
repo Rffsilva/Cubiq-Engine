@@ -1,0 +1,10 @@
+model raft
+color log #8c5f37
+color rope #cbb58a
+cyl -1.5,0.18,-0.8 1.5,0.18,-0.8 r=0.18 color=log
+cyl -1.5,0.18,-0.4 1.5,0.18,-0.4 r=0.18 color=log
+cyl -1.5,0.18,0 1.5,0.18,0 r=0.18 color=log
+cyl -1.5,0.18,0.4 1.5,0.18,0.4 r=0.18 color=log
+cyl -1.5,0.18,0.8 1.5,0.18,0.8 r=0.18 color=log
+box at=1,0.33,0 size=0.14,0.1,2 color=rope
+box at=-1,0.33,0 size=0.14,0.1,2 color=rope

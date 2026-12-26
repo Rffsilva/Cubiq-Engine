@@ -568,6 +568,44 @@ impl CoreAccess<'_> {
                 self.wrong(id, &why);
             }
         }
+        self.put_on_their_feet();
+    }
+
+    /// Figures with feet that a moving body comes near can be hit by it,
+    /// also those that have never walked: they stand on the ground from now
+    /// on. (Lamps, windmills and other rigs without feet stay scenery.)
+    fn put_on_their_feet(&mut self) {
+        let moving: Vec<(DVec3, f64)> = self
+            .sim
+            .entities
+            .values()
+            .filter_map(|e| e.body.as_deref())
+            .filter(|b| b.exact && !b.fixed && !b.sleeping)
+            .map(|b| (b.pos, b.radius + 2.0 + b.vel.length() * 0.2))
+            .collect();
+        if moving.is_empty() {
+            return;
+        }
+        let near: Vec<EntityId> = self
+            .sim
+            .entities
+            .values()
+            .filter(|e| e.character.is_none() && e.player.is_none() && e.body.is_none() && e.rot.is_none())
+            .filter(|e| !e.hover && !e.untouchable && e.seat.is_none() && e.limp.is_none())
+            .filter(|e| moving.iter().any(|(at, r)| at.distance(e.pos()) < *r))
+            .filter(|e| {
+                let rig = e.rig.as_deref().and_then(|r| self.session.rig_shared(r).ok());
+                rig.is_some_and(|r| {
+                    r.parts
+                        .iter()
+                        .any(|p| ["foot", "paw", "hoof"].iter().any(|n| p.name.starts_with(n)))
+                })
+            })
+            .map(|e| e.id)
+            .collect();
+        for id in near {
+            let _ = self.sim.walker(id);
+        }
     }
 
     pub(crate) fn wrong(&mut self, id: EntityId, why: &str) {

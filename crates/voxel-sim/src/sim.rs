@@ -809,6 +809,11 @@ impl Sim {
             }),
             _ => true,
         });
+        let tick = self.tick;
+        hit.retain(|id, speed| {
+            let limp = self.entities.get_mut(id).and_then(|e| e.limp.as_mut());
+            limp.is_none_or(|l| l.is_news(*speed, tick))
+        });
         events.extend(hit.into_iter().map(|(entity, speed)| SimEvent::Impact { entity, speed }));
         for (id, b) in bodies {
             if let Some((of, n)) = limb_of(id) {
@@ -973,7 +978,7 @@ impl Sim {
 
     /// The feet position of an entity that may walk, giving it a
     /// character body if needed.
-    fn walker(&mut self, id: EntityId) -> Result<DVec3, String> {
+    pub fn walker(&mut self, id: EntityId) -> Result<DVec3, String> {
         let e = self.entities.get_mut(&id).ok_or_else(|| format!("there is no entity {}", id.0))?;
         if e.player.is_some() {
             return Err("players walk with their own controls".into());
