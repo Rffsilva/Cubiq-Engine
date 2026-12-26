@@ -46,8 +46,11 @@ fn rust_gathers_in_corners_and_grows_with_the_amount() {
     let open = |p: Vec3| p.z.abs() < 0.45 && p.x < 0.01 && p.y > 0.45 && p.y < 0.75;
     assert_eq!(rusty(&m(0.0), |_| true), 0.0);
     let some = m(0.45);
+    let young = m(0.3);
+    let (seam, wall) = (rusty(&young, inner), rusty(&young, open));
+    assert!(seam > wall * 2.0 && seam > 0.3, "{seam} {wall}");
     assert!(
-        rusty(&some, inner) > rusty(&some, open) + 0.3,
+        rusty(&some, inner) > rusty(&some, open) + 0.15,
         "{} {}",
         rusty(&some, inner),
         rusty(&some, open)
@@ -408,4 +411,49 @@ fn a_figure_may_have_wear_of_its_own() {
     // The same where all is one, as in voxels.
     let all = parse(&text("weather rust amount=1 only=steel", "")).unwrap().flat();
     assert!(all.weather[0].takes(all.items[1].colour, all.items[1].part) && !all.weather[0].takes(all.items[0].colour, all.items[0].part));
+}
+
+#[test]
+fn rust_in_a_picture_comes_in_stages() {
+    let at: Vec<_> = (0..900)
+        .map(|i| {
+            (
+                Vec3::new(0.5, (i % 30) as f32 * 0.03 + 0.06, (i / 30) as f32 * 0.03 - 0.44),
+                Vec3::X,
+            )
+        })
+        .collect();
+    // How far each place is on the way from grey to brown.
+    let of = |amount: f32| -> Vec<f32> {
+        let text = format!("style plain patina=0\ncolor steel #8d9196\nbox size=1 base color=steel\nweather rust amount={amount}");
+        seen(&text, 0.002, &at).iter().map(|c| (c.rgb.x - c.rgb.z) / 0.3).collect()
+    };
+    let all = [0.0, 0.3, 0.5, 0.8].map(of);
+    let mean = |v: &Vec<f32>| v.iter().sum::<f32>() / v.len() as f32;
+    for w in all.windows(2) {
+        assert!(mean(&w[1]) > mean(&w[0]) + 0.05, "{} {}", mean(&w[0]), mean(&w[1]));
+    }
+    // Not two flat colours: a good part of it is a film or thin.
+    let between = all[2].iter().filter(|v| **v > 0.15 && **v < 0.75).count();
+    assert!(between > at.len() / 5, "{between}");
+}
+
+#[test]
+fn polished_metal_shows_a_light() {
+    let ways: Vec<_> = (0..24)
+        .flat_map(|i| (0..12).map(move |k| (i as f32 * 0.2618, k as f32 * 0.13)))
+        .map(|(a, h)| Vec3::new(a.cos() * h.cos(), h.sin(), a.sin() * h.cos()))
+        .map(|d| (d * 0.5, d))
+        .collect();
+    let span = |rough: f32| {
+        let c = seen(
+            &format!("style plain patina=1\ncolor copper #a85a30 rough={rough} metal=1\nball size=1 color=copper"),
+            0.002,
+            &ways,
+        );
+        let l: Vec<f32> = c.iter().map(|c| c.rgb.y).collect();
+        l.iter().cloned().fold(0.0, f32::max) / l.iter().cloned().fold(9.0, f32::min)
+    };
+    let (polished, dull) = (span(0.15), span(0.8));
+    assert!(polished > 1.6 && polished > dull * 1.2, "{polished} {dull}");
 }

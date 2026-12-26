@@ -41,6 +41,19 @@ pub fn rough(p: Vec3, seed: u32) -> f32 {
     (smooth(p, seed) + 0.5 * smooth(p * 2.03, seed + 1) + 0.25 * smooth(p * 4.1, seed + 2)) / 1.4
 }
 
+/// Noise of `sizes` sizes of bumps, each half the last, about -1 to 1.
+pub fn many(p: Vec3, sizes: u32, seed: u32) -> f32 {
+    let (mut sum, mut all, mut k, mut q) = (0.0, 0.0, 1.0, p);
+    for i in 0..sizes {
+        sum += smooth(q, seed + i) * k;
+        all += k * k;
+        k *= 0.62;
+        // Turned a little, so that no lines of the grid add up.
+        q = Vec3::new(q.x * 0.8 - q.z * 0.6, q.y, q.x * 0.6 + q.z * 0.8) * 2.07 + Vec3::splat(3.7);
+    }
+    sum / f32::sqrt(all)
+}
+
 /// Cells like cracked mud: distance to the nearest and the second nearest
 /// of points strewn about, and the nearest one's number.
 pub fn cells(p: Vec3, seed: u32) -> (f32, f32, f32) {
