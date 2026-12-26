@@ -652,8 +652,24 @@ pub fn test_delete(root: &Path, name: &str) -> ApiResult<()> {
     std::fs::remove_file(&p).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))
 }
 
+/// Is this file in tests/checks/ a world's game_check settings (win, goals,
+/// time limits), not a saved test? Both live in that folder.
+fn is_game_check(path: &Path) -> bool {
+    let Ok(text) = voxel_project::fsutil::read_to_string(path) else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(o)) = serde_json::from_str(&text) else {
+        return false;
+    };
+    !o.contains_key("checks")
+        && ["goals", "win", "time_limit_s", "max_minutes", "run"]
+            .iter()
+            .any(|k| o.contains_key(*k))
+}
+
 /// Saved tests by name. A file that does not parse is listed with its
 /// error as the description, so a broken test is visible, not hidden.
+/// Remembered game_check settings are no tests and are left out.
 pub fn test_list(root: &Path, materials: &Materials) -> ApiResult<Vec<TestSummary>> {
     let dir = tests_dir(root);
     let mut out = Vec::new();
@@ -664,6 +680,7 @@ pub fn test_list(root: &Path, materials: &Materials) -> ApiResult<Vec<TestSummar
         .filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(str::to_string))
         .filter(|n| voxel_project::validate_name("test", n).is_ok())
+        .filter(|n| !is_game_check(&dir.join(format!("{n}.json"))))
         .collect();
     names.sort();
     for n in names {
