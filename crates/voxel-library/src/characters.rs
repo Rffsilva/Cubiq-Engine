@@ -5,21 +5,20 @@
 //!
 //! People use the engine's person body (1.75 m, facing +x, +z is their
 //! right) so they move like players, and are drawn in its style: plain
-//! boxes in 1.6 cm voxels. Animals have voxels of 3.1 cm.
+//! boxes in 1.6 cm voxels, as the animals are.
 
 use std::collections::BTreeMap;
 
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 use voxel_anim::builtin::{FINE, PERSON, cut_model, person as person_rig};
 use voxel_anim::figure::{Cap, HEAD, Head, head as figure_head, inside};
 use voxel_anim::{Clip, ClipEvent, Ease, Key, Part, Rig};
 
 use crate::CharacterAsset;
 use crate::c::*;
-use crate::grid::{Grid, noise};
+use crate::grid::{Grid, noise, smooth};
 
-/// The unit characters are measured in, metres: a voxel of an animal, two of
-/// a person.
+/// The unit characters are measured in, metres: two voxels.
 const V: f64 = 0.03125;
 
 /// Name, description, tags.
@@ -185,6 +184,9 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
                 accent: FUR_D,
                 ears: Ears::Pointy,
                 snout: 4,
+                nose: BLACK,
+                feet: FUR_D,
+                collar: false,
                 horns: false,
                 wool: false,
                 spots: false,
@@ -203,6 +205,9 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
                 accent: FUR_D,
                 ears: Ears::Floppy,
                 snout: 3,
+                nose: BLACK,
+                feet: FUR_W,
+                collar: true,
                 horns: false,
                 wool: false,
                 spots: false,
@@ -221,6 +226,9 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
                 accent: RED,
                 ears: Ears::Floppy,
                 snout: 2,
+                nose: SKIN_D,
+                feet: SKIN_D,
+                collar: false,
                 horns: false,
                 wool: false,
                 spots: false,
@@ -239,6 +247,9 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
                 accent: BLACK,
                 ears: Ears::Floppy,
                 snout: 2,
+                nose: BLACK,
+                feet: BLACK,
+                collar: false,
                 horns: false,
                 wool: true,
                 spots: false,
@@ -257,6 +268,9 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
                 accent: BLACK,
                 ears: Ears::Floppy,
                 snout: 4,
+                nose: PINK,
+                feet: BLACK,
+                collar: false,
                 horns: true,
                 wool: false,
                 spots: true,
@@ -668,7 +682,7 @@ enum Ears {
     Floppy,
 }
 
-/// A four-legged animal: sizes in voxels [along x, up, across].
+/// A four-legged animal: sizes in units of 3.125 cm [along x, up, across].
 struct Quad {
     body: [i32; 3],
     head: [i32; 3],
@@ -678,16 +692,205 @@ struct Quad {
     belly: u8,
     accent: u8,
     ears: Ears,
-    /// Snout length in voxels.
+    /// Snout length in units.
     snout: i32,
+    /// The colour of its nose.
+    nose: u8,
+    /// The colour of its feet.
+    feet: u8,
+    collar: bool,
     horns: bool,
     wool: bool,
     spots: bool,
 }
 
+/// How far a voxel is from the middle of a row of `n`, to either side.
+fn aside(z: i32, n: i32) -> i32 {
+    if z >= n / 2 { z - n / 2 } else { n / 2 - 1 - z }
+}
+
+fn quad_body(q: &Quad) -> Grid {
+    let s = IVec3::from_array(q.body) * FINE;
+    model(s.to_array(), |x, y, z| {
+        let c = IVec3::new(x, y, z);
+        if !inside(c, s, 2, 3) || !inside(IVec3::new(y, x, z), IVec3::new(s.y, s.x, s.z), 3, 0) {
+            return 0;
+        }
+        let side = aside(z, s.z);
+        if q.wool {
+            // Curls: the outermost cells stand in round puffs, set off like
+            // bricks.
+            let (u, v) = match () {
+                _ if y == 0 || y == s.y - 1 => (x, z),
+                _ if z == 0 || z == s.z - 1 => (x, y),
+                _ => (z, y),
+            };
+            let (row, off) = (v / 7, v % 7 - 3);
+            let along = (u + row % 2 * 4) % 8 - 4;
+            let tuft = off * off + along * along <= 12;
+            let skin = x == 0 || x == s.x - 1 || y == 0 || y == s.y - 1 || z == 0 || z == s.z - 1;
+            return if skin && !tuft { 0 } else { WOOL };
+        }
+        // Belly and chest.
+        if q.belly != q.fur && (y < 3 && side < s.z / 2 - 2 || !q.spots && x >= s.x - 2 && y < s.y * 2 / 3 && side < s.z / 4) {
+            return q.belly;
+        }
+        if q.spots && smooth(Vec3::new(x as f32, y as f32, z as f32), 13.0, 23) > 0.56 {
+            return BLACK;
+        }
+        // A wolf's dark back, in one line.
+        if q.fur == FUR_G && y >= s.y - 5 {
+            return q.accent;
+        }
+        q.fur
+    })
+}
+
+fn quad_head(q: &Quad) -> Grid {
+    let s = IVec3::from_array(q.head) * FINE;
+    // Room above and at the sides for ears and horns.
+    let wide = 2;
+    let front = s.x - q.snout * FINE;
+    let (muzzle_up, muzzle) = (s.y / 2, s.z / 4 + 1);
+    let mut g = Grid::new(s.x, s.y + 8, s.z + 2 * wide);
+    let mid = g.size.z;
+    g.each(|x, y, z, _| {
+        let side = aside(z, mid);
+        let c = IVec3::new(x, y, z - wide);
+        let skin = if q.wool { q.accent } else { q.fur };
+        if inside(c, IVec3::new(front, s.y, s.z), 2, 2) {
+            if x == front - 1 {
+                // Eyes look ahead, over the muzzle and beside it.
+                let at = (side - (s.z / 2 - 6), y - (muzzle_up + 1));
+                match at {
+                    (0..3, 0..3) if q.wool || q.fur == WHITE || at.0 > 0 || at.1 > 0 => {
+                        return if at.0 == 2 || at == (1, 2) { WHITE } else { BLACK };
+                    }
+                    _ => {}
+                }
+            }
+            if q.collar && x < 6 && x >= 3 {
+                return RED;
+            }
+            if q.wool && (y >= s.y - 3 || x < 4) {
+                return WOOL;
+            }
+            // A blaze from the brow to the muzzle.
+            if q.spots {
+                return if side < 3 { WHITE } else { BLACK };
+            }
+            if q.fur == FUR_G && y >= s.y - 3 {
+                return q.accent;
+            }
+            return skin;
+        }
+        // The muzzle.
+        let long = IVec3::new(s.x, muzzle_up, muzzle * 2);
+        if x >= front && inside(IVec3::new(x, y, side + muzzle), long, 1, 1) {
+            if q.fur == PINK {
+                // A flat disc with two nostrils.
+                let hole = x == s.x - 1 && side == 2 && (muzzle_up / 2..muzzle_up / 2 + 2).contains(&y);
+                return if hole { q.nose } else { PINK };
+            }
+            if q.spots {
+                let hole = x == s.x - 1 && (3..5).contains(&side) && (muzzle_up - 4..muzzle_up - 2).contains(&y);
+                return if hole { BLACK } else { q.nose };
+            }
+            if x >= s.x - 2 && y >= muzzle_up - 3 && side < 2 {
+                return q.nose;
+            }
+            // The mouth is one line round the muzzle.
+            if y == 2 && x > front {
+                return BLACK;
+            }
+            return if q.belly != q.fur && y < muzzle_up - 2 { q.belly } else { skin };
+        }
+        0
+    });
+    let ear = front - 6;
+    let ear_colour = if q.wool || q.fur == FUR_B { q.accent } else { q.fur };
+    for right in [false, true] {
+        // From the middle outwards.
+        let mut put = |lo: [i32; 3], hi: [i32; 3], c: u8| {
+            let (a, b) = if right {
+                (mid / 2 + lo[2], mid / 2 + hi[2])
+            } else {
+                (mid / 2 - hi[2], mid / 2 - lo[2])
+            };
+            g.fill([lo[0], lo[1], a], [hi[0], hi[1], b], c);
+        };
+        let edge = s.z / 2;
+        match q.ears {
+            Ears::Pointy => {
+                for (k, (a, b)) in [(6, 0), (6, 1), (5, 1), (4, 2)].into_iter().enumerate() {
+                    let up = s.y - 1 + k as i32 * 2;
+                    put(
+                        [ear, up, edge - a],
+                        [ear + 3, up + 2, edge - b],
+                        if k == 3 { q.accent } else { q.fur },
+                    );
+                }
+                put([ear + 2, s.y, edge - 5], [ear + 3, s.y + 4, edge - 2], PINK);
+            }
+            // A pig's ears tip forward over its brow.
+            Ears::Floppy if q.fur == PINK => {
+                put([front - 6, s.y - 1, edge - 6], [front, s.y + 1, edge], PINK);
+                put([front, s.y - 4, edge - 5], [front + 1, s.y + 1, edge - 1], PINK);
+            }
+            // Out to the side, a little down.
+            Ears::Floppy if q.wool || q.spots => {
+                put([ear, s.y - 8, edge], [ear + 3, s.y - 3, edge + 2], ear_colour);
+            }
+            Ears::Floppy => {
+                put([ear - 1, s.y - 10, edge], [ear + 4, s.y, edge + 2], ear_colour);
+                put([ear, s.y - 11, edge], [ear + 3, s.y - 10, edge + 2], ear_colour);
+            }
+        }
+        if q.horns {
+            put([ear, s.y - 1, edge - 4], [ear + 3, s.y + 3, edge - 1], BONE);
+            put([ear, s.y + 2, edge - 2], [ear + 3, s.y + 6, edge + 1], BONE);
+            put([ear, s.y + 6, edge - 1], [ear + 2, s.y + 7, edge + 1], STONE_D);
+        }
+    }
+    g
+}
+
+fn quad_tail(q: &Quad) -> Grid {
+    let t = q.tail.unwrap_or([1, 1, 1]);
+    let s = IVec3::from_array(t) * FINE;
+    let colour = if q.wool { WOOL } else { q.fur };
+    model(s.to_array(), |x, y, z| {
+        let c = IVec3::new(x, y, z);
+        if q.fur == PINK {
+            // One curl.
+            let (u, v) = (x as f32 - 2.5, y as f32 - 2.5);
+            let ring = (1.6..=3.1).contains(&u.hypot(v)) && !(x > 3 && y < 2);
+            return if ring && (1..3).contains(&z) { PINK } else { 0 };
+        }
+        if t[1] > t[0] {
+            // A cow's: thin, with a tuft.
+            let tuft = y < 9;
+            return if tuft && inside(c, IVec3::new(s.x, 9, s.z), 2, 1) {
+                BLACK
+            } else if !tuft && (2..4).contains(&x) && (2..4).contains(&z) {
+                colour
+            } else {
+                0
+            };
+        }
+        if !inside(c, s, 1, 1) {
+            0
+        } else if x < 5 && q.belly != q.fur && !q.wool {
+            q.belly
+        } else {
+            colour
+        }
+    })
+}
+
 fn quad(name: &str, q: &Quad, action: Action) -> CharacterAsset {
     let [bl, bh, bw] = q.body;
-    let [hl, hh, hw] = q.head;
+    let [hl, hh, _] = q.head;
     let [lw, lh, ld] = q.leg;
     let body_y = m(lh) + m(bh) / 2.0 - m(1);
     let mut parts_list = vec![
@@ -714,94 +917,25 @@ fn quad(name: &str, q: &Quad, action: Action) -> CharacterAsset {
         parts_list.push(part(name, "tail", Some("body"), [-m(bl) / 2.0, m(bh) * 0.3, 0.0], off));
     }
 
-    let body = model(q.body, |x, y, z| {
-        if q.wool {
-            return WOOL;
-        }
-        if y == 0 && (2..bw - 2).contains(&z) {
-            return q.belly;
-        }
-        if q.spots && noise(x / 5, y / 4, z / 5, 17) < 0.35 {
-            return BLACK;
-        }
-        if y == bh - 1 && q.fur == FUR_G {
-            return q.accent;
-        }
-        q.fur
-    });
-    let mut head = model(q.head, |x, y, z| {
-        let skull = x < hl - q.snout || (y < hh * 2 / 3 && (z >= hw / 4 && z < hw - hw / 4));
-        if !skull {
-            return 0;
-        }
-        let tip = x == hl - 1;
-        if tip && y >= hh / 3 && y < hh * 2 / 3 && (z == hw / 2 - 1 || z == hw / 2) {
-            return if q.fur == PINK { RED } else { BLACK };
-        }
-        let eye_x = hl - q.snout - 2;
-        if (z == 0 || z == hw - 1) && (x == eye_x || x == eye_x - 1) && y == hh * 2 / 3 {
-            return BLACK;
-        }
-        if q.wool && x < hl - q.snout && y >= hh - 2 {
-            return WOOL;
-        }
-        if q.wool {
-            q.accent
-        } else if y == 0 && x >= hl - q.snout {
-            q.belly
-        } else {
-            q.fur
-        }
-    });
-    // Ears, and horns for cows.
-    let mut head_big = Grid::new(hl, hh + 4, hw + 2);
-    head_big.each(|x, y, z, _| {
-        if y < hh && (1..=hw).contains(&z) {
-            head.get(x, y, z - 1)
-        } else {
+    let mut parts = vec![(format!("{name}_body"), quad_body(q)), (format!("{name}_head"), quad_head(q))];
+    // The head's grid has room for ears: 4 more up and 1 to each side.
+    parts_list[1].offset[1] += m(2);
+    let leg = model(q.leg.map(|n| n * FINE), |x, y, z| {
+        if !inside(IVec3::new(x, y, z), IVec3::from_array(q.leg) * FINE, 1, 0) {
             0
-        }
-    });
-    let ear_x = (hl - q.snout - 4).max(0);
-    for z in [1, hw] {
-        match q.ears {
-            Ears::Pointy => {
-                head_big.fill([ear_x, hh, z], [ear_x + 2, hh + 3, z + 1], q.fur);
-                head_big.set(ear_x, hh + 3, z, q.accent);
-            }
-            Ears::Floppy => {
-                let side = if z == 1 { 0 } else { hw + 1 };
-                head_big.fill(
-                    [ear_x, hh - 4, side],
-                    [ear_x + 3, hh, side + 1],
-                    if q.wool { q.accent } else { q.fur },
-                );
-            }
-        }
-        if q.horns {
-            let side = if z == 1 { 0 } else { hw + 1 };
-            head_big.fill([ear_x + 3, hh, side], [ear_x + 4, hh + 4, side + 1], BONE);
-        }
-    }
-    head = head_big;
-    let leg = model(q.leg, |_, y, _| {
-        if y < 2 {
-            if q.wool { BLACK } else { q.accent }
+        } else if y < 4 {
+            q.feet
         } else if q.wool {
             q.accent
         } else {
             q.fur
         }
     });
-    let mut parts = vec![(format!("{name}_body"), body), (format!("{name}_head"), head)];
-    // The head grid grew 4 up and 2 across: keep its face where it was.
-    parts_list[1].offset[1] += m(2);
     for l in ["leg_fl", "leg_fr", "leg_bl", "leg_br"] {
         parts.push((format!("{name}_{l}"), leg.clone()));
     }
-    if let Some(t) = q.tail {
-        let g = model(t, |x, _, _| if x == 0 && t[0] > 4 { q.belly } else { q.fur });
-        parts.push((format!("{name}_tail"), g));
+    if q.tail.is_some() {
+        parts.push((format!("{name}_tail"), quad_tail(q)));
     }
 
     let mut clips = BTreeMap::new();
@@ -939,23 +1073,66 @@ fn quad(name: &str, q: &Quad, action: Action) -> CharacterAsset {
         parts: parts_list,
         clips,
     };
-    CharacterAsset { rig, parts, detail: 2 }
+    CharacterAsset { rig, parts, detail: 4 }
 }
 
 fn chicken(name: &str) -> CharacterAsset {
     let leg_h = 6;
-    let mut body = Grid::new(12, 10, 9);
-    body.ball([6.0, 5.0, 4.5], [6.0, 4.8, 4.4], WHITE);
-    body.line2([1.5, 5.0, 4.5], [0.0, 9.5, 4.5], 2.6, 1.2, WHITE);
-    let mut head = Grid::new(7, 9, 5);
-    head.fill([0, 0, 0], [5, 7, 5], WHITE);
-    head.fill([5, 3, 1], [7, 5, 4], ORANGE);
-    head.fill([1, 7, 1], [4, 9, 4], BRIGHT_RED);
-    head.fill([4, 1, 2], [6, 3, 3], BRIGHT_RED);
-    head.set(3, 5, 0, BLACK);
-    head.set(3, 5, 4, BLACK);
-    let leg = model([2, leg_h, 2], |_, _, _| ORANGE);
-    let wing = model([8, 5, 1], |x, _, _| if x < 2 { PAPER } else { WHITE });
+    // Grids of [`FINE`] voxels to the unit.
+    let size = IVec3::new(24, 20, 18);
+    let body = model(size.to_array(), |x, y, z| {
+        let c = IVec3::new(x, y, z);
+        let trunk = x >= 4 && inside(c - IVec3::X * 4, IVec3::new(18, 14, 18), 3, 3);
+        // The tail stands up in three steps.
+        let tail = aside(z, 18) < 4 && x < 9 && y >= 7 && y < 20 - x.max(2) && x + y > 9;
+        if trunk {
+            WHITE
+        } else if tail {
+            if x < 2 { PAPER } else { WHITE }
+        } else {
+            0
+        }
+    });
+    let head = model([14, 18, 10], |x, y, z| {
+        let c = IVec3::new(x, y, z);
+        let side = aside(z, 10);
+        if inside(c, IVec3::new(10, 14, 10), 2, 1) {
+            let eye = (8..11).contains(&y) && (side == 4 && (5..8).contains(&x) || x == 9 && side == 3);
+            return match () {
+                _ if eye && y == 10 && x == 5 => WHITE,
+                _ if eye => BLACK,
+                _ => WHITE,
+            };
+        }
+        // Beak, wattle and comb.
+        if (10..14).contains(&x) && (5..9).contains(&y) && side < 3 - (x - 10) / 2 && y - 5 <= 13 - x + 1 {
+            return if y == 6 { WOOD_L } else { ORANGE };
+        }
+        if (9..12).contains(&x) && (1..5).contains(&y) && side < 1 + (y < 4) as i32 {
+            return BRIGHT_RED;
+        }
+        let comb = [2, 3, 1, 4, 3, 1, 3, 2];
+        if side < 1 && (1..9).contains(&x) && y >= 14 && y < 14 + comb[x as usize - 1] {
+            return BRIGHT_RED;
+        }
+        0
+    });
+    let leg = model([4, leg_h * FINE, 4], |x, y, z| {
+        let shin = (1..3).contains(&x) && (1..3).contains(&z);
+        let toes = y < 2 && (x > 0 && z != 1 || shin);
+        if shin || toes { ORANGE } else { 0 }
+    });
+    let wing = model([16, 10, 2], |x, y, z| {
+        // Shorter below and behind, with a darker edge of feathers.
+        let low = (12 - x).max(0) / 3 + (x > 12) as i32;
+        if y < low || !inside(IVec3::new(x, y, 1), IVec3::new(16, 10, 3), 0, 1) || z > 1 {
+            0
+        } else if y < low + 2 {
+            PAPER
+        } else {
+            WHITE
+        }
+    });
     let body_y = m(leg_h) + m(10) / 2.0 - m(1);
     let parts_list = vec![
         part(name, "body", None, [0.0, body_y, 0.0], [0.0, 0.0, 0.0]),
@@ -1071,27 +1248,38 @@ fn chicken(name: &str) -> CharacterAsset {
         parts: parts_list,
         clips,
     };
-    CharacterAsset { rig, parts, detail: 2 }
+    CharacterAsset { rig, parts, detail: 4 }
 }
 
 fn slime(name: &str) -> CharacterAsset {
-    let mut body = Grid::new(20, 16, 20);
-    body.ball([10.0, 6.0, 10.0], [9.8, 10.0, 9.8], SLIME);
-    body.fill([0, 0, 0], [20, 1, 20], 0);
-    body.ball([10.0, 5.0, 10.0], [9.6, 5.0, 9.6], SLIME);
-    body.paint(|x, y, z, c| {
-        let eye = x >= 18 && y == 9 && (z == 6 || z == 7 || z == 12 || z == 13);
-        let mouth = x >= 18 && y == 5 && (8..12).contains(&z);
-        if eye || mouth {
-            BLACK
-        } else if y > 11 && noise(x, y, z, 2) < 0.2 {
+    // A soft block, a little narrower at the top.
+    let size = IVec3::new(40, 30, 40);
+    let body = model(size.to_array(), |x, y, z| {
+        let less = (y - 18).max(0) / 3 + (y < 2) as i32;
+        let c = IVec3::new(x - less, y, z - less);
+        if !inside(c, IVec3::new(size.x - 2 * less, size.y, size.z - 2 * less), 6, 3) {
+            return 0;
+        }
+        let side = aside(z, size.z);
+        if x >= size.x - 2 {
+            let eye = (6..11).contains(&side) && (14..20).contains(&y);
+            if eye {
+                return if side >= 9 && y >= 17 { WHITE } else { BLACK };
+            }
+            if (8..10).contains(&y) && side < 5 || y == 10 && side == 5 {
+                return BLACK;
+            }
+        }
+        // Light on its upper edge, and bubbles.
+        let bubble = |a: i32, b: i32, r: i32| (y - a).pow(2) + (x - b).pow(2) <= r * r;
+        if y >= size.y - 2 || (side >= 18 && (bubble(20, 12, 3) || bubble(9, 24, 2))) {
             SLIME_L
         } else {
-            c
+            SLIME
         }
     });
     let body = body.trimmed();
-    let h = m(body.size.y);
+    let h = m(body.size.y) / FINE as f64;
     let parts_list = vec![part(name, "body", None, [0.0, h / 2.0, 0.0], [0.0, 0.0, 0.0])];
     let hop = |len: f64, up: f64| {
         vec![
@@ -1155,6 +1343,6 @@ fn slime(name: &str) -> CharacterAsset {
     CharacterAsset {
         rig,
         parts: vec![(format!("{name}_body"), body)],
-        detail: 2,
+        detail: 4,
     }
 }

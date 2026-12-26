@@ -259,8 +259,6 @@ pub fn strands(name: &str) -> Option<LibStrands> {
     match name {
         "lib_leaf" | "lib_leaf_autumn" | "lib_leaf_light" | "lib_leaf_red" | "lib_leaf_yellow" => s("leaves", 0.1, 0.05, 1.0, 0.4),
         "lib_leaf_dark" => s("leaves", 0.12, 0.03, 1.4, 0.3),
-        "lib_wool" => s("fur", 0.03, 0.006, 0.8, 0.2),
-        "lib_fur_grey" | "lib_fur_brown" | "lib_fur_white" | "lib_fur_dark" => s("fur", 0.03, 0.0028, 1.2, 0.8),
         "lib_hay" => s("fur", 0.07, 0.005, 0.25, 0.3),
         "lib_moss" => s("fur", 0.02, 0.005, 0.5, 0.3),
         _ => None,
@@ -450,13 +448,11 @@ mod tests {
                         assert!(g.count() > 0, "{n}");
                         assert!(g.voxels.iter().all(|&v| v == 0 || colour(v).is_some()), "{n}");
                     }
-                    // Fur may grow on an animal; people are drawn in clean
-                    // lines and nothing grows on them.
-                    let person = ch.parts.iter().any(|p| p.0.ends_with("_arm_l"));
+                    // Characters are drawn in clean lines: nothing grows on
+                    // them.
                     for (n, g) in &ch.parts {
                         for m in g.voxels.iter().filter_map(|v| colour(*v)) {
-                            let grows = strands(m.name);
-                            assert!(grows.is_none_or(|s| s.kind == "fur" && !person), "{n} wears {}", m.name);
+                            assert!(strands(m.name).is_none(), "{n} wears {}", m.name);
                         }
                     }
                     assert!(ch.rig.clips.contains_key("idle") && ch.rig.clips.contains_key("walk"), "{}", e.name);
