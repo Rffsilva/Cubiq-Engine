@@ -799,13 +799,17 @@ impl Sim {
                 events.push(SimEvent::Impact { entity: cur.0, speed: dv });
             }
         }
-        for ev in &mut events {
-            if let SimEvent::Impact { entity, .. } = ev
-                && let Some((of, _)) = limb_of(*entity)
-            {
-                *entity = of;
-            }
-        }
+        // A limp figure hits the ground once, not limb by limb.
+        let mut hit: BTreeMap<EntityId, f64> = BTreeMap::new();
+        events.retain(|ev| match ev {
+            SimEvent::Impact { entity, speed } => limb_of(*entity).is_none_or(|(of, _)| {
+                let most = hit.entry(of).or_default();
+                *most = most.max(*speed);
+                false
+            }),
+            _ => true,
+        });
+        events.extend(hit.into_iter().map(|(entity, speed)| SimEvent::Impact { entity, speed }));
         for (id, b) in bodies {
             if let Some((of, n)) = limb_of(id) {
                 if let Some(l) = self.entities.get_mut(&of).and_then(|e| e.limp.as_mut()) {

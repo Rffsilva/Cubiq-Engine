@@ -564,6 +564,10 @@ pub struct EntityLine {
     /// Characters: body size, speeds and movement effects now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<BodyLine>,
+    /// What physics does with it: "1400 kg", "vehicle, 4 of 4 wheels on the
+    /// ground", "hinge 'lid' to box at 45 degrees", "lies limp".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub physics: Vec<String>,
     /// Hidden by a script (`game.hide`): players do not see it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
@@ -2070,6 +2074,7 @@ impl PlaySession {
                     },
                     scale: e.scale,
                     body: BodyLine::of(&self.core.sim, e),
+                    physics: crate::contraption::notes(&self.core.sim, e),
                     hidden: e.hidden(),
                     untouchable: e.hidden() && e.untouchable,
                     attached: e.attached.iter().map(|a| (a.part.clone(), a.model.clone())).collect(),

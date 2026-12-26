@@ -83,6 +83,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "breaking_",
             "break_test",
             "collapse_test",
+            "physics_test",
         ],
     ),
     (

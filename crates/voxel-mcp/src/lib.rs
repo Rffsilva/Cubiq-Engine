@@ -13,6 +13,7 @@ pub mod calllog;
 mod clay_tools;
 pub mod client;
 mod combat_tools;
+mod contraption;
 mod cutscene_tools;
 mod describe_tools;
 mod design_tools;

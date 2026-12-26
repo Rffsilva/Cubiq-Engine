@@ -437,6 +437,7 @@ pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<Str
         }
         out.extend(e.effects.iter().map(|m| super::describe_effect(m, sim.tick)));
     }
+    out.extend(crate::contraption::notes(sim, e));
     if e.hidden() {
         out.push("hidden from players".into());
     }
