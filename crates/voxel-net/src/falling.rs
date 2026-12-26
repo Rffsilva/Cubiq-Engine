@@ -302,13 +302,14 @@ impl Place<'_> {
         stale
     }
 
-    /// Keep the number of bodies bounded: oldest sleeping ones go first.
+    /// Keep the number of loose pieces bounded: oldest sleeping ones go
+    /// first. Things a game gave a body stay.
     pub fn bound_bodies(&mut self) {
         let mut bodies: Vec<_> = self
             .sim
             .entities
             .values()
-            .filter_map(|e| Some((e.body.as_ref().filter(|b| !b.fixed)?, e.id)))
+            .filter_map(|e| Some((e.body.as_ref().filter(|b| !b.fixed && !b.exact)?, e.id)))
             .map(|(b, id)| (!b.sleeping, id))
             .collect();
         if bodies.len() > MAX_BODIES {

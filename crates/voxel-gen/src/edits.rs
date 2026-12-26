@@ -738,6 +738,15 @@ impl EditList {
         }
     }
 
+    /// A list of its own with the same edits.
+    pub(crate) fn copy(&self) -> EditList {
+        let out = EditList::default();
+        if !self.is_empty() {
+            out.extend(self.snapshot());
+        }
+        out
+    }
+
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Acquire)
     }

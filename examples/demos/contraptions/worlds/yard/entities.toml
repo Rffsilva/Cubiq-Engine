@@ -1,0 +1,137 @@
+[[entity]]
+id = 1
+kind = "spawn"
+pos = [0.0, 0.0, 0.0]
+yaw = 0.0
+
+[[entity]]
+id = 2
+kind = "door"
+name = "door"
+pos = [6.0, 0.0, -6.0]
+yaw = 0.0
+model = "door"
+
+[entity.props.body]
+mass = 40
+
+[entity.props.joints]
+at = [-0.5, 0, 0]
+friction = 4
+kind = "hinge"
+limits = [0, 100]
+
+[[entity]]
+id = 3
+kind = "bridge"
+name = "bridge"
+pos = [12.0, -0.2, 0.0]
+yaw = 0.0
+model = "bridge"
+
+[entity.props.body]
+mass = 600
+
+[entity.props.joints]
+at = [-2, 0, 0]
+axis = [0, 0, 1]
+kind = "hinge"
+limits = [0, 80]
+
+[[entity]]
+id = 4
+kind = "prop"
+name = "arm"
+pos = [1.525, 7.0, -14.0]
+yaw = 0.0
+model = "arm"
+
+[entity.props.body]
+mass = 300
+
+[[entity]]
+id = 5
+kind = "prop"
+name = "crate"
+pos = [4.0, 0.0, -14.0]
+yaw = 0.0
+model = "crate"
+
+[entity.props.body]
+mass = 150
+
+[[entity]]
+id = 6
+kind = "prop"
+name = "seesaw"
+pos = [0.0, 0.52, 10.0]
+yaw = 0.0
+model = "plank"
+
+[entity.props.body]
+mass = 40
+
+[entity.props.joints]
+at = [0, 0.05, 0]
+axis = [0, 0, 1]
+kind = "hinge"
+limits = [-20, 20]
+
+[[entity]]
+id = 7
+kind = "prop"
+name = "weight"
+pos = [-1.8, 0.7, 10.0]
+yaw = 0.0
+model = "weight"
+
+[entity.props.body]
+mass = 30
+
+[[entity]]
+id = 8
+kind = "car"
+name = "van"
+pos = [4.0, 0.0, 0.0]
+yaw = 0.0
+rig = "van"
+
+[entity.props.vehicle]
+top_speed = 14
+
+[[entity]]
+id = 9
+kind = "boat"
+name = "raft"
+pos = [-14.0, -0.4, 0.0]
+yaw = 180.0
+model = "raft"
+
+[entity.props.vehicle]
+accel = 3
+kind = "boat"
+top_speed = 5
+
+[[entity]]
+id = 10
+kind = "npc"
+name = "walker_1"
+pos = [22.0, 0.0, 1.0]
+yaw = 180.0
+rig = "player"
+
+[[entity]]
+id = 11
+kind = "npc"
+name = "walker_2"
+pos = [24.0, 0.0, -1.5]
+yaw = 180.0
+rig = "player"
+
+[[entity]]
+id = 12
+kind = "npc"
+name = "walker_3"
+pos = [27.0, 0.0, 0.5]
+yaw = 180.0
+rig = "player"

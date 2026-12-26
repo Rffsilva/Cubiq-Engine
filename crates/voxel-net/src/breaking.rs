@@ -95,8 +95,10 @@ impl Breaks {
 pub struct Rules {
     pub now: Breaking,
     pub ready: Strengths,
-    /// Entities whose `breaks` was wrong: said once.
-    wrong: std::collections::HashSet<EntityId>,
+    /// Entities whose `breaks`, `body` or `joints` was wrong: said once.
+    pub(crate) wrong: std::collections::HashSet<EntityId>,
+    /// Entities whose `joints` are made.
+    pub(crate) joined: std::collections::HashSet<EntityId>,
 }
 
 impl Rules {
@@ -105,6 +107,7 @@ impl Rules {
             now,
             ready,
             wrong: Default::default(),
+            joined: Default::default(),
         }
     }
 }
@@ -528,6 +531,7 @@ impl CoreAccess<'_> {
                 let at = middle(lo, m.size());
                 if let (Some(mut b), Some(left)) = (Body::from_voxels(m.size(), solid, voxel, at), self.sim.entities.get_mut(&id)) {
                     (b.rot, b.vel, b.ang, b.density, b.fixed) = (rot, motion.0, motion.1, body.density, body.fixed);
+                    b.like(body);
                     let size = m.size().as_dvec3() * voxel;
                     left.size = Some(size.to_array());
                     left.model = Some(piece_name(&name, &cut));
@@ -537,6 +541,7 @@ impl CoreAccess<'_> {
                     (b.kin, b.young) = (kin, YOUNG);
                     left.body = Some(Box::new(b));
                     gone = false;
+                    self.sim.joints_moved(id, body.pos - at);
                 }
             }
         }
@@ -569,12 +574,16 @@ impl CoreAccess<'_> {
             let Some(v) = e.props.get(BREAKS) else { continue };
             match &mut e.body {
                 None => {
-                    if e.model.is_some() && e.character.is_none() && !self.breaking.wrong.contains(&e.id) {
+                    if e.model.is_some()
+                        && !e.props.contains_key(crate::bodies::BODY)
+                        && e.character.is_none()
+                        && !self.breaking.wrong.contains(&e.id)
+                    {
                         new.push((e.id, Breaks::read(v)));
                     }
                 }
                 // A script moved it.
-                Some(b) if b.fixed => {
+                Some(b) if b.fixed && e.rot.is_none() => {
                     let turn = DQuat::from_rotation_y(-e.yaw.to_radians());
                     let h = b.size.y as f64 * b.voxel_size * 0.5;
                     b.pos = DVec3::from_array(e.pos) + DVec3::Y * h;
@@ -597,8 +606,11 @@ impl CoreAccess<'_> {
             if !(e.id.0 as u64 + tick).is_multiple_of(4) {
                 continue;
             }
-            let Some(b) = e.body.as_ref().filter(|b| b.fixed) else { continue };
-            let hangs = e.props.get(BREAKS).and_then(|v| Breaks::read(v).ok()).is_some_and(|h| h.hangs);
+            let Some(b) = e.body.as_ref().filter(|b| b.fixed && e.props.contains_key(BREAKS)) else {
+                continue;
+            };
+            let hangs = e.props.contains_key(crate::bodies::BODY);
+            let hangs = hangs || e.props.get(BREAKS).and_then(|v| Breaks::read(v).ok()).is_some_and(|h| h.hangs);
             if !hangs && !stands(sim, world, e.id, b) {
                 fall.push(e.id);
             }

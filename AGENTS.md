@@ -97,6 +97,8 @@ feature an agent should use, consider a task for it.
 (coin hunt, arena, quest village); keep them passing.
 `examples/demos/breakers-yard` shows what blows break and what never
 breaks: `cubiq play examples/demos/breakers-yard`.
+`examples/demos/contraptions` shows joints, vehicles and ragdolls
+(solver: `crates/voxel-sim/src/solver.rs`; try one with `physics_test`).
 
 New behaviour needs new tests. Prefer tests through the public surface: a
 `Session` call, an MCP tool call, or the `cubiq` program.
@@ -146,7 +148,7 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-net` | Game server and predicting clients; the wire protocol (`src/proto.rs`, bump `VERSION` when it changes) |
 | `voxel-sim` | Game simulation: entities, fixed tick, character controller, voxel collision |
 | `voxel-core` | Coordinates, byte formats, materials, presets, pool allocators |
-| `voxel-gen` | World generators and the chunk builder |
+| `voxel-gen` | World generators and the chunk builder; `src/places/` puts villages, roads, rivers and dungeons into the land by rules (integer hashing and plain float arithmetic only, so every computer gets the same world) |
 | `voxel-stream` | Clipmap streaming: workers, priorities, uploads, eviction |
 | `voxel-render` | wgpu device, GPU pools, WGSL shaders, frame passes |
 | `voxel-trace-cpu` | CPU reference tracer the GPU is tested against |

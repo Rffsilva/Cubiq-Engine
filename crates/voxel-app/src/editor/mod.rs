@@ -2250,6 +2250,14 @@ impl EditorApp {
             }
             self.st.materials = s.materials().list();
         }
+        // The view turns with the vehicle one sits in.
+        if game.shown && !watching {
+            let now = game.now();
+            let turn = game.client.core.seat_turn(now);
+            if let Some(g) = &mut self.gfx {
+                g.eng.camera.yaw += turn.to_radians() as f32;
+            }
+        }
         // The camera between ticks, easing into the game's changes.
         let drawn = (game.shown && !watching).then(|| {
             let now = game.now();
@@ -2820,8 +2828,10 @@ impl EditorApp {
                 return;
             }
         };
-        let materials = self.handle.call(|s| Ok(s.materials().clone())).unwrap_or_default();
-        match voxel_api::generators::build(&w.generator, &params, &materials) {
+        let id = w.generator.clone();
+        let built = self.handle.call(move |s| s.build_generator(&id, &params));
+        let w = &mut self.st.worlds_ui;
+        match built {
             Ok((generator, _)) => {
                 w.error = None;
                 let first = !w.previewing;

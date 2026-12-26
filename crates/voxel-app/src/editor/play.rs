@@ -17,7 +17,7 @@ use voxel_net::proto::Action;
 use voxel_net::server::{GameServer, ServerConfig};
 use voxel_render::ObjectInstance;
 
-use voxel_api::session::act::{Actor, Cast, act};
+use voxel_api::session::act::{Actor, CUBE, Cast, act, moving};
 
 use super::figures::{Animators, ModelRef, RigCache, carried, figure_carrying};
 
@@ -584,6 +584,10 @@ impl Play {
         let mut out = Vec::new();
         for e in self.drawn(now).into_iter().filter(|e| e.collapse.is_none()) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
+            if let Some(d) = &e.drawn {
+                out.extend(d.extras.iter().map(|x| x.model.clone()));
+                out.extend(d.ropes.iter().map(|r| format!("{CUBE}{}", r.made_of)));
+            }
             match self.rig(&e) {
                 // A smooth person is drawn instead of these.
                 Some(rig) if rig.smooth.is_some() => {}
@@ -624,6 +628,20 @@ impl Play {
                 .is_some_and(|a| !a.keeps(e.id, e.rig.is_some() || e.player.is_some()));
             let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
             let feet = DVec3::from_array(e.pos);
+            if let Some(d) = e.drawn.as_ref().filter(|_| !gone) {
+                let turn = e.rot.map_or(rot, |q| glam::DQuat::from_array(q).normalize());
+                for x in moving(d, feet, turn, e.scale.unwrap_or(1.0)) {
+                    if let Some((id, vs, _)) = model(&x.model) {
+                        out.push(ObjectInstance {
+                            model: id,
+                            position: x.position,
+                            rotation: x.rotation,
+                            voxel_size: vs * x.scale,
+                            warp: x.warp,
+                        });
+                    }
+                }
+            }
             if let Some(rig) = self.rig(&e) {
                 seen.insert(e.id);
                 let local = self.pose_of(&e, &rig, t);

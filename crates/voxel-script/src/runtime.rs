@@ -23,6 +23,7 @@ use crate::trace::{self, Tracer};
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 mod acting;
+mod bodies;
 mod combat;
 mod flares;
 mod friends;
@@ -1058,7 +1059,39 @@ impl ScriptRules {
                         }
                     }
                 }
-                SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
+                SimEvent::JointBroke { joint, name, a, b, pos } => {
+                    let info = |lua: &Lua| -> mlua::Result<Table> {
+                        let t = lua.create_table()?;
+                        t.raw_set("id", *joint)?;
+                        t.raw_set("name", name.as_str())?;
+                        t.raw_set("a", a.0)?;
+                        t.raw_set("b", b.map(|b| b.0))?;
+                        t.raw_set("pos", pos_table(lua, *pos)?)?;
+                        Ok(t)
+                    };
+                    for (s, f) in self.handlers("joint_broke") {
+                        match info(&self.lua) {
+                            Ok(t) => self.call(ac, &s, &f, t, &format!("'joint_broke' of '{name}'")),
+                            Err(e) => self.failed(ac, &s, &e),
+                        }
+                    }
+                }
+                SimEvent::Impact { entity, speed } => {
+                    for (s, f) in self.handlers("impact") {
+                        self.call(ac, &s, &f, (entity.0, *speed), "'impact'");
+                    }
+                }
+                SimEvent::GotUp { entity } => {
+                    for (s, f) in self.handlers("got_up") {
+                        self.call(ac, &s, &f, entity.0, "'got_up'");
+                    }
+                }
+                SimEvent::RunInto { entity, by, speed } => {
+                    for (s, f) in self.handlers("run_into") {
+                        self.call(ac, &s, &f, (entity.0, by.0, *speed), "'run_into'");
+                    }
+                }
+                SimEvent::FellOut { .. } => {}
                 SimEvent::Action { entity, which, aim, from } => self.on_action(ac, *entity, *which, *aim, *from),
                 SimEvent::Pointer { entity, pointer } => self.on_pointer(ac, *entity, pointer),
                 SimEvent::Control { entity, name, down } => {
@@ -2112,6 +2145,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 hidden_until: None,
                 untouchable: false,
                 attached: Vec::new(),
+                seat: None,
+                limp: None,
             });
             Ok(id.0)
         })?,
@@ -2189,6 +2224,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (id, pos, yaw): (u32, Value, Option<f64>)| {
             let p = vec3(&pos, "game.move: pos")?;
             let mut a = ac.borrow_mut();
+            if a.sim.move_limp(EntityId(id), p) {
+                return Ok(());
+            }
             let e = a
                 .sim
                 .entities
@@ -2197,6 +2235,14 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             e.pos = p.to_array();
             if let Some(y) = yaw.filter(|y| y.is_finite()) {
                 e.yaw = y;
+            }
+            if let Some(b) = e.body.as_mut().filter(|_| e.rot.is_some() || e.rig.is_some()) {
+                let rot = yaw.map_or(b.rot, voxel_sim::exact::facing);
+                b.place(p, rot);
+                (b.vel, b.ang) = (DVec3::ZERO, DVec3::ZERO);
+                if e.rot.is_some() {
+                    e.rot = Some(rot.to_array());
+                }
             }
             if let Some(c) = e.character.as_mut() {
                 c.pos = p.to_array();
@@ -2207,20 +2253,30 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "impulse",
-        scope.create_function(move |_, (id, j): (u32, Value)| {
+        scope.create_function(move |_, (id, j, at): (u32, Value, Value)| {
             let j = vec3(&j, "game.impulse: push")?;
+            let at = if at.is_nil() { None } else { Some(vec3(&at, "game.impulse: at")?) };
             let mut a = ac.borrow_mut();
             let e = a
                 .sim
                 .entities
                 .get_mut(&EntityId(id))
                 .ok_or_else(|| rt_err(format!("game.impulse: there is no entity {id}")))?;
+            if let Some(l) = &mut e.limp {
+                l.impulse(j, at);
+                return Ok(l.mass());
+            }
             match e.body.as_mut() {
                 Some(b) => {
-                    b.impulse(j);
+                    match at {
+                        Some(p) => b.impulse_at(j, p),
+                        None => b.impulse(j),
+                    }
                     Ok(b.mass())
                 }
-                None => Err(rt_err(format!("game.impulse: entity {id} has no physics body"))),
+                None => Err(rt_err(format!(
+                    "game.impulse: entity {id} has no physics body; give it one with game.set_body({id})"
+                ))),
             }
         })?,
     )?;
@@ -2263,7 +2319,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     Ok(())
                 }
                 None => Err(rt_err(format!(
-                    "game.set_density: entity {id} has no physics body (only debris floats or sinks; characters always float)"
+                    "game.set_density: entity {id} has no physics body (debris has one, and what game.set_body gave one; characters always float)"
                 ))),
             }
         })?,
@@ -2488,6 +2544,73 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (x, z): (f64, f64)| {
             let a = ac.borrow();
             a.session.biome_at(x, z).map_err(|e| rt_err(format!("game.biome: {}", e.message)))
+        })?,
+    )?;
+    // Working out places the first time takes a moment, and is the
+    // engine's time, not the script's. Worlds without places have none.
+    set(
+        "places",
+        scope.create_function(move |lua, (x, z, opts): (f64, f64, Option<Value>)| {
+            let a = ac.borrow();
+            #[derive(Default, serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Opts {
+                kind: Option<String>,
+                style: Option<String>,
+                within: Option<f64>,
+                limit: Option<usize>,
+                #[serde(default)]
+                detail: bool,
+            }
+            let o: Opts = match opts {
+                None | Some(Value::Nil) => Opts::default(),
+                Some(v) => lua
+                    .from_value(v)
+                    .map_err(|e| rt_err(format!("game.places: {e}; opts are kind, style, within, limit, detail")))?,
+            };
+            if a.session.places().is_err() {
+                return Ok(Value::Table(lua.create_table()?));
+            }
+            let q = voxel_api::places::FindPlaces {
+                at: [x, z],
+                kind: o.kind,
+                style: o.style,
+                within_m: o.within,
+                limit: o.limit,
+                detail: o.detail,
+            };
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.places_find(&q));
+            let r = r.map_err(|e| rt_err(format!("game.places: {e}")))?;
+            in_script(lua, &r.found)
+        })?,
+    )?;
+    set(
+        "place",
+        scope.create_function(move |lua, id: String| {
+            let a = ac.borrow();
+            if a.session.places().is_err() {
+                return Ok(Value::Nil);
+            }
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.place(&id));
+            match r.map_err(|e| rt_err(format!("game.place: {e}")))? {
+                Some(p) => in_script(lua, &p),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+    set(
+        "roads",
+        scope.create_function(move |lua, (x, z, within): (f64, f64, Option<f64>)| {
+            let a = ac.borrow();
+            if a.session.places().is_err() {
+                return Ok(Value::Table(lua.create_table()?));
+            }
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.roads_near([x, z], within.unwrap_or(200.0)));
+            let r = r.map_err(|e| rt_err(format!("game.roads: {e}")))?;
+            in_script(lua, &r)
         })?,
     )?;
     set(
@@ -3239,6 +3362,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     marks::bind(scope, this, ac)?;
     flares::bind(scope, this, ac)?;
     acting::bind(scope, this, ac)?;
+    bodies::bind(scope, this, ac)?;
     friends::bind(scope, this, ac)?;
     time::bind(scope, this, ac)?;
     set(
@@ -3582,4 +3706,34 @@ fn play_options(opts: Option<Table>) -> mlua::Result<PlayOptions> {
         }
     }
     Ok(out)
+}
+/// Data from the engine as scripts know it: positions and sizes as
+/// {x, y, z}, not as lists.
+fn in_script(lua: &Lua, v: &impl serde::Serialize) -> mlua::Result<Value> {
+    use serde_json::Value as Json;
+    fn point(v: &mut Json) {
+        if let Json::Array(a) = v
+            && let [x, y, z] = &a[..]
+        {
+            *v = serde_json::json!({"x": x, "y": y, "z": z});
+        }
+    }
+    fn walk(v: &mut Json) {
+        match v {
+            Json::Array(a) => a.iter_mut().for_each(walk),
+            Json::Object(o) => {
+                for (k, v) in o.iter_mut() {
+                    match (k.as_str(), &mut *v) {
+                        ("pos" | "door" | "way_in" | "water" | "size", v) => point(v),
+                        ("points" | "bridges", Json::Array(a)) => a.iter_mut().for_each(point),
+                        (_, v) => walk(v),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut v = serde_json::to_value(v).map_err(|e| rt_err(e.to_string()))?;
+    walk(&mut v);
+    lua.to_value(&v)
 }

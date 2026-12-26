@@ -437,6 +437,7 @@ pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<Str
         }
         out.extend(e.effects.iter().map(|m| super::describe_effect(m, sim.tick)));
     }
+    out.extend(crate::contraption::notes(sim, e));
     if e.hidden() {
         out.push("hidden from players".into());
     }
@@ -1079,6 +1080,27 @@ impl PlaySession {
                         (true, _) => format!("{what} at x {:.0}, z {:.0} lies in rubble", c[0], c[1]),
                         (_, true) => format!("you brought down {what} at x {:.0}, z {:.0}: it falls now", c[0], c[1]),
                         _ => format!("{what} at x {:.0}, z {:.0} comes down", c[0], c[1]),
+                    })
+                }
+                SimEvent::JointBroke { name, a, .. } => {
+                    let what = if name.is_empty() {
+                        "a joint".into()
+                    } else {
+                        format!("the joint '{name}'")
+                    };
+                    Some(format!("{what} of {} was pulled apart", self.entity_name(a.0)))
+                }
+                SimEvent::GotUp { entity } => Some(if me_is(entity) {
+                    "you are on your feet again".into()
+                } else {
+                    format!("{} got up", self.entity_name(entity.0))
+                }),
+                SimEvent::RunInto { entity, by, speed } => {
+                    let by = self.entity_name(by.0);
+                    Some(if me_is(entity) {
+                        format!("{by} ran into you at {speed:.1} m/s")
+                    } else {
+                        format!("{by} ran into {} at {speed:.1} m/s", self.entity_name(entity.0))
                     })
                 }
                 SimEvent::BrokeOff { voxels, .. } => Some(format!("a piece of the world broke off ({voxels} voxels)")),

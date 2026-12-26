@@ -164,6 +164,8 @@ pub struct ClientCore {
     pub stats: ClientStats,
     out: Vec<ClientMsg>,
     look: (f64, f64),
+    /// Where the seat faced when [`ClientCore::seat_turn`] was last asked.
+    seat_yaw: Option<f64>,
 }
 
 impl ClientCore {
@@ -255,6 +257,7 @@ impl ClientCore {
             stats: ClientStats::default(),
             out: Vec::new(),
             look: (0.0, 0.0),
+            seat_yaw: None,
         }
     }
 
@@ -755,7 +758,8 @@ impl ClientCore {
         let dt = self.shown.at.map_or(0.0, |t| (now - t).clamp(0.0, 0.25));
         self.shown.at = Some(now);
         let cam = self.first_person.camera.clone();
-        let eye = self.drawn_eye();
+        let seated = self.seat(now).zip(self.params.seat);
+        let eye = seated.map_or_else(|| self.drawn_eye(), |((at, _), s)| at + DVec3::Y * s.eye);
         let mut pos = match cam.at {
             Some(at) => DVec3::from_array(at),
             None => eye,
@@ -925,14 +929,74 @@ impl ClientCore {
         }
         v.pos = self.drawn_feet().to_array();
         v.yaw = self.look.0;
+        if self.params.seat.as_ref().is_some_and(|s| s.on == self.entity)
+            && let Some(limp) = self.view_of(now, |id| id == self.entity).pop()
+        {
+            return Some(limp);
+        }
+        if let Some((at, turn)) = self.seat(now) {
+            v.pos = at.to_array();
+            v.yaw = voxel_sim::exact::heading(turn).0;
+            v.pitch = self.look.1;
+            return Some(v);
+        }
         v.pitch = self.look.1;
         Some(v)
+    }
+
+    /// Where the seat of the own player is drawn and how it is turned, when
+    /// it sits on something (`game.sit`). `now`: as for [`Self::view`].
+    pub fn seat(&self, now: f64) -> Option<(DVec3, glam::DQuat)> {
+        let s = self.params.seat.as_ref()?;
+        let on = self.view_of(now, |id| id == s.on).pop()?;
+        let turn = turn_of(&on);
+        let at = DVec3::from_array(on.pos) + turn * DVec3::from_array(s.at);
+        Some((at, turn * voxel_sim::exact::facing(s.yaw)))
+    }
+
+    /// Degrees the seat turned since this was asked last: the view turns
+    /// with a vehicle.
+    pub fn seat_turn(&mut self, now: f64) -> f64 {
+        let turns = self.params.seat.as_ref().is_some_and(|s| s.turns);
+        let yaw = self.seat(now).filter(|_| turns).map(|s| voxel_sim::exact::heading(s.1).0);
+        let Some(is) = yaw else {
+            self.seat_yaw = None;
+            return 0.0;
+        };
+        // Getting in turns the view the way the seat faces.
+        let was = self.seat_yaw.replace(is).unwrap_or(self.look.0);
+        (is - was + 540.0).rem_euclid(360.0) - 180.0
+    }
+
+    /// What it sits on: how it faces, degrees, and how fast it goes that
+    /// way, m/s, as last heard.
+    pub fn driving(&self) -> Option<(f64, f64)> {
+        let s = self.params.seat.as_ref().filter(|s| s.drives)?;
+        let find = |n: &Snap| n.entities.iter().find(|e| e.id == s.on).cloned();
+        let last = self.snaps.back()?;
+        let now = find(last)?;
+        let turn = turn_of(&now);
+        let speed = self
+            .snaps
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|n| Some((n.tick, find(n)?)))
+            .map_or(0.0, |(t, was)| {
+                let far = DVec3::from_array(now.pos) - DVec3::from_array(was.pos);
+                far.dot(turn * DVec3::X) / ((last.tick - t).max(1) as f64 * DT)
+            });
+        Some((voxel_sim::exact::heading(turn).0, speed))
     }
 
     /// Everyone else, interpolated a little in the past ([`INTERP_DELAY`], more on a
     /// bad connection) on the server's
     /// clock. Own player excluded.
     pub fn view(&self, now: f64) -> Vec<EntityView> {
+        self.view_of(now, |id| id != self.entity)
+    }
+
+    fn view_of(&self, now: f64, whom: impl Fn(u32) -> bool) -> Vec<EntityView> {
         let Some(clock) = self.clock else {
             return Vec::new();
         };
@@ -951,7 +1015,6 @@ impl ClientCore {
                 break;
             }
         }
-        let own = self.entity;
         // Platforms are drawn where the own player's prediction has
         // them (ahead of the updates, not behind), so the player stands
         // still on one that carries them.
@@ -974,14 +1037,14 @@ impl ClientCore {
                 let newest = &self.snaps[n - 1];
                 let oldest = &self.snaps[0];
                 let s = if t < tick_t(oldest) { oldest } else { newest };
-                s.entities.iter().filter(|e| e.id != own).cloned().map(fly).map(ride).collect()
+                s.entities.iter().filter(|e| whom(e.id)).cloned().map(fly).map(ride).collect()
             }
             Some((a, b)) => {
                 let span = tick_t(b) - tick_t(a);
                 let f = if span > 0.0 { (t - tick_t(a)) / span } else { 1.0 };
                 b.entities
                     .iter()
-                    .filter(|e| e.id != own)
+                    .filter(|e| whom(e.id))
                     .map(
                         |eb| match a.entities.binary_search_by_key(&eb.id, |x| x.id).ok().map(|i| &a.entities[i]) {
                             Some(ea) if eb.flight.is_none() => {
@@ -992,6 +1055,12 @@ impl ClientCore {
                                 let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
                                 v.yaw = ea.yaw + dy * f;
                                 v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
+                                if let (Some(b), Some(a)) = (&mut v.rot, ea.rot) {
+                                    *b = voxel_sim::drawn::turn_between(a, *b, f);
+                                }
+                                if let (Some(b), Some(a)) = (&mut v.drawn, &ea.drawn) {
+                                    b.between(a, f);
+                                }
                                 // A clip put on, held or let go in between.
                                 if !began(&eb.anim, t) {
                                     v.anim = ea.anim.clone();
@@ -1033,6 +1102,16 @@ impl ClientCore {
     /// The last direction the player looked (degrees).
     pub fn look(&self) -> (f64, f64) {
         self.look
+    }
+}
+
+/// How a thing is turned, leaning and all.
+fn turn_of(e: &EntityView) -> glam::DQuat {
+    let q = glam::DQuat::from_array;
+    match (e.rot, e.drawn.as_ref().and_then(|d| d.lean)) {
+        (Some(r), _) => q(r).normalize(),
+        (None, Some(l)) => voxel_sim::exact::facing(e.yaw) * q(l).normalize(),
+        _ => voxel_sim::exact::facing(e.yaw),
     }
 }
 

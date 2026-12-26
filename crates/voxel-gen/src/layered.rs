@@ -16,6 +16,8 @@
 //! The spec is generic over how materials are named: the command layer
 //! takes names ("rock"), resolves them, and hands this module ids.
 
+use std::sync::Arc;
+
 use glam::{DVec3, IVec3, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -24,8 +26,10 @@ use voxel_core::format::cell512;
 use voxel_core::materials::id;
 use voxel_core::{ChunkCoord, LevelIndex};
 
+use crate::edits::{Edit, EditMode, Placement, Shape};
 use crate::noise::{GRAD_BOUND, cell_hash2, noise2, noise3, rand01};
-use crate::{Field, Region, VoxelBox};
+use crate::places::{Models, Near, Places, PlacesSpec, Shaped, Shared};
+use crate::{EditList, Field, Region, VoxelBox};
 
 /// How one height layer shapes the ground.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -165,6 +169,14 @@ pub enum ScatterShape<M> {
         radius_m: f32,
         material: M,
     },
+    /// Prefabs of the project, each time one of them, turned any of the
+    /// four ways: trees, bushes, boulders, ruins (`layered` worlds only).
+    Prefab {
+        prefabs: Vec<String>,
+        /// How deep it sits in the ground.
+        #[serde(default)]
+        sink_m: f32,
+    },
 }
 
 fn tree_h() -> f32 {
@@ -237,6 +249,14 @@ pub struct LayeredSpec<M> {
     pub shore: Option<M>,
     #[serde(default)]
     pub scatter: Vec<Scatter<M>>,
+    /// Villages, roads, rivers and dungeons, put into the land by rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<PlacesSpec<M>>,
+    /// The prefabs the rules name.
+    #[serde(skip)]
+    pub models: Models,
+    #[serde(skip)]
+    pub shared: Shared,
 }
 
 fn biome_scale() -> f32 {
@@ -291,6 +311,7 @@ impl<M> LayeredSpec<M> {
                     radius_m,
                     material: f(&format!("{p}.material"), material)?,
                 },
+                ScatterShape::Prefab { prefabs, sink_m } => ScatterShape::Prefab { prefabs, sink_m },
             };
             scatter.push(Scatter {
                 shape,
@@ -310,7 +331,32 @@ impl<M> LayeredSpec<M> {
             shore_below_m: self.shore_below_m,
             shore: self.shore.map(|m| f("shore", m)).transpose()?,
             scatter,
+            places: self
+                .places
+                .map(|p| p.map_materials(|at, m| f(&format!("places.{at}"), m)))
+                .transpose()?,
+            models: self.models,
+            shared: self.shared,
         })
+    }
+
+    /// Every prefab the settings name, with the field that names it.
+    pub fn prefabs(&self) -> Vec<(String, &str)> {
+        let mut out = Vec::new();
+        for (i, s) in self.scatter.iter().enumerate() {
+            if let ScatterShape::Prefab { prefabs, .. } = &s.shape {
+                out.extend(
+                    prefabs
+                        .iter()
+                        .enumerate()
+                        .map(|(k, p)| (format!("scatter[{i}].shape.prefabs[{k}]"), p.as_str())),
+                );
+            }
+        }
+        for (at, p) in self.places.iter().flat_map(|p| p.prefabs()) {
+            out.push((format!("places.{at}"), p));
+        }
+        out
     }
 
     /// Problems that make the spec unusable, as (field, message).
@@ -388,6 +434,14 @@ impl<M> LayeredSpec<M> {
             if !(finite(s.size_variation) && (0.0..=0.9).contains(&s.size_variation)) {
                 return bad(format!("scatter[{i}].size_variation"), "must be 0 to 0.9");
             }
+            if let ScatterShape::Prefab { prefabs, sink_m } = &s.shape {
+                if prefabs.is_empty() || prefabs.len() > 32 {
+                    return bad(format!("scatter[{i}].shape.prefabs"), "needs 1 to 32 prefab names");
+                }
+                if !(finite(*sink_m) && (0.0..=30.0).contains(sink_m)) {
+                    return bad(format!("scatter[{i}].shape.sink_m"), "must be 0 to 30");
+                }
+            }
             let sizes: &[f32] = match &s.shape {
                 ScatterShape::Tree {
                     trunk_height_m,
@@ -396,6 +450,7 @@ impl<M> LayeredSpec<M> {
                     ..
                 } => &[*trunk_height_m, *trunk_radius_m, *crown_radius_m],
                 ScatterShape::Rock { radius_m, .. } => &[*radius_m],
+                ScatterShape::Prefab { .. } => &[],
             };
             if sizes.iter().any(|v| !(finite(*v) && *v > 0.0 && *v <= 40.0)) {
                 return bad(format!("scatter[{i}].shape"), "sizes must be above 0 and at most 40 m");
@@ -405,6 +460,10 @@ impl<M> LayeredSpec<M> {
                     return bad(format!("scatter[{i}].biomes"), "names a biome that does not exist");
                 }
             }
+        }
+        if let Some(p) = &self.places {
+            let names: Vec<String> = self.biomes.iter().map(|b| b.name.clone()).collect();
+            p.check(&names).map_err(|(f, m)| (format!("places.{f}"), m))?;
         }
         Ok(())
     }
@@ -513,6 +572,24 @@ pub fn example() -> LayeredSpec<u16> {
                 size_variation: 0.5,
             },
         ],
+        places: None,
+        models: Models::default(),
+        shared: Shared::default(),
+    }
+}
+
+impl LayeredSpec<u16> {
+    /// The places of a world with this land, set up once for each seed.
+    pub(crate) fn make_places(&self, seed: u32, whole: bool, sea: Option<f32>) -> Option<Arc<Places>> {
+        let rules = self.places.as_ref()?;
+        Some(self.shared.get(seed, || {
+            let mut land = self.clone();
+            land.places = None;
+            land.scatter.clear();
+            land.shared = Shared::default();
+            let land = Layered::with_places(land, seed, None);
+            Places::new(rules.clone(), self.models.clone(), land, seed, whole, sea)
+        }))
     }
 }
 
@@ -542,6 +619,7 @@ pub struct Layered {
     rule_biomes: Vec<Vec<usize>>,
     /// Height bounds asked for without a chunk context (world queries).
     bounds: crate::BoundsCache,
+    places: Option<Arc<Places>>,
 }
 
 /// Ground under one column.
@@ -559,7 +637,21 @@ pub struct LayeredCtx {
     hmin: f32,
     hmax: f32,
     features: Vec<Feature>,
+    /// Only where places shape the land.
+    shaped: Option<Box<ShapedCtx>>,
+    /// Buildings, dungeons and scattered prefabs.
+    edits: EditList,
 }
+
+/// Columns that places changed.
+struct ShapedCtx {
+    columns: Vec<Shaped>,
+    /// Highest thing over each 8 x 8 columns.
+    high: Vec<f32>,
+}
+
+/// Bricks along a chunk.
+const BRICKS: usize = CHUNK_VOXELS as usize / 8;
 
 impl LayeredCtx {
     fn idx(&self, x: i32, z: i32) -> usize {
@@ -573,6 +665,14 @@ impl LayeredCtx {
                 let h = self.heights[self.idx(x, z)];
                 lo = lo.min(h);
                 hi = hi.max(h);
+            }
+        }
+        if let Some(s) = &self.shaped {
+            let at = |v: i32, o: i32| (v - o) as usize / 8;
+            for z in at(z0, self.origin.z)..=at(z0 + size - 1, self.origin.z) {
+                for x in at(x0, self.origin.x)..=at(x0 + size - 1, self.origin.x) {
+                    hi = hi.max(s.high[z * BRICKS + x]);
+                }
             }
         }
         (lo, hi)
@@ -611,8 +711,14 @@ fn layer_value(l: &HeightLayer, x: f32, z: f32, seed: u32, cut: f32) -> f32 {
 }
 
 impl Layered {
-    /// `spec` must have passed [`LayeredSpec::check`].
+    /// `spec` must have passed [`LayeredSpec::check`] and hold the models
+    /// of every prefab it names.
     pub fn new(spec: LayeredSpec<u16>, seed: u32) -> Self {
+        let places = spec.make_places(seed, false, None);
+        Self::with_places(spec, seed, places)
+    }
+
+    fn with_places(spec: LayeredSpec<u16>, seed: u32, places: Option<Arc<Places>>) -> Self {
         let max_scale = spec.biomes.iter().map(|b| b.height_scale.abs()).fold(0.0, f32::max);
         let offsets = spec.biomes.iter().map(|b| b.height_offset_m);
         let (omin, omax) = offsets.fold((f32::MAX, f32::MIN), |(a, b), o| (a.min(o), b.max(o)));
@@ -651,6 +757,11 @@ impl Layered {
                     ..
                 } => (*crown_radius_m * grow, (*trunk_height_m + *crown_radius_m) * grow),
                 ScatterShape::Rock { radius_m, .. } => (*radius_m * grow, *radius_m * grow),
+                ScatterShape::Prefab { prefabs, .. } => {
+                    let size = |p: &String| spec.models.0[p].size().as_vec3() * voxel_size(0) as f32;
+                    let sizes = prefabs.iter().map(size).fold(Vec3::ZERO, Vec3::max);
+                    (sizes.x.max(sizes.z) * 0.71, sizes.y)
+                }
             };
             reach = (reach.0.max(rh), reach.1.max(rv));
             cells.push(if s.per_hectare > 0.0 {
@@ -674,7 +785,30 @@ impl Layered {
             cells,
             rule_biomes,
             bounds: Default::default(),
+            places,
         }
+    }
+
+    /// The stamp of a scattered prefab.
+    fn stamp(&self, f: &Feature) -> Option<Edit> {
+        let ScatterShape::Prefab { prefabs, sink_m } = &self.spec.scatter[f.rule as usize].shape else {
+            return None;
+        };
+        let h = cell_hash2((f.pos.x * 16.0) as i32, (f.pos.z * 16.0) as i32, self.seed ^ 0x57a9);
+        let model = self.spec.models.0[&prefabs[(rand01(h) * prefabs.len() as f32) as usize % prefabs.len()]].clone();
+        let mut at = Placement {
+            origin: IVec3::ZERO,
+            turns: (h & 3) as u8,
+            mirror: false,
+        };
+        let size = at.placed_size(model.size());
+        let base = f.pos - Vec3::Y * *sink_m;
+        at.origin = (base / voxel_size(0) as f32).floor().as_ivec3() - IVec3::new(size.x / 2, 0, size.z / 2);
+        Some(Edit {
+            shape: Shape::Model { model, at },
+            mode: EditMode::Stamp { carve_air: false },
+            material: 0,
+        })
     }
 
     pub fn spec(&self) -> &LayeredSpec<u16> {
@@ -690,6 +824,16 @@ impl Layered {
         (t.clamp(-1.0, 1.0), m.clamp(-1.0, 1.0))
     }
 
+    /// The ground with its places.
+    fn shaped(&self, x: f32, z: f32) -> (Column, Shaped) {
+        let mut c = self.column(x, z, 0);
+        let places = self.places.as_ref().expect("asked only with places");
+        let s = places.column([x, z], c.h);
+        c.h = s.h;
+        (c, s)
+    }
+
+    /// The natural ground.
     fn column(&self, x: f32, z: f32, level: LevelIndex) -> Column {
         let cut = 2.0 * voxel_size(level) as f32;
         let mut sum = 0.0;
@@ -769,8 +913,13 @@ impl Layered {
         (self.spec.base_height_m - self.max_dev, self.spec.base_height_m + self.max_dev)
     }
 
+    /// Height of the ground, places included (a river's bed, not its
+    /// surface).
     pub fn height_at(&self, x: f32, z: f32) -> f32 {
-        self.column(x, z, 0).h
+        match self.places {
+            Some(_) => self.shaped(x, z).0.h,
+            None => self.column(x, z, 0).h,
+        }
     }
 
     fn height_bounds(&self, x0: f32, z0: f32, size: f32, level: LevelIndex) -> (f32, f32) {
@@ -810,14 +959,21 @@ impl Layered {
                     let h = cell_hash2(cx, cz, seed);
                     let x = (cx as f32 + 0.15 + 0.7 * rand01(h)) * cell;
                     let z = (cz as f32 + 0.15 + 0.7 * rand01(h ^ 0x1234_5678)) * cell;
-                    let c = self.column(x, z, 0);
+                    let mut c = self.column(x, z, 0);
                     let allowed = &self.rule_biomes[ri];
                     if !allowed.is_empty() && !allowed.contains(&(c.biome as usize)) {
                         continue;
                     }
+                    if self.places.is_some() {
+                        let s = self.shaped(x, z);
+                        if s.1.clear {
+                            continue;
+                        }
+                        c = s.0;
+                    }
                     let e = 0.5;
-                    let dx = self.column(x + e, z, 0).h - c.h;
-                    let dz = self.column(x, z + e, 0).h - c.h;
+                    let dx = self.height_at(x + e, z) - c.h;
+                    let dz = self.height_at(x, z + e) - c.h;
                     if (dx * dx + dz * dz).sqrt() / e > rule.max_slope {
                         continue;
                     }
@@ -870,6 +1026,8 @@ impl Layered {
                         return Some(*material);
                     }
                 }
+                // Stamped, see `context`.
+                ScatterShape::Prefab { .. } => {}
             }
         }
         hit
@@ -922,11 +1080,27 @@ impl Field for Layered {
         let origin = chunk.as_ivec3() * CHUNK_VOXELS;
         let m = n + 1;
         let mut cols = Vec::with_capacity(m * m);
+        let near = self.places.as_ref().map(|p| (p, p.near(level, chunk)));
+        let near = near.filter(|(_, n)| !n.empty);
+        let mut shaped = near.as_ref().map(|_| ShapedCtx {
+            columns: Vec::with_capacity(n * n),
+            high: vec![f32::MIN; BRICKS * BRICKS],
+        });
         for z in 0..m {
             for x in 0..m {
                 let wx = (origin.x + x as i32) as f32 * vs + 0.5 * vs;
                 let wz = (origin.z + z as i32) as f32 * vs + 0.5 * vs;
-                cols.push(self.column(wx, wz, level));
+                let mut c = self.column(wx, wz, level);
+                if let (Some((places, near)), Some(s)) = (&near, &mut shaped) {
+                    let col = places.shape(near, [wx, wz], c.h);
+                    c.h = col.h;
+                    if x < n && z < n {
+                        let high = &mut s.high[z / 8 * BRICKS + x / 8];
+                        *high = high.max(col.high());
+                        s.columns.push(col);
+                    }
+                }
+                cols.push(c);
             }
         }
         let mut heights = vec![0f32; n * n];
@@ -947,12 +1121,21 @@ impl Field for Layered {
         }
         let size = CHUNK_VOXELS as f32 * vs;
         let lo = (origin.x as f32 * vs, origin.z as f32 * vs);
+        if let Some(s) = &shaped {
+            hmax = s.high.iter().fold(hmax, |m, h| m.max(*h));
+        }
         // Objects smaller than about two voxels are not drawn at this level.
-        let features = if self.reach.0 * 2.0 >= vs * 2.0 {
+        let mut features = if self.reach.0 * 2.0 >= vs * 2.0 {
             self.features_in(lo, (lo.0 + size, lo.1 + size))
         } else {
             Vec::new()
         };
+        let edits = near.map_or_else(EditList::default, |(_, n)| n.edits.copy());
+        let stamps: Vec<Edit> = features.iter().filter_map(|f| self.stamp(f)).collect();
+        if !stamps.is_empty() {
+            edits.extend(stamps);
+            features.retain(|f| !matches!(self.spec.scatter[f.rule as usize].shape, ScatterShape::Prefab { .. }));
+        }
         LayeredCtx {
             origin,
             heights,
@@ -961,7 +1144,19 @@ impl Field for Layered {
             hmin,
             hmax,
             features,
+            shaped: shaped.map(Box::new),
+            edits,
         }
+    }
+
+    fn prepare(&self, level: LevelIndex, chunk: ChunkCoord) {
+        if let Some(p) = &self.places {
+            p.near(level, chunk);
+        }
+    }
+
+    fn places(&self) -> Option<&Arc<Places>> {
+        self.places.as_ref()
     }
 
     /// Heights, biomes and scatter are the same for every chunk of a
@@ -971,6 +1166,85 @@ impl Field for Layered {
     }
 
     fn classify(&self, ctx: Option<&LayeredCtx>, level: LevelIndex, b: VoxelBox) -> Region {
+        let near = match (ctx, &self.places) {
+            (None, Some(p)) => match p.around(level, b) {
+                Some(n) => Some(n),
+                // Not worked out yet, and this must be quick: only what
+                // lies far over all land or under all dungeons is certain.
+                None => return self.classify_far(level, b),
+            },
+            _ => None,
+        };
+        let r = self.classify_land(ctx, near.as_deref(), level, b);
+        let edits = ctx.map(|c| &c.edits).or(near.as_deref().map(|n| &n.edits));
+        if r != Region::Mixed && edits.is_some_and(|e| e.touches_region(level, b, r)) {
+            return Region::Mixed;
+        }
+        r
+    }
+
+    fn fill(&self, ctx: &LayeredCtx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
+        self.fill_land(ctx, level, min, out);
+        ctx.edits.apply(level, min, out);
+    }
+
+    fn spawn_point(&self) -> DVec3 {
+        if let Some([x, y, z]) = self.places.as_ref().and_then(|p| p.start()) {
+            return DVec3::new(x as f64, y as f64 + 1.8, z as f64);
+        }
+        // The first dry, gentle spot along a spiral from the origin.
+        let mut best = None;
+        for i in 0..400 {
+            let r = i as f32 * 6.0;
+            let (x, z) = spiral(i, r);
+            let h = self.height_at(x, z);
+            let dx = self.height_at(x + 1.0, z) - h;
+            let dz = self.height_at(x, z + 1.0) - h;
+            let flat = (dx * dx + dz * dz).sqrt() < 0.35;
+            let dry = self.spec.shore_below_m.is_none_or(|s| h > s + 2.0);
+            let free = self.places.is_none() || !self.shaped(x, z).1.clear;
+            if flat && dry && free {
+                best = Some(DVec3::new(x as f64, h as f64 + 1.8, z as f64));
+                break;
+            }
+        }
+        best.unwrap_or_else(|| DVec3::new(0.0, self.height_at(0.0, 0.0) as f64 + 1.8, 0.0))
+    }
+
+    fn ground_height(&self, x: f64, z: f64) -> f64 {
+        self.height_at(x as f32, z as f32) as f64
+    }
+
+    fn biome(&self, x: f64, z: f64) -> Option<String> {
+        Some(self.biome_at(x as f32, z as f32).to_string())
+    }
+}
+
+impl Layered {
+    fn classify_far(&self, level: LevelIndex, b: VoxelBox) -> Region {
+        let vs = voxel_size(level) as f32;
+        let (y0, y1) = (b.min.y as f32 * vs, (b.min.y + b.size) as f32 * vs);
+        let (lo, hi) = self.height_limits();
+        // Prefabs are at most 64 m high, bridges and dungeons less far
+        // from the land than this.
+        if y0 > hi + 160.0 + 2.0 * vs {
+            return Region::Empty;
+        }
+        let rock = self.spec.biomes[0].rock;
+        let deep = self
+            .spec
+            .biomes
+            .iter()
+            .map(|b| b.surface_depth_m + b.soil_depth_m)
+            .fold(0.0, f32::max);
+        let caves = self.spec.caves.as_ref().map_or(0.0, |c| c.max_depth_m);
+        if y1 < lo - 400.0 - deep.max(caves) - 2.0 * vs && self.spec.biomes.iter().all(|b| b.rock == rock) {
+            return Region::Solid(rock);
+        }
+        Region::Mixed
+    }
+
+    fn classify_land(&self, ctx: Option<&LayeredCtx>, near: Option<&Near>, level: LevelIndex, b: VoxelBox) -> Region {
         let vs = voxel_size(level) as f32;
         let y0 = b.min.y as f32 * vs;
         let y1 = (b.min.y + b.size) as f32 * vs;
@@ -980,6 +1254,11 @@ impl Field for Layered {
             None => self.bounds.get(level, b, || {
                 self.height_bounds(b.min.x as f32 * vs, b.min.z as f32 * vs, b.size as f32 * vs, level)
             }),
+        };
+        // Places bring the ground no lower and no higher than they want it.
+        let (lo, hi) = match near.filter(|n| !n.empty) {
+            Some(n) => (lo.min(n.low), hi.max(n.high)),
+            None => (lo, hi),
         };
         let above = if self.spec.scatter.is_empty() { 0.0 } else { self.reach.1 + 2.0 };
         if y0 > hi + above + 0.25 * vs + vs {
@@ -1002,7 +1281,7 @@ impl Field for Layered {
         Region::Mixed
     }
 
-    fn fill(&self, ctx: &LayeredCtx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
+    fn fill_land(&self, ctx: &LayeredCtx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
         let vs = voxel_size(level) as f32;
         let dil = 0.25 * vs;
         let feats: Vec<Feature> = {
@@ -1026,6 +1305,7 @@ impl Field for Layered {
             for x in 0..8 {
                 let i = ctx.idx(min.x + x, min.z + z);
                 let (h, slope, bi) = (ctx.heights[i], ctx.slopes[i], ctx.biomes[i]);
+                let place = ctx.shaped.as_ref().map(|s| &s.columns[i]);
                 let biome = &self.spec.biomes[bi as usize];
                 let wx = (min.x + x) as f32 * vs + 0.5 * vs;
                 let wz = (min.z + z) as f32 * vs + 0.5 * vs;
@@ -1042,6 +1322,9 @@ impl Field for Layered {
                     } else {
                         0
                     };
+                    if let Some(c) = place {
+                        m = placed_voxel(c, m, wy, vs);
+                    }
                     if !feats.is_empty()
                         && depth < 2.5
                         && let Some(f) = self.feature_at(&feats, p, dil)
@@ -1053,33 +1336,30 @@ impl Field for Layered {
             }
         }
     }
+}
 
-    fn spawn_point(&self) -> DVec3 {
-        // The first dry, gentle spot along a spiral from the origin.
-        let mut best = None;
-        for i in 0..400 {
-            let r = i as f32 * 6.0;
-            let (x, z) = spiral(i, r);
-            let h = self.height_at(x, z);
-            let dx = self.height_at(x + 1.0, z) - h;
-            let dz = self.height_at(x, z + 1.0) - h;
-            let flat = (dx * dx + dz * dz).sqrt() < 0.35;
-            let dry = self.spec.shore_below_m.is_none_or(|s| h > s + 2.0);
-            if flat && dry {
-                best = Some(DVec3::new(x as f64, h as f64 + 1.8, z as f64));
-                break;
-            }
+/// What places make of a voxel whose middle is at height `y`: `m` is what
+/// the ground alone puts there.
+fn placed_voxel(c: &Shaped, mut m: u16, y: f32, vs: f32) -> u16 {
+    if m != 0 && c.top != 0 && c.h - y < (vs * 0.6).max(0.3) {
+        m = c.top;
+    }
+    if c.water > c.h {
+        // Far away a voxel is thicker than the water is deep: it shows
+        // the water.
+        let far = vs >= 0.5 && y + 0.75 * vs > c.water;
+        if y - c.water <= 0.25 * vs && (m == 0 || far) {
+            m = c.liquid;
         }
-        best.unwrap_or_else(|| DVec3::new(0.0, self.height_at(0.0, 0.0) as f64 + 1.8, 0.0))
     }
-
-    fn ground_height(&self, x: f64, z: f64) -> f64 {
-        self.height_at(x as f32, z as f32) as f64
+    for s in c.slabs.iter().filter(|s| s.material != 0) {
+        // Thin layers stay whole when voxels are large.
+        let more = (0.25 * vs).max((vs - (s.hi - s.lo)) * 0.5).min(0.5 * vs);
+        if y > s.lo - more && y <= s.hi + more {
+            m = s.material;
+        }
     }
-
-    fn biome(&self, x: f64, z: f64) -> Option<String> {
-        Some(self.biome_at(x as f32, z as f32).to_string())
-    }
+    m
 }
 
 /// Point `i` of a square spiral `r` metres out (no trig: deterministic).

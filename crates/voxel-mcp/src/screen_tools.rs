@@ -64,6 +64,10 @@ pub struct ScreenPreviewArgs {
     /// spawn point (or the ground at 0, 0), looking along +x.
     #[serde(default)]
     pub camera: Option<CameraSpec>,
+    /// Leave the world out: a plain background, which takes no time and
+    /// needs no graphics card.
+    #[serde(default)]
+    pub plain: bool,
     /// Pixels (default 1280 x 720).
     #[serde(default = "w1280")]
     pub width: u32,
@@ -390,7 +394,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too wide for its box, values used but not given, letters the game's fonts lack (empty boxes in the window). Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too. Text is drawn in a simple block font, so judge placement and size, not the font's look.",
+        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too wide for its box, values used but not given, letters the game's fonts lack (empty boxes in the window). Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too, plain: true to leave the world out (much faster without a graphics card). Text is drawn in a simple block font, so judge placement and size, not the font's look.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<ScreenPreview>()
     )]
@@ -423,15 +427,14 @@ impl VoxelServer {
             }
             let values = a.values.clone().unwrap_or_else(|| layout.preview.clone());
             let camera = self.eyes(a.camera.as_ref()).await?;
-            let views = vec![ViewRequest {
+            let view = ViewRequest {
                 camera,
                 width: w,
                 height: h,
                 view: Default::default(),
                 frames: None,
-            }];
-            let (mut imgs, root, dir, rinfo) = self.render_world_views(ct.clone(), None, views).await?;
-            let mut img = imgs.remove(0);
+            };
+            let (mut img, root, dir, rinfo) = self.backdrop(ct.clone(), view, a.plain.then_some([70, 90, 110])).await?;
             let placed = layout.place(w as f64, h as f64, &values);
             let mut warns = warnings(&layout, &placed, w as f64, h as f64, &values);
             {
@@ -496,12 +499,13 @@ impl VoxelServer {
                 side_by_side(&pictures)
             };
             let path = save(&dir, "screen", &sheet)?;
-            let mut notes = vec![format!("{w}x{h} over the world; {} elements shown", placed.len())];
+            let over = if a.plain { "a plain background" } else { "the world" };
+            let mut notes = vec![format!("{w}x{h} over {over}; {} elements shown", placed.len())];
             if !a.aspects.is_empty() {
                 notes.push("then the other sizes over a plain background, scaled to the same height".into());
             }
             if rinfo.software {
-                notes.push("rendered on a software GPU: correct but slow".into());
+                notes.push("rendered on a software GPU: correct but slow; plain: true leaves the world out and is done at once".into());
             }
             Ok::<_, ApiError>((
                 sheet.clone(),

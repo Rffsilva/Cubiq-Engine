@@ -403,6 +403,7 @@ impl VoxelServer {
                 + Self::graph_router()
                 + Self::spline_router()
                 + Self::water_router()
+                + Self::places_router()
                 + Self::voxels_router()
                 + Self::fx_router()
                 + Self::nav_router()
@@ -882,6 +883,21 @@ impl ServerHandler for VoxelServer {
             .call_log
             .as_ref()
             .map(|_| crate::calllog::start(&name, request.arguments.as_ref()));
+        // A setting the tool does not have is refused before anything
+        // happens: ignored, the call would do something else than asked.
+        let unknown = self
+            .tool_router
+            .get(&name)
+            .zip(request.arguments.as_ref())
+            .and_then(|(t, a)| crate::argcheck::unknown_setting(&t.input_schema, a));
+        if let Some(what) = unknown {
+            let text = self.bad_arguments_text(&name, &format!("{what}. Nothing was done"));
+            let r = rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(text)]).into();
+            if let (Some(log), Some(t)) = (&self.call_log, timing) {
+                log.write(&t.finish(&r));
+            }
+            return Ok(r);
+        }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let mut r = self.tool_router.call(tcc).await?;
         // Arguments that do not fit the tool: say so in plain words, with

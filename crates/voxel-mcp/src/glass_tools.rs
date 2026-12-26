@@ -18,7 +18,6 @@ use voxel_ui::Layout;
 use voxel_ui::glass::lang::report::Note;
 use voxel_ui::glass::lang::{self as glass, Fault};
 
-use crate::image as im;
 use crate::render_tools::{Rendered, image_result, rel, save, size};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
 
@@ -364,17 +363,14 @@ impl VoxelServer {
             };
             let pages = if pages.is_empty() { vec![None] } else { pages };
             let camera = self.eyes(a.camera.as_ref()).await?;
-            // Without the world a tiny view of it is enough.
-            let (vw, vh) = if a.plain { (64, 64) } else { (w, h) };
             let view = ViewRequest {
                 camera,
-                width: vw,
-                height: vh,
+                width: w,
+                height: h,
                 view: Default::default(),
                 frames: None,
             };
-            let (mut imgs, root, dir, renderer) = self.render_world_views(ct.clone(), None, vec![view]).await?;
-            let world = if a.plain { im::blank(w, h, [38, 44, 52]) } else { imgs.remove(0) };
+            let (world, root, dir, renderer) = self.backdrop(ct.clone(), view, a.plain.then_some([38, 44, 52])).await?;
             let (mut pictures, mut out) = (Vec::new(), Vec::new());
             for p in pages {
                 let mut v = values.clone();

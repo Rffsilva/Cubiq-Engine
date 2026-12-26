@@ -133,6 +133,10 @@ end)
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 | `"broken"` | b | an object with a `breaks` property broke (see "Breaking things"): `b = {id, name, pos, by, pieces, gone}`; `by` is who struck it (may be nil), `pieces` how many parts came off, `gone` is true when nothing of it still stands (else `id` is what is left) |
 | `"collapse"` | b | a building of `game.collapse` gave way, and again when it lies on the ground: `b = {id, name, min, max, by, down}`, `down` false then true |
+| `"joint_broke"` | j | a joint with a `strength` was pulled apart: `j = {id, name, a, b, pos}` |
+| `"impact"` | id, speed | a physics body or a limp figure hit something hard, `speed` m/s (3 and more; a figure that tumbles: told at most twice a second unless it is hit harder) |
+| `"run_into"` | who, by, speed | a moving body (a car, a boulder) ran into a player or a figure with feet (rig parts named foot, paw or hoof; others are scenery until they walk), `speed` m/s faster than it: take health, `game.limp` it |
+| `"got_up"` | who | a limp figure stands again |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
 | `"no_way"` | who | no way leads all the way to where a character was sent (`walk_to`, `follow`): it walks as close as it can, or stays put with `whole = true` |
@@ -731,9 +735,11 @@ player's first active quest and its step) for a line on the HUD.
 - `game.attached(id)`: `{part = model, ...}`.
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
   `yaw` optional, degrees).
-- `game.impulse(id, push)`: shove a physics body (debris): `push` is a
-  change of momentum in kg·m/s; returns the body's mass in kg (so
+- `game.impulse(id, push, at?)`: shove a physics body (debris, things with
+  `game.set_body`, limp figures) once: `push` is a change of momentum in
+  kg·m/s; returns the body's mass in kg (so
   `game.impulse(id, {x = 0, y = 5 * mass, z = 0})` adds 5 m/s upward).
+  `at` is the point of the world that is hit, so that it turns too.
 - `game.in_water(id)`: true if the entity is in water or another liquid.
   Players, walking characters and debris: at least a quarter under (the
   same test as the `"enter_water"` event). Anything else: there is liquid
@@ -1070,6 +1076,150 @@ game.on("action", function(player, which, aim, eye)
 end)
 ```
 
+### Physics: bodies, joints, vehicles, limp figures
+
+Metres, kilograms, newtons, seconds, degrees. A thing's own frame is x
+forward (the way it faces), y up, z to its right, from the middle of its
+underside (its foot). Try things out with the tool `physics_test`.
+
+**Bodies.** A thing with a body falls, slides, tips over, floats, is
+pushed by people and by other bodies.
+- `game.set_body(id, how?)`: give a thing with a model or a rig a body in
+  its own shape, or change the one it has; returns its mass. `how` may
+  have `mass`, `density` (times water: below 1 it floats), `friction` (0
+  ice, 0.7 usual, 1.5 rubber), `bounce` (0 to 1), `gravity` (times the
+  usual; 0 hovers, below 0 rises), `drag` (slowing by the air, a second),
+  `fixed` (nothing moves it: a post that others hang on), `centre` (its
+  centre of mass from its foot, {x, y, z}; low is hard to tip over) and
+  `without` (parts of its rig that bump into nothing).
+  `game.set_body(id, false)` takes it away. In a level: the property
+  `body`, `true` or the same table. Players and walking characters have
+  none. At most 500 bodies; ones that lie still cost nothing.
+- `game.body(id)`: `{mass, velocity, speed, spin, yaw, lean, up, centre,
+  resting, fixed, wet}` or nil. `lean` is 0 upright, 180 upside down;
+  `spin` degrees a second about x, y and z; `wet` the share under water.
+- The `pos` of a thing with a model and a body is the middle of its box
+  (`game.entity(id).pos`); that of a figure with a rig stays its foot.
+- `game.push(id, name, {force = {x, y, z}, torque, at, own, seconds})`: a
+  steady push in newtons (weight: 14 for each kilogram) until
+  `game.push(id, name)` ends it: a rocket, wind, a magnet. `at` is a
+  place on it in its own frame, `own = true` turns `force` with it.
+- `game.set_velocity(id, velocity?, spin?)`: m/s and degrees a second.
+- `game.set_physics{gravity = 14, steps = 8, max_speed = 100, person = 75,
+  push = 500}`: for the whole game: the pull downwards for bodies (m/s²),
+  steps a tick (more: stiffer, slower), what a person weighs on a raft
+  and how hard one pushes by walking (newtons; 0: not at all). Returns
+  the settings now.
+
+**Joints** hold a body to another one or to the world.
+- `game.joint{kind = "hinge", a = door, b = frame, at = {x, y, z}}`: returns
+  its number. Places are in the world, as things stand now. Without `b`
+  it is held to the world. What has no body yet gets one; `b` is then
+  `fixed`. Joined things pass through each other unless `collide = true`.
+  - `"hinge"`: turns about `axis` (default up: a door). `limits = {least,
+    most}` degrees from now, `motor`, `friction` (newton metres).
+  - `"ball"`: turns every way: a trailer, a chain, a lamp. `swing` and
+    `twist` are the most degrees, `axis` the way it hangs at rest.
+  - `"fixed"`: makes two things one.
+  - `"slider"`: slides along `axis`: a lift, a piston. `limits` in metres.
+  - `"rope"`: from `at` on `a` to `to` on `b` or in the world, at most
+    `length` apart (default: as now). A motor winds it in. Drawn
+    `thick` (0.05; 0 hides it), `made_of` a material.
+  - `"spring"`: the same with `stiffness` (swings a second, 2) and
+    `damping` (0.2), pulls and pushes.
+  - `motor = {speed = 90, to = 90, force}`: hinges in degrees, sliders and
+    ropes in metres (a second). Without `to` it goes on for ever.
+  - `strength`: newtons it holds before it breaks (event
+    `"joint_broke"`); left out it never does. `name`: to find it again.
+- `game.set_joint(joint, {motor = {to = 0, speed = 60}})`: change `motor`,
+  `limits`, `length`, `strength`, `friction`, `stiffness` or `damping`;
+  `false` takes one away.
+- `game.joint_info(joint)`: `{id, name, kind, a, b, speed, pull, at, to}`
+  and `angle` (hinge, ball), `place` (slider) or `length`, `apart` and
+  `taut` (rope, spring); nil when it is gone. `pull` is in newtons.
+- `game.joints(id?)`: numbers of all joints, or those on one thing.
+  `game.remove_joint(joint)`: true if there was one.
+- In a level: the property `joints`, one or a list, with `with = "name"`
+  for the other thing (none: the world) and places from its foot in its
+  own frame: `{kind = "hinge", at = {-0.5, 0, 0}, limits = {0, 100}}`.
+
+```lua
+-- A drawbridge on two chains: E lets it down and pulls it up.
+local bridge = game.find("bridge")  -- lies flat, 4 m long, facing +x
+local p = game.entity(bridge).pos
+local hinge = game.joint{kind = "hinge", a = bridge, axis = {0, 0, 1},
+  at = {p.x - 2, p.y, p.z}, limits = {0, 85}, motor = {speed = 40, to = 85}}
+local up = true
+game.on("action", function(player, which)
+  if which == "interact" then
+    up = not up
+    game.set_joint(hinge, {motor = {speed = 40, to = up and 85 or 0}})
+  end
+end)
+```
+
+**Vehicles** are bodies on wheels that spring, grip, steer and slide. They
+bump into trees, lean in bends, tip over when they are high and narrow, and
+run people over.
+- `game.set_vehicle(id, how?)`: make a thing one. Parts of its rig with
+  "wheel" in the name become its wheels, those in front steer. `how`:
+  `kind` ("car" or "boat"), `accel` (7 m/s²), `top_speed` (18 m/s),
+  `reverse_speed` (6), `brake` (14), `coast` (1.2: slowing by itself),
+  `grip` (1; ice 0.3, racing 2), `steer` (35 degrees), `roll` (0.35: how
+  much bends tip it, 0 never, 1 like a real one), `springs` (1.7 swings a
+  second), `damping` (0.45), `travel` (0.2 m the wheels go up and down),
+  `balance` (0 to 1: holds itself up; 1 for wheels in one line, as
+  bicycles), `turn` (60: degrees a second a boat turns), `body` (as for
+  `game.set_body`) and `wheels`, a list of `{at = {forward, up, right},
+  radius, width, steer, drive, part = "rig part", model = "prefab"}`; with
+  `part` or `model` the rest may be left out. Called again it changes only
+  what it is given. `game.set_vehicle(id, false)`: a mere body again. In
+  a level: the property `vehicle`, `true` or the same table.
+- `game.sit(who, vehicle, how?)`: seat a player or a figure. The first
+  drives with their movement keys, jump is the handbrake; the camera turns
+  with the vehicle. `how`: `at` (feet, from the foot of the vehicle;
+  default a part with "seat" in its name, else the middle), `yaw`, `drive`
+  (false: a passenger), `toward` (true: the keys name a direction of the
+  world, for cameras from above) and `eye` (1.2 m above the feet). Works on
+  any body: a swing, a raft. Play a clip that sits with `game.play`.
+- `game.stand(who, pos?)`: get out beside it, where there is room; returns
+  where. `game.seat(who)`: `{on, at, yaw, drive}` or nil.
+- `game.drive(vehicle, {throttle = 1, steer = -0.5, brake = 0, handbrake =
+  false})`: drive by script; it goes on until the next call.
+  `game.drive(vehicle)` parks it with the brakes on. With `to = {x, y, z}`
+  it steers there by itself, turns round in three goes and stops within
+  `near` (2.5 m); call it every tick, it returns true once it is there.
+  `max_speed` holds it back. It does not see walls: give it points along
+  the road.
+- `game.vehicle(id)`: `{speed, steer, lean, wheels, on_ground, sliding, wet,
+  driver, riders, settings}` or nil.
+
+```lua
+-- E gets in and out; whoever is hit falls down.
+game.on("action", function(player, which)
+  if which ~= "interact" then return end
+  if game.seat(player) then return game.stand(player) end
+  local car = game.near(game.entity(player).pos, 4, "car")[1]
+  if car then game.sit(player, car, {at = {0.4, 0.5, -0.4}}) end
+end)
+game.on("run_into", function(who, by, speed)
+  game.limp(who, {push = game.body(by).velocity, seconds = 3})
+end)
+```
+
+**Limp figures** (ragdolls). A figure with a rig, player or not, drops the
+way its limbs let it. It never comes apart, and gets up from where it lies.
+- `game.limp(id, how?)`: `push` (m/s it is thrown with), `at` (where in the
+  world it was hit), `seconds` (gets up by itself after that, once it lies
+  still; left out: stays down), `rise` (0.6 seconds to get up), `mass`,
+  `stiff` (1; 0 like wet rope, 5 half awake) and `joints`, how far they
+  bend by part: `{knee = {bend = -140}, arm = {swing = 115, twist = 60}}`.
+  Called again on one that lies there, it is thrown again.
+- `game.limp(id, false)`: get up now; true if there was room.
+- `game.limp_info(id)`: `{seconds, resting, speed, mass, limbs, pos}` or
+  nil. Its `game.entity(id).pos` is under its trunk. While limp it cannot
+  walk, and people walk through it; vehicles do not.
+
 ### First person: hands, held buttons and blocks
 For games seen through the player's eyes (the packaged game, `cubiq
 play`), and everything a block game needs:
@@ -1298,6 +1448,55 @@ end)
   `"forest"`...) in worlds made by the `layered` and `blocks`
   generators, or `nil` in worlds without biomes. Use it to pick which
   animals, enemies, music or weather a place gets.
+- `game.places(x, z, {kind, style, within, limit, detail})`: the
+  villages, dungeons and other sites that the world generator made,
+  nearest first (`places_set` gives a world its rules; without any the
+  list is empty). `kind` is one of the rules' kinds, or `"river"`,
+  `"lake"`, `"road"`; `within` metres (2000 if left out), `limit` 5. Each
+  has `id`, `kind`, `name`, `style`, `biome`, `pos`, `distance_m`, `radius_m`, `roads` (`{id, name,
+  length_m, leaves}`, `leaves` being `"north"`...) and `water` (the
+  middle of the river beside it). With `detail` also `pieces` (`{tag,
+  prefab, pos, turn, door, yaw, size}`; `door` is the ground before its
+  front, `yaw` the way out from there), and for dungeons `way_in` and `rooms` (`{role, floor, pos,
+  size, links, steps}`, `role` `"first"`, `"last"`, `"room"` or
+  `"stairs"`).
+- `game.place(id)`: one of them by its `id`, with detail, or `nil`. Ids
+  stay the same for ever: keep them with `game.set_data`.
+- `game.roads(x, z, within)`: the roads that pass within so many metres
+  (200 if left out): `{from, to, length_m, steepest, points, bridges}`.
+  `points` lie about 4 m apart on the road, for carts and travellers.
+
+People move in as players come near, and out again behind them:
+
+```lua
+local living = {}  -- place id -> ids of who lives there
+game.every(1, function()
+    local near = {}
+    for _, p in game.players() do
+        local at = game.entity(p).pos
+        for _, v in game.places(at.x, at.z, {kind = "village", within = 150}) do
+            near[v.id] = true
+            if not living[v.id] then
+                living[v.id] = {}
+                for _, q in game.place(v.id).pieces do
+                    if q.tag == "shop" then
+                        table.insert(living[v.id], game.spawn({
+                            kind = "npc", name = "trader of " .. v.name,
+                            pos = q.door, yaw = q.yaw,
+                        }))
+                    end
+                end
+            end
+        end
+    end
+    for id, who in living do
+        if not near[id] then
+            for _, e in who do game.remove(e) end
+            living[id] = nil
+        end
+    end
+end)
+```
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
   Under water this is the bed, not the surface. Under a tree it is the
   ground the tree stands on, not its leaves (to spawn animals on the
