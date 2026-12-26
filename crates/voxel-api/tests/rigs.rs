@@ -182,7 +182,7 @@ fn built_in_figures_wear_no_terrain() {
     let main = |rig: &str| {
         let part = format!("@{rig}_torso_piece");
         let v = voxel_anim::builtin_models().into_iter().find(|m| m.0 == part).unwrap().2;
-        voxel_api::materials::name_of(v[0]).unwrap()
+        voxel_api::materials::name_of(v[v.len() / 2]).unwrap()
     };
     assert_eq!(main("player"), "figure_cloth_red");
     assert_eq!(main("person_orange"), "figure_cloth_orange");

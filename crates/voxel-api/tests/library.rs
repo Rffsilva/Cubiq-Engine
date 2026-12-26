@@ -113,8 +113,8 @@ fn library_pictures_need_no_changes() {
     let s = session(d.path());
     let before = s.materials().list().len();
     let p = s.library_picture("knight").unwrap();
-    assert!(p.model.size().y > 40, "a 1.75 m person in 3 cm voxels");
-    assert!((p.voxel_size - 0.03125).abs() < 1e-9);
+    assert!(p.model.size().y > 80, "a 1.75 m person in 1.6 cm voxels");
+    assert!((p.voxel_size - 0.015625).abs() < 1e-9);
     let p = s.library_picture("cottage").unwrap();
     assert!(p.model.size().x > 70);
     assert_eq!(s.materials().list().len(), before, "nothing was added to the game");

@@ -15,11 +15,13 @@ use crate::{Part, Rig};
 pub const PLAYER_RIG: &str = "player";
 
 /// Fine voxels per 6.25 cm world voxel edge in built-in models
-/// (2 gives 3.125 cm voxels).
-pub const BUILTIN_DETAIL: u8 = 2;
+/// (4 gives 1.5625 cm voxels).
+pub const BUILTIN_DETAIL: u8 = 4;
 
-/// Edge of one built-in model voxel, metres.
-pub const BUILTIN_VOXEL_M: f64 = 0.0625 / BUILTIN_DETAIL as f64;
+/// The unit people are measured in, metres.
+pub(crate) const UNIT_M: f64 = 0.03125;
+/// Model voxels along one [`UNIT_M`].
+pub const FINE: i32 = 2;
 
 /// Materials made for figures (voxel-core's built-in `FIGURE_*` ids; kept
 /// as numbers so this crate needs no engine dependency). Never use the
@@ -41,7 +43,11 @@ pub(crate) mod mat {
     pub const SAND: u16 = 34;
     pub const FUR: u16 = 35;
     pub const FUR_DARK: u16 = 36;
+    pub const WHITE: u16 = 38;
+    pub const IRIS: u16 = 39;
+    pub const LIP: u16 = 40;
 }
+use crate::figure::{Cap, Head, head, inside};
 use mat::*;
 
 /// What a built-in look wears.
@@ -53,6 +59,8 @@ pub struct Look {
     pub skin: u16,
     /// Belt and boots.
     pub leather: u16,
+    /// `hair` is a cap.
+    pub cap: bool,
 }
 
 const fn look(shirt: u16, trousers: u16, hair: u16) -> Look {
@@ -62,6 +70,7 @@ const fn look(shirt: u16, trousers: u16, hair: u16) -> Look {
         hair,
         skin: SKIN,
         leather: LEATHER,
+        cap: false,
     }
 }
 
@@ -83,7 +92,10 @@ pub const LOOKS: &[(&str, &str, Look)] = &[
     (
         "person_orange",
         "orange coat, earth-brown trousers, green hat",
-        look(ORANGE, BROWN, GREEN),
+        Look {
+            cap: true,
+            ..look(ORANGE, BROWN, GREEN)
+        },
     ),
     (
         "person_blue",
@@ -99,6 +111,7 @@ pub const LOOKS: &[(&str, &str, Look)] = &[
             hair: FUR_DARK,
             skin: FUR,
             leather: FUR_DARK,
+            cap: false,
         },
     ),
 ];
@@ -141,10 +154,10 @@ pub struct Cut {
     pub part: &'static str,
     /// The whole it is cut from: "torso", "arm" or "leg".
     pub whole: &'static str,
-    /// Its layers, counted from the bottom of the whole. Neighbours share
-    /// one, so that a bent joint shows no gap.
+    /// Its layers of 3.125 cm, counted from the bottom of the whole.
+    /// Neighbours share one, so that a bent joint shows no gap.
     pub layers: std::ops::Range<i32>,
-    /// Voxels added in front (a foot is longer than a leg is thick).
+    /// The same units added in front (a foot is longer than a leg is thick).
     pub front: i32,
     parent: Option<&'static str>,
     /// The joint, metres above the floor and to the right.
@@ -187,13 +200,25 @@ pub const PERSON: [Cut; 9] = [
 const HIP: f64 = 0.82;
 
 /// One piece cut from the voxels of its whole (x fastest, then y, then z).
-pub fn cut_model<T: Copy>(c: &Cut, size: IVec3, whole: &[T]) -> (IVec3, Vec<T>) {
-    let s = IVec3::new(size.x + c.front, c.layers.end - c.layers.start, size.z);
+/// What is added in front is as high as a shoe, not as the ankle.
+pub fn cut_model<T: Copy + Default>(c: &Cut, size: IVec3, whole: &[T]) -> (IVec3, Vec<T>) {
+    let layers = c.layers.start * FINE..c.layers.end * FINE;
+    let s = IVec3::new(size.x + c.front * FINE, layers.end - layers.start, size.z);
     let mut out = Vec::with_capacity((s.x * s.y * s.z) as usize);
     for z in 0..s.z {
-        for y in c.layers.clone() {
+        for y in layers.clone() {
             for x in 0..s.x {
-                out.push(whole[(x.min(size.x - 1) + size.x * (y + size.y * z)) as usize]);
+                let shoe = y < 5 && (x < s.x - 1 || y < 4 && z > 0 && z < s.z - 1);
+                out.push(if x < size.x - 1 {
+                    whole[(x + size.x * (y + size.y * z)) as usize]
+                } else if c.front == 0 {
+                    whole[(size.x - 1 + size.x * (y + size.y * z)) as usize]
+                } else if shoe {
+                    // As it is behind the rounded edge.
+                    whole[(size.x - 2 + size.x * (y + size.y * z)) as usize]
+                } else {
+                    T::default()
+                });
             }
         }
     }
@@ -214,8 +239,8 @@ pub fn person(model: impl Fn(&str) -> String) -> Rig {
                 let joint = [0.0, c.joint[0], c.joint[1] * z];
                 let from = up.map_or([0.0; 3], |p| [0.0, p.joint[0], p.joint[1] * z]);
                 let centre = [
-                    c.front as f64 / 2.0 * BUILTIN_VOXEL_M,
-                    bottom + (c.layers.start + c.layers.end) as f64 / 2.0 * BUILTIN_VOXEL_M,
+                    c.front as f64 / 2.0 * UNIT_M,
+                    bottom + (c.layers.start + c.layers.end) as f64 / 2.0 * UNIT_M,
                     middle * z,
                 ];
                 let less = |a: [f64; 3], b: [f64; 3]| round([a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
@@ -302,36 +327,52 @@ fn whole_models(rig: &str, look: Look) -> Vec<(String, IVec3, Vec<u16>)> {
         hair,
         skin,
         leather,
+        cap,
     } = look;
     let n = |part: &str| format!("@{rig}_{part}");
-    let arm = move |_x: i32, y: i32, _z: i32, _s: IVec3| if y < 4 { skin } else { shirt };
-    let leg = move |x: i32, y: i32, _z: i32, s: IVec3| if y < 3 || (y < 5 && x == s.x - 1) { leather } else { trousers };
-    // Sizes in voxels of BUILTIN_VOXEL_M (3.125 cm).
+    let fur = shirt == FUR;
+    let arm = move |x: i32, y: i32, z: i32, s: IVec3| match () {
+        _ if !inside(IVec3::new(x, y, z), s, 1, 1) => 0,
+        _ if y < 8 => skin,
+        _ => shirt,
+    };
+    let leg = move |x: i32, y: i32, z: i32, s: IVec3| match () {
+        _ if !inside(IVec3::new(x, y, z), s, 1, 0) => 0,
+        _ if y < 1 && !fur => EYES, // sole
+        _ if y < 8 => leather,
+        _ => trousers,
+    };
+    // Sizes in voxels of 1.5625 cm.
     vec![
-        model(&n("torso"), IVec3::new(7, 19, 13), |x, y, _z, s| {
-            if y < 2 {
-                leather // belt
-            } else if y >= s.y - 2 && x > 0 && x < s.x - 1 {
+        model(&n("torso"), IVec3::new(14, 38, 26), |x, y, z, s| {
+            let side = if z >= s.z / 2 { z - s.z / 2 } else { s.z / 2 - 1 - z };
+            if !inside(IVec3::new(x, y + s.y, z), IVec3::new(s.x, s.y * 2, s.z), 2, 2) {
+                0
+            } else if y < 3 {
+                if x == s.x - 1 && side < 2 && !fur { SAND } else { leather } // belt and buckle
+            } else if y >= s.y - 2 && side < 6 && x > 1 {
                 skin // neck line
             } else {
                 shirt
             }
         }),
-        model(&n("head"), IVec3::new(9, 9, 9), |x, y, z, s| {
-            // Eyes on the front (+x) face, hair on top and at the back.
-            let eye = x == s.x - 1 && y == 5 && (z == 2 || z == 6);
-            if eye {
-                EYES
-            } else if y >= s.y - 2 || (x == 0 && y >= 3) {
-                hair
-            } else {
-                skin
-            }
+        (n("head"), IVec3::splat(crate::figure::HEAD), {
+            let colours = Head {
+                skin,
+                hair,
+                brow: if cap { HAIR_DARK } else { hair },
+                white: WHITE,
+                iris: if fur { ORANGE } else { IRIS },
+                dark: EYES,
+                lip: if fur { FUR_DARK } else { LIP },
+                cap: if cap { Cap::Knitted } else { Cap::Hair },
+            };
+            head(&colours, 0)
         }),
-        model(&n("arm_l"), IVec3::new(4, 19, 4), arm),
-        model(&n("arm_r"), IVec3::new(4, 19, 4), arm),
-        model(&n("leg_l"), IVec3::new(5, 26, 5), leg),
-        model(&n("leg_r"), IVec3::new(5, 26, 5), leg),
+        model(&n("arm_l"), IVec3::new(8, 38, 8), arm),
+        model(&n("arm_r"), IVec3::new(8, 38, 8), arm),
+        model(&n("leg_l"), IVec3::new(10, 52, 10), leg),
+        model(&n("leg_r"), IVec3::new(10, 52, 10), leg),
     ]
 }
 
@@ -358,7 +399,7 @@ mod tests {
         for p in &rig.parts {
             let (_, size, v) = models.iter().find(|m| m.0 == p.model).expect(&p.model);
             assert_eq!(v.len() as i32, size.x * size.y * size.z);
-            assert!(v.iter().all(|&m| m != 0));
+            assert!(v.iter().filter(|m| **m != 0).count() * 5 > v.len() * 4, "{}", p.model);
         }
         assert!(is_builtin("@player_head") && is_builtin(PLAYER_RIG) && !is_builtin("knight"));
         // Every look has all its parts, and they differ from the player's.

@@ -1,21 +1,25 @@
 //! Characters: villagers, a knight, a wizard, a guard, a skeleton, and
-//! animals, each a rig of voxel parts (3.125 cm voxels) with idle, walk
+//! animals, each a rig of voxel parts with idle, walk
 //! and run clips that play by themselves, plus an action clip a script
 //! can play (wave, attack, cast, eat).
 //!
 //! People use the engine's person body (1.75 m, facing +x, +z is their
-//! right) so they move like players; their part models are new.
+//! right) so they move like players, and are drawn in its style: plain
+//! boxes in 1.6 cm voxels. Animals have voxels of 3.1 cm.
 
 use std::collections::BTreeMap;
 
-use voxel_anim::builtin::{PERSON, cut_model, person as person_rig};
+use glam::IVec3;
+use voxel_anim::builtin::{FINE, PERSON, cut_model, person as person_rig};
+use voxel_anim::figure::{Cap, HEAD, Head, head as figure_head, inside};
 use voxel_anim::{Clip, ClipEvent, Ease, Key, Part, Rig};
 
 use crate::CharacterAsset;
 use crate::c::*;
 use crate::grid::{Grid, noise};
 
-/// Edge of one character voxel, metres.
+/// The unit characters are measured in, metres: a voxel of an animal, two of
+/// a person.
 const V: f64 = 0.03125;
 
 /// Name, description, tags.
@@ -93,9 +97,9 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
         "villager_baker" => person(
             name,
             Outfit {
-                shirt: WHITE,
+                shirt: BLUE,
                 trim: PAPER,
-                pants: BLUE,
+                pants: STONE_D,
                 hair: HAIR_B,
                 apron: true,
                 ..Outfit::default()
@@ -402,23 +406,29 @@ fn person(name: &str, o: Outfit, action: Action) -> CharacterAsset {
     }
     // The head is 9 voxels, its centre 0.15 m above the neck.
     let head_top = 0.15 + m(9) / 2.0;
+    // Grids of [`FINE`] voxels to the unit.
     let hat = match o.hat {
         Hat::None => None,
         Hat::Straw => {
-            let mut g = Grid::new(15, 6, 15);
-            g.cyl_y(7.5, 7.5, 7.4, 0, 1, THATCH);
-            g.cyl_y(7.5, 7.5, 4.6, 1, 5, THATCH);
-            g.cyl_y(7.5, 7.5, 4.7, 1, 2, RED);
-            g.paint(|x, y, z, c| if c == THATCH && noise(x, y, z, 9) < 0.3 { HAY } else { c });
+            let mut g = Grid::new(30, 12, 30);
+            g.cyl_y(15.0, 15.0, 14.8, 0, 2, THATCH);
+            g.cyl_y(15.0, 15.0, 10.4, 2, 9, THATCH);
+            g.cyl_y(15.0, 15.0, 9.0, 9, 11, THATCH);
+            g.cyl_y(15.0, 15.0, 10.6, 2, 4, RED);
+            g.paint(|x, _, z, c| {
+                // Rings of plaited straw.
+                let r = (x as f32 - 14.5).hypot(z as f32 - 14.5) as i32;
+                if c == THATCH && r % 3 == 0 { ROPE } else { c }
+            });
             Some((g, head_top - m(3) + m(6) / 2.0))
         }
         Hat::Wizard => {
-            let mut g = Grid::new(15, 18, 15);
-            g.cyl_y(7.5, 7.5, 7.4, 0, 1, PURPLE);
-            g.cone_y(7.5, 7.5, 5.0, 0.5, 1, 18, PURPLE);
-            g.cyl_y(7.5, 7.5, 5.1, 1, 2, GOLD);
+            let mut g = Grid::new(30, 36, 30);
+            g.cyl_y(15.0, 15.0, 14.8, 0, 2, PURPLE);
+            g.cone_y(15.0, 15.0, 10.8, 1.0, 2, 36, PURPLE);
+            g.cyl_y(15.0, 15.0, 10.9, 2, 5, GOLD);
             g.paint(|x, y, z, c| {
-                if c == PURPLE && y > 3 && noise(x / 2, y / 2, z / 2, 5) < 0.06 {
+                if c == PURPLE && y > 6 && noise(x / 3, y / 3, z / 3, 5) < 0.06 {
                     SPARK
                 } else {
                     c
@@ -427,19 +437,31 @@ fn person(name: &str, o: Outfit, action: Action) -> CharacterAsset {
             Some((g, head_top - m(3) + m(18) / 2.0))
         }
         Hat::Helmet => {
-            let mut g = Grid::new(11, 12, 11);
-            g.fill([0, 0, 0], [11, 12, 11], IRON);
-            g.fill([1, 0, 1], [10, 10, 10], 0);
-            // Visor slit on the front (+x) and a crest.
-            g.fill([10, 5, 2], [11, 7, 9], 0);
-            g.fill([10, 2, 3], [11, 4, 8], 0);
-            g.fill([3, 11, 5], [9, 12, 6], GOLD);
+            let size = IVec3::new(22, 24, 22);
+            let mut g = model(size.to_array(), |x, y, z| {
+                let c = IVec3::new(x, y, z);
+                let hollow = (2..20).contains(&x) && y < 20 && (2..20).contains(&z);
+                if hollow || !inside(c + IVec3::Y * 3, IVec3::new(22, 25, 22), 2, 2) {
+                    0
+                } else {
+                    IRON
+                }
+            });
+            // Slits to see and breathe through, edged with gold, and a crest.
+            g.fill([20, 10, 3], [22, 14, 19], 0);
+            g.fill([20, 14, 2], [22, 15, 20], GOLD);
+            for z in [6, 9, 12, 15] {
+                g.fill([20, 4, z], [22, 8, z + 1], 0);
+            }
+            g.fill([5, 22, 10], [17, 24, 12], GOLD);
             Some((g, 0.15 + m(1)))
         }
         Hat::Cap => {
-            let mut g = Grid::new(11, 5, 11);
-            g.ball([5.5, 0.0, 5.5], [5.5, 5.0, 5.5], IRON);
-            g.fill([0, 0, 0], [11, 1, 11], IRON);
+            let mut g = Grid::new(22, 10, 22);
+            g.ball([11.0, 1.0, 11.0], [11.0, 9.0, 11.0], IRON);
+            g.shape([0, 0, 0], [22, 2, 22], STONE_D, |p| {
+                (p.x - 11.0).abs().max((p.z - 11.0).abs()) < 11.0 && (p.x - 11.0).abs() + (p.z - 11.0).abs() < 20.0
+            });
             Some((g, head_top - m(2) + m(5) / 2.0))
         }
     };
@@ -448,49 +470,86 @@ fn person(name: &str, o: Outfit, action: Action) -> CharacterAsset {
         parts.push((format!("{name}_hat"), g));
     }
     if o.beard {
-        let mut g = Grid::new(3, 9, 9);
-        g.shape([0, 0, 0], [3, 9, 9], WHITE, |p| (p.z - 4.5).abs() <= 1.5 + p.y * 0.35);
-        rig.parts
-            .push(part(name, "beard", Some("head"), [0.0, 0.0, 0.0], [m(9) / 2.0 + m(1), 0.08, 0.0]));
+        // On the lower face, around the mouth, to a point on the chest.
+        let mut g = model([4, 18, 18], |x, y, z| {
+            let side = if z >= 9 { z - 9 } else { 8 - z };
+            let mouth = y == 15 && side < 3;
+            if side < 3 + y * 3 / 8 && x < 2 + (y < 14) as i32 + (y < 10) as i32 && !mouth {
+                WHITE
+            } else {
+                0
+            }
+        });
+        g.fill([2, 16, 5], [3, 17, 13], WHITE);
+        rig.parts.push(part(
+            name,
+            "beard",
+            Some("head"),
+            [0.0, 0.0, 0.0],
+            [m(9) / 2.0 + m(1), 0.009 - m(3) / 2.0, 0.0],
+        ));
         parts.push((format!("{name}_beard"), g));
     }
     add_action(&mut rig, action);
-    CharacterAsset { rig, parts, detail: 2 }
+    CharacterAsset { rig, parts, detail: 4 }
+}
+
+/// Twice as fine: a sketch in units, drawn in voxels.
+fn fine(g: &Grid) -> Grid {
+    let s = g.size * FINE;
+    model(s.to_array(), |x, y, z| g.get(x / FINE, y / FINE, z / FINE))
 }
 
 fn torso(o: &Outfit) -> Grid {
-    let s = [7, 19, 13];
-    model(s, |x, y, z| {
-        if o.skeleton {
-            // Spine and ribs with gaps.
+    if o.skeleton {
+        // Spine and ribs with gaps.
+        return fine(&model([7, 19, 13], |x, y, z| {
             let spine = z == 6 && x <= 1;
             let rib = y >= 6 && y % 3 == 0;
             let pelvis = y < 4;
-            return if spine || rib || pelvis || y >= 17 { BONE } else { 0 };
+            if spine || rib || pelvis || y >= 17 { BONE } else { 0 }
+        }));
+    }
+    let s = IVec3::new(7, 19, 13) * FINE;
+    model(s.to_array(), |x, y, z| {
+        let side = if z >= s.z / 2 { z - s.z / 2 } else { s.z / 2 - 1 - z };
+        let front = x == s.x - 1;
+        if !inside(IVec3::new(x, y + s.y, z), IVec3::new(s.x, s.y * 2, s.z), 2, 2) {
+            return 0;
         }
-        let front = x == s[0] - 1;
-        if y < 2 {
-            return if front && (z == 6) { GOLD } else { o.trim };
+        if y < 3 {
+            return if front && side < 2 { GOLD } else { o.trim };
         }
-        if y >= s[1] - 2 && x > 0 && x < s[0] - 1 && (3..10).contains(&z) {
+        if y >= s.y - 2 && x > 1 && side < 6 {
             return o.skin;
         }
         if o.armour {
-            if y >= s[1] - 3 || z == 0 || z == s[2] - 1 {
-                return o.trim;
-            }
-            return if (y + z) % 7 == 0 { STONE } else { IRON };
+            // A breastplate with a ridge, over plates at the waist.
+            let edge = y >= s.y - 3 || y == 14 || (front && side >= 10);
+            let line = y < 14 && y % 4 == 2;
+            return if edge {
+                o.trim
+            } else if line || (front && side == 0) {
+                STONE
+            } else {
+                IRON
+            };
         }
-        if o.tabard && (x == 0 || front) && (3..10).contains(&z) {
-            return if y == 10 && (5..8).contains(&z) { GOLD } else { RED };
+        if o.tabard && (x == 0 || front) && side < 7 {
+            let badge = (18..24).contains(&y) && side < 3 - (y - 21).abs().min(2);
+            return if badge { GOLD } else { RED };
         }
-        if o.apron && front && (2..11).contains(&z) && y < 14 {
+        if o.apron && front && y < 28 && side < if y < 18 { 10 } else { 6 } {
             return WHITE;
         }
-        if front && z == 6 && y % 4 == 2 {
+        if o.apron && front && y >= 28 && (4..6).contains(&side) {
+            return WHITE; // its straps
+        }
+        // Buttons in a row, and a collar.
+        if front && side == 0 && y % 7 == 4 && !o.apron {
             return o.trim;
         }
-        if y >= s[1] - 3 && !(3..10).contains(&z) {
+        if y >= s.y - 3 && side < 8 {
             return o.trim;
         }
         o.shirt
@@ -498,47 +557,65 @@ fn torso(o: &Outfit) -> Grid {
 }
 
 fn head(o: &Outfit) -> Grid {
-    let s = 9;
-    model([s, s, s], |x, y, z| {
-        let front = x == s - 1;
-        let eye = front && y == 5 && (z == 2 || z == 6);
-        if o.skeleton {
-            let socket = (y == 4 || y == 5) && matches!(z, 1 | 2 | 6 | 7);
-            let teeth = y == 2 && z % 2 == 0;
-            return if front && (socket || teeth) {
-                BLACK
-            } else if y == 0 && (x < 2 || !(1..=7).contains(&z)) {
+    if o.skeleton {
+        let s = HEAD - 2;
+        let skull = model([s; 3], |x, y, z| {
+            let side = if z >= s / 2 { z - s / 2 } else { s / 2 - 1 - z };
+            let front = x >= s - 2;
+            let socket = (7..12).contains(&y) && (2..6).contains(&side) && !(y == 11 && side == 5);
+            let nose = (5..7).contains(&y) && side < 1;
+            let teeth = y == 3 || ((2..5).contains(&y) && side % 2 == 1);
+            if !inside(IVec3::new(x, y, z), IVec3::splat(s), 2, 2) || (y < 3 && x < 6) {
                 0
+            } else if front && (socket || nose || (teeth && side < 6)) {
+                BLACK
             } else {
                 BONE
-            };
-        }
-        if eye {
-            return BLACK;
-        }
-        if front && y == 2 && (3..6).contains(&z) {
-            return if o.beard { WHITE } else { BRIGHT_RED };
-        }
-        if front && y == 4 && z == 4 {
-            return o.skin;
-        }
-        let hair = y >= s - 2 || (x == 0 && y >= 2) || ((z == 0 || z == s - 1) && y >= 5 && x < 5);
-        if hair { o.hair } else { o.skin }
-    })
+            }
+        });
+        // The jaw is narrower.
+        return model(
+            [s; 3],
+            |x, y, z| if y < 5 && !(2..s - 2).contains(&z) { 0 } else { skull.get(x, y, z) },
+        );
+    }
+    let light = o.skin == SKIN;
+    let colours = Head {
+        skin: o.skin,
+        hair: o.hair,
+        brow: o.hair,
+        white: WHITE,
+        iris: if light { BLUE } else { WOOD_D },
+        dark: BLACK,
+        lip: if light { SKIN_D } else { WOOD_D },
+        cap: match o.hat {
+            Hat::None => Cap::Hair,
+            Hat::Helmet => Cap::Bare,
+            _ => Cap::UnderHat,
+        },
+    };
+    let mut g = Grid::new(HEAD, HEAD, HEAD);
+    g.voxels = figure_head(&colours, 0);
+    g
 }
 
 fn arm(o: &Outfit) -> Grid {
-    model([4, 19, 4], |x, y, z| {
-        if o.skeleton {
-            return if (1..3).contains(&x) && (1..3).contains(&z) || y < 3 {
+    if o.skeleton {
+        return fine(&model([4, 19, 4], |x, y, z| {
+            if (1..3).contains(&x) && (1..3).contains(&z) || y < 3 {
                 BONE
             } else {
                 0
-            };
-        }
-        if y < 4 {
+            }
+        }));
+    }
+    let s = IVec3::new(4, 19, 4) * FINE;
+    model(s.to_array(), |x, y, z| {
+        if !inside(IVec3::new(x, y, z), s, 1, 1) {
+            0
+        } else if y < 8 {
             if o.armour { IRON } else { o.skin }
-        } else if y < 6 || (o.armour && y > 15) {
+        } else if y < 10 || (o.armour && y > 31) {
             o.trim
         } else {
             o.shirt
@@ -547,18 +624,24 @@ fn arm(o: &Outfit) -> Grid {
 }
 
 fn leg(o: &Outfit) -> Grid {
-    let s = [5, 26, 5];
-    model(s, |x, y, z| {
-        if o.skeleton {
-            return if (1..4).contains(&x) && (1..4).contains(&z) || y < 3 || y == 13 {
+    if o.skeleton {
+        return fine(&model([5, 26, 5], |x, y, z| {
+            if (1..4).contains(&x) && (1..4).contains(&z) || y < 3 || y == 13 {
                 BONE
             } else {
                 0
-            };
-        }
-        if y < 4 || (y < 6 && x == s[0] - 1) {
+            }
+        }));
+    }
+    let s = IVec3::new(5, 26, 5) * FINE;
+    model(s.to_array(), |x, y, z| {
+        if !inside(IVec3::new(x, y, z), s, 1, 0) {
+            0
+        } else if y < 1 && !o.armour {
+            BLACK // sole
+        } else if y < 10 {
             o.boots
-        } else if o.armour && y == 13 {
+        } else if o.armour && (24..28).contains(&y) {
             o.trim
         } else {
             o.pants

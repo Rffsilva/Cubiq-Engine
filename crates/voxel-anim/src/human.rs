@@ -8,21 +8,22 @@ use std::sync::OnceLock;
 use glam::{DVec3, IVec3};
 use voxel_kata::Body;
 
-use crate::builtin::mat::{BLUE as SHIRT, EYES, GREY as PANTS, HAIR, LEATHER, SKIN};
-use crate::builtin::{BUILTIN_VOXEL_M, model};
+use crate::builtin::mat::{BLUE as SHIRT, EYES, GREY as PANTS, HAIR, IRIS, LEATHER, LIP, SAND, SKIN, WHITE};
+use crate::builtin::{FINE, UNIT_M, model};
+use crate::figure::{Cap, HEAD, Head, head, inside};
 use crate::{Part, Rig};
 
 pub const HUMAN_RIG: &str = "human";
 pub const HUMAN_HEIGHT: f64 = 1.75;
 
-/// Part, size in voxels of 3.125 cm, and the centre of its box from the
-/// joint in voxels (forward, up, right).
+/// Part, size in units of 3.125 cm (the head without its hair), and the
+/// centre of its box from the joint in units (forward, up, right).
 const PARTS: &[(&str, [i32; 3], [f64; 3])] = &[
     ("hips", [6, 6, 10], [0.0, 0.5, 0.0]),
     ("spine", [6, 7, 9], [0.0, 2.8, 0.0]),
     ("chest", [7, 10, 11], [0.0, 4.4, 0.0]),
     ("neck", [4, 5, 4], [0.0, 1.0, 0.0]),
-    ("head", [8, 9, 8], [0.5, 3.6, 0.0]),
+    ("head", [9, 9, 9], [0.5, 3.6, 0.0]),
     ("arm", [4, 11, 4], [0.0, -4.0, 0.0]),
     ("elbow", [4, 10, 4], [0.0, -3.6, 0.0]),
     ("hand", [4, 5, 3], [0.0, -2.2, 0.0]),
@@ -32,42 +33,41 @@ const PARTS: &[(&str, [i32; 3], [f64; 3])] = &[
 ];
 
 fn paint(part: &str, x: i32, y: i32, z: i32, s: IVec3) -> u16 {
-    // Rounded corners along the bone.
-    let round = |a: i32, n: i32| a == 0 || a == n - 1;
+    let side = if z >= s.z / 2 { z - s.z / 2 } else { s.z / 2 - 1 - z };
+    let round = match part {
+        "chest" | "spine" | "hips" | "neck" => 2,
+        _ => 1,
+    };
+    // The trunk is round at the shoulders only.
+    let c = if part == "chest" {
+        IVec3::new(x, y + s.y, z)
+    } else {
+        IVec3::new(x, y, z)
+    };
+    let (whole, tip) = match part {
+        "chest" => (IVec3::new(s.x, s.y * 2, s.z), 2),
+        "hand" => (s, 1),
+        _ => (s, 0),
+    };
+    if !inside(c, whole, round, tip) {
+        return 0;
+    }
     match part {
-        "hips" => {
-            if y >= s.y - 2 {
+        "hips" if y >= s.y - 4 => {
+            if x == s.x - 1 && side < 2 {
+                SAND // buckle
+            } else {
                 LEATHER // belt
-            } else {
-                PANTS
             }
         }
-        "chest" if y >= s.y - 1 && (z < 2 || z > s.z - 3) => 0,
-        "chest" | "spine" => {
-            if round(x, s.x) && round(z, s.z) {
-                0
-            } else {
-                SHIRT
-            }
-        }
-        "neck" => SKIN,
-        "head" => {
-            let eye = x == s.x - 1 && y == 5 && (z == 2 || z == 5);
-            if round(x, s.x) && round(z, s.z) {
-                0
-            } else if eye {
-                EYES
-            } else if y >= s.y - 2 || (x <= 1 && y >= 3) {
-                HAIR
-            } else {
-                SKIN
-            }
-        }
-        "arm" => SHIRT,
-        "elbow" | "hand" => SKIN,
-        "leg" => PANTS,
-        "knee" => PANTS,
-        _ => LEATHER,
+        "hips" | "leg" | "knee" => PANTS,
+        "chest" if y >= s.y - 2 && side < 5 => SKIN, // neck line
+        "chest" | "spine" | "arm" => SHIRT,
+        // The toes lie lower than the ankle.
+        "foot" if y > 5 && x >= s.x / 2 + 2 => 0,
+        "foot" if y < 1 => EYES,
+        "foot" => LEATHER,
+        _ => SKIN,
     }
 }
 
@@ -91,9 +91,21 @@ pub(crate) fn models() -> Vec<(String, IVec3, Vec<u16>)> {
     names()
         .into_iter()
         .map(|(n, p, k)| {
-            model(&format!("@human_{n}"), IVec3::from_array(PARTS[k].1), |x, y, z, s| {
-                paint(p, x, y, z, s)
-            })
+            let name = format!("@human_{n}");
+            if p == "head" {
+                let colours = Head {
+                    skin: SKIN,
+                    hair: HAIR,
+                    brow: HAIR,
+                    white: WHITE,
+                    iris: IRIS,
+                    dark: EYES,
+                    lip: LIP,
+                    cap: Cap::Hair,
+                };
+                return (name, IVec3::splat(HEAD), head(&colours, 0));
+            }
+            model(&name, IVec3::from_array(PARTS[k].1) * FINE, |x, y, z, s| paint(p, x, y, z, s))
         })
         .collect()
 }
@@ -128,7 +140,7 @@ pub fn bare() -> Rig {
                 name: n,
                 parent,
                 pivot: pivot.to_array().map(r),
-                offset: PARTS[k].2.map(|v| r(v * BUILTIN_VOXEL_M)),
+                offset: PARTS[k].2.map(|v| r(v * UNIT_M)),
             }
         })
         .collect();
