@@ -82,8 +82,22 @@ async fn building_a_coin_hunt_by_hand() {
     assert!(!notes.contains("does not exist"), "{notes}");
     // The buried coin is, with the height to move it to.
     assert!(notes.contains("'coin2' is buried inside dirt"), "{notes}");
+    // Neither are stamped prefabs, nor the world's game_check settings.
+    ok(&c, "library_add", json!({"names": ["lamp_post"]})).await;
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "stamp", "prefab": "lamp_post", "at": [30, 0, 30]}]}),
+    )
+    .await;
+    std::fs::create_dir_all(d.path().join("g/tests/checks")).unwrap();
+    std::fs::write(d.path().join("g/tests/checks/hill.json"), r#"{"win": {"score": 3}, "run": true}"#).unwrap();
     let o = ok(&c, "project_overview", json!({})).await;
     assert!(!o["warnings"].to_string().contains("kit/pickup"), "{o}");
+    assert!(
+        !o["warnings"].to_string().contains("stamp") && !o.to_string().contains("BROKEN"),
+        "{o}"
+    );
 
     // Entities are changed and deleted by name.
     let e = ok(&c, "entity_update", json!({"entity": "coin2", "pos": [0, 6.5, 20]})).await;

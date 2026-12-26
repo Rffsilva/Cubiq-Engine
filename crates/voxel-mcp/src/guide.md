@@ -3092,11 +3092,9 @@ makers (and you) can see whether a change to the tools or this guide
 helps agents or hurts them.
 
 - `agent_bench_list {}`: the tasks, easiest first. Each has a brief (what
-  a person asks for, word for word), a starting project (empty, or a
-  template with something broken on purpose) and checks worth points
-  ("bots can play it to the win" 50, "at least 30 coins" 20, ...). Read
-  them to see what "done" means for a typical request: the checks are
-  the things people care about.
+  a person asks for, word for word) and a starting project (empty, or a
+  template with something broken on purpose). What is checked is not
+  listed: the brief is all a maker gets, as with a real request.
 - `agent_bench_score {"task": "coin-hunt"}` scores the open project
   against a task: points per check, with what each check found, and
   `passed` when every check passes. Changes nothing. When the server
@@ -3120,5 +3118,6 @@ helps agents or hurts them.
   `task.toml` (brief, start, checks) and `solution.jsonl` (one
   `{"tool": ..., "args": ...}` per line), listed in `agentbench.rs`. A
   check is a tool call plus a JSON pointer into its answer and a test:
-  `eq`, `gte`, `lte`, `contains`, `ok = false`; `count_where = ["kind",
-  "coin"]` counts matching items of a list, `sum = "count"` adds a field.
+  `eq`, `one_of`, `gte`, `lte`, `contains`, `ok = false`; `count_where =
+  ["kind", "coin"]` counts matching items of a list, `count_like =
+  ["name", ["road", "gravel"]]` those whose text has one of the words, `sum = "count"` adds a field.
