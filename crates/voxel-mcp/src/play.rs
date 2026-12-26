@@ -1848,6 +1848,7 @@ impl PlaySession {
                     SimEvent::Broken { name, .. } | SimEvent::Collapse { name, .. } if !name.is_empty() => name.clone(),
                     SimEvent::Broken { entity, .. }
                     | SimEvent::Collapse { entity, .. }
+                    | SimEvent::JointBroke { a: entity, .. }
                     | SimEvent::BrokeOff { entity, .. }
                     | SimEvent::FellOut { entity }
                     | SimEvent::Impact { entity, .. } => {
@@ -2442,6 +2443,7 @@ impl PlaySession {
             SimEvent::TriggerLeave { trigger_name, entity, .. } => ("trigger_leave", Some(trigger_name.as_str()), *entity),
             SimEvent::BrokeOff { entity, .. } => ("broke_off", None, *entity),
             SimEvent::Broken { entity, name, .. } => ("broken", Some(name.as_str()), *entity),
+            SimEvent::JointBroke { a, name, .. } => ("joint_broke", Some(name.as_str()), *a),
             SimEvent::Collapse { entity, name, .. } => ("collapse", Some(name.as_str()), *entity),
             SimEvent::FellOut { entity } => ("fell_out", None, *entity),
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
@@ -2474,7 +2476,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 21] = [
+        const EVENTS: [&str; 22] = [
             "action",
             "chat",
             "track",
@@ -2485,6 +2487,7 @@ impl PlaySession {
             "player_left",
             "broke_off",
             "broken",
+            "joint_broke",
             "collapse",
             "fell_out",
             "impact",

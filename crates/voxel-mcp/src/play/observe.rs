@@ -1081,6 +1081,10 @@ impl PlaySession {
                         _ => format!("{what} at x {:.0}, z {:.0} comes down", c[0], c[1]),
                     })
                 }
+                SimEvent::JointBroke { name, a, .. } => {
+                    let what = if name.is_empty() { "a joint".into() } else { format!("the joint '{name}'") };
+                    Some(format!("{what} of {} was pulled apart", self.entity_name(a.0)))
+                }
                 SimEvent::BrokeOff { voxels, .. } => Some(format!("a piece of the world broke off ({voxels} voxels)")),
                 SimEvent::ProjectileHit { owner, target, damage, .. } => {
                     let by_me = owner.as_ref().is_some_and(me_is);

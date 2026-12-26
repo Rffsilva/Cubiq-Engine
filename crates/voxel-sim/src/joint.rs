@@ -104,6 +104,13 @@ pub struct JointSpec {
     /// door does through its post).
     #[serde(default)]
     pub collide: bool,
+    /// Ropes and springs: how thick it is drawn, metres (default 0.05; 0:
+    /// not drawn), and the material it is drawn of (default
+    /// "figure_leather").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thick: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_of: Option<String>,
     /// For finding it again.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
@@ -128,6 +135,8 @@ impl JointSpec {
             friction: 0.0,
             strength: None,
             collide: false,
+            thick: None,
+            made_of: None,
             name: String::new(),
         }
     }
@@ -161,6 +170,8 @@ impl JointSpec {
         only(self.to.is_some(), "to", &[Rope, Spring])?;
         only(self.stiffness.is_some(), "stiffness", &[Spring])?;
         only(self.damping.is_some(), "damping", &[Spring])?;
+        only(self.thick.is_some(), "thick", &[Rope, Spring])?;
+        only(self.made_of.is_some(), "made_of", &[Rope, Spring])?;
         only(self.friction != 0.0, "friction", &[Hinge, Slider, Ball])?;
         let within = |v: Option<f64>, lo: f64, hi: f64, what: &str| match v {
             Some(v) if !(v.is_finite() && (lo..=hi).contains(&v)) => Err(format!("{what} must be a number from {lo} to {hi}")),
@@ -180,6 +191,7 @@ impl JointSpec {
         within(self.stiffness, 0.05, 20.0, "stiffness")?;
         within(self.damping, 0.0, 10.0, "damping")?;
         within(Some(self.friction), 0.0, 1e12, "friction")?;
+        within(self.thick, 0.0, 2.0, "thick")?;
         within(self.strength, 0.0, 1e12, "strength")?;
         if let Some(m) = &self.motor {
             m.check(k)?;

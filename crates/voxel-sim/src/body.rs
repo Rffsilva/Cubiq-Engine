@@ -346,6 +346,17 @@ impl Body {
         self.inv_turn *= 1.0 / times;
     }
 
+    /// A part of `whole` that goes on in its place: as heavy for its size,
+    /// moved in the same way.
+    pub fn like(&mut self, whole: &Body) {
+        let share = self.count() as f64 * self.voxel_size.powi(3) / (whole.count() as f64 * whole.voxel_size.powi(3)).max(1e-12);
+        self.set_mass((whole.mass() * share).max(1e-6));
+        (self.friction, self.bounce, self.gravity, self.drag) = (whole.friction, whole.bounce, whole.gravity, whole.drag);
+        if whole.exact {
+            self.make_exact();
+        }
+    }
+
     /// The entity's `pos` for where the body is.
     pub fn entity_pos(&self) -> DVec3 {
         self.pos + self.rot * self.origin

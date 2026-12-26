@@ -789,6 +789,7 @@ impl Sim {
                 e.body = Some(b);
             }
         }
+        self.show_bodies();
         self.step_projectiles(w, &mut events);
         self.water_events(w, &mut events);
         events

@@ -8,7 +8,9 @@ use glam::DVec3;
 use crate::DT;
 use crate::body::{Body, SLEEP_TICKS};
 use crate::collide::VoxelWorld;
+use crate::drawn::RopeView;
 use crate::entity::EntityId;
+use crate::exact;
 use crate::joint::{Joint, JointKind, JointSpec, MAX_JOINTS, Motor};
 use crate::sim::{IMPACT_SPEED, Sim, SimEvent};
 use crate::solver::{self, Group};
@@ -68,6 +70,68 @@ impl Sim {
     pub fn remove_joint(&mut self, id: u32) -> bool {
         self.wake_joint(id);
         self.joints.remove(&id).is_some()
+    }
+
+    /// The middle of a body is now `by` less than it was, in the world's
+    /// axes: its joints stay where they are.
+    pub fn joints_moved(&mut self, id: EntityId, by: DVec3) {
+        let Some(rot) = self.entities.get(&id).and_then(|e| e.body.as_ref()).map(|b| b.rot) else {
+            return;
+        };
+        for j in self.joints.values_mut() {
+            if j.spec.a == id.0 {
+                j.on_a.0 += rot.inverse() * by;
+            }
+            if j.spec.b == Some(id.0) {
+                j.on_b.0 += rot.inverse() * by;
+            }
+        }
+    }
+
+    /// Bodies as they are drawn: how figures lean, and ropes.
+    pub(crate) fn show_bodies(&mut self) {
+        for e in self.entities.values_mut() {
+            let Some(b) = e.body.as_ref() else {
+                if let Some(d) = &mut e.drawn {
+                    d.ropes.clear();
+                }
+                continue;
+            };
+            if e.rig.is_some() {
+                let (yaw, _) = exact::heading(b.rot);
+                let lean = (exact::facing(yaw).inverse() * b.rot).normalize();
+                (e.yaw, e.rot, e.pos) = (yaw, None, b.entity_pos().to_array());
+                let level = lean.w.abs() > 1.0 - 1e-9;
+                if !level || e.drawn.as_ref().is_some_and(|d| d.lean.is_some()) {
+                    e.drawn.get_or_insert_default().lean = Some(lean.to_array());
+                }
+            }
+            if let Some(d) = &mut e.drawn {
+                d.ropes.clear();
+            }
+        }
+        let ropes = self.joints.iter().filter(|j| matches!(j.1.spec.kind, JointKind::Rope | JointKind::Spring));
+        let mut views = Vec::new();
+        for (id, j) in ropes {
+            let thick = j.spec.thick.unwrap_or(0.05);
+            if thick <= 0.0 {
+                continue;
+            }
+            let Some([a, b]) = self.joint_ends(*id) else { continue };
+            let length = if j.spec.kind == JointKind::Spring { 0.0 } else { j.length };
+            views.push((EntityId(j.spec.a), a, b, length, thick, j.spec.made_of.clone()));
+        }
+        for (id, a, b, length, thick, made_of) in views {
+            let Some(e) = self.entities.get_mut(&id) else { continue };
+            let at = e.pos();
+            e.drawn.get_or_insert_default().ropes.push(RopeView {
+                from: (a - at).to_array(),
+                to: (b - at).to_array(),
+                length,
+                thick,
+                made_of: made_of.unwrap_or_else(|| "figure_leather".into()),
+            });
+        }
     }
 
     fn wake_joint(&mut self, id: u32) {

@@ -992,6 +992,12 @@ impl ClientCore {
                                 let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
                                 v.yaw = ea.yaw + dy * f;
                                 v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
+                                if let (Some(b), Some(a)) = (&mut v.rot, ea.rot) {
+                                    *b = voxel_sim::drawn::turn_between(a, *b, f);
+                                }
+                                if let (Some(b), Some(a)) = (&mut v.drawn, &ea.drawn) {
+                                    b.between(a, f);
+                                }
                                 // A clip put on, held or let go in between.
                                 if !began(&eb.anim, t) {
                                     v.anim = ea.anim.clone();

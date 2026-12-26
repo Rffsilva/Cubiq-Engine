@@ -92,6 +92,57 @@ impl Actor {
     }
 }
 
+/// A model that physics moves on a thing: a wheel, a piece of a rope.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moving {
+    pub model: String,
+    pub position: DVec3,
+    pub rotation: DQuat,
+    /// Times the model's size.
+    pub scale: f64,
+    pub warp: DMat3,
+}
+
+/// Name of a model that is one voxel of a material: `@cube:rock`.
+pub const CUBE: &str = "@cube:";
+
+/// What is drawn on and from a thing at `pos`, turned `turn` and drawn
+/// `scale` times its size, besides itself.
+pub fn moving(d: &Drawn, pos: DVec3, turn: DQuat, scale: f64) -> Vec<Moving> {
+    let mut out: Vec<Moving> = d
+        .extras
+        .iter()
+        .map(|x| Moving {
+            model: x.model.clone(),
+            position: pos + turn * DVec3::from_array(x.at),
+            rotation: (turn * DQuat::from_array(x.turn) * DQuat::from_rotation_z(x.roll.to_radians())).normalize(),
+            scale: scale * x.scale,
+            warp: DMat3::IDENTITY,
+        })
+        .collect();
+    for r in d.ropes.iter().filter(|r| r.thick > 0.0) {
+        for w in r.points().windows(2) {
+            let (a, b) = (pos + w[0], pos + w[1]);
+            let long = a.distance(b);
+            if long < 1e-6 {
+                continue;
+            }
+            // A cube stretched along +x; its corners fill the bends.
+            let rotation = DQuat::from_rotation_arc(DVec3::X, (b - a) / long);
+            let m = DMat3::from_quat(rotation);
+            let size = DVec3::new(long + r.thick * 0.5, r.thick, r.thick) / crate::limits::VOXEL;
+            out.push(Moving {
+                model: format!("{CUBE}{}", r.made_of),
+                position: (a + b) * 0.5,
+                rotation,
+                scale: 1.0,
+                warp: m * DMat3::from_diagonal(size) * m.transpose(),
+            });
+        }
+    }
+    out
+}
+
 /// Who else is there, and what they stand on.
 pub trait Cast {
     /// An entity with the pose of its clip only.
@@ -116,6 +167,7 @@ fn act_in(cast: &dyn Cast, a: &mut Actor, t: f64, asked: &mut Vec<u32>, lifts: &
     let t = drawn.as_ref().map_or(t, |d| d.moment(t));
     if let (Some(d), Some((rig, local))) = (&drawn, a.figure.as_mut()) {
         bend(rig, local, d, t);
+        physics(rig, local, d);
     }
     if let Some(acting) = a.acting.clone() {
         aim_in(cast, a, &acting, t, asked, lifts);
@@ -124,6 +176,25 @@ fn act_in(cast: &dyn Cast, a: &mut Actor, t: f64, asked: &mut Vec<u32>, lifts: &
         warp(rig, local, d, t, a.on_ground);
     }
     a.drawn = drawn;
+}
+
+/// Where physics has a figure: its limbs, then how the whole of it leans.
+fn physics(rig: &Rig, local: &mut LocalPose, d: &Drawn) {
+    for l in &d.limbs {
+        if let Some(p) = rig.part_index(&l.part).and_then(|i| local.0.get_mut(i)) {
+            let turn = DQuat::from_array(l.turn) * DQuat::from_rotation_z(l.roll.to_radians());
+            *p = (turn.normalize(), DVec3::from_array(l.shift));
+        }
+    }
+    if let Some(lean) = d.lean {
+        let lean = DQuat::from_array(lean).normalize();
+        for (i, p) in rig.parts.iter().enumerate().filter(|p| p.1.parent.is_none()) {
+            if let Some(l) = local.0.get_mut(i) {
+                let pivot = DVec3::from_array(p.pivot);
+                *l = ((lean * l.0).normalize(), lean * (pivot + l.1) - pivot);
+            }
+        }
+    }
 }
 
 fn bend(rig: &Rig, local: &mut LocalPose, d: &Drawn, t: f64) {
