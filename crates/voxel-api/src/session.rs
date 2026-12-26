@@ -64,6 +64,8 @@ pub mod overview;
 pub mod person_files;
 #[path = "pins.rs"]
 pub mod pins;
+#[path = "places.rs"]
+pub mod places;
 #[path = "playsave.rs"]
 pub mod playsave;
 #[path = "quests.rs"]
@@ -716,11 +718,7 @@ impl Session {
                 }),
             }
             if let Ok(cfg) = p.read_world(&w)
-                && let Err(e) = generators::build(
-                    &cfg.generator,
-                    &serde_json::to_value(&cfg.params).unwrap_or_default(),
-                    self.materials(),
-                )
+                && let Err(e) = self.build_generator(&cfg.generator, &serde_json::to_value(&cfg.params).unwrap_or_default())
             {
                 issues.push(ValidationIssue {
                     path: format!("worlds/{w}/world.toml"),
@@ -747,7 +745,7 @@ impl Session {
     ) -> ApiResult<WorldInfo> {
         check_text("description", description, MAX_DESCRIPTION)?;
         validate_name("world", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let (_, saved) = generators::build(generator, params, self.materials())?;
+        let (_, saved) = self.build_generator(generator, params)?;
         let p = self.writable_project()?;
         let table: toml::Table = toml::Table::try_from(&saved).map_err(|e| ApiError::internal(format!("params to TOML: {e}")))?;
         let cfg = WorldConfig {
@@ -791,9 +789,13 @@ impl Session {
         let p = self.project()?;
         let config = p.read_world(name).map_err(|e| ApiError::from(e).with_field("name"))?;
         let params = serde_json::to_value(&config.params).map_err(|e| ApiError::internal(e.to_string()))?;
-        let (generator, _) = generators::build(&config.generator, &params, self.materials()).map_err(|e| {
+        let (generator, _) = self.build_generator(&config.generator, &params).map_err(|e| {
             ApiError::new(ErrorCode::Corrupt, format!("worlds/{name}/world.toml: {}", e.message))
-                .with_hint("fix the file by hand, or run project_validate")
+                .with_hint(match e.field {
+                    // A prefab that places name was deleted.
+                    Some(f) => format!("{f}: {}; or fix the file by hand", e.hint.unwrap_or_default()),
+                    None => "fix the file by hand, or run project_validate".into(),
+                })
         })?;
         let (mut journal, entries, report) = Journal::<Record>::open(&p.journal_path(name), p.writable())?;
         journal.set_durable(self.durable);

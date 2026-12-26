@@ -2482,6 +2482,73 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             a.session.biome_at(x, z).map_err(|e| rt_err(format!("game.biome: {}", e.message)))
         })?,
     )?;
+    // Working out places the first time takes a moment, and is the
+    // engine's time, not the script's. Worlds without places have none.
+    set(
+        "places",
+        scope.create_function(move |lua, (x, z, opts): (f64, f64, Option<Value>)| {
+            let a = ac.borrow();
+            #[derive(Default, serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Opts {
+                kind: Option<String>,
+                style: Option<String>,
+                within: Option<f64>,
+                limit: Option<usize>,
+                #[serde(default)]
+                detail: bool,
+            }
+            let o: Opts = match opts {
+                None | Some(Value::Nil) => Opts::default(),
+                Some(v) => lua
+                    .from_value(v)
+                    .map_err(|e| rt_err(format!("game.places: {e}; opts are kind, style, within, limit, detail")))?,
+            };
+            if a.session.places().is_err() {
+                return Ok(Value::Table(lua.create_table()?));
+            }
+            let q = voxel_api::places::FindPlaces {
+                at: [x, z],
+                kind: o.kind,
+                style: o.style,
+                within_m: o.within,
+                limit: o.limit,
+                detail: o.detail,
+            };
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.places_find(&q));
+            let r = r.map_err(|e| rt_err(format!("game.places: {e}")))?;
+            in_script(lua, &r.found)
+        })?,
+    )?;
+    set(
+        "place",
+        scope.create_function(move |lua, id: String| {
+            let a = ac.borrow();
+            if a.session.places().is_err() {
+                return Ok(Value::Nil);
+            }
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.place(&id));
+            match r.map_err(|e| rt_err(format!("game.place: {e}")))? {
+                Some(p) => in_script(lua, &p),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+    set(
+        "roads",
+        scope.create_function(move |lua, (x, z, within): (f64, f64, Option<f64>)| {
+            let a = ac.borrow();
+            if a.session.places().is_err() {
+                return Ok(Value::Table(lua.create_table()?));
+            }
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.roads_near([x, z], within.unwrap_or(200.0)));
+            let r = r.map_err(|e| rt_err(format!("game.roads: {e}")))?;
+            in_script(lua, &r)
+        })?,
+    )?;
     set(
         "busy",
         scope.create_function(move |_, (text, done): (String, Option<f64>)| {
@@ -3574,4 +3641,34 @@ fn play_options(opts: Option<Table>) -> mlua::Result<PlayOptions> {
         }
     }
     Ok(out)
+}
+/// Data from the engine as scripts know it: positions and sizes as
+/// {x, y, z}, not as lists.
+fn in_script(lua: &Lua, v: &impl serde::Serialize) -> mlua::Result<Value> {
+    use serde_json::Value as Json;
+    fn point(v: &mut Json) {
+        if let Json::Array(a) = v
+            && let [x, y, z] = &a[..]
+        {
+            *v = serde_json::json!({"x": x, "y": y, "z": z});
+        }
+    }
+    fn walk(v: &mut Json) {
+        match v {
+            Json::Array(a) => a.iter_mut().for_each(walk),
+            Json::Object(o) => {
+                for (k, v) in o.iter_mut() {
+                    match (k.as_str(), &mut *v) {
+                        ("pos" | "door" | "way_in" | "water" | "size", v) => point(v),
+                        ("points" | "bridges", Json::Array(a)) => a.iter_mut().for_each(point),
+                        (_, v) => walk(v),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut v = serde_json::to_value(v).map_err(|e| rt_err(e.to_string()))?;
+    walk(&mut v);
+    lua.to_value(&v)
 }

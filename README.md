@@ -54,6 +54,10 @@ What is in the box:
   text stream for any program).
 - **Game templates**: coin hunt, race, arena survival, parkour and an RPG
   village with quests, working games to start from and change.
+- **Endless worlds with places in them**: rivers, villages, roads with
+  bridges and dungeons from a few rules in text, the same for every
+  player and without using up any edits (`places_set`, `places_find`,
+  `places_check`, `places_map`).
 - **Drawn effects** in Flare, a small language for the hits, auras, sword
   trails and beams of anime fights: text in, crisp shapes out, checked in
   words and pictures (`flare_write`).

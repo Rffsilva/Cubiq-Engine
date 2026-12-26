@@ -13,6 +13,8 @@
 //!
 //! Bit-exact on every machine, as `layered` is.
 
+use std::sync::Arc;
+
 use glam::{DVec3, IVec3, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,7 @@ use voxel_core::{ChunkCoord, LevelIndex};
 
 use crate::layered::{Layered, LayeredSpec};
 use crate::noise::{cell_hash2, cell_hash3, rand01};
+use crate::places::{Near, Places, Shaped};
 use crate::{Field, Region, VoxelBox};
 
 /// The level whose voxels are one block (1 m) wide.
@@ -271,6 +274,7 @@ pub struct Blocks {
     tree_biomes: Vec<Vec<u8>>,
     /// Highest and lowest the ground can be.
     ground: (i32, i32),
+    places: Option<Arc<Places>>,
 }
 
 /// Ground under one column of blocks.
@@ -281,6 +285,22 @@ struct Column {
     /// Its height before rounding, for caves.
     h: f32,
     biome: u8,
+    /// Top material places want, 0 for the biome's.
+    over: u16,
+    /// Blocks of a river or lake: those below this one, of `liquid`.
+    water: i32,
+    liquid: u16,
+    /// Bridges: first block, the one after the last, material.
+    slabs: [(i32, i32, u16); 2],
+    clear: bool,
+}
+
+impl Column {
+    /// The highest block with something in it, trees aside.
+    fn high(&self) -> i32 {
+        let slabs = self.slabs.iter().filter(|s| s.0 < s.1);
+        slabs.fold(self.top.max(self.water.saturating_sub(1)), |m, s| m.max(s.1 - 1))
+    }
 }
 
 pub struct BlocksCtx {
@@ -293,6 +313,7 @@ pub struct BlocksCtx {
     /// Per brick column: lowest and highest top block, and trees in reach.
     spans: Vec<(i32, i32)>,
     trees: Vec<Vec<Tree>>,
+    near: Option<Arc<Near>>,
 }
 
 /// Is a level's voxel at `v` inside which block? (Its centre's.)
@@ -311,7 +332,9 @@ impl Blocks {
     pub fn new(spec: BlocksSpec<u16>, seed: u32) -> Self {
         let mut land = spec.land.clone();
         land.scatter.clear();
+        land.places = None;
         let land = Layered::new(land, seed);
+        let places = spec.land.make_places(seed, true, spec.sea_level_m.map(|s| s as f32));
         let (lo, hi) = land.height_limits();
         let tree_biomes = spec
             .trees
@@ -326,17 +349,55 @@ impl Blocks {
             seed,
             tree_biomes,
             ground: (lo.floor() as i32 - 1, hi.ceil() as i32 + 1),
+            places,
             spec,
         }
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
+        let c = self.natural(x, z);
+        match &self.places {
+            Some(p) => Self::with_places(c, &p.column([x as f32 + 0.5, z as f32 + 0.5], c.h)),
+            None => c,
+        }
+    }
+
+    fn column_in(&self, near: Option<&Near>, x: i32, z: i32) -> Column {
+        let c = self.natural(x, z);
+        match (&self.places, near) {
+            (Some(p), Some(n)) => Self::with_places(c, &p.shape(n, [x as f32 + 0.5, z as f32 + 0.5], c.h)),
+            _ => c,
+        }
+    }
+
+    fn natural(&self, x: i32, z: i32) -> Column {
         let (h, biome) = self.land.ground(x as f32 + 0.5, z as f32 + 0.5, BLOCK_LEVEL as LevelIndex);
         Column {
             top: h.floor() as i32 - 1,
             h,
             biome,
+            over: 0,
+            water: i32::MIN,
+            ..Default::default()
         }
+    }
+
+    fn with_places(mut c: Column, s: &Shaped) -> Column {
+        c.h = s.h;
+        c.top = s.h.floor() as i32 - 1;
+        c.over = s.top;
+        c.clear = s.clear;
+        if s.water > s.h {
+            c.water = s.water.floor() as i32;
+            c.liquid = s.liquid;
+        }
+        // Rails are finer than a block, so only decks and piers.
+        for (to, slab) in c.slabs.iter_mut().zip(&s.slabs) {
+            if slab.material != 0 {
+                *to = (slab.lo.floor() as i32, slab.hi.floor() as i32, slab.material);
+            }
+        }
+        c
     }
 
     fn sea(&self) -> i32 {
@@ -356,7 +417,7 @@ impl Blocks {
         let x = cx * TREE_CELL + ((h >> 3) % spread) as i32;
         let z = cz * TREE_CELL + ((h >> 11) % spread) as i32;
         let c = self.column(x, z);
-        if c.top < self.sea() || self.spec.land.shore_below_m.is_some_and(|s| c.h < s) {
+        if c.clear || c.top < self.sea() || self.spec.land.shore_below_m.is_some_and(|s| c.h < s) {
             return None;
         }
         let mut less = 0.0;
@@ -460,6 +521,9 @@ impl Blocks {
             }
         }
         let b = &l.biomes[c.biome as usize];
+        if depth == 0 && c.over != 0 {
+            return c.over;
+        }
         if (depth as f32) < b.surface_depth_m.max(1.0) {
             if let (Some(above), Some(peak)) = (b.peak_above_m, b.peak)
                 && c.h > above
@@ -487,8 +551,17 @@ impl Blocks {
         if b.y < self.spec.floor_m {
             return self.spec.floor;
         }
-        if b.y <= c.top {
+        // A voxel several blocks high shows a deck or water in any of them.
+        for (lo, hi, m) in c.slabs {
+            if m != 0 && b.y < hi && b.y + step > lo {
+                return m;
+            }
+        }
+        if b.y <= c.top && !(step > 1 && c.water > c.top && b.y + step >= c.water) {
             return self.ground_block(b.x, b.y, b.z, c, step);
+        }
+        if b.y < c.water {
+            return c.liquid;
         }
         if b.y < self.sea() {
             return self.spec.water;
@@ -507,7 +580,7 @@ impl Blocks {
     /// The soil under a top block's surface, when the sides show it.
     fn lip(&self, b: IVec3, c: Column, m: u16) -> Option<u16> {
         let biome = &self.spec.land.biomes[c.biome as usize];
-        let whole = self.spec.surface_lip >= BLOCK_VOXELS || b.y != c.top || m == 0;
+        let whole = self.spec.surface_lip >= BLOCK_VOXELS || b.y != c.top || m == 0 || c.over != 0;
         let shown = Some(m) != self.spec.land.shore && m != biome.soil && b.y >= self.spec.floor_m;
         (!whole && shown).then_some(biome.soil)
     }
@@ -535,10 +608,11 @@ impl Field for Blocks {
         let side = if l <= BLOCK_LEVEL { BLOCK_VOXELS << l } else { CHUNK_VOXELS };
         let origin = [chunk.0[0] * side, chunk.0[2] * side];
         let mut cols = Vec::with_capacity((side * side) as usize);
+        let near = self.places.as_ref().map(|p| p.near(level, chunk)).filter(|n| !n.empty);
         for z in 0..side {
             for x in 0..side {
                 let at = |o: i32, i: i32| (o + i) * step + step / 2;
-                cols.push(self.column(at(origin[0], x), at(origin[1], z)));
+                cols.push(self.column_in(near.as_deref(), at(origin[0], x), at(origin[1], z)));
             }
         }
         // Blocks a brick is wide (at least one).
@@ -550,8 +624,8 @@ impl Field for Blocks {
                 let mut s = (i32::MAX, i32::MIN);
                 for z in z0..z0 + wide {
                     for x in x0..x0 + wide {
-                        let t = cols[(z * side + x) as usize].top;
-                        s = (s.0.min(t), s.1.max(t));
+                        let c = &cols[(z * side + x) as usize];
+                        s = (s.0.min(c.top), s.1.max(c.high()));
                     }
                 }
                 spans.push(s);
@@ -584,7 +658,18 @@ impl Field for Blocks {
             cols,
             spans,
             trees,
+            near,
         }
+    }
+
+    fn prepare(&self, level: LevelIndex, chunk: ChunkCoord) {
+        if let Some(p) = &self.places {
+            p.near(level, chunk);
+        }
+    }
+
+    fn places(&self) -> Option<&Arc<Places>> {
+        self.places.as_ref()
     }
 
     /// Nothing in a context depends on height.
@@ -593,6 +678,78 @@ impl Field for Blocks {
     }
 
     fn classify(&self, ctx: Option<&BlocksCtx>, level: LevelIndex, b: VoxelBox) -> Region {
+        let near = match (ctx, &self.places) {
+            (Some(c), _) => c.near.clone(),
+            (None, Some(p)) => match p.around(level, b) {
+                Some(n) => Some(n),
+                // Not worked out yet, and this must be quick.
+                None => {
+                    let (lo, hi) = (block_of(level, b.min), block_of(level, b.min + IVec3::splat(b.size - 1)));
+                    let high = self.ground.1.max(self.sea()).saturating_add(TREE_TOP + 160);
+                    return if hi.y < self.spec.floor_m.min(self.ground.0 - 400) {
+                        Region::Solid(self.spec.floor)
+                    } else if lo.y > high {
+                        Region::Empty
+                    } else {
+                        Region::Mixed
+                    };
+                }
+            },
+            _ => None,
+        };
+        let r = self.classify_land(ctx, near.as_deref(), level, b);
+        if r != Region::Mixed && near.is_some_and(|n| n.edits.touches_region(level, b, r)) {
+            return Region::Mixed;
+        }
+        r
+    }
+
+    fn fill(&self, ctx: &BlocksCtx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
+        self.fill_land(ctx, level, min, out);
+        if let Some(n) = &ctx.near {
+            n.edits.apply(level, min, out);
+        }
+    }
+
+    fn spawn_point(&self) -> DVec3 {
+        if let Some([x, y, z]) = self.places.as_ref().and_then(|p| p.start()) {
+            return DVec3::new(x as f64, y as f64 + 1.8, z as f64);
+        }
+        let dry = self.sea() + 2;
+        for i in 0..2000 {
+            let r = i / 4 * 3;
+            let (x, z) = match i % 4 {
+                0 => (r, r / 2),
+                1 => (-r / 2, r),
+                2 => (-r, -r / 2),
+                _ => (r / 2, -r),
+            };
+            let c = self.column(x, z);
+            let level = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .all(|&(dx, dz)| (self.column(x + dx * 2, z + dz * 2).top - c.top).abs() <= 1);
+            let (cx, cz) = (x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL));
+            let clear = (-1..=1).all(|dz| (-1..=1).all(|dx| self.tree_in(cx + dx, cz + dz).is_none()));
+            if c.top >= dry && level && clear && self.ground_block(x, c.top, z, c, 1) != 0 {
+                return DVec3::new(x as f64 + 0.5, c.top as f64 + 1.0 + 1.8, z as f64 + 0.5);
+            }
+        }
+        let c = self.column(0, 0);
+        DVec3::new(0.5, c.top.max(self.sea().max(-4000)) as f64 + 2.8, 0.5)
+    }
+
+    fn ground_height(&self, x: f64, z: f64) -> f64 {
+        self.column(x.floor() as i32, z.floor() as i32).top as f64 + 1.0
+    }
+
+    fn biome(&self, x: f64, z: f64) -> Option<String> {
+        let c = self.column(x.floor() as i32, z.floor() as i32);
+        Some(self.spec.land.biomes[c.biome as usize].name.clone())
+    }
+}
+
+impl Blocks {
+    fn classify_land(&self, ctx: Option<&BlocksCtx>, near: Option<&Near>, level: LevelIndex, b: VoxelBox) -> Region {
         let lo = block_of(level, b.min);
         let hi = block_of(level, b.min + IVec3::splat(b.size - 1));
         if hi.y < self.spec.floor_m {
@@ -600,6 +757,10 @@ impl Field for Blocks {
         }
         let (mut high, mut treed) = (self.ground.1, !self.spec.trees.is_empty());
         let mut low = self.ground.0;
+        if let Some(n) = near.filter(|n| !n.empty) {
+            low = low.min(n.low.floor() as i32 - 1);
+            high = high.max(n.high.ceil() as i32);
+        }
         if let Some(c) = ctx
             && b.size < CHUNK_VOXELS
         {
@@ -646,7 +807,7 @@ impl Field for Blocks {
         Region::Mixed
     }
 
-    fn fill(&self, ctx: &BlocksCtx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
+    fn fill_land(&self, ctx: &BlocksCtx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
         let trees = &ctx.trees[ctx.brick(min)];
         // Voxels along a block at this level.
         let per = 1 << (BLOCK_LEVEL - level as i32).max(0);
@@ -678,39 +839,6 @@ impl Field for Blocks {
                 }
             }
         }
-    }
-
-    fn spawn_point(&self) -> DVec3 {
-        let dry = self.sea() + 2;
-        for i in 0..2000 {
-            let r = i / 4 * 3;
-            let (x, z) = match i % 4 {
-                0 => (r, r / 2),
-                1 => (-r / 2, r),
-                2 => (-r, -r / 2),
-                _ => (r / 2, -r),
-            };
-            let c = self.column(x, z);
-            let level = [(1, 0), (-1, 0), (0, 1), (0, -1)]
-                .iter()
-                .all(|&(dx, dz)| (self.column(x + dx * 2, z + dz * 2).top - c.top).abs() <= 1);
-            let (cx, cz) = (x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL));
-            let clear = (-1..=1).all(|dz| (-1..=1).all(|dx| self.tree_in(cx + dx, cz + dz).is_none()));
-            if c.top >= dry && level && clear && self.ground_block(x, c.top, z, c, 1) != 0 {
-                return DVec3::new(x as f64 + 0.5, c.top as f64 + 1.0 + 1.8, z as f64 + 0.5);
-            }
-        }
-        let c = self.column(0, 0);
-        DVec3::new(0.5, c.top.max(self.sea().max(-4000)) as f64 + 2.8, 0.5)
-    }
-
-    fn ground_height(&self, x: f64, z: f64) -> f64 {
-        self.column(x.floor() as i32, z.floor() as i32).top as f64 + 1.0
-    }
-
-    fn biome(&self, x: f64, z: f64) -> Option<String> {
-        let c = self.column(x.floor() as i32, z.floor() as i32);
-        Some(self.spec.land.biomes[c.biome as usize].name.clone())
     }
 }
 

@@ -79,6 +79,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "scene_",
             "spline_",
             "water_",
+            "places_",
             "voxels_",
             "breaking_",
             "break_test",

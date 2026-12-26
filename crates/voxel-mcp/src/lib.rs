@@ -44,6 +44,7 @@ mod people_tools;
 mod perf_tools;
 mod physics_tools;
 mod pin_tools;
+mod places_tools;
 pub mod play;
 mod play_tools;
 mod playtest_tools;

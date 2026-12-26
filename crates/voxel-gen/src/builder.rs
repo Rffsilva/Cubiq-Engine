@@ -136,6 +136,7 @@ fn copy_sector(old: &ChunkPayload, r: u32, p: &mut ChunkPayload) -> u32 {
 /// Generate one chunk at a level. Empty and uniformly solid children are
 /// collapsed into references at every step of the hierarchy.
 pub fn generate_chunk<F: Field>(field: &F, edits: &EditList, level: LevelIndex, chunk: ChunkCoord) -> ChunkData {
+    field.prepare(level, chunk);
     match classify(field, edits, None, level, chunk_box(chunk)) {
         Region::Empty => return ChunkData::Empty,
         Region::Solid(m) => return ChunkData::Solid(m),
