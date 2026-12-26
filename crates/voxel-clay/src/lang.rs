@@ -382,6 +382,9 @@ const KIT: &[&str] = &[
     include_str!("kit/things.clay"),
     include_str!("kit/cars.clay"),
     include_str!("kit/armour.clay"),
+    include_str!("kit/guns.clay"),
+    include_str!("kit/office.clay"),
+    include_str!("kit/hats.clay"),
 ];
 
 /// The ready-made pieces, written in Clay.
@@ -1589,6 +1592,7 @@ impl Reader {
                     // A sum that does not work out is a mistake, not a word.
                     if let Val::Word(w) = &x
                         && !v.starts_with('"')
+                        && !env.contains_key(*v)
                         && !w.starts_with('#')
                         && !w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                     {
@@ -2581,9 +2585,10 @@ impl Reader {
                 );
             }
         };
+        let from = a.vec("from", false)?;
         let elbow = direction(&a, "elbow")?;
         a.done(false)?;
-        let to = crate::stance::To::Aim { at, front };
+        let to = crate::stance::To::Aim { at, front, from };
         self.limbs.stance.reach.push(crate::stance::Reach {
             hand,
             to,

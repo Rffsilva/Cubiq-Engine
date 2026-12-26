@@ -42,9 +42,9 @@ def car_wheel "a car's wheel standing on the road, its outer side to the right; 
     end
 end
 
-def car "a road car, its nose to the front, standing on the road; kind is sports saloon wagon van offroad; every size left at 0 is that of its kind" \
+def car "a road car, its nose to the front, standing on the road (`sports_car` is a finer sports car); kind is sports saloon wagon van offroad; every size left at 0 is that of its kind" \
   kind=saloon length=0 width=0 height=0 wheelbase=0 wheel=0 ground=0 waist=0 nose=0 tail=0 screen=0 back=0 doors=0 spokes=0 plate="CLAY 1" \
-  paint=car_paint trim=car_trim glass=car_glass metal=car_rim glazed=1 wing=0 rack=0 spare=0 mirror=1 plates=-1 brake=car_brake
+  paint=car_paint trim=car_trim glass=car_glass metal=car_rim glazed=1 bed=0 wing=0 rack=0 spare=0 mirror=1 plates=-1 brake=car_brake
   color car_paint #b3202a rough=0.12
   color car_trim #1d1f22 rough=0.55
   color car_dark #0f1012 rough=0.35
@@ -133,6 +133,10 @@ def car "a road car, its nose to the front, standing on the road; kind is sports
     0,yr,0 xt+0.03,0 xt,zr*0.62 xt-0.1,zr xo+0.02,zr xo-0.02,zr*0.65 xo-0.03,0 \
     0,h-0.03,0 xt-0.17,0 xt-0.2,zr*0.52 xt-0.27,zr*0.85 xo+0.17,zr*0.85 xo+0.12,zr*0.56 xo+0.11,0 \
     0,h,0 mix(xt,xo,0.45),0 mix(xt,xo,0.45),zr*0.1 mix(xt,xo,0.46),zr*0.2 mix(xt,xo,0.54),zr*0.2 mix(xt,xo,0.55),zr*0.1 mix(xt,xo,0.55),0 mirror plane=top taut round=0.4,0.3,0.1,0.08,0.25,0.4 color=paint
+  if bed>0
+    // an open load bed this long behind the cab
+    cut box size=bed,1,2*w-0.36 at=xr+0.095+bed/2,yb-0.45,0 base color=car_dark
+  end
   // glass: a dark surround, the panes set into it, and pillars over them
   inlay plate xd-0.02,yl-0.025 mix(xs,xt,0.47)-0.21,ym xt-0.09,yu+0.015 xo+0.0,yu+0.015 mix(xe,xo,0.4)+0.1,ym xe+0.22,yl-0.025 plane=side at=0,0,zb pair color=trim by=0.002
   inlay plate xd-0.07,yl mix(xs,xt,0.47)-0.245,ym xt-0.12,yu-0.01 xo+0.04,yu-0.01 mix(xe,xo,0.4)+0.14,ym xe+0.27,yl plane=side at=0,0,zb pair color=glass by=-0.008
@@ -280,4 +284,185 @@ if spare>0
     cyl 0.1,r,0 -0.02,r,0 r=0.09 color=trim
   part spare_wheel on spare at=0,0,0 turn=0,0,90 is=car_wheel r=r wide=0.24 rim=0.6 spokes=sp fork=0 rough=1 metal=metal
 end
+end
+
+def sports_car "a low front-engined sports car or coupe, 4.5 m long, its nose to the front, standing on the road; wing=1 a low spoiler, wing=2 a tall racing wing; roof=0 is open" \
+  paint=car_paint trim=car_trim glass=car_glass metal=car_rim brake=car_brake spokes=5 roof=1 wing=1 vents=1 stripe=none plate="CLAY 1"
+  color car_paint #b3202a rough=0.12
+  color car_trim #1d1f22 rough=0.55
+  color car_dark #0f1012 rough=0.35
+  color car_glass #161c22 to=#2c3944 along=up rough=0.05
+  color car_rim #b4b9bf rough=0.25 metal=0.85
+  color car_chrome #dfe3e8 rough=0.08 metal=1
+  color car_lamp #f4f8ff rough=0.05 glow=0.7
+  color car_lens #c3d0da rough=0.05
+  color car_red #a5101a rough=0.1
+  color car_glow #ff3428 rough=0.1 glow=0.6
+  color car_amber #f08a1c rough=0.12
+  color car_plate #f1f1ea rough=0.4
+  color car_seat #2b2724 surface=leather rough=0.6
+  color car_clear #a9c4cf clear=0.75 rough=0.05
+  let w = 0.94
+  let xa = 1.34
+  let xb = -1.24
+  let r = 0.34
+  let yb = 0.87
+  part body at=0,0,0 detail=1.5
+    loft 0,0,-0.94 1.55,0.16 1.65,0.26 1.67,0.4 1.65,0.5 1.58,0.57 1.28,0.64 0.85,0.65 -0.6,0.68 -1.3,0.74 -1.72,0.73 -1.8,0.7 -1.79,0.6 -1.82,0.46 -1.79,0.25 -1.7,0.18 \
+      0,0,-0.893 1.68,0.13 1.81,0.24 1.83,0.42 1.8,0.55 1.7,0.65 1.32,0.76 0.85,0.78 -0.6,0.81 -1.35,0.88 -1.85,0.86 -1.95,0.82 -1.93,0.62 -1.99,0.48 -1.95,0.22 -1.84,0.15 \
+      0,0,-0.7896 1.82,0.13 1.97,0.24 1.99,0.42 1.95,0.57 1.82,0.68 1.38,0.81 0.85,0.86 -0.6,0.89 -1.4,0.955 -1.95,0.94 -2.05,0.905 -2.03,0.62 -2.1,0.48 -2.06,0.22 -1.93,0.15 \
+      0,0,-0.658 1.93,0.13 2.09,0.24 2.11,0.42 2.06,0.57 1.93,0.68 1.45,0.815 0.85,0.885 -0.6,0.905 -1.45,0.965 -2.02,0.965 -2.13,0.93 -2.1,0.62 -2.18,0.48 -2.13,0.22 -1.99,0.15 \
+      0,0,-0.47 2.02,0.13 2.18,0.24 2.2,0.42 2.15,0.56 2.02,0.665 1.5,0.785 0.85,0.89 -0.6,0.9 -1.5,0.955 -2.06,0.98 -2.18,0.945 -2.15,0.62 -2.23,0.48 -2.18,0.22 -2.03,0.15 \
+      0,0,0.0 2.08,0.13 2.24,0.24 2.25,0.42 2.2,0.56 2.06,0.665 1.5,0.78 0.85,0.89 -0.6,0.9 -1.5,0.955 -2.08,0.985 -2.2,0.95 -2.17,0.62 -2.25,0.48 -2.2,0.22 -2.05,0.15 \
+      0,0,0.47 2.02,0.13 2.18,0.24 2.2,0.42 2.15,0.56 2.02,0.665 1.5,0.785 0.85,0.89 -0.6,0.9 -1.5,0.955 -2.06,0.98 -2.18,0.945 -2.15,0.62 -2.23,0.48 -2.18,0.22 -2.03,0.15 \
+      0,0,0.658 1.93,0.13 2.09,0.24 2.11,0.42 2.06,0.57 1.93,0.68 1.45,0.815 0.85,0.885 -0.6,0.905 -1.45,0.965 -2.02,0.965 -2.13,0.93 -2.1,0.62 -2.18,0.48 -2.13,0.22 -1.99,0.15 \
+      0,0,0.7896 1.82,0.13 1.97,0.24 1.99,0.42 1.95,0.57 1.82,0.68 1.38,0.81 0.85,0.86 -0.6,0.89 -1.4,0.955 -1.95,0.94 -2.05,0.905 -2.03,0.62 -2.1,0.48 -2.06,0.22 -1.93,0.15 \
+      0,0,0.893 1.68,0.13 1.81,0.24 1.83,0.42 1.8,0.55 1.7,0.65 1.32,0.76 0.85,0.78 -0.6,0.81 -1.35,0.88 -1.85,0.86 -1.95,0.82 -1.93,0.62 -1.99,0.48 -1.95,0.22 -1.84,0.15 \
+      0,0,0.94 1.55,0.16 1.65,0.26 1.67,0.4 1.65,0.5 1.58,0.57 1.28,0.64 0.85,0.65 -0.6,0.68 -1.3,0.74 -1.72,0.73 -1.8,0.7 -1.79,0.6 -1.82,0.46 -1.79,0.25 -1.7,0.18 \
+      plane=side taut round=0.06,0.08,0.08,0.08,0.1,0.4,0.5,0.5,0.4,0.05,0.04,0.05,0.05,0.08,0.06 color=paint
+    // the arches swell out over the wheels
+    raise ball at=pick(i,xa,xb),0.5,w size=1.0,0.62,0.3 by=pick(i,0.02,0.035) copies=2 pair
+    if roof>0
+      loft 0,0,-0.8272 0.62,0.78 0.5,0.84 0.2,0.86 -0.3,0.88 -0.8,0.88 -1.2,0.89 -1.45,0.88 -1.4,0.78 \
+        0,0,-0.658 0.78,0.8 0.29,1.05 -0.03,1.145 -0.37,1.165 -0.81,1.1 -1.3,0.985 -1.66,0.91 -1.62,0.8 \
+        0,0,-0.5828 0.84,0.8 0.36,1.07 0.02,1.195 -0.36,1.222 -0.83,1.155 -1.36,1.01 -1.74,0.92 -1.7,0.8 \
+        0,0,-0.376 0.95,0.8 0.46,1.085 0.1,1.225 -0.35,1.255 -0.85,1.19 -1.43,1.03 -1.82,0.93 -1.78,0.8 \
+        0,0,0.0 1.0,0.8 0.5,1.09 0.12,1.235 -0.35,1.265 -0.85,1.2 -1.45,1.04 -1.85,0.93 -1.8,0.8 \
+        0,0,0.376 0.95,0.8 0.46,1.085 0.1,1.225 -0.35,1.255 -0.85,1.19 -1.43,1.03 -1.82,0.93 -1.78,0.8 \
+        0,0,0.5828 0.84,0.8 0.36,1.07 0.02,1.195 -0.36,1.222 -0.83,1.155 -1.36,1.01 -1.74,0.92 -1.7,0.8 \
+        0,0,0.658 0.78,0.8 0.29,1.05 -0.03,1.145 -0.37,1.165 -0.81,1.1 -1.3,0.985 -1.66,0.91 -1.62,0.8 \
+        0,0,0.8272 0.62,0.78 0.5,0.84 0.2,0.86 -0.3,0.88 -0.8,0.88 -1.2,0.89 -1.45,0.88 -1.4,0.78 \
+        plane=side taut round=0.05,0.4,0.3,0.4,0.4,0.4,0.05,0.05 color=paint
+    else
+      // the well of the seats, its rim padded
+      cut box at=-0.2,1.05,0 size=1.5,1.1,1.36 round=0.12 color=car_dark
+    end
+    cut cyl pick(i,xa,xb),r,w-0.3 pick(i,xa,xb),r,w+0.3 r=r+0.045 copies=2 pair color=car_dark
+    if roof>0
+      // glass: windscreen, side windows, the long rear window
+      inlay plate 0.93,-0.6*w 0.84,-0.68*w 0.22,-0.6*w 0.13,-0.4*w 0.13,0.4*w 0.22,0.6*w 0.84,0.68*w 0.93,0.6*w 0.98,0 plane=top at=0,1.1,0 color=trim by=0.002
+      inlay plate 0.9,-0.57*w 0.82,-0.645*w 0.25,-0.57*w 0.17,-0.38*w 0.17,0.38*w 0.25,0.57*w 0.82,0.645*w 0.9,0.57*w 0.945,0 plane=top at=0,1.1,0 color=glass by=-0.005
+      inlay plate -0.88,-0.5*w -0.82,-0.35*w -0.82,0.35*w -0.88,0.5*w -1.56,0.56*w -1.66,0.4*w -1.68,0 -1.66,-0.4*w -1.56,-0.56*w plane=top at=0,1.1,0 color=trim by=0.002
+      inlay plate -0.91,-0.47*w -0.86,-0.33*w -0.86,0.33*w -0.91,0.47*w -1.53,0.52*w -1.62,0.38*w -1.64,0 -1.62,-0.38*w -1.53,-0.52*w plane=top at=0,1.1,0 color=glass by=-0.005
+      inlay plate 0.56,0.885 0.25,1.035 -0.04,1.12 -0.36,1.14 -0.72,1.09 -1.12,0.99 -1.02,0.915 -0.5,0.895 plane=side at=0,0,w*0.8 pair color=trim by=0.002
+      inlay plate 0.47,0.905 0.23,1.02 -0.05,1.1 -0.36,1.12 -0.48,1.112 -0.53,0.915 plane=side at=0,0,w*0.8 pair color=glass by=-0.006
+      inlay plate -0.58,0.918 -0.54,1.105 -0.71,1.07 -1.06,0.985 -0.99,0.935 plane=side at=0,0,w*0.8 pair color=glass by=-0.006
+    end
+    // wipers lie at the foot of the glass
+    line 0.93,0.92,0.02 0.86+(roof<1)*0.05,0.96,-0.42 straight width=0.016 by=0.01 color=trim
+    line 0.88,0.92,0.45 0.92,0.93,0.06 straight width=0.016 by=0.01 color=trim
+    // doors, sills, creases
+    seam 0.52,yb,w 0.62,0.7,w 0.62,0.42,w 0.5,0.245,w -0.42,0.245,w -0.52,0.42,w -0.6,0.7,w -0.55,yb,w pair width=0.012
+    line 1.0,0.66,w 0.2,0.63,w -0.7,0.68,w width=0.06 taper=0.35 by=-0.007 pair
+    line 0.85,0.3,w 0.0,0.33,w -0.75,0.47,w width=0.09 taper=0.35 by=-0.011 pair
+    inlay plate -0.36,0.72 -0.36,0.755 -0.5,0.76 -0.5,0.725 plane=side at=0,0,w pair round=0.012 color=paint by=0.014
+    seam -0.95,0.84,w -1.1,0.86,w -1.12,0.74,w -0.97,0.73,w closed pair width=0.009
+    if vents>0
+      inlay plate 0.86,0.62 0.72,0.62 0.76,0.45 0.86,0.42 plane=side at=0,0,w pair color=car_dark by=-0.02
+      line 0.86,0.57-0.05*i,w 0.74,0.57-0.05*i,w straight copies=3 pair width=0.016 by=0.006 color=trim
+      inlay plate 1.62,0.2 1.42,0.17 1.4,0.42 1.56,0.44 plane=top at=0,0.8,0 pair color=car_dark by=-0.015
+    end
+    // bonnet, bumper and boot gaps
+    seam 0.96,0.88,w*0.76 1.45,0.8,w*0.76 1.85,0.7,w*0.66 2.0,0.67,w*0.42 2.04,0.665,0 2.0,0.67,-w*0.42 1.85,0.7,-w*0.66 1.45,0.8,-w*0.76 0.96,0.88,-w*0.76 width=0.012
+    line 1.0,0.88,w*0.56 1.5,0.79,w*0.53 1.95,0.68,w*0.42 width=0.05 taper=0.2 by=0.008 pair
+    seam 1.72,0.68,w 1.68,0.5,w pair width=0.01
+    seam -1.6,0.42,w -1.95,0.44,w*0.95 -2.2,0.44,w*0.5 -2.22,0.44,0 -2.2,0.44,-w*0.5 -1.95,0.44,-w*0.95 -1.6,0.42,-w width=0.011
+    seam -1.76,0.97,w*0.6 -2.05,0.97,w*0.6 -2.17,0.9,w*0.58 -2.17,0.6,w*0.5 -2.17,0.58,0 -2.17,0.6,-w*0.5 -2.17,0.9,-w*0.58 -2.05,0.97,-w*0.6 -1.76,0.97,-w*0.6 width=0.012
+    // lamps swept back along the wings
+    inlay plate w*0.5,0.53 w*0.52,0.6 w*0.8,0.7 w*0.92,0.72 w*0.93,0.66 w*0.84,0.575 w*0.66,0.525 plane=front at=2.2,0,0 pair color=car_dark by=-0.014
+    inlay plate ellipse=0.095,0.07 plane=front at=2.2,0.578,w*0.62 pair color=car_chrome by=0.006
+    inlay plate ellipse=0.066,0.05 plane=front at=2.2,0.578,w*0.62 pair color=car_lamp by=0.014
+    inlay plate ellipse=0.085,0.075 plane=front at=2.2,0.628,w*0.77 pair color=car_chrome by=0.006
+    inlay plate ellipse=0.06,0.054 plane=front at=2.2,0.628,w*0.77 pair color=car_lens by=0.014
+    line 2.1,0.545,w*0.54 2.0,0.55,w*0.68 1.9,0.6,w*0.84 1.8,0.67,w*0.915 width=0.013 by=0.006 pair color=car_lamp
+    // one wide mouth, a scoop at each side of it
+    inlay plate -w*0.42,0.44 w*0.42,0.44 w*0.5,0.34 w*0.44,0.21 -w*0.44,0.21 -w*0.5,0.34 plane=front at=2.25,0,0 round=0.03 color=car_dark by=-0.05
+    inlay plate w*0.58,0.42 w*0.82,0.46 w*0.86,0.36 w*0.8,0.24 w*0.6,0.22 plane=front at=2.2,0,0 pair round=0.02 color=car_dark by=-0.03
+    inlay plate ellipse=0.085,0.07 plane=front at=2.2,0.33,w*0.7 pair color=car_lens by=0.004
+    // tail lamps, plate well, diffuser
+    inlay plate w*0.36,0.77 w*0.34,0.87 w*0.88,0.86 w*0.95,0.82 w*0.9,0.74 w*0.5,0.74 plane=front at=-2.2,0,0 pair round=0.02 color=car_dark by=-0.012
+    inlay plate ellipse=0.1,0.085 plane=front at=-2.2,0.807,w*(0.44+0.135*i) copies=3 pair color=pick(i,car_lens,car_red,car_red) by=0.006
+    inlay plate ellipse=0.055,0.045 plane=front at=-2.2,0.807,w*(0.575+0.135*i) copies=2 pair color=car_glow by=0.012
+    inlay plate ellipse=0.07,0.07 plane=front at=-2.2,0.805,w*0.845 pair color=car_amber by=0.006
+    inlay plate rect=0.62,0.18,0.03 plane=front at=-2.2,0.66,0 color=car_dark by=-0.012
+    inlay plate -w*0.6,0.33 -w*0.7,0.13 w*0.7,0.13 w*0.6,0.33 plane=front at=-2.2,0,0 color=trim by=-0.03
+    inlay plate rect=0.13,0.035,0.01 plane=front at=-2.2,0.4,w*0.76 pair color=car_red by=0.004
+    if stripe!=none
+      inlay plate 2.3,0.07 2.3,0.27 -2.3,0.27 -2.3,0.07 plane=top at=0,1.3,0 pair color=stripe by=0.001 only=paint
+    end
+  if roof<1
+    part cockpit on body at=0,0,0 detail=1.6
+      box at=0.62,0.83,0 size=0.34,0.16,1.34 round=0.06 color=trim
+      box at=-0.1,0.47,0 size=1.3,0.22,0.22 round=0.05 color=trim
+      cyl 0.1,0.58,0 0.12,0.72,0 r=0.012 color=car_chrome
+      ball at=0.12,0.73,0 size=0.05 color=trim
+      ring r=0.17 thick=0.03 at=0.36,0.86,-0.36 turn=-68,0,0 color=trim
+      cyl 0.36,0.86,-0.36 0.6,0.78,-0.36 r=0.025 color=trim
+      box at=0.36,0.86,-0.36 size=0.05,0.03,0.3 turn=-68,0,0 round=0.012 color=trim
+      // the screen in its frame
+      hull 0.86,0.9,-0.6 0.86,0.9,0.6 0.4,1.17,-0.5 0.4,1.17,0.5 0.84,0.9,-0.6 0.84,0.9,0.6 0.385,1.165,-0.5 0.385,1.165,0.5 color=car_clear
+      tube 0.82,0.88,-0.66 0.56,1.06,-0.6 0.395,1.17,-0.52 0.375,1.185,0 0.395,1.17,0.52 0.56,1.06,0.6 0.82,0.88,0.66 r=0.02 color=trim
+    part seat on body at=-0.32,0.45,0.36 pair
+      loft -0.22,0.06,0 rect=0.4,0.12,0.055 0.0,0.07,0 rect=0.46,0.15,0.065 0.28,0.09,0 rect=0.44,0.13,0.06 0.34,0.08,0 rect=0.36,0.07,0.03 plane=front taut color=car_seat
+      loft -0.2,0.08,0 rect=0.12,0.4,0.055 -0.24,0.25,0 rect=0.15,0.47,0.065 -0.3,0.47,0 rect=0.13,0.42,0.06 -0.33,0.56,0 rect=0.11,0.27,0.05 -0.35,0.68,0 rect=0.09,0.25,0.04 -0.355,0.71,0 rect=0.04,0.18,0.0198 plane=top taut color=car_seat
+      seam -0.18,0.2+0.07*i,-0.13 -0.18,0.2+0.07*i,0.13 width=0.008 straight copies=4
+    part hoop on body at=-0.82,0.88,0.36 pair
+      tube 0,-0.05,-0.19 -0.01,0.12,-0.17 -0.015,0.2,-0.08 -0.015,0.2,0.08 -0.01,0.12,0.17 0,-0.05,0.19 r=0.022 color=car_chrome
+  end
+  part fittings on body at=0,0,0
+    box size=0.02,0.012,w*0.86 at=2.17,0.255+0.045*i,0 copies=4 color=trim
+    cut box size=1,1,4 at=1.5,1,0
+  part lip on body at=0,0,0
+    hull 2.27,0.14,-0.35 2.27,0.14,0.35 2.2,0.13,-0.62 2.2,0.13,0.62 1.9,0.12,-0.85 1.9,0.12,0.85 1.72,0.12,-0.88 1.72,0.12,0.88 2.27,0.155,-0.35 2.27,0.155,0.35 2.2,0.155,-0.62 2.2,0.155,0.62 1.9,0.155,-0.85 1.9,0.155,0.85 1.72,0.155,-0.88 1.72,0.155,0.88 color=trim
+    plate -1.9,0.1 -2.24,0.17 -2.24,0.28 -1.9,0.24 plane=side thick=0.016 at=0,0,w*(0.1+0.17*i) copies=3 pair color=trim
+  part sill on body at=0,0,0 pair
+    hull xa-0.42,0.12,w*0.8 xa-0.42,0.12,w+0.005 xb+0.42,0.12,w*0.8 xb+0.42,0.12,w+0.005 xa-0.44,0.2,w*0.9 xa-0.44,0.185,w+0.005 xb+0.44,0.2,w*0.9 xb+0.44,0.185,w+0.005 color=trim
+  part under on body at=0,0,0
+    box size=2.0,0.16,1.4 at=0.05,0.2,0 color=car_dark
+    cyl xa,r,-0.7 xa,r,0.7 r=0.05 color=car_dark
+    cyl xb,r,-0.7 xb,r,0.7 r=0.05 color=car_dark
+  part exhaust on body at=-2.13,0.25,w*0.52 pair
+    cyl 0.2,0,0 -0.13,0,0 r=0.055 open=0.006 inside=car_dark color=car_chrome
+  part tag on body at=-2.185,0.66,0
+    box size=0.016,0.115,0.52 round=0.004 color=car_plate
+    paint text plate face=back height=0.07 bold=0.2 thick=0.03 at=-0.008,0,0 color=car_dark
+  part mirror on body at=0.42,0.9,w*0.8 pair
+    tube 0,-0.03,0 0.01,0.03,0.08 0,0.055,0.14 r=0.03x0.013 wide=front color=trim
+    loft -0.05,0.075,0.16 rect=0.2,0.115,0.04 0.01,0.075,0.16 rect=0.2,0.125,0.045 0.06,0.07,0.155 rect=0.16,0.09,0.04 0.085,0.065,0.15 rect=0.085,0.045,0.02 plane=front taut color=paint
+    inlay plate rect=0.17,0.088,0.03 plane=front at=-0.05,0.075,0.16 color=car_lens by=-0.008
+  part wheel on body at=pick(i,xa,xb),0,w-pick(i,0.125,0.115) copies=2 pair is=car_wheel r=r wide=0.255 rim=0.75 spokes=spokes metal=metal brake=brake
+  if wing==1
+    // a lip that grows out of the boot lid
+    part spoiler on body at=0,0,0
+      loft 0,0,-w*0.84 -1.72,0.88 -1.9,0.93 -2.02,0.95 -1.98,0.9 0,0,-w*0.76 -1.78,0.94 -2.02,1.04 -2.2,1.09 -2.16,1.055 0,0,0 -1.86,0.97 -2.08,1.06 -2.27,1.11 -2.23,1.075 0,0,w*0.76 -1.78,0.94 -2.02,1.04 -2.2,1.09 -2.16,1.055 0,0,w*0.84 -1.72,0.88 -1.9,0.93 -2.02,0.95 -1.98,0.9 plane=side taut round=0.005 color=paint
+      hull -1.82,0.93,w*0.68 -1.82,0.93,w*0.74 -2.08,0.93,w*0.68 -2.08,0.93,w*0.74 -1.92,1.0,w*0.68 -1.92,1.0,w*0.74 -2.14,1.06,w*0.68 -2.14,1.06,w*0.74 pair color=paint
+      line -2.19,1.03,-0.2 -2.19,1.03,0.2 width=0.02 color=car_glow
+  end
+  if wing==2
+    part wing on body at=-1.95,0.96,0
+      loft 0,0,-w*0.88 0.16,0.24 0.1,0.272 -0.05,0.285 -0.19,0.315 -0.05,0.262 0,0,w*0.88 0.16,0.24 0.1,0.272 -0.05,0.285 -0.19,0.315 -0.05,0.262 plane=side smooth color=trim
+      plate 0.09,-0.03 -0.09,-0.03 -0.07,0.27 0.05,0.255 plane=side thick=0.018 at=0,0,w*0.5 pair color=trim
+      plate 0.18,0.2 0.17,0.31 -0.2,0.35 -0.21,0.22 plane=side thick=0.014 bevel=0.003 at=0,0,w*0.88 pair color=trim
+  end
+end
+
+def pickup "a pickup truck with an open bed, its nose to the front, standing on the road; bars=1 a hoop behind the cab; put your own load on its part `bed`" \
+  paint=car_paint trim=car_trim glass=car_glass metal=car_rim bars=1 spokes=6 plate="CLAY 1"
+  color car_paint #b3202a rough=0.12
+  color car_trim #1d1f22 rough=0.55
+  color car_bed #2a2c30 rough=0.7
+  color car_glass #161c22 to=#2c3944 along=up rough=0.05
+  color car_rim #b4b9bf rough=0.25 metal=0.85
+  part truck at=0,0,0 is=car kind=offroad paint=paint trim=trim glass=glass metal=metal spokes=spokes plate=plate length=5.45 width=1.98 height=1.86 wheelbase=3.4 waist=1.17 tail=1.86 wheel=0.42 nose=1.35 screen=0.6 back=0.16 bed=1.62
+  part bed on truck at=-1.82,0.72,0
+    box size=1.6,0.04,1.6 at=0,0.02,0 color=car_bed
+    box size=1.6,0.025,0.05 at=0,0.045,-0.7+0.2*i copies=8 color=trim
+    box size=0.62,0.2,0.18 at=-0.05,0.12,0.76 round=0.04 pair color=car_bed
+  part rail on truck at=-1.82,1.2,0.9 pair
+    box size=1.68,0.045,0.1 round=0.015 color=trim
+  if bars>0
+    part bars on truck at=-1.12,1.19,0
+      tube 0,0,-0.82 0,0.42,-0.76 0,0.56,-0.66 0,0.56,0.66 0,0.42,0.76 0,0,0.82 r=0.035 color=trim
+      tube -0.42,0,0.83 -0.2,0.22,0.8 0,0.42,0.76 r=0.03 pair color=trim
+  end
 end

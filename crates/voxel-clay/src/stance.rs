@@ -45,8 +45,9 @@ pub enum To {
     /// The palm at a place, the thumb's side (where a held blade points) in
     /// a direction.
     At { at: Vec3, up: Vec3 },
-    /// What it holds points at a place, with its top or its front.
-    Aim { at: Vec3, front: Option<bool> },
+    /// What it holds points at a place, with its top or its front; the palm
+    /// where the text says or as it suits the thing.
+    Aim { at: Vec3, front: Option<bool>, from: Option<Vec3> },
     /// Round a part, at a place in the part's own space.
     Grab { part: usize, at: Vec3, down: bool },
 }
@@ -366,7 +367,7 @@ pub fn finish(
                 .and_then(|t| voxel_human::hand::Hand::parse(t).ok().and_then(|h| h.thick));
         let short = match &r.to {
             To::At { at, up } => b.close(r.hand, *at, *up, handle.unwrap_or(0.03), r.elbow),
-            To::Aim { at, front } => aim(&mut b, r, *at, *front, handle.unwrap_or(0.03)),
+            To::Aim { at, front, from } => aim(&mut b, r, *at, *front, *from, handle.unwrap_or(0.03)),
             To::Grab { part, at, down } => {
                 let name = b.m.parts[*part].name.clone();
                 let Some(t) = thick(b.m, *part, *at) else {
@@ -549,7 +550,7 @@ impl Bones<'_> {
 }
 
 /// Points what a hand holds at a place.
-fn aim(b: &mut Bones, r: &Reach, at: Vec3, front: Option<bool>, thick: f32) -> f32 {
+fn aim(b: &mut Bones, r: &Reach, at: Vec3, front: Option<bool>, from: Option<Vec3>, thick: f32) -> f32 {
     let Some([arm, _, hand]) = b.arm(r.hand) else { return 0.0 };
     // Its longest reach: a blade goes up from the grip, a barrel forward.
     let front = front.unwrap_or_else(|| {
@@ -581,6 +582,7 @@ fn aim(b: &mut Bones, r: &Reach, at: Vec3, front: Option<bool>, thick: f32) -> f
     } else {
         shoulder + way * long * 0.62 + Vec3::new(0.0, -0.16, 0.02 * side)
     };
+    let palm = from.unwrap_or(palm);
     let to = (at - palm).normalize_or(way);
     if !front {
         return b.close(r.hand, palm, to, thick, r.elbow);

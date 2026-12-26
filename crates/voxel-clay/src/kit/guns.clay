@@ -1,0 +1,367 @@
+// Modern guns and what is put on them. The joint is where the hand closes; the bore looks to the front.
+
+def gun_scope "a telescopic sight on two ring mounts, standing on a rail; its middle at the joint" len=0.3 r=0.0155 bell=0.026 rise=0.034 color=gun_black mount=gun_metal lens=gun_lens
+  color gun_black #1b1c1f rough=0.45 metal=0.4
+  color gun_metal #33363b rough=0.38 metal=0.7
+  color gun_lens #35518a to=#7a3f78 along=up rough=0.05 metal=0.4
+  let h = len/2
+  part tube at=0,0,0 detail=1.6
+  lathe 0,-h r*1.28,-h r*1.36,-h+0.004 r*1.36,-h*0.56 r,-h*0.42 r,h*0.36 bell,h*0.68 bell,h-0.004 bell-0.0015,h 0,h aim=front at=0,rise,0 color=color
+  cut cyl h-0.006,rise,0 h+0.02,rise,0 r=bell-0.005 color=lens
+  cut cyl -h-0.02,rise,0 -h+0.005,rise,0 r=r*1.05 color=lens
+  cut ring r=r*1.36 thick=0.0025 at=-h*0.9+0.007*i,rise,0 aim=front copies=5 color=gun_metal
+  // the saddle with its two turrets
+  cyl -0.024,rise,0 0.024,rise,0 r=r*1.2 round=0.004 color=color
+  cyl 0,rise,0 0,rise+r+0.017,0 r=0.0105 round=0.0015 color=color
+  cyl 0,rise,0 0,rise,r+0.015 r=0.0105 round=0.0015 color=color
+  cut ring r=0.0105 thick=0.002 at=0,rise+r+0.008,0 color=gun_metal
+  cut ring r=0.0105 thick=0.002 at=0,rise,r+0.007 aim=right color=gun_metal
+  for c 0..1
+    let x = mix(-h*0.33,h*0.27,c)
+    cyl x-0.009,rise,0 x+0.009,rise,0 r=r+0.0035 round=0.001 color=mount
+    box size=0.018,rise,0.022 at=x,rise/2,0 round=0.002 color=mount
+    box size=0.018,0.006,2*r+0.018 at=x,rise,0 round=0.0015 color=mount
+    box size=0.02,0.009,0.028 at=x,0.0035,0 round=0.002 color=mount
+    cyl x,0.0035,0 x,0.0035,0.0185 r=0.005 sides=6 color=mount
+  end
+end
+
+def suppressor "a round silencer, its back end at the joint, pointing to the front" len=0.18 r=0.02 color=gun_can
+  color gun_can #3a3d42 rough=0.38 metal=0.65
+  color gun_bore #0a0a0b rough=0.8
+  cyl -0.004,0,0 0.03,0,0 r=r*0.86 round=0.002 color=color
+  cyl 0.022,0,0 len,0,0 r=r round=0.0025 color=color
+  cut box at=0.016,r*0.86*cos(i*30),r*0.86*sin(i*30) size=0.018,0.004,0.0035 turn=0,i*30,0 copies=12 color=gun_bore
+  cut ring r=r thick=0.0022 at=0.05+0.009*i,0,0 aim=front copies=3 color=gun_bore
+  cut ring r=r thick=0.0022 at=len-0.012,0,0 aim=front color=gun_bore
+  cut cyl len-0.02,0,0 len+0.01,0,0 r=0.0055 color=gun_bore
+end
+
+def modern_gun "a modern military or police gun; the hand closes at the joint; kind=rifle, smg or marksman" \
+  kind=rifle body=gun_body furniture=gun_grip metal=gun_metal barrel=0 guard=0 stock=slide mag=1 sight=dot suppressor=0 foregrip=0 light=0 irons=1 bipod=0
+  color gun_body #2c2e32 rough=0.46 metal=0.35
+  color gun_grip #232427 rough=0.75
+  color gun_metal #3b3e43 rough=0.36 metal=0.75
+  color gun_steel #a4a8ae rough=0.28 metal=1
+  color gun_dark #0e0f11 rough=0.7
+  color gun_rubber #17181a rough=0.9
+  color gun_glass #7a2f38 to=#3b5fa0 along=up rough=0.05 metal=0.3
+  color gun_red #c23a2c
+  color gun_white #d9d9d4
+  let k = 9
+  if kind==rifle
+    let k = 0
+  end
+  if kind==smg
+    let k = 1
+  end
+  if kind==marksman
+    let k = 2
+  end
+  if k>2
+    refuse "'{kind}' is no kind of gun: rifle smg marksman"
+  end
+  // the middle of the bore over the hand, the receiver's two ends, the guard, the muzzle
+  let b = 0.088
+  let xa = -0.045
+  let xf = pick(k,0.165,0.15,0.18)
+  let lg = guard+(guard==0)*pick(k,0.255,0.14,0.36)
+  let xg = xf+lg
+  let lb = barrel+(barrel==0)*pick(k,0.115,0.05,0.2)
+  let xm = xg+lb
+  let xw = pick(k,0.105,0.1,0.115)
+  let top = b+0.029
+  part receiver at=0,0,0 detail=1.3
+    // upper half with its flat top, shell deflector and port
+    plate -0.0185,-0.02 -0.0205,-0.008 -0.0205,0.011 -0.0125,0.0245 0.0125,0.0245 0.0205,0.011 0.0205,-0.008 0.0185,-0.02 plane=front thick=xf-xa bevel=0.0015 at=(xa+xf)/2,b,0 color=body
+    cut box at=mix(xa,xf,0.56),b+0.003,0.021 size=0.07,0.019,0.014 round=0.003 color=gun_dark
+    box at=mix(xa,xf,0.56)+0.004,b+0.003,0.0155 size=0.056,0.014,0.004 round=0.002 color=gun_steel
+    plate mix(xa,xf,0.56)-0.038,b-0.0065 mix(xa,xf,0.56)+0.038,b-0.0065 mix(xa,xf,0.56)+0.036,b-0.016 mix(xa,xf,0.56)-0.036,b-0.016 plane=side thick=0.003 bevel=0.0008 at=0,0,0.0215 color=metal
+    hull mix(xa,xf,0.56)-0.04,b-0.007,0.019 mix(xa,xf,0.56)-0.04,b+0.013,0.017 mix(xa,xf,0.56)-0.044,b-0.006,0.028 mix(xa,xf,0.56)-0.044,b+0.01,0.026 mix(xa,xf,0.56)-0.062,b-0.006,0.02 mix(xa,xf,0.56)-0.062,b+0.01,0.019 color=body
+    cyl r=0.0062 height=0.018 at=mix(xa,xf,0.56)-0.068,b-0.002,0.024 turn=-60,0,0 round=0.001 color=metal
+    // lower half: trigger housing and the flared well of the magazine
+    plate xa+0.006,b-0.0165 xa+0.006,b-0.036 xa+0.02,b-0.047 0.012,b-0.052 xw-0.052,b-0.052 xw-0.04,b-0.054 xw-0.034,b-0.098 xw+0.034,b-0.092 xw+0.038,b-0.05 xf-0.012,b-0.034 xf-0.004,b-0.0165 plane=side thick=0.031 bevel=0.0035 color=body
+    plate xw-0.035,b-0.05 xw-0.036,b-0.1 xw+0.037,b-0.094 xw+0.037,b-0.05 plane=side thick=0.036 bevel=0.003 color=body
+    dent box at=xw,b-0.071,0.0185 size=0.045,0.024,0.004 by=0.0012 pair
+    line xw-0.018+0.012*i,b-0.062,0.018 xw-0.019+0.012*i,b-0.082,0.018 width=0.0035 by=-0.0012 straight pair copies=4 color=gun_dark
+    seam xa+0.007,b-0.0165,0.0165 xf-0.005,b-0.0165,0.0165 width=0.002 straight pair
+    seam xf-0.012,b-0.015,0.02 xf-0.012,b+0.012,0.02 width=0.0018 straight pair
+    // pins, selector, releases, charging handle
+    cyl xa+0.017,b-0.029,-0.0178 xa+0.017,b-0.029,0.0178 r=0.0042 color=metal
+    cyl xf-0.017,b-0.027,-0.0178 xf-0.017,b-0.027,0.0178 r=0.0042 color=metal
+    cyl 0.03,b-0.041,-0.0172 0.03,b-0.041,0.0172 r=0.0025 color=gun_steel
+    cyl 0.052,b-0.036,-0.0172 0.052,b-0.036,0.0172 r=0.0025 color=gun_steel
+    cyl 0.004,b-0.032,-0.019 0.004,b-0.032,0.019 r=0.0068 round=0.001 color=metal
+    tube 0.004,b-0.032,0.0195 0.024,b-0.028,0.0205 r=0.0042,0.0028 pair color=metal
+    paint box at=0.004,b-0.0195,0 size=0.006,0.0025,0.05 color=gun_red
+    paint box at=-0.012,b-0.03,0 size=0.0025,0.006,0.05 color=gun_white
+    cyl xw-0.044,b-0.046,0 xw-0.044,b-0.046,0.0195 r=0.0055 round=0.001 color=metal
+    plate xw-0.05,b-0.024 xw-0.036,b-0.024 xw-0.038,b-0.046 xw-0.047,b-0.046 plane=side thick=0.0035 bevel=0.001 at=0,0,-0.0172 color=metal
+    box at=xa-0.002,b+0.017,0 size=0.02,0.009,0.05 round=0.0025 color=metal
+    box at=xa+0.004,b+0.017,-0.021 size=0.016,0.007,0.014 round=0.002 color=metal
+    tube 0.018,b-0.05,0 0.021,b-0.078,0 0.03,b-0.084,0 xw-0.04,b-0.083,0 xw-0.036,b-0.074,0 r=0.0075x0.0026 wide=right color=body
+  part trigger on receiver at=0.045,b-0.052,0
+    tube 0,0.006,0 0.004,-0.009,0 0.001,-0.021,0 0.005,-0.026,0 r=0.0042x0.0028 wide=right color=gun_steel
+  part grip on receiver at=0,b-0.05,0
+    loft -0.004,0.008,0 rect=0.052,0.03,0.011 -0.008,-0.012,0 rect=0.043,0.028,0.012 -0.018,-0.04,0 rect=0.047,0.032,0.014 -0.027,-0.066,0 rect=0.044,0.031,0.013 -0.036,-0.092,0 rect=0.048,0.032,0.012 -0.037,-0.097,0 rect=0.045,0.029,0.011 plane=top color=furniture
+    ball at=-0.029,0.004,0 size=0.03,0.014,0.024 blend=0.01 color=furniture
+    // a rough patch each side and finger grooves in front
+    inlay plate 0.006,-0.018 -0.021,-0.016 -0.045,-0.08 -0.02,-0.082 plane=side at=0,0,0.016 pair round=0.006 color=gun_rubber by=-0.0008
+    line -0.0195-0.0035*i,-0.022-0.0085*i,0.016 0.0035-0.0033*i,-0.022-0.0085*i,0.016 width=0.0022 by=0.0008 straight copies=7 pair color=furniture
+    seam -0.055,-0.086,0.014 -0.014,-0.086,0.014 width=0.0018 pair straight
+  if mag>0
+    part magazine on receiver at=xw,b-0.094,0
+      if k==1
+        loft 0,0.015,0 rect=0.04,0.024,0.005 0.002,-0.05,0 rect=0.04,0.024,0.005 0.01,-0.115,0 rect=0.04,0.024,0.005 plane=top color=metal
+        box at=0.0115,-0.119,0 size=0.046,0.012,0.029 turn=-6,0,0 round=0.003 color=furniture
+        line -0.01+0.0016*i,-0.018-0.014*i,0.012 0.012+0.0016*i,-0.016-0.014*i,0.012 width=0.0035 by=-0.001 straight pair copies=6 color=gun_dark
+      else
+        loft 0,0.015,0 rect=0.063,0.026,0.005 0.003,-0.03,0 rect=0.063,0.026,0.005 0.013,-0.075,0 rect=0.063,0.026,0.005 0.031,-0.12,0 rect=0.063,0.026,0.005 plane=top follow color=furniture
+        box at=0.0335,-0.124,0 size=0.069,0.013,0.031 turn=-22,0,0 round=0.003 color=furniture
+        line -0.018,-0.012,0.013 -0.014,-0.045,0.013 -0.001,-0.09,0.013 0.004,-0.104,0.013 width=0.004 by=0.0012 pair color=furniture
+        line 0.018,-0.01,0.013 0.022,-0.04,0.013 0.033,-0.078,0.013 0.04,-0.09,0.013 width=0.004 by=0.0012 pair color=furniture
+        line -0.007+0.0035*i+0.0006*i*i,-0.03-0.013*i,0.013 0.01+0.0035*i+0.0006*i*i,-0.027-0.013*i,0.013 width=0.0035 by=0.001 straight pair copies=5 color=furniture
+      end
+  end
+  part barrel on receiver at=xf,b,0
+    cyl 0,0,0 xm-xf-0.03,0,0 r=0.0092 color=metal
+    cyl lg+0.006,0,0 lg+0.03,0,0 r=0.0125 round=0.001 color=metal
+    if suppressor<1
+      cyl xm-xf-0.052,0,0 xm-xf,0,0 r=0.0118 round=0.0012 color=metal
+      cut box at=xm-xf-0.036+0.011*i,0,0 size=0.0055,0.013,0.06 round=0.001 copies=3 color=gun_dark
+      cut cyl xm-xf-0.02,0,0 xm-xf+0.01,0,0 r=0.0052 color=gun_dark
+    end
+  if suppressor>0
+    part can on barrel at=lg+0.028,0,0 is=suppressor len=pick(k,0.17,0.18,0.2) r=pick(k,0.0195,0.0215,0.0205)
+  end
+  part handguard on receiver at=xf,b,0 detail=1.3
+    // eight-sided, slotted on every side, open in front
+    plate -0.0125,-0.0255 -0.0225,-0.0135 -0.0225,0.0125 -0.0125,0.0245 0.0125,0.0245 0.0225,0.0125 0.0225,-0.0135 0.0125,-0.0255 plane=front thick=lg-0.002 bevel=0.0015 at=lg/2+0.001,0,0 color=body
+    cut cyl lg-0.025,0,0 lg+0.01,0,0 r=0.0172 color=gun_dark
+    let m = floor((lg-0.03)/0.042)
+    cut box at=0.036+0.042*i,0,0.0215 size=0.031,0.0085,0.008 round=0.004 pair copies=m color=gun_dark
+    cut box at=0.036+0.042*i,-0.0255,0 size=0.031,0.008,0.0085 round=0.004 copies=m color=gun_dark
+    cut box at=0.036+0.042*i,0.019,0.018 size=0.031,0.007,0.007 round=0.003 turn=0,45,0 pair copies=m color=gun_dark
+    cut box at=0.036+0.042*i,-0.0195,0.018 size=0.031,0.007,0.007 round=0.003 turn=0,-45,0 pair copies=m color=gun_dark
+    seam 0.012,-0.0135,0.0225 0.012,0.0125,0.0225 width=0.0018 straight pair
+    cyl r=0.0024 height=0.047 aim=right at=0.007,-0.007+0.014*i,0 copies=2 color=metal
+  part rail on receiver at=xa+0.012,top-0.004,0
+    box at=(xg-xa-0.018)/2,0.002,0 size=xg-xa-0.018,0.007,0.0135 color=body
+    box at=0.004+0.0102*i,0.0072,0 size=0.0056,0.0052,0.0212 top=0.9,0.76 copies=floor((xg-xa-0.02)/0.0102) color=body
+  if stock==slide
+    part tube on receiver at=xa,b-0.004,0
+      cyl 0.004,0,0 -0.165,0,0 r=0.0142 round=0.001 color=metal
+      cyl 0.004,0,0 -0.006,0,0 r=0.0188 sides=8 color=metal
+      box at=-0.085,-0.0145,0 size=0.14,0.009,0.009 round=0.001 color=metal
+      cut cyl -0.035-0.02*i,-0.019,-0.02 -0.035-0.02*i,-0.019,0.02 r=0.003 copies=3 color=gun_dark
+    part stock on tube at=-0.06,0,0
+      plate 0.004,0.019 -0.118,0.021 -0.126,0.015 -0.131,-0.092 -0.118,-0.1 -0.1,-0.092 -0.052,-0.036 -0.002,-0.027 plane=side thick=0.031 bevel=0.005 color=furniture
+      loft 0,0,0 rect=0.036,0.04,0.012 -0.115,0.001,0 rect=0.042,0.041,0.012 plane=front color=furniture
+      cut plate -0.062,-0.026 -0.112,-0.026 -0.115,-0.078 plane=side thick=0.08 round=0.005 color=gun_dark
+      line -0.01,0.003,0.02 -0.1,0.004,0.021 width=0.005 by=-0.0015 straight pair color=gun_dark
+      line -0.01,-0.009,0.02 -0.1,-0.009,0.021 width=0.005 by=-0.0015 straight pair color=gun_dark
+      box at=-0.03,-0.031,0 size=0.04,0.009,0.017 round=0.003 color=metal
+      cut box at=-0.121,-0.03,0 size=0.012,0.016,0.06 round=0.004 color=gun_dark
+      plate -0.122,0.021 -0.136,0.018 -0.141,-0.03 -0.14,-0.094 -0.128,-0.102 plane=side thick=0.036 bevel=0.003 color=gun_rubber
+      cut box at=-0.142,0.006-0.012*i,0 size=0.006,0.004,0.05 copies=8 color=gun_dark
+  end
+  if stock==solid
+    part stock on receiver at=xa,b,0
+      plate 0.004,0.022 -0.03,0.018 -0.05,0.004 -0.075,0.004 -0.09,0.02 -0.235,0.022 -0.244,0.012 -0.248,-0.1 -0.236,-0.11 -0.19,-0.1 -0.075,-0.046 -0.002,-0.03 plane=side thick=0.034 bevel=0.006 color=furniture
+      cut plate -0.09,-0.024 -0.2,-0.03 -0.206,-0.078 -0.19,-0.082 -0.1,-0.044 plane=side thick=0.08 round=0.006 color=gun_dark
+      box at=-0.155,0.026,0 size=0.12,0.018,0.03 round=0.007 color=furniture
+      cyl -0.125,0.012,-0.021 -0.125,0.012,0.021 r=0.006 round=0.001 color=metal
+      plate -0.238,0.024 -0.254,0.02 -0.259,-0.03 -0.257,-0.104 -0.246,-0.112 -0.24,-0.108 plane=side thick=0.038 bevel=0.003 color=gun_rubber
+      cut box at=-0.26,0.004-0.013*i,0 size=0.006,0.004,0.05 copies=8 color=gun_dark
+  end
+  if stock==wire
+    part stock on receiver at=xa,b,0
+      cyl 0.006,-0.012,0.0215 -0.006,-0.012,0.0215 r=0.0075 pair color=metal
+      tube 0,-0.012,0.0215 -0.2,-0.006,0.0215 r=0.0045 pair color=metal
+      plate -0.195,0.012 -0.208,0.01 -0.216,-0.03 -0.21,-0.092 -0.198,-0.096 plane=side thick=0.052 bevel=0.004 color=gun_rubber
+      cut plate -0.17,-0.018 -0.23,-0.018 -0.23,-0.07 -0.17,-0.07 plane=side thick=0.026 color=gun_dark
+  end
+  if sight==dot
+    part sight on rail at=0.085,0.009,0
+      box at=0,0.006,0 size=0.05,0.012,0.028 round=0.002 color=metal
+      cyl -0.012,0.005,0 -0.012,0.005,0.02 r=0.006 sides=6 color=metal
+      plate -0.014,0.008 -0.0185,0.014 -0.0185,0.034 -0.012,0.042 0.012,0.042 0.0185,0.034 0.0185,0.014 0.014,0.008 plane=front thick=0.044 bevel=0.0025 color=body
+      cut plate -0.0135,0.016 -0.0135,0.033 -0.009,0.038 0.009,0.038 0.0135,0.033 0.0135,0.016 plane=front thick=0.07 color=gun_dark
+      box at=0.014,0.0265,0 size=0.002,0.024,0.029 color=gun_glass
+      box at=0,0.0145,-0.02 size=0.018,0.006,0.004 round=0.001 color=gun_rubber
+      line -0.012,0.031,0.0185 0.012,0.031,0.0185 width=0.002 by=-0.0008 straight pair color=gun_dark
+  end
+  if sight==scope
+    part sight on rail at=pick(k,0.09,0.08,0.1),0.009,0 is=gun_scope len=pick(k,0.2,0.18,0.31) r=0.0155 bell=pick(k,0.021,0.021,0.027) rise=pick(k,0.032,0.032,0.036)
+  end
+  if irons>0
+    part front_sight on rail at=xg-xa-0.034,0.009,0
+      box at=0,0.004,0 size=0.02,0.01,0.024 round=0.002 color=metal
+      cyl 0,0.004,0 0,0.029,0 r=0.0016 color=gun_steel
+      hull -0.006,0.006,0.0075 0.006,0.006,0.0075 -0.006,0.006,0.0105 0.006,0.006,0.0105 -0.004,0.033,0.008 0.003,0.033,0.008 -0.004,0.033,0.0105 0.003,0.033,0.0105 pair color=metal
+  end
+  if irons>0
+    if sight!=scope
+      part rear_sight on rail at=0.016,0.009,0
+        box at=0,0.004,0 size=0.022,0.01,0.024 round=0.002 color=metal
+        ring r=0.0065 thick=0.004 at=0,0.024,0 aim=front color=metal
+        box at=0,0.012,0 size=0.006,0.012,0.012 round=0.001 color=metal
+    end
+  end
+  if foregrip>0
+    part foregrip on handguard at=lg*0.55,-0.024,0
+      box at=0,-0.002,0 size=0.05,0.009,0.024 round=0.002 color=metal
+      loft 0,0,0 ellipse=0.036,0.026 -0.004,-0.02,0 ellipse=0.028,0.025 -0.01,-0.05,0 ellipse=0.032,0.028 -0.013,-0.072,0 ellipse=0.031,0.027 -0.014,-0.077,0 ellipse=0.027,0.023 plane=top color=furniture
+      line 0.008-0.0014*i,-0.02-0.009*i,0.0125 -0.018-0.0014*i,-0.02-0.009*i,0.0125 width=0.003 by=-0.001 straight pair copies=6 color=gun_dark
+  end
+  if light>0
+    part light on handguard at=lg-0.045,-0.002,0.022
+      box at=0,0,0.004 size=0.03,0.014,0.01 round=0.002 color=metal
+      lathe 0,-0.045 0.0095,-0.045 0.0105,-0.043 0.0105,0.012 0.0135,0.024 0.0135,0.046 0.0115,0.046 0.0105,0.041 0,0.041 aim=front at=0,0,0.0185 color=metal
+      inlay cyl 0.038,0,0.0185 0.05,0,0.0185 r=0.01 color=gun_white by=0.001
+      cut ring r=0.0105 thick=0.002 at=-0.036+0.006*i,0,0.0185 aim=front copies=4 color=gun_dark
+  end
+  if bipod>0
+    part bipod on handguard at=lg-0.05,-0.025,0
+      box at=0,-0.004,0 size=0.034,0.014,0.036 round=0.003 color=metal
+      tube 0,-0.006,0.012 0.012,-0.09,0.05 r=0.0065 pair color=metal
+      tube 0.012,-0.085,0.048 0.02,-0.2,0.1 r=0.0045 pair color=gun_steel
+      ball at=0.02,-0.202,0.101 size=0.018,0.012,0.018 pair color=gun_rubber
+  end
+end
+
+def bolt_rifle "a hunting or sniper rifle with a bolt handle; the hand closes at the joint" \
+  stock=gun_walnut metal=gun_blue bright=gun_steel barrel=0.6 scope=1 mag=1 sling=0 bipod=0 brake=0 pad=gun_rubber
+  color gun_walnut #6b3c20 surface=wood size=0.006 rough=0.35
+  color gun_blue #26282d rough=0.28 metal=0.8
+  color gun_steel #a4a8ae rough=0.25 metal=1
+  color gun_dark #0e0f11 rough=0.7
+  color gun_check #3b2215 rough=0.8
+  color gun_rubber #17181a rough=0.9
+  color gun_strap #4a3524 rough=0.8
+  let b = 0.05
+  let xr = 0.255
+  let xm = xr+barrel
+  part stock at=0,0,0 detail=1.3
+    // butt, wrist, belly and fore-end in one sweep
+    loft -0.335,-0.05,0 rect=0.037,0.126,0.017 -0.27,-0.043,0 rect=0.041,0.115,0.019 -0.17,-0.026,0 rect=0.041,0.092,0.019 -0.09,-0.01,0 rect=0.036,0.063,0.0175 -0.03,0,0 rect=0.034,0.046,0.0168 0.02,0.01,0 rect=0.042,0.052,0.018 0.07,0.015,0 rect=0.049,0.056,0.018 0.2,0.014,0 rect=0.05,0.055,0.018 0.29,0.02,0 rect=0.047,0.043,0.018 0.4,0.026,0 rect=0.041,0.034,0.016 0.485,0.03,0 rect=0.034,0.028,0.0135 0.5,0.032,0 rect=0.022,0.018,0.0088 plane=front taut color=stock
+    // grip swell behind the guard, and a raised comb for the cheek
+    hull 0.012,0,-0.009 0.012,0,0.009 -0.075,-0.01,-0.009 -0.075,-0.01,0.009 -0.008,-0.03,-0.0075 -0.008,-0.03,0.0075 -0.022,-0.047,-0.0075 -0.022,-0.047,0.0075 -0.05,-0.05,-0.0075 -0.05,-0.05,0.0075 round=0.0085 blend=0.02 color=stock
+    loft -0.275,0.0,0 rect=0.026,0.02,0.0098 -0.25,0.006,0 rect=0.032,0.026,0.012 -0.15,0.008,0 rect=0.031,0.026,0.012 -0.1,0.004,0 rect=0.026,0.02,0.0098 plane=front blend=0.02 color=stock
+    // chequered patches on the grip and the fore-end
+    inlay plate 0.002,0.004 -0.004,-0.02 -0.024,-0.044 -0.046,-0.044 -0.046,-0.012 -0.03,0.008 plane=side at=0,0,0.018 pair round=0.006 color=gun_check by=-0.0008
+    inlay plate 0.3,0.012 0.32,0.026 0.42,0.032 0.435,0.026 0.42,0.016 plane=side at=0,0,0.02 pair round=0.004 color=gun_check by=-0.0008
+    // a rubber pad between two thin lines
+    loft -0.334,-0.05,0 rect=0.0374,0.1265,0.0172 -0.34,-0.0508,0 rect=0.0374,0.127,0.0172 -0.352,-0.052,0 rect=0.036,0.125,0.0168 -0.356,-0.0525,0 rect=0.03,0.118,0.0145 plane=front taut color=pad
+    line -0.335,0.004,0.0187 -0.335,-0.104,0.0187 width=0.0028 straight pair color=bright
+    // the channel the metal lies in
+    cut cyl 0.03,b+0.002,0 0.6,b+0.002,0 r=0.0125 color=gun_dark
+  part receiver on stock at=0,0,0 detail=1.3
+    cyl 0.012,b,0 xr,b,0 r=0.0158 round=0.0015 color=metal
+    box at=0.14,b-0.008,0 size=0.225,0.016,0.0315 round=0.003 color=metal
+    // the opening over the magazine, the bolt in it
+    cut box at=0.15,b+0.009,0.009 size=0.082,0.014,0.03 round=0.003 color=gun_dark
+    cyl 0.11,b+0.0005,0 0.193,b+0.0005,0 r=0.0088 color=bright
+    cyl -0.026,b,0 0.02,b,0 r=0.0115 round=0.003 color=metal
+    cyl -0.034,b,0 -0.02,b,0 r=0.0078 round=0.003 color=bright
+    ring r=0.0165 thick=0.004 at=xr-0.006,b,0 aim=front color=metal
+    if scope<1
+      box at=0.06,b+0.018,0 size=0.02,0.01,0.026 round=0.002 color=metal
+      cut box at=0.06,b+0.024,0 size=0.03,0.007,0.004 color=gun_dark
+    end
+  part bolt on receiver at=0.042,b,0.012
+    tube 0,0,0 -0.004,0.001,0.013 -0.012,-0.012,0.028 -0.021,-0.032,0.037 r=0.0058,0.0044 color=bright
+    ball at=-0.023,-0.037,0.039 size=0.0185 color=metal
+  part guard on stock at=0.055,-0.012,0
+    box at=0.045,0.0005,0 size=0.17,0.006,0.02 round=0.002 color=metal
+    tube -0.042,0.002,0 -0.034,-0.024,0 -0.012,-0.03,0 0.018,-0.027,0 0.028,0.001,0 r=0.0068x0.0022 wide=right color=metal
+    tube -0.008,0.004,0 -0.003,-0.008,0 -0.006,-0.019,0 -0.002,-0.023,0 r=0.004x0.0026 wide=right color=bright
+    if mag>0
+      loft 0.079,0.004,0 rect=0.076,0.024,0.004 0.081,-0.034,0 rect=0.076,0.024,0.004 plane=top color=metal
+      box at=0.0815,-0.036,0 size=0.08,0.008,0.028 round=0.0025 color=metal
+      line 0.05+0.02*i,-0.006,0.012 0.05+0.02*i,-0.027,0.012 width=0.004 by=-0.001 straight pair copies=4 color=gun_dark
+    end
+  part barrel on receiver at=xr,b,0
+    lathe 0,-0.01 0.0142,-0.01 0.0142,0.035 0.0112,0.1 0.0088,barrel 0.0046,barrel 0.0044,barrel-0.004 0,barrel-0.004 aim=front color=metal
+    if brake>0
+      cyl barrel-0.005,0,0 barrel+0.055,0,0 r=0.0135 round=0.0015 color=metal
+      cut box at=barrel+0.012+0.013*i,0.002,0 size=0.0065,0.014,0.06 round=0.001 copies=3 color=gun_dark
+      cut cyl barrel+0.03,0,0 barrel+0.07,0,0 r=0.0055 color=gun_dark
+    end
+    if scope<1
+      hull barrel-0.05,0.006,-0.004 barrel-0.05,0.006,0.004 barrel-0.015,0.006,-0.004 barrel-0.015,0.006,0.004 barrel-0.032,0.022,-0.0016 barrel-0.032,0.022,0.0016 barrel-0.022,0.022,-0.0016 barrel-0.022,0.022,0.0016 color=metal
+    end
+  if scope>0
+    part rail on receiver at=0.14,b+0.014,0
+      box at=0,0.002,0 size=0.21,0.0065,0.016 color=metal
+      cut box at=-0.095+0.012*i,0.0055,0 size=0.0055,0.004,0.03 copies=16 color=gun_dark
+    part scope on rail at=-0.005,0.004,0 is=gun_scope len=0.31 r=0.0148 bell=0.0255 rise=0.034 color=metal mount=metal
+  end
+  if sling>0
+    part swivel on stock at=pick(i,-0.27,0.43),pick(i,-0.1,0.012),0 copies=2
+      cyl 0,0.006,0 0,-0.004,0 r=0.0035 color=bright
+      ring r=0.0105 thick=0.0028 at=0,-0.013,0 aim=right color=metal
+    part strap on stock at=0,0,0
+      tube -0.27,-0.12,0 -0.1,-0.165,0 0.12,-0.15,0 0.3,-0.07,0 0.43,-0.01,0 r=0.014x0.0018 wide=right color=gun_strap
+  end
+  if bipod>0
+    part bipod on stock at=0.42,0.012,0
+      box at=0,-0.004,0 size=0.034,0.014,0.036 round=0.003 color=metal
+      tube 0,-0.006,0.012 0.012,-0.09,0.05 r=0.0062 pair color=metal
+      tube 0.012,-0.085,0.048 0.02,-0.2,0.1 r=0.0043 pair color=bright
+      ball at=0.02,-0.202,0.101 size=0.018,0.012,0.018 pair color=gun_rubber
+  end
+end
+
+def lever_rifle "a western rifle with a finger lever and a tube under the barrel; the hand closes at the joint" \
+  stock=gun_walnut metal=gun_blue frame=gun_brass bright=gun_steel barrel=0.5
+  color gun_walnut #6b3c20 surface=wood size=0.006 rough=0.35
+  color gun_blue #26282d rough=0.28 metal=0.8
+  color gun_brass #b08a42 rough=0.28 metal=1
+  color gun_steel #a4a8ae rough=0.25 metal=1
+  color gun_dark #0e0f11 rough=0.7
+  let b = 0.043
+  let xr = 0.2
+  let xm = xr+barrel
+  part frame at=0,0,0 detail=1.3
+    // flat-sided receiver with a stepped side plate
+    plate 0.03,-0.028 0.008,0.004 0.012,0.022 0.034,0.028 0.05,0.055 0.06,0.061 xr,0.061 xr,-0.027 plane=side thick=0.031 bevel=0.003 color=frame
+    inlay plate 0.083,-0.014 0.083,0.044 0.167,0.044 0.167,-0.014 plane=side at=0,0,0.016 pair round=0.006 color=frame by=0.0015
+    line 0.08,-0.017,0.0155 0.08,0.047,0.0155 0.17,0.047,0.0155 0.17,-0.017,0.0155 closed straight pair width=0.002 by=-0.001
+    cyl 0.07,0.03,-0.0165 0.07,0.03,0.0165 r=0.0035 color=bright
+    cyl 0.178,-0.012,-0.0165 0.178,-0.012,0.0165 r=0.0035 color=bright
+    cyl 0.07,-0.008,-0.0165 0.07,-0.008,0.0165 r=0.0028 color=bright
+    // loading gate, bolt on top
+    inlay ball at=0.125,0.004,0.0165 size=0.05,0.017,0.012 color=bright by=0.001
+    cut box at=0.12,0.062,0 size=0.1,0.014,0.014 round=0.002 color=gun_dark
+    cyl 0.05,0.056,0 0.165,0.056,0 r=0.0075 color=bright
+  part hammer on frame at=0.036,0.034,0
+    hull -0.004,-0.006,-0.004 0.01,-0.006,-0.004 -0.004,-0.006,0.004 0.01,-0.006,0.004 -0.008,0.022,-0.0035 0.002,0.026,-0.0035 -0.008,0.022,0.0035 0.002,0.026,0.0035 color=bright
+    tube -0.004,0.022,0 -0.012,0.027,0 -0.02,0.026,0 r=0.0055x0.0024 wide=right color=bright
+  part stock on frame at=0,0,0 detail=1.3
+    loft -0.315,-0.062,0 rect=0.036,0.118,0.0165 -0.22,-0.044,0 rect=0.038,0.095,0.018 -0.12,-0.022,0 rect=0.036,0.066,0.0175 -0.05,-0.007,0 rect=0.032,0.048,0.0155 0.0,-0.001,0 rect=0.031,0.046,0.012 0.03,0.0,0 rect=0.03,0.048,0.008 plane=front taut color=stock
+    // the hollow of the butt plate
+    cut cyl -0.383,-0.066,-0.05 -0.383,-0.066,0.05 r=0.068 color=frame
+    paint box at=-0.33,-0.06,0 size=0.034,0.2,0.1 color=frame
+      part lever on frame at=0.075,-0.026,0
+    // finger loop behind, trigger guard before it
+    tube 0.055,0.004,0 0.04,-0.004,0 0.03,-0.032,0 0.006,-0.037,0 -0.004,-0.022,0 -0.012,-0.026,0 -0.062,-0.05,0 -0.11,-0.056,0 -0.12,-0.044,0 -0.1,-0.028,0 -0.055,-0.006,0 -0.03,0.0,0 r=0.0068x0.0036 wide=right color=metal
+    tube 0.014,0.006,0 0.018,-0.01,0 0.011,-0.024,0 r=0.0036x0.0026 wide=right color=bright
+  part barrel on frame at=xr,b,0
+    // eight-sided barrel over the magazine tube
+    cyl -0.005,0,0 barrel,0,0 r=0.0108 sides=8 color=metal
+    cut cyl barrel-0.003,0,0 barrel+0.01,0,0 r=0.0055 color=gun_dark
+    cyl 0,-0.0215,0 barrel-0.012,-0.0215,0 r=0.0088 round=0.0015 color=metal
+    box at=barrel-0.05,-0.011,0 size=0.013,0.042,0.024 round=0.006 color=metal
+    box at=barrel-0.03,0.0125,0 size=0.022,0.006,0.01 round=0.001 color=metal
+    hull barrel-0.036,0.014,-0.0014 barrel-0.036,0.014,0.0014 barrel-0.024,0.014,-0.0014 barrel-0.024,0.014,0.0014 barrel-0.036,0.024,-0.0014 barrel-0.036,0.024,0.0014 barrel-0.03,0.025,-0.0014 barrel-0.03,0.025,0.0014 color=frame
+    box at=0.09,0.0125,0 size=0.04,0.005,0.013 round=0.001 color=metal
+    hull 0.074,0.013,-0.008 0.074,0.013,0.008 0.08,0.013,-0.008 0.08,0.013,0.008 0.071,0.023,-0.008 0.071,0.023,0.008 0.076,0.023,-0.008 0.076,0.023,0.008 color=metal
+    cut box at=0.075,0.0235,0 size=0.02,0.006,0.0035 color=gun_dark
+  part fore_end on frame at=xr,b-0.0175,0
+    loft 0.001,-0.004,0 rect=0.034,0.046,0.012 0.11,-0.003,0 rect=0.036,0.041,0.014 0.205,-0.002,0 rect=0.031,0.035,0.0135 plane=front taut color=stock
+    cut box at=0.1,0.026,0 size=0.3,0.02,0.05 color=gun_dark
+    box at=0.21,-0.002,0 size=0.014,0.037,0.033 round=0.012 color=frame
+  part ring on frame at=0.018,0.004,-0.017
+    ring r=0.014 thick=0.0028 at=0,-0.014,-0.002 aim=right color=bright
+end

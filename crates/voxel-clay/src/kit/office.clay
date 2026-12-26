@@ -1,0 +1,130 @@
+// Office chairs and their wheels.
+
+def caster "a chair's double wheel on its pin, rolling to the front; the pin's top at the joint" r=0.027 color=caster_black
+  color caster_black #1a1b1e rough=0.5
+  color caster_grey #55585d rough=0.4 metal=0.5
+  part caster at=0,0,0 detail=1.6
+    cyl 0,-r*0.9,0 0,0.004,0 r=r*0.27 color=caster_grey
+    cyl -r*0.75,-r*1.55,r*0.28 -r*0.75,-r*1.55,r*0.95 r=r round=r*0.16 pair color=color
+    cyl -r*0.75,-r*1.55,r*0.5 -r*0.75,-r*1.55,r*1.02 r=r*0.42 round=r*0.08 pair color=caster_grey
+    // the hood over both wheels
+    cyl -r*0.75,-r*1.55,-r*0.22 -r*0.75,-r*1.55,r*0.22 r=r*0.9 color=color
+    hull 0,-r*0.35,-r*0.38 0,-r*0.35,r*0.38 -r*0.95,-r*0.42,-r*0.7 -r*0.95,-r*0.42,r*0.7 -r*1.72,-r*0.95,-r*0.7 -r*1.72,-r*0.95,r*0.7 r*0.25,-r*0.75,-r*0.45 r*0.25,-r*0.75,r*0.45 round=r*0.14 color=color
+end
+
+def office_chair "a swivel chair on five double wheels; kind=executive (padded leather), task (mesh back) or gaming (racing seat); arms=0 and head=0 leave those off" \
+  kind=executive color=chair_leather accent=chair_accent frame=chair_frame base=chair_frame seat=0.48 arms=1 head=1
+  color chair_leather #23242a rough=0.42
+  color chair_accent #b3252b rough=0.45
+  color chair_frame #1b1c1f rough=0.5
+  color chair_steel #b4b8bd rough=0.2 metal=1
+  color chair_mesh #30333a surface=cloth size=0.006 rough=0.9
+  let k = 9
+  if kind==executive
+    let k = 0
+  end
+  if kind==task
+    let k = 1
+  end
+  if kind==gaming
+    let k = 2
+  end
+  if k>2
+    refuse "'{kind}' is no kind of office chair: executive task gaming"
+  end
+  let w = pick(k,0.5,0.49,0.46)
+  part foot at=0,0,0
+    lathe 0,0.066 0.034,0.066 0.05,0.076 0.05,0.118 0.036,0.132 0.03,0.15 0,0.15 color=base
+    // the gas spring in its telescoping cover
+    cyl 0,0.14,0 0,seat-0.24,0 r=0.0285 round=0.003 color=frame
+    cyl 0,0.14,0 0,seat-0.18,0 r=0.0235 round=0.003 color=frame
+    cyl 0,0.14,0 0,seat-0.1,0 r=0.0145 color=chair_steel
+  part leg on foot at=0,0.098,0 turn=0,0,n*72-72 copies=5
+    // each arm a ridge that narrows and falls to its wheel
+    loft 0.02,0,0 rect=0.062,0.046,0.012 0.12,-0.002,0 rect=0.054,0.04,0.012 0.23,-0.012,0 rect=0.044,0.03,0.01 0.305,-0.02,0 rect=0.036,0.024,0.009 0.325,-0.022,0 rect=0.026,0.018,0.007 plane=front taut color=base
+    line 0.05,0.03,0 0.28,0.005,0 width=0.014 by=0.003 taper=0.03 color=base
+  part wheel on leg at=0.302,-0.0275,0 turn=0,0,20*(n%2)-10 is=caster
+  part under on foot at=0,seat-0.1,0
+    // tilting mechanism, its knob and levers
+    hull -0.13,0.052,-0.075 -0.13,0.052,0.075 0.1,0.052,-0.075 0.1,0.052,0.075 -0.1,-0.012,-0.045 -0.1,-0.012,0.045 0.06,-0.012,-0.045 0.06,-0.012,0.045 round=0.006 color=frame
+    cyl 0.08,0.018,0 0.135,0.018,0 r=0.024 round=0.004 color=frame
+    tube 0.02,0.022,0.06 0.022,0.02,0.19 0.026,0.012,0.23 r=0.006 color=chair_steel
+    box at=0.028,0.008,0.245 size=0.026,0.011,0.062 round=0.005 turn=0,-8,0 color=frame
+    tube -0.05,0.022,-0.06 -0.05,0.02,-0.2 r=0.006 color=chair_steel
+    box at=-0.05,0.018,-0.22 size=0.024,0.011,0.06 round=0.005 color=frame
+  part seat on foot at=0,seat,0
+    // shell below, cushion above with a rolled front edge
+    loft -0.215,-0.04,0 rect=w*0.8,0.02,0.0098 -0.19,-0.04,0 rect=w*0.93,0.032,0.0155 0.18,-0.04,0 rect=w*0.93,0.032,0.0155 0.235,-0.034,0 rect=w*0.82,0.02,0.0098 plane=front taut color=frame
+    loft -0.235,-0.004,0 rect=w*0.82,0.04,0.0195 -0.2,-0.002,0 rect=w*0.96,0.072,0.032 -0.05,-0.004,0 rect=w,0.075,0.034 0.13,-0.001,0 rect=w,0.082,0.037 0.215,-0.008,0 rect=w*0.97,0.078,0.036 0.262,-0.02,0 rect=w*0.86,0.045,0.022 plane=front taut color=color
+    if k==0
+      // four plump cushions between raised side rolls
+      box size=0.105,0.05,w*0.62 at=-0.145+0.103*i,0.024,0 round=0.0235 copies=4 blend=0.004 color=color
+      loft -0.2,0.012,w*0.405 ellipse=0.06,0.04 -0.1,0.022,w*0.405 ellipse=0.085,0.058 0.12,0.022,w*0.405 ellipse=0.085,0.058 0.225,0.004,w*0.395 ellipse=0.06,0.045 plane=front pair blend=0.006 color=color
+    end
+    if k==1
+      seam 0.24,0,w*0.42 0.2,0.02,w*0.4 -0.18,0.03,w*0.4 -0.21,0.02,0 -0.18,0.03,-w*0.4 0.2,0.02,-w*0.4 0.24,0,-w*0.42 closed width=0.004
+    end
+    if k==2
+      loft -0.2,0.02,w*0.42 ellipse=0.075,0.06 -0.1,0.032,w*0.43 ellipse=0.09,0.085 0.12,0.028,w*0.43 ellipse=0.09,0.08 0.225,0.006,w*0.4 ellipse=0.07,0.05 plane=front pair blend=0.008 color=accent
+      seam -0.18+0.075*i,0.036,-w*0.27 -0.18+0.075*i,0.036,w*0.27 width=0.004 copies=6 straight
+      seam -0.2,0.036,w*0.28 0.24,0.02,w*0.28 width=0.005 pair straight
+    end
+  part spine on seat at=-0.2,-0.045,0
+    tube 0.1,-0.004,0 -0.02,-0.004,0 -0.062,0.02,0 -0.07,0.075,0 -0.06,0.2,0 r=0.042x0.0115 wide=right color=frame
+  part back on seat at=-0.215,0.02,0
+  if k==0
+    // the padded shell, leaning back over the shoulders
+    loft -0.012,-0.02,0 rect=0.05,w*0.8,0.024 -0.016,0.02,0 rect=0.085,w*0.94,0.038 -0.016,0.15,0 rect=0.088,w*0.98,0.04 -0.034,0.33,0 rect=0.085,w*1.0,0.039 -0.07,0.5,0 rect=0.082,w*0.95,0.038 -0.1,0.61,0 rect=0.075,w*0.82,0.035 -0.113,0.65,0 rect=0.04,w*0.66,0.0195 plane=top taut color=color
+    // rolls across the middle, bolsters beside them
+    box size=0.05,0.106,w*0.6 at=pick(i,0.026,0.031,0.022,0.006,-0.015),0.055+0.104*i,0 turn=pick(i,3,-1,-8,-11,-13),0,0 round=0.024 copies=5 blend=0.004 color=color
+    loft 0.0,0.0,w*0.39 ellipse=0.05,0.06 0.018,0.06,w*0.4 ellipse=0.075,0.085 0.022,0.18,w*0.405 ellipse=0.08,0.09 0.004,0.35,w*0.405 ellipse=0.075,0.09 -0.03,0.5,w*0.38 ellipse=0.065,0.08 -0.055,0.57,w*0.34 ellipse=0.045,0.055 plane=top pair blend=0.008 color=color
+    seam -0.055,0.0,w*0.5 -0.055,0.15,w*0.5 -0.075,0.33,w*0.5 -0.11,0.5,w*0.48 -0.135,0.61,w*0.4 width=0.005 pair
+    seam -0.06,0.06,w*0.28 -0.08,0.33,w*0.3 -0.115,0.52,w*0.26 -0.12,0.54,0 -0.115,0.52,-w*0.26 -0.08,0.33,-w*0.3 -0.06,0.06,-w*0.28 -0.055,0.04,0 closed width=0.005
+    if head>0
+      loft -0.092,0.585,0 rect=0.05,w*0.44,0.024 -0.088,0.61,0 rect=0.085,w*0.56,0.04 -0.1,0.68,0 rect=0.09,w*0.6,0.043 -0.12,0.75,0 rect=0.075,w*0.55,0.036 -0.128,0.78,0 rect=0.035,w*0.42,0.017 plane=top taut color=color
+      seam -0.06,0.64,-w*0.26 -0.052,0.645,0 -0.06,0.64,w*0.26 width=0.005
+      seam -0.1,0.59,w*0.29 -0.1,0.68,w*0.31 -0.124,0.76,w*0.26 width=0.005 pair
+    end
+  end
+  if k==1
+    // a rounded frame with a net stretched in it
+    tube 0.0,0.05,0 0.0,0.06,w*0.33 -0.004,0.1,w*0.44 0.012,0.2,w*0.47 -0.004,0.38,w*0.48 -0.045,0.56,w*0.44 -0.06,0.6,w*0.34 -0.064,0.61,0 -0.06,0.6,-w*0.34 -0.045,0.56,-w*0.44 -0.004,0.38,-w*0.48 0.012,0.2,-w*0.47 -0.004,0.1,-w*0.44 0.0,0.06,-w*0.33 closed r=0.0135 color=frame
+    fin 0.0,0.055,-w*0.33 -0.012,0.053,0 0.0,0.055,w*0.33 to 0.012,0.2,-w*0.46 -0.01,0.2,0 0.012,0.2,w*0.46 to -0.004,0.38,-w*0.47 -0.034,0.38,0 -0.004,0.38,w*0.47 to -0.04,0.545,-w*0.44 -0.064,0.55,0 -0.04,0.545,w*0.44 to -0.058,0.6,-w*0.36 -0.075,0.605,0 -0.058,0.6,w*0.36 thick=0.007 color=chair_mesh
+    // the yoke behind, and the pad for the small of the back
+    tube -0.05,0.12,0 -0.066,0.26,0 -0.08,0.36,0 r=0.03x0.011,0.022x0.01 wide=right color=frame
+    tube -0.078,0.34,0 -0.06,0.42,w*0.22 -0.012,0.45,w*0.46 r=0.02x0.009,0.013x0.009 wide=up pair color=frame
+    loft -0.026,0.15,0 rect=0.012,w*0.5,0.0058 -0.024,0.17,0 rect=0.024,w*0.62,0.0115 -0.026,0.23,0 rect=0.024,w*0.62,0.0115 -0.03,0.25,0 rect=0.012,w*0.5,0.0058 plane=top taut color=frame
+    if head>0
+      tube -0.075,0.58,0 -0.095,0.66,0 -0.085,0.72,0 r=0.02x0.007 wide=right color=frame
+      loft -0.07,0.665,0 rect=0.02,w*0.42,0.0098 -0.062,0.685,0 rect=0.05,w*0.54,0.024 -0.064,0.74,0 rect=0.052,w*0.57,0.025 -0.075,0.785,0 rect=0.045,w*0.53,0.0215 -0.08,0.8,0 rect=0.02,w*0.42,0.0098 plane=top taut color=color
+    end
+  end
+  if k==2
+    // a racing seat: narrow waist, wings at the shoulders, two belt slots
+    loft -0.012,-0.02,0 rect=0.06,w*0.78,0.028 -0.018,0.03,0 rect=0.09,w*0.95,0.04 -0.018,0.18,0 rect=0.088,w*0.96,0.04 -0.045,0.36,0 rect=0.085,w*1.14,0.039 -0.08,0.5,0 rect=0.08,w*1.12,0.038 -0.1,0.575,0 rect=0.075,w*0.78,0.035 -0.12,0.68,0 rect=0.072,w*0.68,0.034 -0.142,0.79,0 rect=0.062,w*0.58,0.03 -0.15,0.82,0 rect=0.03,w*0.46,0.0148 plane=top taut color=color
+    loft 0.01,0.0,w*0.38 ellipse=0.06,0.06 0.028,0.08,w*0.42 ellipse=0.095,0.085 0.024,0.2,w*0.43 ellipse=0.1,0.085 0.01,0.36,w*0.49 ellipse=0.11,0.1 -0.03,0.48,w*0.49 ellipse=0.085,0.09 -0.055,0.53,w*0.45 ellipse=0.045,0.05 plane=top pair blend=0.008 color=accent
+    seam 0.03,0.04,w*0.3 0.024,0.2,w*0.3 -0.002,0.36,w*0.33 -0.036,0.5,w*0.3 -0.055,0.575,w*0.2 width=0.005 pair
+    cut box at=-0.1,0.6,w*0.19 size=0.3,0.075,0.05 round=0.022 turn=-10,-12,0 pair color=chair_frame
+    inlay plate -w*0.13,0.7 -w*0.16,0.78 w*0.16,0.78 w*0.13,0.7 plane=front at=-0.08,0,0 color=accent by=0.003
+    seam 0.024,0.1+0.075*i,-w*0.28 0.024,0.1+0.075*i,w*0.28 width=0.004 copies=6 straight
+    // cushion for the small of the back
+    if head>0
+      loft 0.03,0.06,0 rect=0.03,w*0.42,0.0148 0.036,0.085,0 rect=0.07,w*0.54,0.033 0.03,0.16,0 rect=0.07,w*0.54,0.033 0.02,0.185,0 rect=0.03,w*0.42,0.0148 plane=top taut color=accent
+    end
+  end
+  if arms>0
+    part arm on seat at=-0.01,0,w*0.5 pair
+    if k==0
+      // a loop of steel-hard plastic with a padded top
+      tube 0.09,-0.036,-0.06 0.1,-0.03,0.03 0.13,0.06,0.052 0.125,0.17,0.05 0.06,0.212,0.05 -0.09,0.215,0.045 -0.19,0.2,0.02 r=0.02x0.012 wide=front color=frame
+      loft 0.145,0.186,0.05 rect=0.04,0.026,0.0125 0.12,0.212,0.05 rect=0.062,0.04,0.0195 0.03,0.234,0.05 rect=0.07,0.044,0.0215 -0.1,0.236,0.047 rect=0.066,0.042,0.0205 -0.15,0.228,0.042 rect=0.04,0.026,0.0125 plane=front taut color=color
+    else
+      box at=0.0,-0.045,-0.02 size=0.075,0.016,0.12 round=0.005 color=frame
+      loft 0,-0.045,0.045 rect=0.075,0.03,0.01 0.004,0.06,0.052 rect=0.062,0.03,0.01 0.004,0.12,0.052 rect=0.06,0.03,0.01 plane=top color=frame
+      cyl 0.004,0.1,0.052 0.004,0.2,0.052 r=0.016 color=chair_steel
+      box at=0.004,0.15,0.052 size=0.042,0.09,0.022 round=0.006 color=frame
+      box at=0.004,0.085,0.071 size=0.018,0.022,0.008 round=0.003 color=chair_steel
+      loft -0.125,0.208,0.05 rect=0.06,0.018,0.0088 -0.1,0.21,0.05 rect=0.09,0.028,0.0135 0.12,0.21,0.045 rect=0.09,0.028,0.0135 0.145,0.206,0.043 rect=0.06,0.018,0.0088 plane=front taut color=frame
+    end
+  end
+end

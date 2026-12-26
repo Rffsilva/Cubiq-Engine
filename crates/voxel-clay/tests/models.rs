@@ -61,6 +61,8 @@ fn piece(line: &str) -> Model {
             "animal horse height=1.5\n"
         } else if line.contains("_armour") {
             "person man\n"
+        } else if line.starts_with("use beret") || line.starts_with("use cap ") {
+            "person man\npart hat on head\n"
         } else {
             ""
         };
@@ -936,4 +938,59 @@ fn print_on_a_thin_wall_shows_in_voxels() {
     let v = voxel_clay::voxels::voxels(&m, 0.0075, false);
     let blue = v.cells.iter().filter(|c| c.1.rgb.z > c.1.rgb.x).count();
     assert!(blue > 500, "{blue} voxels of the print are left");
+}
+
+#[test]
+fn a_gun_is_held_where_the_text_says_and_points_where_it_says() {
+    let m = read(
+        "model a\nperson man\npart rifle in hand_r\nuse modern_gun\n\
+         aim hand_r at=1.2,0.75,-1.6 with=front from=0.24,1.12,0.12\ngrab rifle with hand_l at=0.26,0.07,0",
+    );
+    let rifle = m.parts.iter().position(|p| p.name.starts_with("rifle")).unwrap();
+    // Where a part stands as posed.
+    fn posed(m: &Model, i: usize) -> glam::Affine3A {
+        let own = m.poses.iter().filter(|p| p.0 == i).fold(glam::Affine3A::IDENTITY, |a, p| a * p.1);
+        match m.parts[i].parent {
+            Some(u) => posed(m, u) * m.parts[u].frame.inverse() * m.parts[i].frame * own,
+            None => m.parts[i].frame * own,
+        }
+    }
+    let gun = posed(&m, rifle);
+    let to = (glam::Vec3::new(1.2, 0.75, -1.6) - glam::Vec3::from(gun.translation)).normalize();
+    assert!(gun.transform_vector3(glam::Vec3::X).dot(to) > 0.99, "it points there");
+    assert!(
+        gun.translation.distance(glam::Vec3A::new(0.24, 1.12, 0.12)) < 0.03,
+        "{}",
+        gun.translation
+    );
+}
+
+#[test]
+fn a_suit_without_its_helmet_leaves_the_hair_to_the_text() {
+    for suit in ["knight", "space", "samurai", "roman"] {
+        let m = read(&format!("model a\nperson man\nuse {suit}_armour helmet=0\nhair crop #2a1c12"));
+        assert_eq!(m.dress.unwrap().hair.unwrap().words, ["crop", "#2a1c12"]);
+    }
+}
+
+#[test]
+fn a_word_goes_on_to_the_pieces_inside_a_piece() {
+    let m = read(
+        "model a\ndef sign word=\"A 1\"\ntext word height=0.1 color=#222222\nend\ndef two say=\"B 2\"\nuse sign word=say\nend\nuse two say=\"HI YOU\"",
+    );
+    assert!(!m.items.is_empty());
+}
+
+#[test]
+fn every_kind_of_the_modern_things_is_whole() {
+    let lines = [
+        "use modern_gun kind=smg suppressor=1 foregrip=1 light=1 stock=wire",
+        "use modern_gun kind=marksman sight=scope stock=solid bipod=1 irons=0",
+        "use bolt_rifle scope=0 sling=1 bipod=1 brake=1",
+        "use office_chair kind=task",
+        "use office_chair kind=gaming arms=0 head=0",
+        "part car is=sports_car roof=0 wing=2 stripe=#ffffff",
+        "part car is=sports_car wing=0 vents=0",
+    ];
+    together(&lines, |l| assert!(!quick(&piece(l)).faces.is_empty(), "{l}"));
 }
