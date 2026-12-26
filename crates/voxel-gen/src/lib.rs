@@ -23,6 +23,7 @@ pub mod forest;
 pub mod lattice;
 pub mod layered;
 pub mod noise;
+pub mod places;
 pub mod terrain;
 
 use glam::{DVec3, IVec3};
@@ -75,6 +76,10 @@ pub trait ChunkSource: Send + Sync {
     fn biome(&self, _x: f64, _z: f64) -> Option<String> {
         None
     }
+    /// Rivers, sites and roads, for generators that have them.
+    fn places(&self) -> Option<Arc<places::Places>> {
+        None
+    }
     /// Radius around the spawn that scripted camera paths should stay
     /// within (finite scenes); None = unbounded.
     fn play_radius(&self) -> Option<f64> {
@@ -103,6 +108,13 @@ pub trait Field: Send + Sync {
     /// whole column of chunks, so queries build its height map once.
     fn context_key(&self, chunk: ChunkCoord) -> [i32; 3] {
         chunk.0
+    }
+    /// Work out and remember what `classify` needs to answer without a
+    /// context. Runs on worker threads, before a chunk is generated.
+    fn prepare(&self, _level: LevelIndex, _chunk: ChunkCoord) {}
+    /// See [`ChunkSource::places`].
+    fn places(&self) -> Option<&Arc<places::Places>> {
+        None
     }
     /// Conservative classification. With no context it must be cheap.
     fn classify(&self, ctx: Option<&Self::Ctx>, level: LevelIndex, b: VoxelBox) -> Region;
@@ -363,6 +375,10 @@ where
         self.field.biome(x, z)
     }
 
+    fn places(&self) -> Option<Arc<places::Places>> {
+        self.field.places().cloned()
+    }
+
     fn play_radius(&self) -> Option<f64> {
         self.field.play_radius()
     }
@@ -424,6 +440,7 @@ impl Generator {
             _ => return None,
         };
         spec.scatter.clear();
+        spec.places = None;
         let radius = (6.0 * spec.biome_size_m).clamp(2000.0, 20000.0);
         let names: Vec<String> = spec.biomes.iter().map(|b| b.name.clone()).collect();
         let share = layered::Layered::new(spec, seed).biome_coverage(radius);

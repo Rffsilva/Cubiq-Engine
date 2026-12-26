@@ -90,7 +90,7 @@ fn check_names_the_step_and_field_of_every_error() {
             .find(|p| p.field == field)
             .unwrap_or_else(|| panic!("no problem at {field}: {:#?}", c.problems))
     };
-    assert!(find("world.params").message.contains("hieght"));
+    assert!(find("world.params.hieght").message.contains("hieght"));
     let p = find("steps[0].shape.radius");
     assert_eq!((p.step, p.id.as_deref()), (Some(0), Some("a")));
     assert!(find("steps[1].material").hint.is_some());

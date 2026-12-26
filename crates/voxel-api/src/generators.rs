@@ -2,10 +2,12 @@
 
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
-use voxel_gen::Generator;
+use std::sync::Arc;
 use voxel_gen::blocks::BlocksSpec;
 use voxel_gen::flat::Flat;
 use voxel_gen::layered::LayeredSpec;
+use voxel_gen::places::PlacesSpec;
+use voxel_gen::{Generator, VoxelModel};
 
 use crate::error::{ApiError, ApiResult};
 use crate::materials::{MaterialRef, Materials};
@@ -25,6 +27,9 @@ pub struct FlatParams {
     /// Thickness of the surface layer, metres.
     #[serde(default = "quarter")]
     pub top_depth: f64,
+    /// Villages, roads, rivers and dungeons, put into the land by rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<PlacesSpec<MaterialRef>>,
 }
 
 fn grass() -> MaterialRef {
@@ -100,7 +105,7 @@ pub fn list() -> Vec<GeneratorInfo> {
         ),
         info(
             "layered",
-            "A world described entirely by settings: height layers (hills, ridged mountains, terraces), biomes on a climate map with their own surface, soil, rock, cliff and snow materials, caves, beaches, and scattered trees and rocks. Omit params for a ready-made example with five biomes, then change what you need. Bit-identical on every machine.",
+            "A world described entirely by settings: height layers (hills, ridged mountains, terraces), biomes on a climate map with their own surface, soil, rock, cliff and snow materials, caves, beaches, scattered trees, rocks and prefabs, and `places`: villages, roads with bridges, rivers, lakes and dungeons by rules, without edits (places_set changes them later). Omit params for a ready-made example with five biomes, then change what you need. Bit-identical on every machine.",
             schema_for!(LayeredSpec<MaterialRef>),
         ),
         info(
@@ -118,14 +123,57 @@ pub fn list() -> Vec<GeneratorInfo> {
 
 fn parse<T: for<'de> Deserialize<'de>>(params: &serde_json::Value) -> ApiResult<T> {
     let v = if params.is_null() { serde_json::json!({}) } else { params.clone() };
-    serde_json::from_value(v)
-        .map_err(|e| ApiError::invalid("params", e.to_string()).with_hint("generator_list shows each generator's params schema"))
+    serde_path_to_error::deserialize(v).map_err(|e| {
+        let at = match e.path().to_string() {
+            p if p == "." => "params".to_string(),
+            p => format!("params.{p}"),
+        };
+        ApiError::invalid(at, e.inner().to_string()).with_hint("generator_list shows each generator's params schema")
+    })
+}
+
+/// Finds a prefab's voxels by its name.
+pub type FindPrefab<'a> = &'a dyn Fn(&str) -> ApiResult<Arc<VoxelModel>>;
+
+/// [`build_with`] where no prefabs are at hand: settings that name any are
+/// refused.
+pub fn build(id: &str, params: &serde_json::Value, materials: &Materials) -> ApiResult<(Generator, serde_json::Value)> {
+    build_with(id, params, materials, &|_| {
+        Err(ApiError::invalid(
+            "prefab",
+            "this world names prefabs, which only an open project has",
+        ))
+    })
+}
+
+/// Check the land and find its prefabs. `at` is where it lies in params.
+fn finish(mut land: LayeredSpec<u16>, at: &str, find: FindPrefab) -> ApiResult<LayeredSpec<u16>> {
+    let mut models = std::collections::BTreeMap::new();
+    for (field, name) in land.prefabs() {
+        if models.contains_key(name) {
+            continue;
+        }
+        let m = find(name).map_err(|e| {
+            let mut e = e;
+            e.message = format!("prefab '{name}': {}", e.message);
+            e.with_field(format!("{at}{field}"))
+                .with_hint("prefab_list shows the project's prefabs; library_list and library_add bring ready ones (houses, wells, trees)")
+        })?;
+        models.insert(name.to_string(), m);
+    }
+    land.models.0 = models;
+    Ok(land)
 }
 
 /// Check the settings and build the engine generator. Returns the settings
 /// with defaults filled in, which is what gets saved in world.toml.
 /// Materials may be the project's own.
-pub fn build(id: &str, params: &serde_json::Value, materials: &Materials) -> ApiResult<(Generator, serde_json::Value)> {
+pub fn build_with(
+    id: &str,
+    params: &serde_json::Value,
+    materials: &Materials,
+    find: FindPrefab,
+) -> ApiResult<(Generator, serde_json::Value)> {
     let g = match id {
         "flat" => {
             let p: FlatParams = parse(params)?;
@@ -144,7 +192,25 @@ pub fn build(id: &str, params: &serde_json::Value, materials: &Materials) -> Api
                 under: materials.resolve("params.under", &p.under)?,
                 top_depth: p.top_depth,
             };
-            return Ok((Generator::Flat(f), serde_json::to_value(p).unwrap()));
+            let saved = serde_json::to_value(&p).map_err(|e| ApiError::internal(e.to_string()))?;
+            let Some(places) = p.places else {
+                return Ok((Generator::Flat(f), saved));
+            };
+            // Places need land that can be shaped: the same ground, as a
+            // layered world without layers.
+            let land = serde_json::json!({
+                "base_height_m": f.height,
+                "layers": [],
+                "biomes": [{
+                    "name": "flat", "climate": [0.0, 0.0],
+                    "surface": f.top, "surface_depth_m": f.top_depth, "soil": f.under, "rock": f.under,
+                }],
+            });
+            let mut land: LayeredSpec<u16> = serde_json::from_value(land).map_err(|e| ApiError::internal(e.to_string()))?;
+            land.places = Some(places.map_materials(|field, m| materials.resolve(&format!("params.places.{field}"), &m))?);
+            land.check()
+                .map_err(|(field, msg)| ApiError::invalid(format!("params.{field}"), msg))?;
+            return Ok((Generator::Layered(Box::new(finish(land, "params.", find)?)), saved));
         }
         "empty" => {
             parse::<NoParams>(params)?;
@@ -169,7 +235,7 @@ pub fn build(id: &str, params: &serde_json::Value, materials: &Materials) -> Api
             let spec = named.map_materials(|field, m| materials.resolve(&format!("params.{field}"), &m))?;
             spec.check()
                 .map_err(|(field, msg)| ApiError::invalid(format!("params.{field}"), msg))?;
-            return Ok((Generator::Layered(Box::new(spec)), saved));
+            return Ok((Generator::Layered(Box::new(finish(spec, "params.", find)?)), saved));
         }
         "blocks" => {
             let named: BlocksSpec<MaterialRef> = if params.is_null() || params.as_object().is_some_and(|o| o.is_empty()) {
@@ -180,9 +246,10 @@ pub fn build(id: &str, params: &serde_json::Value, materials: &Materials) -> Api
                 parse(params)?
             };
             let saved = serde_json::to_value(&named).map_err(|e| ApiError::internal(e.to_string()))?;
-            let spec = named.map_materials(|field, m| materials.resolve(&format!("params.{field}"), &m))?;
+            let mut spec = named.map_materials(|field, m| materials.resolve(&format!("params.{field}"), &m))?;
             spec.check()
                 .map_err(|(field, msg)| ApiError::invalid(format!("params.{field}"), msg))?;
+            spec.land = finish(spec.land, "params.land.", find)?;
             return Ok((Generator::Blocks(Box::new(spec)), saved));
         }
         "forest" | "city" | "lattice" => {

@@ -178,7 +178,9 @@ with scenes (see "Describe a world and write whole levels as scenes").
 0. In a project that already exists, call `pin_list` first: the owner's
    pins say what to work on (see "Pins: pointing at things").
 1. `project_create` (or `project_open`), then `world_create` with the
-   `flat` generator for hand-built levels or `terrain` for open landscapes.
+   `flat` generator for hand-built levels, `terrain` for open landscapes, or
+   `layered` with `places` for endless land with villages, roads, rivers and
+   dungeons (see "Places in generated worlds").
 2. Look before you build: `world_describe` first (see below), then
    `ground_height`, `raycast`, `region_stats`.
 3. Build with `edit`: a batch of up to 1000 ops (`fill`, `carve`, `paint`,
@@ -1534,6 +1536,87 @@ its own copy.
   tool: `{"op": "graph", "graph": "name", "min": [x, z], "max": [x, z]}`.
   Areas up to 128 m a side (raise up to 64 m); tile bigger areas. One
   undo step. Another `seed` gives another layout.
+
+## Places in generated worlds: villages, roads, rivers, dungeons
+
+An endless world needs more than land. Give the generator rules, and it
+puts rivers, villages, roads with bridges and dungeons everywhere, for
+ever. They are part of the land: they use **none of the world's edits**
+(a script that builds villages with `game.box` and `game.stamp` runs out
+of the 200,000 a world holds about a kilometre out), every player's
+computer makes the same ones, and they are there before anyone arrives.
+
+- `places_set {"places": {...}}` gives the open world its rules, in
+  worlds of the generators `layered`, `blocks` and `flat`. The same text
+  goes into `world_create` as `params.places` (`params.land.places` for
+  `blocks`). Later edits lie on top and stay when the rules change.
+- `places_check` says what came out and what to change: counts, prefabs
+  that found no room, sites without a road, steep roads, blocked doors.
+  Run it again far out: `{"at": [8000, -5000]}`.
+- `places_find {"at": [x, z], "kind": "village"}` finds the nearest;
+  `"detail": true` lists its buildings with their doors, or its rooms.
+  `"river"`, `"lake"` and `"road"` work as kinds too.
+- `places_map` draws the area with characters; `render_map` as a picture.
+
+Buildings are the project's own prefabs, so bring them first
+(`library_add`, `prefab_write`, `model_design`). A trading land:
+
+```json
+{"rivers": {"spacing_m": 500, "width_m": [6, 16]},
+ "roads": {"material": "dirt", "width_m": 3.5, "max_grade": 0.15},
+ "sites": [
+  {"kind": "village", "spacing_m": 300, "radius_m": 28,
+   "at": [[0, 0]], "square": "lib_stone", "square_m": 7, "path": "dirt",
+   "names": [["Ash", "Oak", "Mill"], ["ford", "wick", "ton"]],
+   "pieces": [
+    {"prefabs": ["well"], "area": "centre"},
+    {"prefabs": ["market_stall"], "area": "square", "tag": "shop"},
+    {"prefabs": ["cottage"], "count": [4, 7], "tag": "home"}],
+   "styles": [
+    {"name": "mining village", "biomes": ["snow"],
+     "pieces": [{"prefabs": ["crate"], "count": 3, "area": "square"}]},
+    {"name": "farming village", "biomes": ["meadow"],
+     "pieces": [{"prefabs": ["haystack"], "count": [2, 4], "area": "edge"}]}]},
+  {"kind": "harbour", "spacing_m": 600, "water": "beside", "radius_m": 20,
+   "pieces": [{"prefabs": ["cottage"], "count": 3}]},
+  {"kind": "dungeon", "spacing_m": 700, "radius_m": 8,
+   "dungeon": {"rooms": [6, 10], "floors": 2, "wall": "rock",
+    "pieces": [
+     {"prefabs": ["barrel", "crate"], "count": [0, 2], "spot": "corner"},
+     {"prefabs": ["chest"], "rooms": "last", "tag": "treasure"}]}}]}
+```
+
+Good to know:
+
+- Everything has a default; `"rivers": {}` and `"roads": {}` are enough.
+  The schema with every field is in `generator_list` (`layered`,
+  `places`).
+- `spacing_m` is the side of a square with at most one site; `chance`
+  leaves some out. Sites pick the flattest spot of their square, keep
+  clear of water (`"water": "beside"` wants the bank) and of the kinds
+  listed before them. `at` puts one exactly there too (with
+  `"chance": 0` only there); players start at the first.
+- `area` says where a piece stands: `centre`, `square`, `ring` (round the
+  square, the default), `edge`, `anywhere`, `waterside`. Its `front`
+  (`"+x"` in the library's prefabs; `"+z"` and so on for your own) is
+  turned to the middle, or `"faces": "out"` / `"any"`.
+- Rivers run downhill, join, and end in lakes; they never cross. Roads go
+  round hills, cross water on bridges (`bridge`, `rails`) and lie level
+  in a site. `"network": "many"` adds more ways round.
+- A dungeon has stairs down from the site's middle, a first and a last
+  room (farthest from the way in), `loops`, `floors` and glowing panels
+  (`"dark": true` for none).
+- `scatter` rules of the layered generator take the project's prefabs
+  too: `"shape": {"kind": "prefab", "prefabs": ["tree_oak"]}`. Nothing is
+  scattered on roads, squares or water.
+- Changing the rules or the seed moves the places, so settle them before
+  building by hand at one. A prefab saved again with other voxels shows
+  in the land once the world is opened again (`world_open`).
+
+The generator makes the land; the game brings it to life. Scripts ask
+`game.places(x, z, {kind = "village"})`, `game.place(id)` and
+`game.roads(x, z, within)` (see `script_reference`), and spawn people,
+animals and loot as players come near.
 
 ## Roads, walls and rivers (splines)
 
