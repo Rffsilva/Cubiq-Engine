@@ -66,7 +66,10 @@ fn mistakes_name_their_line_and_what_would_do() {
         ("wear shoes #803030 high=0.05", "heels, boots and sandals"),
         ("wear coat #803030 seams=#ffffff", "a top, trousers or a jumpsuit"),
         ("wear hood #803030 neck=vee", "hood has no 'neck'"),
-        ("pose dance", "relaxed walk ready lunge folded on_hip"),
+        (
+            "pose dance",
+            "relaxed walk ready lunge heroic strike crouch kneel cheer folded on_hip",
+        ),
         ("reach hand_r", "reach where?"),
         ("reach at=1,1,0", "hand"),
         ("aim hand_r", "aim at what place?"),
@@ -237,6 +240,11 @@ fn pose_words_keep_the_feet_on_the_floor() {
         "ready",
         "lunge side=right",
         "folded",
+        "heroic",
+        "strike",
+        "crouch",
+        "kneel",
+        "cheer",
         "on_hip",
     ] {
         let m = read(&format!("person woman\npose {word}")).posed();
