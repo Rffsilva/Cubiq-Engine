@@ -23,9 +23,9 @@ fn every_thing_is_whole() {
     for t in things() {
         assert!(names.insert(&t.name), "{} twice", t.name);
         assert!(!t.about.is_empty() && !t.kind.is_empty(), "{}", t.name);
-        assert!(t.metres > 0.001 && t.metres < 100.0, "{} {}", t.name, t.metres);
+        assert!(t.metres > 0.001 && t.metres < 150.0, "{} {}", t.name, t.metres);
     }
-    assert!(names.len() > 700);
+    assert!(names.len() > 2000);
     // Every fifth, to be quick: all are read by the same few lines.
     let all: Vec<&'static voxel_real::Thing> = things().iter().step_by(5).collect();
     let wrong: Vec<String> = std::thread::scope(|s| {
@@ -47,6 +47,8 @@ fn words_find_the_nearest_first() {
         ("treasure chest", "treasure_chest"),
         ("tyrannosaurus skull", "trex_skull"),
         ("couches", "sofa"),
+        ("steam locomotive", "lowpoly_train_locomotive_a"),
+        ("orange space suit", "orange_space_suit"),
     ] {
         let got: Vec<&str> = find(words).iter().take(5).map(|t| t.name.as_str()).collect();
         assert!(got.contains(&name), "{words}: {got:?}");

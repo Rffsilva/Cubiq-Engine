@@ -274,11 +274,114 @@ fn tree(all: &[Line], i: &mut usize, defs: &mut Vec<Def>, inside: Option<&Line>)
     }
 }
 
+/// A picture of small squares, `pixels ".rr. rrrr" r=red size=0.02`, as the
+/// boxes it is made of: one for each block of one colour.
+fn pixels(l: &Line, from: usize) -> Res<Vec<Node>> {
+    let (mut rows, mut inks) = (Vec::new(), HashMap::new());
+    let (mut size, mut thick, mut plane, mut at) = ("0.02", None, "front", ["0"; 3]);
+    let mut rest = Vec::new();
+    for w in &l.words[from..] {
+        if w.starts_with('"') {
+            rows.extend(w.trim_matches('"').split_whitespace().map(|r| r.chars().collect::<Vec<char>>()));
+            continue;
+        }
+        match w.split_once('=') {
+            Some((k, v)) if k.chars().count() == 1 => _ = inks.insert(k.chars().next().unwrap_or(' '), v),
+            Some(("size", v)) => size = v,
+            Some(("thick", v)) => thick = Some(v),
+            Some(("plane", v)) => plane = v,
+            Some(("at", v)) => {
+                let p = split_commas(v);
+                let [x, y, z] = p[..] else {
+                    return fault(l, "at: give three numbers", "for example: at=0.1,0.3,0");
+                };
+                at = [x, y, z];
+            }
+            _ => rest.push(w.clone()),
+        }
+    }
+    const HOW: &str = "for example: pixels \".rr.rr. rrrrrrr .rrrrr. ..rrr.. ...r...\" r=red size=0.02 plane=front";
+    if rows.is_empty() {
+        return fault(l, "pixels needs its rows in quotes, from the top", HOW);
+    }
+    if let Some(w) = rest.first() {
+        return fault(l, format!("pixels does not know '{w}'"), HOW);
+    }
+    let (high, wide) = (rows.len(), rows.iter().map(Vec::len).max().unwrap_or(0));
+    if high * wide > 10_000 {
+        return fault(l, "a picture has 10000 squares at most", "");
+    }
+    let ink = |x: usize, y: usize| rows[y].get(x).copied().filter(|c| !['.', '_'].contains(c));
+    let thick = thick.unwrap_or(size);
+    let mut done = vec![false; high * wide];
+    let mut out = Vec::new();
+    for y in 0..high {
+        for x in 0..wide {
+            let Some(c) = ink(x, y).filter(|_| !done[y * wide + x]) else {
+                continue;
+            };
+            let Some(colour) = inks.get(&c) else {
+                return fault(
+                    l,
+                    format!("pixels: no colour is given for '{c}'"),
+                    format!("write {c}=red, or . for nothing"),
+                );
+            };
+            let free = |x: usize, y: usize, done: &[bool]| ink(x, y) == Some(c) && !done[y * wide + x];
+            let mut w = 1;
+            while x + w < wide && free(x + w, y, &done) {
+                w += 1;
+            }
+            let mut h = 1;
+            while y + h < high && (x..x + w).all(|x| free(x, y + h, &done)) {
+                h += 1;
+            }
+            for y in y..y + h {
+                done[y * wide + x..y * wide + x + w].fill(true);
+            }
+            // Its middle, in squares right of and up from the picture's.
+            let right = x as f32 + (w as f32 - wide as f32) * 0.5;
+            let up = (high as f32 - h as f32) * 0.5 - y as f32;
+            let (go, big) = match plane {
+                "front" => ([0.0, up, right], [0, h, w]),
+                "side" => ([right, up, 0.0], [w, h, 0]),
+                "top" => ([up, 0.0, right], [h, 0, w]),
+                _ => return fault(l, format!("plane: '{plane}' is none of front side top"), HOW),
+            };
+            let place: Vec<String> = (0..3).map(|k| format!("({})+({size})*({})", at[k], go[k])).collect();
+            let full: Vec<String> = big
+                .iter()
+                .map(|n| if *n == 0 { format!("({thick})") } else { format!("({size})*{n}") })
+                .collect();
+            let mut words = if from == 2 { vec![l.words[0].clone()] } else { vec![] };
+            words.extend([
+                "box".into(),
+                format!("size={}", full.join(",")),
+                format!("at={}", place.join(",")),
+                format!("color={colour}"),
+            ]);
+            out.push(Node::Line(Line { words, ..l.clone() }));
+        }
+    }
+    Ok(out)
+}
+
+/// The parts of a list, not split inside brackets.
+fn split_commas(v: &str) -> Vec<&str> {
+    let mut deep = 0;
+    v.split(|c| {
+        deep += (c == '(') as i32 - (c == ')') as i32;
+        c == ',' && deep == 0
+    })
+    .collect()
+}
+
 const KIT: &[&str] = &[
     include_str!("kit/bodies.clay"),
     include_str!("kit/bits.clay"),
     include_str!("kit/things.clay"),
     include_str!("kit/cars.clay"),
+    include_str!("kit/armour.clay"),
 ];
 
 /// The ready-made pieces, written in Clay.
@@ -1945,6 +2048,14 @@ impl Reader {
                 }
             }
             "weather" => self.weather(l, env)?,
+            "pixels" => {
+                let boxes = pixels(l, 1)?;
+                self.run(&boxes, env, scope, here)?;
+            }
+            "paint" | "cut" if l.words.get(1).is_some_and(|w| w == "pixels") => {
+                let boxes = pixels(l, 2)?;
+                self.run(&boxes, env, scope, here)?;
+            }
             "body" => {
                 let Some(name) = l.words.get(1) else {
                     return fault(l, "a body needs a kind", "for example: body human height=1.8");

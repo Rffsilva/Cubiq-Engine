@@ -59,7 +59,11 @@ def groups(path):
             ro,me=arm[...,1]*e['ro'],arm[...,2]*e['me']
             if e['occ'] is not None: d=d*(0.35+0.65*arm[...,:1])
         else: ro=np.full(d.shape[:2],e['ro'],np.float32); me=np.full(d.shape[:2],e['me'],np.float32)
-        out.append((np.concatenate(e['v']),np.concatenate(e['f']),np.concatenate(e['uv']),d,ro,me))
+        uv=np.concatenate(e['uv']); H,W=d.shape[:2]; lo,hi=uv.min(0),uv.max(0)
+        if lo.min()>=0 and hi.max()<=1:   # only the part of the picture that is used
+            x0,y0=np.maximum(np.floor(lo*[W,H]).astype(int)-2,0); x1,y1=np.minimum(np.ceil(hi*[W,H]).astype(int)+2,[W,H])
+            d,ro,me=(q[y0:y1,x0:x1] for q in(d,ro,me)); uv=(uv*[W,H]-[x0,y0])/[x1-x0,y1-y0]
+        out.append((np.concatenate(e['v']),np.concatenate(e['f']),uv,d,ro,me))
     if plain:
         # All plain colours in one picture, four dots each.
         lin=lambda c:np.where(c<=.0031308,c*12.92,1.055*np.maximum(c,1e-9)**(1/2.4)-.055)
@@ -123,7 +127,8 @@ def anew(v,f,uv,d,ro,me,want,dots):
     return P*size+lo,nf.astype(np.int64),nu.astype(float),im[...,:3],im[...,3]/255,im[...,4]/255
 
 def web(a,q):
-    b=io.BytesIO(); Image.fromarray(np.clip(np.round(a),0,255).astype(np.uint8)).save(b,'WEBP',quality=q,method=6); return b.getvalue()
+    im=Image.fromarray(np.clip(np.round(a),0,255).astype(np.uint8)); b=io.BytesIO(); im.save(b,'WEBP',quality=q,method=6); c=io.BytesIO(); im.save(c,'WEBP',lossless=True,quality=80,method=4)
+    return min(b.getvalue(),c.getvalue(),key=len) if len(c.getvalue())>1.3*len(b.getvalue()) else c.getvalue()   # flat colours stay as they are
 
 def one(path,faces=7000,dots=512):
     G,flags=groups(path)

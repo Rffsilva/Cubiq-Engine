@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::{Picture, Real};
 
-/// All of them, 45 MB. Programs built to be used carry them inside; while the
+/// All of them, 58 MB. Programs built to be used carry them inside; while the
 /// engine is being worked on they are read from their file, or each of its
 /// hundred test programs would hold a copy.
 fn pack() -> &'static [u8] {
@@ -167,6 +167,9 @@ pub fn find(words: &str) -> Vec<&'static Thing> {
         text.split(|c: char| !c.is_alphanumeric())
             .any(|t| t == w || t.strip_suffix('s') == Some(w) || t.strip_suffix("es") == Some(w))
     };
+    let toy = words
+        .iter()
+        .any(|w| ["low", "poly", "lowpoly", "toy", "blocky", "cute", "cartoon", "simple"].contains(&w.as_str()));
     // How well each word fits each thing.
     let fits: Vec<Vec<f32>> = words
         .iter()
@@ -198,11 +201,42 @@ pub fn find(words: &str) -> Vec<&'static Thing> {
     let mut all: Vec<(f32, &Thing)> = things()
         .iter()
         .enumerate()
-        .map(|(i, t)| (fits.iter().zip(&says).map(|(f, s)| f[i] * s).sum(), t))
+        .map(|(i, t)| {
+            let fit: f32 = fits.iter().zip(&says).map(|(f, s)| f[i] * s).sum();
+            // A plain toy only before a true likeness when it is asked for.
+            (if plain(t) && !toy { fit * 0.85 } else { fit }, t)
+        })
         .filter(|t| t.0 > 0.0)
         .collect();
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
-    all.into_iter().map(|t| t.1).collect()
+    // Of a family of near twins three are enough at first.
+    let mut met: HashMap<String, usize> = HashMap::new();
+    let (first, rest): (Vec<_>, Vec<_>) = all.into_iter().map(|t| t.1).partition(|t| {
+        let n = met.entry(family(&t.name)).or_default();
+        *n += 1;
+        *n <= 3
+    });
+    [first, rest].concat()
+}
+
+/// Whether a thing is made of few flat faces in few colours.
+fn plain(t: &Thing) -> bool {
+    ["lowpoly_", "cube_", "blocky_", "cute_", "toy_"]
+        .iter()
+        .any(|n| t.name.starts_with(n))
+}
+
+/// What near twins have in common in their names: `lowpoly_train_carriage`
+/// of `lowpoly_train_carriage_coal`, `crate` of `crate_02`.
+fn family(name: &str) -> String {
+    let mut words: Vec<&str> = name.split('_').collect();
+    while words.len() > 1 && words.last().is_some_and(|w| w.len() < 2 || w.chars().all(|c| c.is_ascii_digit())) {
+        words.pop();
+    }
+    if words[0] == "lowpoly" {
+        words.truncate(3);
+    }
+    words.join("_")
 }
 
 fn head(at: usize, long: usize) -> (Head, Bytes<'static>) {
