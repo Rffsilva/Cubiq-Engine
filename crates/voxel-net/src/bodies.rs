@@ -135,6 +135,7 @@ impl BodySpec {
 }
 
 /// A thing as a grid of cells.
+#[derive(Default)]
 pub struct Shape {
     pub size: IVec3,
     pub solid: Vec<bool>,
@@ -255,46 +256,7 @@ impl CoreAccess<'_> {
             let (_, m, vs) = self.session.prefab_object(&p.model).map_err(|e| e.message)?;
             parts.push((m, vs * scale, at.centre * scale, at.rot));
         }
-        let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
-        for (m, vs, at, rot) in &parts {
-            let half = m.size().as_dvec3() * *vs * 0.5;
-            for k in 0..8 {
-                let c = DVec3::new((k & 1) as f64, (k >> 1 & 1) as f64, (k >> 2 & 1) as f64) * 2.0 - 1.0;
-                let p = *at + *rot * (half * c);
-                (lo, hi) = (lo.min(p), hi.max(p));
-            }
-        }
-        if parts.is_empty() {
-            return Err(format!("no part of the rig '{name}' has a model to make a body of"));
-        }
-        let finest = parts.iter().map(|p| p.1).fold(0.0, f64::max);
-        let cell = finest.max((hi - lo).max_element() / FIGURE_CELLS);
-        let size = ((hi - lo) / cell - 1e-6).ceil().as_ivec3().max(IVec3::ONE);
-        let mut full = vec![0.0f64; (size.x * size.y * size.z) as usize];
-        let mut volume = 0.0;
-        let mut made: BTreeMap<u16, usize> = BTreeMap::new();
-        for (m, vs, at, rot) in &parts {
-            let half = m.size().as_dvec3() * 0.5;
-            let s = m.size();
-            let share = (vs / cell).powi(3);
-            for (i, v) in m.voxels().iter().enumerate().filter(|v| *v.1 != 0) {
-                let i = i as i32;
-                let v3 = IVec3::new(i % s.x, i / s.x % s.y, i / (s.x * s.y));
-                let p = *at + *rot * ((v3.as_dvec3() + 0.5 - half) * *vs);
-                let c = ((p - lo) / cell).floor().as_ivec3().clamp(IVec3::ZERO, size - 1);
-                full[(c.x + size.x * (c.y + size.y * c.z)) as usize] += share;
-                volume += vs.powi(3);
-                *made.entry(*v).or_default() += 1;
-            }
-        }
-        Ok(Shape {
-            size,
-            solid: full.into_iter().map(|f| f > 0.2).collect(),
-            cell,
-            middle: lo + size.as_dvec3() * cell * 0.5,
-            volume,
-            material: made.into_iter().max_by_key(|m| m.1).map(|m| self.session.materials().label(m.0)),
-        })
+        raster(self.session, &parts, FIGURE_CELLS, 0.0).ok_or_else(|| format!("no part of the rig '{name}' has a model to make a body of"))
     }
 
     /// Give an entity a body, or change the one it has. Returns its mass.
@@ -705,4 +667,52 @@ fn most(voxels: impl Iterator<Item = u16>) -> Option<u16> {
         *n.entry(v).or_default() += 1;
     }
     n.into_iter().max_by_key(|m| m.1).map(|m| m.0)
+}
+
+/// A model, its voxel size, and where its middle is and how it is turned.
+pub(crate) type Placed = (std::sync::Arc<voxel_gen::VoxelModel>, f64, DVec3, DQuat);
+
+/// Several models as one grid of about `cells` cells along its longest
+/// side, none smaller than `least` or than the voxels it is made of.
+pub(crate) fn raster(session: &voxel_api::Session, parts: &[Placed], cells: f64, least: f64) -> Option<Shape> {
+    let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+    for (m, vs, at, rot) in parts {
+        let half = m.size().as_dvec3() * *vs * 0.5;
+        for k in 0..8 {
+            let c = DVec3::new((k & 1) as f64, (k >> 1 & 1) as f64, (k >> 2 & 1) as f64) * 2.0 - 1.0;
+            let p = *at + *rot * (half * c);
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let finest = parts.iter().map(|p| p.1).fold(0.0, f64::max);
+    let cell = finest.max(least).max((hi - lo).max_element() / cells);
+    let size = ((hi - lo) / cell - 1e-6).ceil().as_ivec3().max(IVec3::ONE);
+    let mut full = vec![0.0f64; (size.x * size.y * size.z) as usize];
+    let mut volume = 0.0;
+    let mut made: BTreeMap<u16, usize> = BTreeMap::new();
+    for (m, vs, at, rot) in parts {
+        let half = m.size().as_dvec3() * 0.5;
+        let s = m.size();
+        let share = (vs / cell).powi(3);
+        for (i, v) in m.voxels().iter().enumerate().filter(|v| *v.1 != 0) {
+            let i = i as i32;
+            let v3 = IVec3::new(i % s.x, i / s.x % s.y, i / (s.x * s.y));
+            let p = *at + *rot * ((v3.as_dvec3() + 0.5 - half) * *vs);
+            let c = ((p - lo) / cell).floor().as_ivec3().clamp(IVec3::ZERO, size - 1);
+            full[(c.x + size.x * (c.y + size.y * c.z)) as usize] += share;
+            volume += vs.powi(3);
+            *made.entry(*v).or_default() += 1;
+        }
+    }
+    Some(Shape {
+        size,
+        solid: full.into_iter().map(|f| f > 0.2).collect(),
+        cell,
+        middle: lo + size.as_dvec3() * cell * 0.5,
+        volume,
+        material: made.into_iter().max_by_key(|m| m.1).map(|m| session.materials().label(m.0)),
+    })
 }

@@ -17,6 +17,7 @@ pub mod exact;
 pub mod hit;
 pub mod joined;
 pub mod joint;
+pub mod limp;
 pub mod nav;
 pub mod platform;
 pub mod projectile;

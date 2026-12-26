@@ -1081,6 +1081,11 @@ impl ScriptRules {
                         self.call(ac, &s, &f, (entity.0, *speed), "'impact'");
                     }
                 }
+                SimEvent::GotUp { entity } => {
+                    for (s, f) in self.handlers("got_up") {
+                        self.call(ac, &s, &f, entity.0, "'got_up'");
+                    }
+                }
                 SimEvent::RunInto { entity, by, speed } => {
                     for (s, f) in self.handlers("run_into") {
                         self.call(ac, &s, &f, (entity.0, by.0, *speed), "'run_into'");
@@ -2133,6 +2138,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 untouchable: false,
                 attached: Vec::new(),
                 seat: None,
+                limp: None,
             });
             Ok(id.0)
         })?,
@@ -2210,6 +2216,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (id, pos, yaw): (u32, Value, Option<f64>)| {
             let p = vec3(&pos, "game.move: pos")?;
             let mut a = ac.borrow_mut();
+            if a.sim.move_limp(EntityId(id), p) {
+                return Ok(());
+            }
             let e = a
                 .sim
                 .entities
@@ -2245,6 +2254,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .entities
                 .get_mut(&EntityId(id))
                 .ok_or_else(|| rt_err(format!("game.impulse: there is no entity {id}")))?;
+            if let Some(l) = &mut e.limp {
+                l.impulse(j, at);
+                return Ok(l.mass());
+            }
             match e.body.as_mut() {
                 Some(b) => {
                     match at {

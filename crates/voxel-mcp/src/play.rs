@@ -1854,6 +1854,7 @@ impl PlaySession {
                     | SimEvent::BrokeOff { entity, .. }
                     | SimEvent::FellOut { entity }
                     | SimEvent::RunInto { entity, .. }
+                    | SimEvent::GotUp { entity }
                     | SimEvent::Impact { entity, .. } => {
                         format!("#{}", entity.0)
                     }
@@ -2450,6 +2451,7 @@ impl PlaySession {
             SimEvent::Collapse { entity, name, .. } => ("collapse", Some(name.as_str()), *entity),
             SimEvent::FellOut { entity } => ("fell_out", None, *entity),
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
+            SimEvent::GotUp { entity } => ("got_up", None, *entity),
             SimEvent::RunInto { entity, .. } => ("run_into", None, *entity),
             SimEvent::Arrived { entity } => ("arrived", None, *entity),
             SimEvent::Stuck { entity } => ("stuck", None, *entity),
@@ -2480,7 +2482,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 23] = [
+        const EVENTS: [&str; 24] = [
             "action",
             "chat",
             "track",
@@ -2496,6 +2498,7 @@ impl PlaySession {
             "fell_out",
             "impact",
             "run_into",
+            "got_up",
             "arrived",
             "stuck",
             "enter_water",

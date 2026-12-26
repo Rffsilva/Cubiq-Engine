@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::DT;
 use crate::body::Body;
 use crate::collide::{Aabb, VoxelWorld, overlaps_solid};
+use crate::limp::limb_of;
 use crate::nav::{self, NavParams, NavPath, Walk, WalkNews};
 
 /// Bodies that fall below this height are removed, metres.
@@ -174,6 +175,10 @@ pub enum SimEvent {
         a: EntityId,
         b: Option<EntityId>,
         pos: [f64; 3],
+    },
+    /// A limp figure stands again.
+    GotUp {
+        entity: EntityId,
     },
     /// A moving body ran into a character, `speed` m/s faster than it.
     RunInto {
@@ -523,6 +528,7 @@ impl Sim {
             untouchable: false,
             attached: Vec::new(),
             seat: None,
+            limp: None,
         });
         self.players.insert(
             pid,
@@ -691,7 +697,7 @@ impl Sim {
         // Bodies are taken out while characters move (they collide with
         // them) and while they step themselves.
         let mut bodies: Vec<(EntityId, Box<Body>)> = self.entities.values_mut().filter_map(|e| Some((e.id, e.body.take()?))).collect();
-        let body_slow: BTreeMap<EntityId, f64> = bodies
+        let mut body_slow: BTreeMap<EntityId, f64> = bodies
             .iter()
             .filter_map(|(id, _)| Some((*id, self.entities.get(id)?.slow?)))
             .collect();
@@ -713,14 +719,14 @@ impl Sim {
             let own = own_params(e, &self.params);
             let params = own.as_ref().unwrap_or(&self.params);
             // One that sits goes with its seat.
-            let c = if e.seat.is_some() {
+            let c = if e.seat.is_some() || e.limp.is_some() {
                 c
             } else {
                 controller::step(&mut bw, params, &c, &input)
             };
             e.character = Some(c);
             e.pos = c.pos;
-            if e.seat.is_none() {
+            if e.seat.is_none() && e.limp.is_none() {
                 e.yaw = input.yaw_deg();
             }
             e.pitch = input.pitch_deg();
@@ -751,6 +757,8 @@ impl Sim {
         let w = bw.w;
         self.meet_people(w, &mut bodies, &mut events);
         self.drive_seated(&mut bodies);
+        // People walk through limp ones; other things do not.
+        self.take_limbs(&mut bodies, &mut body_slow);
         // Awake bodies wake the sleeping ones they touch.
         for i in 0..bodies.len() {
             if bodies[i].1.sleeping || bodies[i].1.fixed || bodies[i].1.exact {
@@ -791,7 +799,20 @@ impl Sim {
                 events.push(SimEvent::Impact { entity: cur.0, speed: dv });
             }
         }
+        for ev in &mut events {
+            if let SimEvent::Impact { entity, .. } = ev
+                && let Some((of, _)) = limb_of(*entity)
+            {
+                *entity = of;
+            }
+        }
         for (id, b) in bodies {
+            if let Some((of, n)) = limb_of(id) {
+                if let Some(l) = self.entities.get_mut(&of).and_then(|e| e.limp.as_mut()) {
+                    l.limbs[n] = Some(b);
+                }
+                continue;
+            }
             if b.pos.y < FALL_OUT_Y {
                 self.remove(id);
                 events.push(SimEvent::FellOut { entity: id });
@@ -805,7 +826,9 @@ impl Sim {
                 e.body = Some(b);
             }
         }
+        self.rise(w, &mut events);
         self.show_bodies();
+        self.show_limp();
         self.place_seated();
         self.step_projectiles(w, &mut events);
         self.water_events(w, &mut events);
@@ -954,6 +977,12 @@ impl Sim {
         if e.body.is_some() || e.rot.is_some() {
             return Err(format!("entity {} is a physics body and cannot walk", id.0));
         }
+        if e.limp.is_some() {
+            return Err(format!(
+                "entity {} is limp and cannot walk; let it get up first with game.limp({}, false)",
+                id.0, id.0
+            ));
+        }
         if e.character.is_none() {
             e.character = Some(CharacterState::at(e.pos()));
             if e.size.is_none() {
@@ -969,7 +998,7 @@ impl Sim {
         let ids: Vec<EntityId> = self
             .entities
             .values()
-            .filter(|e| e.player.is_none() && e.character.is_some() && e.seat.is_none())
+            .filter(|e| e.player.is_none() && e.character.is_some() && e.seat.is_none() && e.limp.is_none())
             .map(|e| e.id)
             .collect();
         if ids.is_empty() {
@@ -1100,6 +1129,13 @@ impl Sim {
         if e.body.is_some() || e.projectile.is_some() || matches!(e.kind.as_str(), kinds::TRIGGER | kinds::SPAWN) {
             return false;
         }
+        if let Some(l) = &mut e.limp {
+            for b in l.bodies_mut() {
+                b.wake();
+                b.vel = vel;
+            }
+            return true;
+        }
         // One that never walked is no character yet.
         let c = e.character.get_or_insert_with(|| CharacterState::at(DVec3::from_array(e.pos)));
         c.vel = vel.to_array();
@@ -1110,7 +1146,8 @@ impl Sim {
     /// Wake bodies near a changed box (their support may be gone).
     pub fn wake_bodies(&mut self, min: DVec3, max: DVec3) {
         for e in self.entities.values_mut() {
-            if let Some(b) = e.body.as_mut() {
+            let limbs = e.limp.iter_mut().flat_map(|l| l.bodies_mut());
+            for b in e.body.as_deref_mut().into_iter().chain(limbs) {
                 let c = b.pos.clamp(min, max);
                 if (c - b.pos).length() < b.radius + 0.5 {
                     b.wake();

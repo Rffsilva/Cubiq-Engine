@@ -45,6 +45,24 @@ pub struct Drawn {
     /// Ropes and springs from it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ropes: Vec<RopeView>,
+    /// Its limbs hang limp: its clips do not move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limp: Option<Limpness>,
+}
+
+/// How a limp figure is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Limpness {
+    /// It gets up: game time that began, seconds, and how long it takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<[f64; 2]>,
+}
+
+impl Limpness {
+    /// The share of its clips in its pose at a game time.
+    pub fn clips(&self, time: f64) -> f64 {
+        self.up.map_or(0.0, |[from, takes]| ease(time - from, takes))
+    }
 }
 
 /// A part of a rig as physics has it, in place of its clip.

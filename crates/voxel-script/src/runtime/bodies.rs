@@ -10,8 +10,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 use voxel_net::bodies::BodySpec;
 use voxel_net::core::CoreAccess;
+use voxel_net::limp::LimpSpec;
 use voxel_sim::body::{Body, Push};
 use voxel_sim::joint::MAX_JOINTS;
+use voxel_sim::limp::limb_of;
 use voxel_sim::riding::{SEATED_EYE, Seat};
 use voxel_sim::vehicle::Controls;
 use voxel_sim::{EntityId, JointKind, JointSpec, Motor, TICK_HZ, exact};
@@ -336,6 +338,44 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "limp",
+        scope.create_function(move |_, (id, how): (u32, Value)| {
+            const W: &str = "game.limp";
+            let mut a = ac.borrow_mut();
+            if let Value::Boolean(false) = how {
+                return Ok(a.get_up(EntityId(id)));
+            }
+            let how: LimpSpec = match how {
+                Value::Nil | Value::Boolean(true) => LimpSpec::default(),
+                v => match json(&v, W, 6)? {
+                    Json::Object(m) if m.is_empty() => LimpSpec::default(),
+                    v => serde_json::from_value(v).map_err(|e| rt_err(format!("{W}: {e}")))?,
+                },
+            };
+            this.untimed(|| a.limp(EntityId(id), &how))
+                .map(|()| true)
+                .map_err(|e| rt_err(format!("{W}: {e}")))
+        })?,
+    )?;
+    set(
+        "limp_info",
+        scope.create_function(move |lua, id: u32| {
+            let a = ac.borrow();
+            let Some(e) = a.sim.entities.get(&EntityId(id)) else {
+                return Ok(None);
+            };
+            let Some(l) = e.limp.as_deref() else { return Ok(None) };
+            let t = lua.create_table()?;
+            t.raw_set("seconds", (a.sim.tick - l.since) as f64 / TICK_HZ as f64)?;
+            t.raw_set("resting", l.resting())?;
+            t.raw_set("speed", l.velocity().length())?;
+            t.raw_set("mass", l.mass())?;
+            t.raw_set("limbs", l.limbs.len())?;
+            t.raw_set("pos", pos_table(lua, l.trunk().map_or(e.pos, |b| b.pos.to_array()))?)?;
+            Ok(Some(t))
+        })?,
+    )?;
+    set(
         "seat",
         scope.create_function(move |lua, id: u32| {
             let a = ac.borrow();
@@ -421,7 +461,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             let a = ac.borrow();
             let of = |j: &&u32| {
                 let s = &a.sim.joints[*j].spec;
-                id.is_none_or(|id| s.a == id || s.b == Some(id))
+                limb_of(EntityId(s.a)).is_none() && id.is_none_or(|id| s.a == id || s.b == Some(id))
             };
             lua.create_sequence_from(a.sim.joints.keys().filter(of).copied().take(MAX_JOINTS))
         })?,

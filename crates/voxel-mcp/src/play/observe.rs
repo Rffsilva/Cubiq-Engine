@@ -1089,6 +1089,11 @@ impl PlaySession {
                     };
                     Some(format!("{what} of {} was pulled apart", self.entity_name(a.0)))
                 }
+                SimEvent::GotUp { entity } => Some(if me_is(entity) {
+                    "you are on your feet again".into()
+                } else {
+                    format!("{} got up", self.entity_name(entity.0))
+                }),
                 SimEvent::RunInto { entity, by, speed } => {
                     let by = self.entity_name(by.0);
                     Some(if me_is(entity) {

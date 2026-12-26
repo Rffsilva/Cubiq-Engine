@@ -167,7 +167,7 @@ fn act_in(cast: &dyn Cast, a: &mut Actor, t: f64, asked: &mut Vec<u32>, lifts: &
     let t = drawn.as_ref().map_or(t, |d| d.moment(t));
     if let (Some(d), Some((rig, local))) = (&drawn, a.figure.as_mut()) {
         bend(rig, local, d, t);
-        physics(rig, local, d);
+        physics(rig, local, d, t);
     }
     if let Some(acting) = a.acting.clone() {
         aim_in(cast, a, &acting, t, asked, lifts);
@@ -179,11 +179,17 @@ fn act_in(cast: &dyn Cast, a: &mut Actor, t: f64, asked: &mut Vec<u32>, lifts: &
 }
 
 /// Where physics has a figure: its limbs, then how the whole of it leans.
-fn physics(rig: &Rig, local: &mut LocalPose, d: &Drawn) {
+fn physics(rig: &Rig, local: &mut LocalPose, d: &Drawn, t: f64) {
+    let clips = d.limp.map(|l| (l.clips(t), std::mem::replace(local, rig.rest())));
     for l in &d.limbs {
         if let Some(p) = rig.part_index(&l.part).and_then(|i| local.0.get_mut(i)) {
             let turn = DQuat::from_array(l.turn) * DQuat::from_rotation_z(l.roll.to_radians());
             *p = (turn.normalize(), DVec3::from_array(l.shift));
+        }
+    }
+    if let Some((w, clip)) = clips.filter(|c| c.0 > 0.0) {
+        for (l, c) in local.0.iter_mut().zip(&clip.0) {
+            *l = (l.0.slerp(c.0, w), l.1.lerp(c.1, w));
         }
     }
     if let Some(lean) = d.lean {

@@ -247,6 +247,10 @@ pub struct Entity {
     #[serde(skip)]
     #[schemars(skip)]
     pub seat: Option<Box<crate::riding::Seat>>,
+    /// Its limbs, while it is limp (server only; others see them drawn).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub limp: Option<Box<crate::limp::Limp>>,
     /// How it flies, for projectiles (server only; clients get the launch).
     #[serde(skip)]
     #[schemars(skip)]
@@ -363,6 +367,7 @@ impl Entity {
             untouchable: false,
             attached: Vec::new(),
             seat: None,
+            limp: None,
         }
     }
 
@@ -398,6 +403,7 @@ impl Entity {
             untouchable: false,
             attached: Vec::new(),
             seat: None,
+            limp: None,
         }
     }
 

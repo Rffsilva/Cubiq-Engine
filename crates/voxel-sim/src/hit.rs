@@ -344,6 +344,9 @@ pub fn hit_box(e: &Entity, params: &CharacterParams) -> Option<Aabb> {
     if e.projectile.is_some() || matches!(e.kind.as_str(), kinds::SPAWN | kinds::TRIGGER | kinds::PROJECTILE) {
         return None;
     }
+    if let Some(b) = crate::limp::limp_box(e) {
+        return Some(b);
+    }
     if let Some(c) = e.character {
         return Some(match e.moves {
             Some(m) if m.height.is_some() || m.width.is_some() => c.aabb(&m.apply(params)),

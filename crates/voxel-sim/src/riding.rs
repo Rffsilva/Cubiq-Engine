@@ -54,6 +54,9 @@ pub struct SeatPoint {
 /// Eyes of one that sits, metres above its feet.
 pub const SEATED_EYE: f64 = 1.2;
 
+/// And of one that lies there limp.
+const LIMP_EYE: f64 = 0.6;
+
 /// Slower bumps hurt nobody, m/s.
 const BUMP: f64 = 3.0;
 
@@ -201,6 +204,12 @@ impl Sim {
             }
         }
         let e = self.entities.get_mut(&id).ok_or_else(|| format!("there is no entity {}", id.0))?;
+        if e.limp.is_some() {
+            return Err(format!(
+                "entity {} is limp; let it get up first with game.limp({}, false)",
+                id.0, id.0
+            ));
+        }
         if e.body.is_some() {
             return Err(format!("entity {} is a physics body itself; join it with game.joint instead", id.0));
         }
@@ -327,6 +336,17 @@ impl Sim {
 
     /// The seat of a character as its own machine is told it.
     pub(crate) fn seat_point(&self, e: &Entity) -> Option<SeatPoint> {
+        if e.limp.is_some() {
+            // It goes where its own limbs go.
+            return Some(SeatPoint {
+                on: e.id.0,
+                at: [0.0; 3],
+                yaw: 0.0,
+                eye: LIMP_EYE,
+                drives: false,
+                turns: false,
+            });
+        }
         let s = e.seat.as_deref()?;
         let o = self.entities.get(&s.on)?;
         // The foot of a model whose `pos` is the middle of its box.
@@ -350,7 +370,7 @@ impl Sim {
         let pushes: BTreeMap<EntityId, DVec3> = self.players.values().map(|p| (p.entity, p.last.wish())).collect();
         let (person, strength) = (self.physics.person, self.physics.push);
         for e in self.entities.values_mut() {
-            if e.seat.is_some() || e.untouchable {
+            if e.seat.is_some() || e.limp.is_some() || e.untouchable {
                 continue;
             }
             let Some(c) = e.character else { continue };

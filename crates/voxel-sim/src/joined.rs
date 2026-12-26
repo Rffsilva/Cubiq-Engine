@@ -12,6 +12,7 @@ use crate::drawn::{Drawn, Extra, Limb, RopeView};
 use crate::entity::EntityId;
 use crate::exact;
 use crate::joint::{Joint, JointKind, JointSpec, MAX_JOINTS, Motor};
+use crate::limp::limb_of;
 use crate::sim::{IMPACT_SPEED, Sim, SimEvent};
 use crate::solver::{self, Group};
 use crate::vehicle::Vehicle;
@@ -39,7 +40,7 @@ impl Sim {
     /// Join two bodies, or one to the world. Both must have a body.
     pub fn add_joint(&mut self, spec: JointSpec) -> Result<u32, String> {
         spec.check()?;
-        if self.joints.len() >= MAX_JOINTS {
+        if self.joints.values().filter(|j| limb_of(EntityId(j.spec.a)).is_none()).count() >= MAX_JOINTS {
             return Err(format!("at most {MAX_JOINTS} joints at once; remove some first"));
         }
         let body = |id: u32| -> Result<&Body, String> {
@@ -339,6 +340,11 @@ impl Sim {
                     apart.push((a.min(b), a.max(b)));
                 }
                 joints.push((a, b, j));
+            }
+            // The limbs of one figure lie in each other's way at rest.
+            let whose: Vec<_> = ids.iter().map(|id| limb_of(*id).map(|l| l.0)).collect();
+            for (i, a) in whose.iter().enumerate().filter(|w| w.1.is_some()) {
+                apart.extend((i + 1..whose.len()).filter(|k| whose[*k] == *a).map(|k| (i, k)));
             }
             let mut members: Vec<&mut Body> = Vec::new();
             let mut rest = &mut *bodies;

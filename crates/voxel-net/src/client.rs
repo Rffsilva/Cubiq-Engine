@@ -929,6 +929,11 @@ impl ClientCore {
         }
         v.pos = self.drawn_feet().to_array();
         v.yaw = self.look.0;
+        if self.params.seat.as_ref().is_some_and(|s| s.on == self.entity)
+            && let Some(limp) = self.view_of(now, |id| id == self.entity).pop()
+        {
+            return Some(limp);
+        }
         if let Some((at, turn)) = self.seat(now) {
             v.pos = at.to_array();
             v.yaw = voxel_sim::exact::heading(turn).0;
@@ -943,7 +948,7 @@ impl ClientCore {
     /// it sits on something (`game.sit`). `now`: as for [`Self::view`].
     pub fn seat(&self, now: f64) -> Option<(DVec3, glam::DQuat)> {
         let s = self.params.seat.as_ref()?;
-        let on = self.view(now).into_iter().find(|e| e.id == s.on)?;
+        let on = self.view_of(now, |id| id == s.on).pop()?;
         let turn = turn_of(&on);
         let at = DVec3::from_array(on.pos) + turn * DVec3::from_array(s.at);
         Some((at, turn * voxel_sim::exact::facing(s.yaw)))
@@ -988,6 +993,10 @@ impl ClientCore {
     /// bad connection) on the server's
     /// clock. Own player excluded.
     pub fn view(&self, now: f64) -> Vec<EntityView> {
+        self.view_of(now, |id| id != self.entity)
+    }
+
+    fn view_of(&self, now: f64, whom: impl Fn(u32) -> bool) -> Vec<EntityView> {
         let Some(clock) = self.clock else {
             return Vec::new();
         };
@@ -1006,7 +1015,6 @@ impl ClientCore {
                 break;
             }
         }
-        let own = self.entity;
         // Platforms are drawn where the own player's prediction has
         // them (ahead of the updates, not behind), so the player stands
         // still on one that carries them.
@@ -1029,14 +1037,14 @@ impl ClientCore {
                 let newest = &self.snaps[n - 1];
                 let oldest = &self.snaps[0];
                 let s = if t < tick_t(oldest) { oldest } else { newest };
-                s.entities.iter().filter(|e| e.id != own).cloned().map(fly).map(ride).collect()
+                s.entities.iter().filter(|e| whom(e.id)).cloned().map(fly).map(ride).collect()
             }
             Some((a, b)) => {
                 let span = tick_t(b) - tick_t(a);
                 let f = if span > 0.0 { (t - tick_t(a)) / span } else { 1.0 };
                 b.entities
                     .iter()
-                    .filter(|e| e.id != own)
+                    .filter(|e| whom(e.id))
                     .map(
                         |eb| match a.entities.binary_search_by_key(&eb.id, |x| x.id).ok().map(|i| &a.entities[i]) {
                             Some(ea) if eb.flight.is_none() => {
