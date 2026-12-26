@@ -201,6 +201,8 @@ with scenes (see "Describe a world and write whole levels as scenes").
 - After thousands of edits (`world_info` says so), `world_compact` makes
   the world fast to load and stream again. It changes no voxel, but undo
   history and checkpoints before it are gone, so finish undoing first.
+- A setting a tool does not have is refused before anything happens, and
+  the answer names the one it takes instead; nothing is ignored in silence.
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
 
@@ -1963,7 +1965,9 @@ place. Both ways can be mixed in one game.
   draws the screen over the world and warns about elements off the
   screen, overlapping buttons, text too wide for its box and values
   that are used but not given. Pass `aspects: [[1080,1080],[2560,1080]]`
-  to check square and very wide screens too.
+  to check square and very wide screens too, and `plain: true` to leave
+  the world out: done at once, also without a graphics card
+  (`glass_preview` has it as well).
 - Scripts: `game.ui(player, name)` shows it, `game.ui_set(player, key,
   value)` sets values (nil removes), and `game.on("ui_click", function(p,
   button, screen) ... end)` hears button clicks. Up to 1024 values per
@@ -2288,9 +2292,9 @@ pins are the record of what changed and why.
 - `render_views`: four or eight views around a target in one contact
   sheet. The fastest way to check something from every side.
 - `render_map`: top-down map with a coordinate grid and scale bar, for
-  layouts, paths and spacing. Up to 2000 m across: big areas use a wider
-  lens so the camera stays within 1.5 km of the ground (higher, the
-  renderer had nothing loaded below it and the picture came back blank).
+  layouts, paths and spacing, without the world's fog. Up to 2000 m
+  across; put together from up to 16 pictures, so roads show on maps of
+  a few hundred metres. For narrow paths ask for a smaller size.
 - `pixel_pick`: what is at a pixel of a picture (pass the camera and size
   you rendered with). Turns "the gap on the left" into coordinates.
 - `image_compare`: difference between two saved pictures.

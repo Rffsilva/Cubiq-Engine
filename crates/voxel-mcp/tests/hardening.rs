@@ -112,14 +112,33 @@ async fn building_a_coin_hunt_by_hand() {
     assert!(!list.to_string().contains("coin1"), "{list}");
 
     // Arguments that do not fit get a plain message with a call to copy.
+    let r = call(&c, "ground_height", json!({})).await;
+    assert!(text(&r).contains("missing field `points`"), "{}", text(&r));
+    // A setting a tool does not have is refused, not ignored, and named
+    // with the one that was meant, also deep inside.
+    let r = call(&c, "entity_list", json!({"knd": "coin"})).await;
+    assert_eq!(r.is_error, Some(true));
+    let r = call(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "stamp", "prefab": "lamp_post", "at": [0, 0, 0], "rotate": 90}]}),
+    )
+    .await;
+    assert!(text(&r).contains("did you mean `rotation`"), "{}", text(&r));
     let r = call(&c, "ground_height", json!({"x": 1})).await;
     assert_eq!(r.is_error, Some(true));
     let t = text(&r);
     assert!(
-        t.contains("missing field `points`") && t.contains("Required: points") && t.contains("ground_height {"),
+        t.contains("unknown setting `x`")
+            && t.contains("Nothing was done")
+            && t.contains("Required: points")
+            && t.contains("ground_height {"),
         "{t}"
     );
     // Examples have the right shapes, also for tools without one written out.
+    // Help tells what goes into the types the inputs name.
+    let h = ok(&c, "tool_help", json!({"tool": "play_step"})).await;
+    assert!(h["tool"]["types"].to_string().contains("click ("), "{h}");
     let h = ok(&c, "tool_help", json!({"tool": "world_check"})).await;
     assert_eq!(h["tool"]["example"]["checks"][0]["at"], json!([0, 0, 0]), "{h}");
 }
