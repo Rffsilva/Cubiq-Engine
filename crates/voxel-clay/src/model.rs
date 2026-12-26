@@ -412,7 +412,7 @@ impl Surface {
             Surface::Skin | Surface::Leather | Surface::Worn => 0.006,
             Surface::Horn => 0.012,
             Surface::Hair => 0.003,
-            Surface::Wood => 0.018,
+            Surface::Wood => 0.009,
             Surface::Marble => 0.15,
             Surface::Knit => 0.012,
             Surface::Feathers => 0.05,

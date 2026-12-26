@@ -173,7 +173,7 @@ impl Lie {
                 (h, t, 0.0)
             }
             Surface::Wood => {
-                let (t, l) = wood(&self.spot(i, p), self.size(c).max(least * 2.5), own(1), own(2));
+                let (t, l) = wood(&self.spot(i, p), self.size(c).max(least * 2.5), own(1), own(2), least);
                 // Deep only when the text says how deep.
                 (if c.deep { -l } else { 0.0 }, t, l)
             }
@@ -390,7 +390,7 @@ pub fn shown(size: f32, least: f32) -> f32 {
 
 /// Rings of growth round a heart that lies beside the piece, drawn out
 /// along it.
-fn wood(s: &Spot, size: f32, x: f32, y: f32) -> (f32, f32) {
+fn wood(s: &Spot, size: f32, x: f32, y: f32, least: f32) -> (f32, f32) {
     let p = Vec3::new(s.along, s.a, s.b) / size;
     let o = Vec3::new(x * 50.0, y * 50.0, 0.0);
     let bend = smooth(p * Vec3::new(0.05, 0.22, 0.22) + o, 921) * 1.1 + smooth(p * Vec3::new(0.018, 0.08, 0.08) + o, 922) * 2.4;
@@ -402,7 +402,22 @@ fn wood(s: &Spot, size: f32, x: f32, y: f32) -> (f32, f32) {
     let streak = smooth(p * Vec3::new(0.12, 3.1, 3.1) + o, 925);
     let broad = rough(p * Vec3::new(0.03, 0.15, 0.15) + o, 927);
     let line = late * (0.65 + 0.5 * hash1(ring * 0.37 + x)) + (streak - 0.25).max(0.0) * 0.35;
-    (broad * 0.13 + (hash1(ring * 0.71) - 0.5) * 0.08, line.clamp(0.0, 1.0))
+    // Fibres and short dark pores, where they can be seen.
+    let seen = ramp(1.5, 3.0, size / 5.0 / least.max(1e-6));
+    let (fibre, pore) = if seen > 0.0 {
+        let fine = p * Vec3::new(0.22, 5.0, 5.0) + o;
+        (
+            smooth(fine, 931) * seen,
+            ramp(0.45, 0.8, smooth(fine * Vec3::new(1.6, 1.7, 1.7), 933)) * seen,
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let line = line * 0.85 + pore * 0.3;
+    (
+        fibre * 0.09 + broad * 0.11 + (hash1(ring * 0.71) - 0.5) * 0.08,
+        line.clamp(0.0, 1.0),
+    )
 }
 
 /// Plates of old bark, long along the trunk, with deep cracks between.

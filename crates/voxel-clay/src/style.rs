@@ -40,6 +40,11 @@ pub const KEYS: &[(&str, f32, &str)] = &[
     ("light", 0.1, "lighter at the top, darker at the bottom (0 none, 0.5 strong)"),
     ("edges", 0.0, "worn, lighter edges (0 none, 1 strong)"),
     ("grain", 0.03, "uneven colour (0 flat, 0.15 dirty)"),
+    (
+        "patina",
+        0.8,
+        "small marks of use on smooth models: grit, stains, dirt in narrow corners, pale edges (0 spotless, 1 natural)",
+    ),
     ("steps", 0.0, "colour in this many steps (0 smooth, 3 cartoon)"),
     ("sat", 1.0, "how colourful"),
     ("bright", 1.0, "how light"),

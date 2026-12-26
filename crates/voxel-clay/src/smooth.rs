@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use glam::{Affine3A, Mat4, Vec2, Vec3, Vec4};
 use serde_json::{Value, json};
 
-use crate::bake::{Baked, bake};
+use crate::bake::{Baked, bake_from};
 use crate::mesh::Fine;
 use crate::model::Model;
 use crate::original::weld;
@@ -77,11 +77,18 @@ pub struct Care {
     pub faces: usize,
     /// Dots along the finest copy's picture.
     pub dots: usize,
+    /// How many copies, each coarser than the last: 4 for a game, 1 for a
+    /// file to look at.
+    pub copies: usize,
 }
 
 impl Default for Care {
     fn default() -> Self {
-        Care { faces: 24_000, dots: 2048 }
+        Care {
+            faces: 32_000,
+            dots: 2048,
+            copies: 4,
+        }
     }
 }
 
@@ -99,15 +106,28 @@ impl Care {
         let by_size = if m.alive() {
             Care::default()
         } else if long <= 0.5 {
-            Care { faces: 6_000, dots: 512 }
+            Care {
+                faces: 10_000,
+                dots: 1024,
+                ..Care::default()
+            }
         } else if long <= 2.5 {
-            Care { faces: 12_000, dots: 1024 }
+            Care {
+                faces: 18_000,
+                dots: 1024,
+                ..Care::default()
+            }
         } else {
-            Care::default()
+            // Houses and lorries have many small parts.
+            Care {
+                faces: 48_000,
+                ..Care::default()
+            }
         };
         Care {
             faces: m.smooth_faces.unwrap_or(by_size.faces),
             dots: m.smooth_size.unwrap_or(by_size.dots),
+            ..by_size
         }
     }
 }
@@ -578,14 +598,16 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
         .collect();
     let n = care.dots.next_power_of_two().clamp(64, 4096);
     // The coarser copies' pictures stand in a row under the first.
-    (out.width, out.height) = (n, n + n / 2);
+    let copies = care.copies.clamp(1, 4);
+    (out.width, out.height) = (n, if copies > 1 { n + n / 2 } else { n });
     let size = out.width * out.height * 3;
     (out.colour, out.lean, out.shine) = (vec![0; size], vec![128; size], vec![255; size]);
     let mut looks: Vec<(Kind, usize)> = Vec::new();
     let lifted = lift(&rest);
     let shape = lifted.as_ref().map_or(rest.clone(), |by| moved(&rest, by));
     let mut from_x = 0;
-    for level in 0..4 {
+    let mut full: Option<(f32, crate::mesh::Mesh)> = None;
+    for level in 0..copies {
         let dots = n >> level;
         let faces = (care.faces as f32 * [1.0, 0.33, 0.1, 0.03][level]) as usize;
         let fine = Fine {
@@ -593,7 +615,10 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
             cells: [88.0, 88.0, 60.0, 40.0][level],
             ..Fine::default()
         };
-        let mut b = bake(&shape, fine, faces.max(12), dots);
+        let known = full.take().filter(|f| f.0 == fine.cells);
+        let known = known.unwrap_or_else(|| (fine.cells, crate::bake::all_faces(&shape, fine)));
+        let mut b = bake_from(&shape, &known.1, faces.max(12), dots);
+        full = Some(known);
         let mut frames: Vec<[Vec4; 3]> = (0..b.mesh.faces.len()).map(|t| frame(&b, t)).collect();
         let leans = lean(&b, &frames);
         if let Some(by) = &lifted {
@@ -716,6 +741,11 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
     Ok(out)
 }
 
+/// What the joints do together to a corner.
+fn blend(by: &[Mat4], joint: [u8; 4], weight: [f32; 4]) -> Mat4 {
+    (0..4).fold(Mat4::ZERO, |s, a| s + by[joint[a] as usize] * weight[a])
+}
+
 impl Smooth {
     /// One matrix a joint, for corners as they are bound, when the parts of
     /// the model stand as in `posed`.
@@ -738,7 +768,7 @@ impl Smooth {
         self.corners
             .iter()
             .map(|c| {
-                let k = (0..4).fold(Mat4::ZERO, |s, a| s + by[c.joint[a] as usize] * c.weight[a]);
+                let k = blend(by, c.joint, c.weight);
                 (k.transform_point3(c.at), k.transform_vector3(c.normal).normalize_or(Vec3::Y))
             })
             .collect()
@@ -793,6 +823,16 @@ fn quantized(o: &mut voxel_human::glb::File, bytes: Vec<u8>, count: usize, kind:
 /// `middle`: of the box that stands for the model elsewhere. It is written
 /// as a note, with how the joints stand when the model takes its own pose.
 pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
+    file(m, s, body, middle, None)
+}
+
+/// The same for looking at: it stands as it is, without joints. Pose the
+/// model before `s` is made from it.
+pub fn still(m: &Model, s: &Smooth) -> Vec<u8> {
+    file(m, s, false, None, Some(&s.moves(m, m)))
+}
+
+fn file(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>, still: Option<&[Mat4]>) -> Vec<u8> {
     use voxel_human::glb::{File, turn};
     let mut o = File::default();
     let list = |v: &mut dyn Iterator<Item = f32>| v.flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
@@ -821,23 +861,37 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
             if l == 0 {
                 roots.push(nodes.len());
             }
-            nodes.push(json!({"name": name, "mesh": meshes.len() - 1, "skin": 0}));
+            let mut node = json!({"name": name, "mesh": meshes.len() - 1});
+            if still.is_none() {
+                node["skin"] = 0.into();
+            }
+            nodes.push(node);
         }
     };
     let corners = |o: &mut File, at: Vec<Vec3>, normal: Vec<Vec3>, joint: Vec<[u8; 4]>, weight: Vec<[f32; 4]>| -> Value {
         const V: Option<u32> = Some(34962);
         let n = at.len();
+        let (mut at, mut normal) = (at, normal);
+        if let Some(by) = still {
+            for i in 0..n {
+                let k = blend(by, joint[i], weight[i]);
+                at[i] = k.transform_point3(at[i]);
+                normal[i] = k.transform_vector3(normal[i]).normalize_or(Vec3::Y);
+            }
+        }
         let at: Vec<Vec3> = at.into_iter().map(turn).collect();
         let (lo, hi) = at.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
         let pos = o.put(list(&mut at.iter().flat_map(|p| p.to_array())), n, "VEC3", 5126, V);
         o.slots[pos]["min"] = json!(lo.to_array());
         o.slots[pos]["max"] = json!(hi.to_array());
-        json!({
-            "POSITION": pos,
-            "NORMAL": o.put(list(&mut normal.iter().flat_map(|p| turn(*p).to_array())), n, "VEC3", 5126, V),
-            "JOINTS_0": o.put(joint.concat(), n, "VEC4", 5121, V),
-            "WEIGHTS_0": quantized(o, weight.iter().flat_map(|w| unit_bytes(*w)).collect(), n, "VEC4", 5121),
-        })
+        let normal = o.put(list(&mut normal.iter().flat_map(|p| turn(*p).to_array())), n, "VEC3", 5126, V);
+        let mut all = json!({"POSITION": pos, "NORMAL": normal});
+        if still.is_none() {
+            all["JOINTS_0"] = o.put(joint.concat(), n, "VEC4", 5121, V).into();
+            let weight = weight.iter().flat_map(|w| unit_bytes(*w)).collect();
+            all["WEIGHTS_0"] = quantized(o, weight, n, "VEC4", 5121).into();
+        }
+        all
     };
     let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
     if let Some(b) = m.body.as_ref().filter(|_| body) {
@@ -881,7 +935,10 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
         }
     }
     // Who stands still in it: coloured faces that go with one joint.
-    let who = crate::mesh::figures(m, Fine::default());
+    let mut who = crate::mesh::figures(m, Fine::default());
+    if let Some(b) = m.body.as_ref().filter(|_| still.is_some()) {
+        who.add(&b.mesh(m, true));
+    }
     if !who.faces.is_empty() {
         let to: Vec<Mat4> = s
             .joints
@@ -914,12 +971,11 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
         let (joint, weight) = s.corners.iter().map(|c| (c.joint, c.weight)).unzip();
         let mut attributes = corners(&mut o, get(|c| c.at), get(|c| c.normal), joint, weight);
         let n = s.corners.len();
-        let t = list(
-            &mut s
-                .corners
-                .iter()
-                .flat_map(|c| turn(c.tangent.truncate()).extend(c.tangent.w).to_array()),
-        );
+        let t = list(&mut s.corners.iter().flat_map(|c| {
+            let t = c.tangent.truncate();
+            let t = still.map_or(t, |by| blend(by, c.joint, c.weight).transform_vector3(t).normalize_or(Vec3::X));
+            turn(t).extend(c.tangent.w).to_array()
+        }));
         attributes["TANGENT"] = o.put(t, n, "VEC4", 5126, Some(34962)).into();
         let t: Vec<u8> = s
             .corners
@@ -961,6 +1017,21 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
             add(&mut o, &format!("clay{i}"), &attributes, &p.levels, materials.len() - 1);
         }
     }
+    if still.is_some() {
+        // Only the faces are left, each in its place.
+        let first = s.joints.len();
+        nodes.drain(..first);
+        let mut j = json!({
+            "asset": {"version": "2.0", "generator": "Clay"},
+            "scene": 0, "scenes": [{"nodes": (0..nodes.len()).collect::<Vec<_>>()}],
+            "nodes": nodes, "meshes": meshes, "materials": materials,
+        });
+        if m.body.is_some() {
+            j["asset"]["copyright"] = "Base human: MakeHuman, CC0".into();
+        }
+        pictures(&mut j, images);
+        return o.finish(j);
+    }
     let undo = o.undo(s.joints.iter().map(|j| j.undo));
     let all: Vec<usize> = (0..s.joints.len()).collect();
     let mut j = json!({
@@ -973,9 +1044,13 @@ pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
     if m.body.is_some() {
         j["asset"]["copyright"] = "Base human: MakeHuman, CC0".into();
     }
+    pictures(&mut j, images);
+    o.finish(j)
+}
+
+fn pictures(j: &mut Value, images: Vec<Value>) {
     if !images.is_empty() {
         j["textures"] = (0..images.len()).map(|i| json!({"source": i})).collect::<Vec<_>>().into();
         j["images"] = images.into();
     }
-    o.finish(j)
 }

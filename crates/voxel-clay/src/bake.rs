@@ -232,17 +232,25 @@ fn open(f: &Field, at: &[Vec3], tri: Vec<[u32; 3]>) -> Vec<usize> {
 }
 
 pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
-    let model = &model.flat();
-    let f = Field::new(model);
-    let full = mesh(
-        model,
+    bake_from(model, &all_faces(model, fine), faces, size)
+}
+
+/// The faces that [`bake_from`] makes fewer and lays pictures on.
+pub fn all_faces(model: &Model, fine: Fine) -> Mesh {
+    mesh(
+        &model.flat(),
         Fine {
             finish: false,
             lines: false,
             ..fine
         },
-    );
-    let (at, tri) = weld(&full);
+    )
+}
+
+pub fn bake_from(model: &Model, full: &Mesh, faces: usize, size: usize) -> Baked {
+    let model = &model.flat();
+    let f = Field::new(model);
+    let (at, tri) = weld(full);
     let care = |f: usize| model.parts.get(full.part[f] as usize).map_or(1.0, |p| p.care);
     let whole: Vec<usize> = (0..tri.len())
         .filter(|i| matches!(tri[*i], [a, b, c] if a != b && b != c && c != a))
@@ -262,7 +270,20 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
             sum += a * dear[from[*f]];
             n += a;
         }
-        c.more = (sum / n).max(0.1);
+        // What stands close to other things, or looks down, is seldom seen.
+        let every = (c.faces.len() / 12).max(1);
+        let (mut open, mut down, mut seen) = (0.0, 0.0, 0.0);
+        for t in c.faces.iter().step_by(every) {
+            let p = tri[*t].map(|i| at[i as usize]);
+            let out = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
+            let far = f.size * 0.09;
+            let mid = (p[0] + p[1] + p[2]) / 3.0;
+            open += (f.solid(mid + out * far, far) / far).clamp(0.0, 1.0);
+            down += (-out.y - 0.6).clamp(0.0, 0.4) * 2.5;
+            seen += 1.0;
+        }
+        let seen = (0.4 + 0.6 * open / seen) * (1.0 - 0.35 * down / seen);
+        c.more = (sum / n).max(0.1) * seen;
         c.u *= c.more;
         c.v *= c.more;
         c.lo *= c.more;
@@ -286,7 +307,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
     let k = lo.max(1e-6);
     let dot = 1.0 / k;
     // From here on it is felt as this picture can show it.
-    let f = Field::shown(model, |_| (dot * 2.0, dot));
+    let f = Field::shown(model, |_| (dot * 1.3, dot));
 
     let mut low = Mesh {
         way: vec![],

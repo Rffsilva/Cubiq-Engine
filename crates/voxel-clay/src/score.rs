@@ -34,15 +34,23 @@ pub fn fine(f: &Field, g: &Group, cell: f32, lines: bool) -> Vec<usize> {
     g.items.iter().copied().filter(thin).collect()
 }
 
-/// How far the strokes a group leaves out move places on it.
+/// Whether a stroke goes in so far that a picture on flat faces would not
+/// pass for it: a car's grille, a drawer's panel.
+fn is_deep(f: &Field, i: usize) -> bool {
+    matches!(f.model.items[i].op, Op::Press(by) if by.abs() > f.size * 0.003)
+}
+
+/// How far the strokes a group leaves out move places on it. `lines` false:
+/// only the deep ones.
 pub fn lift(f: &Field, g: &Group, at: &[Vec3], lines: bool) -> Vec<Vec3> {
-    if g.skip.is_empty() || !lines {
+    let skip: Vec<usize> = g.skip.iter().copied().filter(|i| lines || is_deep(f, *i)).collect();
+    if skip.is_empty() {
         return vec![Vec3::ZERO; at.len()];
     }
     let one = |p: &Vec3| {
         let mut by = 0.0;
         let mut pressed = crate::field::Pressed::default();
-        for &i in &g.skip {
+        for &i in &skip {
             let it = &f.model.items[i];
             if let Op::Press(b) = it.op {
                 let felt = f.felt(i, *p);
@@ -124,11 +132,14 @@ fn sharp(line: &[Vec2]) -> Vec<Vec2> {
         .collect()
 }
 
-fn rims(f: &Field, g: &Group) -> Vec<Rim> {
+fn rims(f: &Field, g: &Group, lines: bool) -> Vec<Rim> {
     let mut out = Vec::new();
     for &i in &g.items {
         let it = &f.model.items[i];
         let press = g.skip.contains(&i);
+        if !lines && !(press && is_deep(f, i)) {
+            continue;
+        }
         // The edge of fur is soft.
         let furry = f.model.colours[it.colour].surface == crate::model::Surface::Fur;
         if !press && (it.op != Op::Paint || it.blend > 0.0 || furry) {
@@ -266,9 +277,9 @@ pub fn halve_all(
 }
 
 /// Cuts the faces of a group. `bent`: new corners go onto the surface; else
-/// flat faces stay flat.
-pub fn score(f: &Field, g: &Group, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 3]>, bent: bool) {
-    let rims = rims(f, g);
+/// flat faces stay flat. `lines` false: only along what goes in deep.
+pub fn score(f: &Field, g: &Group, at: &mut Vec<Vec3>, faces: &mut Vec<[u32; 3]>, bent: bool, lines: bool) {
+    let rims = rims(f, g, lines);
     if rims.is_empty() {
         return;
     }

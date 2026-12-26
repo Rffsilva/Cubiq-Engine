@@ -15,7 +15,7 @@ clay show MODEL.glb OUT.png                 a real model from four sides
 clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
 clay glb IN.clay OUT.glb [pose=true] [cells=64 | voxel=0.0156]   for other programs; pose=true: as its pose lines say; cells: as voxels
-clay smooth IN.clay OUT.glb [faces=N] [size=N]   one bending skin (default: by the model's size) with joints and fine pictures
+clay smooth IN.clay OUT.glb [faces=N] [size=N] [still=true]   one bending skin (default: by the model's size) with joints and fine pictures; still=true: as its pose lines say, without joints
 clay bake IN.clay OUT [size=2048] [faces=60000] [see=all@20,head@30]    fine detail as pictures; draws the views asked for
 clay web IN.clay|MODEL.glb OUT.json [faces=30000] [fine=88]";
 
@@ -304,13 +304,21 @@ pub fn run(args: &[String], read: Reader) -> Result<(), String> {
         Some("smooth") if args.len() >= 3 => {
             let t = std::time::Instant::now();
             let m = load(&args[1], args, read)?;
+            // `still=true`: in its pose, without joints and coarser copies.
+            let still = setting(args, "still", false);
+            let m = if still { m.posed() } else { m };
             let care = smooth::Care::fit(&m);
             let care = smooth::Care {
-                faces: setting(args, "faces", care.faces),
-                dots: setting(args, "size", care.dots),
+                faces: setting(args, "faces", if still { (care.faces * 3).min(100_000) } else { care.faces }),
+                dots: setting(args, "size", if still { care.dots.max(2048) } else { care.dots }),
+                copies: if still { 1 } else { care.copies },
             };
             let s = smooth::smooth(&m, care)?;
-            let bytes = smooth::glb(&m, &s, true, None);
+            let bytes = if still {
+                smooth::still(&m, &s)
+            } else {
+                smooth::glb(&m, &s, true, None)
+            };
             println!(
                 "{} joints, {} corners, {} pieces, {} KB, {:.1?}",
                 s.joints.len(),

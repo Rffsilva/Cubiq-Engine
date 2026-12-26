@@ -1140,8 +1140,11 @@ exactly that, and the engine counts whether it is so.
   is drawn smooth wherever an entity shows or carries it; stamped into the
   world it is voxels. Use it for what moves and is seen up close, not for
   hundreds of props: at most 256 smooth figures are drawn at once.
+  They show small marks of use by themselves (grit, dirt in corners, rubbed
+  edges, more on dull colours than on polish); `style plain patina=0` makes a
+  thing spotless, `patina=1.5` older.
   Pictures on smooth models are sized by what they are (people 2048 dots,
-  things up to 0.5 m 512, up to 2.5 m 1024); `output smooth size=512
+  things up to 2.5 m 1024, larger ones 2048); `output smooth size=512
   faces=6000` chooses smaller (a 2048 picture costs about 60 MB while
   drawn, 1024 a quarter). The files keep weights and picture places in
   small numbers and the colour as a JPEG when that is smaller.
