@@ -246,3 +246,29 @@ async fn a_game_chooses_voxels_or_smooth() {
     let rig = ok(&mut c, "rig_get", json!({"name": "cat"})).await;
     assert!(rig["rig"]["smooth"].is_null() && !tmp.path().join("game/assets/clay/cat.glb").exists());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_game_chooses_how_voxel_people_are_drawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    let one = "model ann\nperson woman height=1.6\nhair bob #803020\nwear dress #208060\npart hat on head\n  ball size=0.2 color=#d0b040";
+    let own = one.replace("model ann", "model bea\noutput voxels blocky");
+    let detail = async |c: &mut InProcess, name: &str| {
+        let rig = ok(c, "rig_get", json!({"name": name})).await;
+        let parts = rig["rig"]["parts"].as_array().unwrap().clone();
+        assert!(parts.iter().any(|p| p["name"] == "hat"), "{parts:?}");
+        let p = ok(c, "prefab_info", json!({"name": format!("{name}--head")})).await;
+        p["detail"].clone()
+    };
+    for (name, text) in [("ann", one), ("bea", &own)] {
+        ok(&mut c, "model_write", json!({"name": name, "source": text})).await;
+    }
+    assert_eq!(detail(&mut c, "bea").await, 4);
+    let is = ok(&mut c, "project_look", json!({"look": "blocky"})).await;
+    assert!(is["left"].is_null() && is["smooth"] == json!([]), "{is}");
+    assert_eq!(detail(&mut c, "ann").await, 4);
+    let is = ok(&mut c, "project_look", json!({"look": "lifelike"})).await;
+    assert!(is["left"].is_null(), "{is}");
+    assert_ne!(detail(&mut c, "ann").await, 4);
+    assert_eq!(detail(&mut c, "bea").await, 4, "its own text goes before the game");
+}
