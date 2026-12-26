@@ -574,13 +574,17 @@ shape the skin, not the cloth over it.
     pose head twist=12
 
 - `pose WORD`: relaxed (weight on one leg), walk (in the middle of a step),
-  ready (to fight), lunge (a long step, low), folded (arms folded), on_hip (a
+  heroic (legs wide, chest out), ready (to fight), strike (a long step, one
+  hand raised to hit), lunge (a long step, low), crouch, kneel (on one knee),
+  cheer (both arms up), folded (arms folded), on_hip (a
   hand on the hip; both without `side`), ride (astride, reins in the hands). `side=left` or `right` is the leg
   that bears the weight or is in front, or the hand. Feet stay on the floor.
   A rider: `animal horse height=1.5 pose=walk`, `use tack height=1.5
   blanket=#8e2a2a` (saddle, stirrups, bridle, reins), then `figure man
   at=-0.3,0.6,0` with a `person` 1.8 tall and `pose ride`.
   Words may be combined: `pose relaxed`, then `pose on_hip side=left`.
+  Somebody who only stands looks like a doll: heroes, statues and fighters
+  want `heroic`, `strike` or `ready`, with the head turned a little.
 - They only turn joints. A line of your own for a joint (`pose head
   twist=12`) wins over the word, wherever it stands; one for the hips or a
   leg turns off what the word does to both legs.
@@ -628,7 +632,7 @@ people who walk about by themselves make a model of each. At most 24;
 
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock layers scales fur bark driftwood husk rings planks
-bricks corrugated hammered cloth wood marble knit feathers, with `size` of one bump and `depth`. `size` is in
+bricks corrugated hammered cloth wood marble knit wicker feathers, with `size` of one bump and `depth`. `size` is in
 metres on the finished model: `scale=` does not change it. Leave `size` and
 `depth` out and they suit the piece: a small foot gets a finer grain than a
 floor. A pattern too fine for faces or voxels fades out there.
@@ -666,6 +670,8 @@ floor. A pattern too fine for faces or voxels fades out there.
   `run=` the way they go. A thin `plate` bends as a whole, so both sides show
   it: roofs, sheds, containers.
 - `marble`: soft clouds and thin veins. `knit`: rows of stitches.
+  `wicker`: canes woven round upright stakes, `size` from stake to stake:
+  baskets (a `lathe`), chairs, hampers.
 - `feathers`: rows that lie over each other and hang down; with
   `run=front` they point to the back. `size` is the width of one.
 - For wood, planks, marble and knit `size` is the width of one board, one ring, the way
@@ -900,4 +906,13 @@ letter pictures show which part is where.
    hands, back and eye hollows: living things are never one colour. Put it
    in a pose with weight in it. Expect several rounds, looking at the head
    on its own each time.
-7. Look at the picture from three sides, read the report, fix, look again.
+7. What makes a thing look like a toy: everything rounded and blown up, large
+   plain sides, the same thickness everywhere, an empty back. What makes it
+   look made: hard edges with a small `round` (one or two hundredths of the
+   part), forms that change from one plane to the next (`hull`, `loft`), and
+   detail in three sizes: a few big forms, a dozen middle ones (panels,
+   handles, mouldings), many small ones (bolts, seams, carving), on the back
+   too. The kit has small parts that face front and go on any side with
+   `at` and `turn`: `rivets hatch vent latch pull knob lamp_round panel`, and
+   carving: `key_band`, `glyph seed=3`.
+8. Look at the picture from three sides, read the report, fix, look again.

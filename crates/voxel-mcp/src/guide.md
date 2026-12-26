@@ -1037,6 +1037,16 @@ exactly that, and the engine counts whether it is so.
   `meant wing=6 arm=3` for everything the request counts, and fix every
   `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
   then look at the picture for taste.
+- Do not stop at the first good picture. After each `model_look` write down
+  the three worst things a strict judge would say (puffy, plain back, stiff,
+  toy-like, blotchy) and fix those, five rounds or more for a model that
+  people see close by; if the idea or the silhouette is weak, begin again.
+  This is worth more than any single feature: the same 15 descriptions,
+  written with two rounds and then again with five to seven and the small
+  parts below, went from about 1 to about 8 wins against good models made by
+  people. `rivets hatch vent latch pull knob lamp_round panel key_band glyph`
+  are small parts for that; `pickup_truck`, `helicopter` and `robot_soldier`
+  among the examples show the detail that is needed.
 - Write a model as often as you like: a new version recolours the
   materials only the old one used, shares shades that other models already
   have, and removes the parts, colours and model files left over. Whatever
@@ -1058,7 +1068,7 @@ exactly that, and the engine counts whether it is so.
   Armour that fits (`wear plate chest`), printed cloth, fists and things
   held in them (`part staff in hand_r`), `pose sit`, smiles and busts are
   words too: see "Real people" in the language. Nobody has to stand like a
-  doll: `pose relaxed` (or walk ready lunge folded on_hip ride), `reach hand_r
+  doll: `pose relaxed` (or walk heroic ready strike lunge crouch kneel cheer folded on_hip ride), `reach hand_r
   at=...`, `aim hand_r at=...` for a held sword or gun and `grab sword with
   hand_l` for the second hand.
 - A real animal is never sculpted either: the line
@@ -1087,7 +1097,7 @@ exactly that, and the engine counts whether it is so.
   of their own.
 - Also in the language: `text "FIRST AID"` for letters, `wrap=0.03` to bend a
   label (text, plates, lines, a whole `def`) around a bottle, `loft` for blades and
-  hulls, `surface=wood`, `planks`, `marble`, `knit`, `feathers`, `bark`,
+  hulls, `surface=wood`, `planks`, `marble`, `knit`, `wicker`, `feathers`, `bark`,
   `driftwood`, `rock`, `layers`, `husk` and `rings` (a root), `stone` for
   broken rocks that are never alike (`use rock_pile` for a heap), a layer of
   wear over everything (`weather old amount=0.4`, `weather rust only=steel`,

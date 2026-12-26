@@ -47,7 +47,8 @@ pub struct ModelLanguageArgs {
     /// Get the text of a whole example instead: demon (also
     /// demon_real, demon_low, demon_bible, demon_toon, demon_stone and
     /// demon_block: the same idea in six styles), dragon, elephant, girl,
-    /// man, cherry, samurai, temple, tractor, ranger, wasp or wizard; or
+    /// man, cherry, samurai, temple, tractor, ranger, wasp, wizard, basket,
+    /// helicopter, nightstand, pickup_truck, poppy or robot_soldier; or
     /// person: every word a real human body can be described with; animal:
     /// the kinds of real animals; real: 2,100 real things to start from, or
     /// "real old wooden chair": the ones that fit those words best.
@@ -412,7 +413,7 @@ impl VoxelServer {
 #[tool_router(router = clay_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, man (a sculpted face with hair), ranger (a real person, smooth, in clothes that bend), cherry (a tree in flower), samurai, temple, tractor, wasp, wizard); {\"example\": \"person\"} lists every word for a real human body, {\"example\": \"animal\"} the kinds, poses and proportions of real animals, {\"example\": \"real\"} 2,100 real things to start from (furniture, tools, weapons, vehicles, statues...), {\"example\": \"real old wooden chair\"} those that fit some words best.",
+        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, man (a sculpted face with hair), ranger (a real person, smooth, in clothes that bend), cherry (a tree in flower), samurai, temple, tractor, wasp, wizard, and six finished smooth things: pickup_truck, helicopter, nightstand, basket, poppy, robot_soldier); {\"example\": \"person\"} lists every word for a real human body, {\"example\": \"animal\"} the kinds, poses and proportions of real animals, {\"example\": \"real\"} 2,100 real things to start from (furniture, tools, weapons, vehicles, statues...), {\"example\": \"real old wooden chair\"} those that fit some words best.",
         annotations(read_only_hint = true)
     )]
     async fn model_language(&self, Parameters(a): Parameters<ModelLanguageArgs>) -> Result<Json<ModelLanguage>, ToolError> {

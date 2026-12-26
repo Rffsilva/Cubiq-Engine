@@ -9,11 +9,16 @@ use crate::lang::turn;
 use crate::model::{Item, Model, Op};
 
 /// The words, what they are and whether they have a side.
-pub const WORDS: [(&str, &str); 7] = [
+pub const WORDS: [(&str, &str); 12] = [
     ("relaxed", "weight on one leg"),
     ("walk", "in the middle of a step"),
     ("ready", "ready to fight"),
     ("lunge", "a long step, low"),
+    ("heroic", "legs wide, chest out, arms off the body"),
+    ("strike", "a long step, one hand raised to hit"),
+    ("crouch", "low, on bent knees"),
+    ("kneel", "down on one knee"),
+    ("cheer", "both arms up"),
     ("folded", "arms folded"),
     ("on_hip", "a hand on the hip"),
     ("ride", "astride a horse, the reins in both hands"),
@@ -446,6 +451,61 @@ fn stands(word: &str, side: usize) -> Option<Stance> {
                 ("head", Vec3::new(-6.0, 0.0, -4.0 * k)),
             ],
         },
+        "heroic" => Stance {
+            feet: two(foot(-0.14, 0.20, 0.0, 30.0), foot(0.16, 0.19, 0.0, 22.0)),
+            hips: Vec3::new(0.0, 0.012, 0.035 * k),
+            trunk: [
+                ("hips", Vec3::new(-3.0, -3.0 * k, 14.0 * k)),
+                ("spine", Vec3::new(-2.0, 3.0 * k, -5.0 * k)),
+                ("chest", Vec3::new(-6.0, 3.0 * k, -12.0 * k)),
+                ("neck", Vec3::new(4.0, 0.0, -4.0 * k)),
+                ("head", Vec3::new(2.0, -2.0 * k, -16.0 * k)),
+            ],
+        },
+        "strike" => Stance {
+            feet: two(foot(-0.50, 0.08, 34.0, 30.0), foot(0.40, 0.05, 0.0, 6.0)),
+            hips: Vec3::new(0.05, 0.05, 0.0),
+            trunk: [
+                ("hips", Vec3::new(4.0, 0.0, 22.0 * k)),
+                ("spine", Vec3::new(0.0, 5.0 * k, 8.0 * k)),
+                ("chest", Vec3::new(-6.0, 6.0 * k, 12.0 * k)),
+                ("neck", Vec3::new(2.0, -4.0 * k, -16.0 * k)),
+                ("head", Vec3::new(0.0, -5.0 * k, -22.0 * k)),
+            ],
+        },
+        "crouch" => Stance {
+            feet: two(foot(-0.20, 0.14, 24.0, 30.0), foot(0.22, 0.14, 0.0, 18.0)),
+            hips: Vec3::new(-0.05, 0.22, 0.0),
+            trunk: [
+                ("hips", Vec3::new(22.0, 0.0, 10.0 * k)),
+                ("spine", Vec3::new(12.0, 0.0, -3.0 * k)),
+                ("chest", Vec3::new(8.0, 0.0, -4.0 * k)),
+                ("neck", Vec3::new(-14.0, 0.0, -2.0 * k)),
+                ("head", Vec3::new(-18.0, 0.0, -6.0 * k)),
+            ],
+        },
+        "kneel" => Stance {
+            feet: two(foot(-0.46, 0.0, 62.0, 4.0), foot(0.46, 0.05, 0.0, 6.0)),
+            hips: Vec3::new(0.0, 0.40, 0.0),
+            trunk: [
+                ("hips", Vec3::new(4.0, 0.0, 4.0 * k)),
+                ("spine", Vec3::new(4.0, 0.0, -2.0 * k)),
+                ("chest", Vec3::new(2.0, 0.0, -3.0 * k)),
+                ("neck", Vec3::new(0.0, 0.0, 0.0)),
+                ("head", Vec3::new(4.0, 0.0, -2.0 * k)),
+            ],
+        },
+        "cheer" => Stance {
+            feet: two(foot(-0.06, 0.10, 0.0, 20.0), foot(0.10, 0.10, 0.0, 18.0)),
+            hips: Vec3::new(0.02, 0.0, 0.03 * k),
+            trunk: [
+                ("hips", Vec3::new(-4.0, -3.0 * k, 4.0 * k)),
+                ("spine", Vec3::new(-6.0, 2.0 * k, 0.0)),
+                ("chest", Vec3::new(-8.0, 3.0 * k, 0.0)),
+                ("neck", Vec3::new(-4.0, 0.0, 0.0)),
+                ("head", Vec3::new(-10.0, 0.0, -6.0 * k)),
+            ],
+        },
         _ => return None,
     })
 }
@@ -477,6 +537,32 @@ fn arms(b: &mut Bones, word: &str, side: Option<usize>) {
         "walk" => {
             hang(b, k, Vec3::new(26.0, 5.0, 0.0), 26.0);
             hang(b, 1 - k, Vec3::new(-24.0, 6.0, 0.0), 12.0);
+        }
+        "heroic" => {
+            hang(b, k, Vec3::new(-10.0, 24.0, 0.0), 26.0);
+            hang(b, 1 - k, Vec3::new(8.0, 26.0, 0.0), 34.0);
+            b.fingers(0, "fist");
+            b.fingers(1, "fist");
+        }
+        "strike" => {
+            hang(b, k, Vec3::new(130.0, 40.0, 0.0), 90.0);
+            hang(b, 1 - k, Vec3::new(52.0, 30.0, 0.0), 40.0);
+            b.fingers(k, "fist");
+        }
+        "crouch" => {
+            hang(b, k, Vec3::new(20.0, 26.0, 0.0), 60.0);
+            hang(b, 1 - k, Vec3::new(44.0, 24.0, 0.0), 40.0);
+        }
+        "kneel" => {
+            // One forearm on the thigh in front.
+            hang(b, 1 - k, Vec3::new(38.0, 12.0, 0.0), 52.0);
+            hang(b, k, Vec3::new(4.0, 12.0, 0.0), 18.0);
+        }
+        "cheer" => {
+            hang(b, k, Vec3::new(10.0, 152.0, 0.0), 14.0);
+            hang(b, 1 - k, Vec3::new(18.0, 140.0, 0.0), 34.0);
+            b.fingers(0, "fist");
+            b.fingers(1, "fist");
         }
         "ready" | "lunge" => {
             hang(b, k, Vec3::new(14.0, 24.0, 0.0), 92.0);

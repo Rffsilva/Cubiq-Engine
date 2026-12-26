@@ -1,0 +1,90 @@
+model basket "a large round rattan basket with two wrapped handles, woven cane by cane"
+style realistic patina=0.2
+output smooth size=2048 faces=100000
+meant kind=basket handle=2
+color c1 #bd8a4c rough=0.42
+color c2 #a97439 rough=0.42
+color c3 #cb9c60 rough=0.42
+color c4 #96622e rough=0.42
+color d1 #6b4222 rough=0.45
+color d2 #7d4f2a rough=0.45
+color stake #b07c42 rough=0.42
+
+// a rope of three canes laid round the basket
+def rope R=0.25 y=0.1 b=0.006 c=0.0055 n=40 ca=d1 cb=d2
+  let d = 360/n
+  for s 0..2
+    let f = 120*s
+    tube (R+b*cos(f))*cos(i*d),y+b*sin(f),(R+b*cos(f))*sin(i*d) (R+b*cos(f+60))*cos((i+1/6)*d),y+b*sin(f+60),(R+b*cos(f+60))*sin((i+1/6)*d) (R+b*cos(f+120))*cos((i+2/6)*d),y+b*sin(f+120),(R+b*cos(f+120))*sin((i+2/6)*d) (R+b*cos(f+180))*cos((i+3/6)*d),y+b*sin(f+180),(R+b*cos(f+180))*sin((i+3/6)*d) (R+b*cos(f+240))*cos((i+4/6)*d),y+b*sin(f+240),(R+b*cos(f+240))*sin((i+4/6)*d) (R+b*cos(f+300))*cos((i+5/6)*d),y+b*sin(f+300),(R+b*cos(f+300))*sin((i+5/6)*d) (R+b*cos(f))*cos((i+1)*d),y+b*sin(f),(R+b*cos(f))*sin((i+1)*d) r=c copies=n color=pick(s,ca,cb,ca)
+  end
+end
+
+// a flat plait of three strands
+def plait R=0.25 y=0.1 w=0.016 h=0.008 c=0.008 n=26
+  let d = 360/n
+  for s 0..2
+    let f = 120*s
+    tube (R+w*sin(f))*cos(i*d),y+h*sin(2*f),(R+w*sin(f))*sin(i*d) (R+w*sin(f+45))*cos((i+1/8)*d),y+h*sin(2*f+90),(R+w*sin(f+45))*sin((i+1/8)*d) (R+w*sin(f+90))*cos((i+2/8)*d),y+h*sin(2*f+180),(R+w*sin(f+90))*sin((i+2/8)*d) (R+w*sin(f+135))*cos((i+3/8)*d),y+h*sin(2*f+270),(R+w*sin(f+135))*sin((i+3/8)*d) (R+w*sin(f+180))*cos((i+4/8)*d),y+h*sin(2*f),(R+w*sin(f+180))*sin((i+4/8)*d) (R+w*sin(f+225))*cos((i+5/8)*d),y+h*sin(2*f+90),(R+w*sin(f+225))*sin((i+5/8)*d) (R+w*sin(f+270))*cos((i+6/8)*d),y+h*sin(2*f+180),(R+w*sin(f+270))*sin((i+6/8)*d) (R+w*sin(f+315))*cos((i+7/8)*d),y+h*sin(2*f+270),(R+w*sin(f+315))*sin((i+7/8)*d) (R+w*sin(f))*cos((i+1)*d),y+h*sin(2*f),(R+w*sin(f))*sin((i+1)*d) r=c copies=n color=pick(s,c1,c3,c2)
+  end
+end
+
+let N = 32
+let D = 360/N
+// wall radius at height y: 0.205+0.571*y-1.077*y*y
+part wall
+  // upright canes, two by two
+  for k 0..1
+    let e = 2.6*k-1.3
+    tube 0.2*cos(i*D+e),0.006,0.2*sin(i*D+e) 0.232*cos(i*D+e),0.055,0.232*sin(i*D+e) 0.262*cos(i*D+e),0.13,0.262*sin(i*D+e) 0.279*cos(i*D+e),0.2,0.279*sin(i*D+e) 0.28*cos(i*D+e),0.275,0.28*sin(i*D+e) r=0.0048 copies=N color=stake
+    tube 0.27*cos(i*D+e),0.362,0.27*sin(i*D+e) 0.262*cos(i*D+e),0.425,0.262*sin(i*D+e) r=0.0048 copies=N color=stake
+  end
+  // the weave: over one pair, under the next
+  for j 0..18
+    let y = 0.047+0.0112*j
+    let R = 0.205+0.571*y-1.077*y*y
+    let a = 0.0085
+    let g = 1-2*(j%2)
+    tube R*cos((i-0.5)*D),y+0.0012*sin((i-0.5)*D*3+j*70),R*sin((i-0.5)*D) (R+a*0.75*g*(1-2*(i%2)))*cos((i-0.25)*D),y+0.0012*sin((i-0.25)*D*3+j*70),(R+a*0.75*g*(1-2*(i%2)))*sin((i-0.25)*D) (R+a*1.05*g*(1-2*(i%2)))*cos(i*D),y+0.0012*sin(i*D*3+j*70),(R+a*1.05*g*(1-2*(i%2)))*sin(i*D) (R+a*0.75*g*(1-2*(i%2)))*cos((i+0.25)*D),y+0.0012*sin((i+0.25)*D*3+j*70),(R+a*0.75*g*(1-2*(i%2)))*sin((i+0.25)*D) R*cos((i+0.5)*D),y+0.0012*sin((i+0.5)*D*3+j*70),R*sin((i+0.5)*D) r=0.0062 copies=N color=pick(floor(rnd(j*7+floor((i+j*5)/11))*4),c1,c2,c3,c4)
+  end
+  use rope R=0.223 y=0.034 n=36
+  use rope R=0.2785 y=0.262 n=44
+  use rope R=0.2785 y=0.277 n=44 ca=d2 cb=d1
+  // open work: canes crossing between the two dark bands
+  // from each foot one cane leans left and one right; they cross halfway
+  for k 0..1
+    let q = (1-2*k)*D*2
+    let v = 0.0052*(1-2*k)
+    tube 0.274*cos(i*2*D),0.27,0.274*sin(i*2*D) (0.2795+v)*cos(i*2*D+q*0.25),0.296,(0.2795+v)*sin(i*2*D+q*0.25) (0.277+v)*cos(i*2*D+q*0.5),0.318,(0.277+v)*sin(i*2*D+q*0.5) (0.2745+v)*cos(i*2*D+q*0.75),0.34,(0.2745+v)*sin(i*2*D+q*0.75) 0.264*cos(i*2*D+q),0.367,0.264*sin(i*2*D+q) r=0.0085x0.0042 wide=up copies=N/2 color=pick(k,c1,c3)
+  end
+  use rope R=0.271 y=0.36 n=44
+  use rope R=0.268 y=0.375 n=44 ca=d2 cb=d1
+  for j 0..2
+    let y = 0.39+0.0125*j
+    let R = 0.2655-0.0025*j
+    ring r=R thick=0.012 at=0,y,0 color=pick(j,c1,c3,c2)
+  end
+
+part rim
+  ring r=0.262 thick=0.02,0.02 at=0,0.428,0 color=c2
+  use plait R=0.262 y=0.437 w=0.0165 h=0.0085 c=0.0085 n=26
+
+part base
+  use rope R=0.206 y=0.012 b=0.008 c=0.0075 n=30 ca=c2 cb=c4
+  cyl r=0.205 height=0.01 at=0,0.012,0 color=d1
+  ring r=0.008+0.0115*i thick=0.0115,0.012 at=0,0.018,0 copies=17 color=pick(i,c1,c2,c3,c4)
+  tube 0.205*cos(i*22.5),0.024,0.205*sin(i*22.5) 0,0.026,0 -0.205*cos(i*22.5),0.024,-0.205*sin(i*22.5) r=0.004 copies=8 color=stake
+
+part handle at=0,0,0.262 pair
+  path bow -0.088,0.25,-0.004 -0.095,0.275,0.021 -0.097,0.32,0.02 -0.097,0.3675,0.015 -0.097,0.435,0.022 -0.09,0.49,0.026 -0.056,0.55,0.036 0,0.572,0.041 0.056,0.55,0.036 0.09,0.49,0.026 0.097,0.435,0.022 0.097,0.3675,0.015 0.097,0.32,0.02 0.095,0.275,0.021 0.088,0.25,-0.004
+  tube bow r=0.0115 color=c2
+  path grip -0.0955,0.452,0.023 -0.09,0.49,0.026 -0.056,0.55,0.036 0,0.572,0.041 0.056,0.55,0.036 0.09,0.49,0.026 0.0955,0.452,0.023
+  ring r=0.0125 thick=0.0045,0.0062 aim=front turn=10,0,0 along=grip copies=58 color=pick(floor(i/29+0.5)%2,c1,c3)
+  // cane bound round each foot and through the wall, at both dark bands and under the edge
+  for k 0..1
+    let z = 0.0965*(1-2*k)
+    for m 0..2
+      let y = pick(m,0.27,0.3675,0.402)+0.0
+      let w = pick(m,0.02,0.015,0.0185)
+      tube z-0.019,y+0.0068*(i-1.5),w-0.024 z-0.0148,y+0.0068*(i-1.5),w-0.004 z-0.0105,y+0.0068*(i-1.5),w+0.0098 z,y+0.0068*(i-1.5),w+0.0145 z+0.0105,y+0.0068*(i-1.5),w+0.0098 z+0.0148,y+0.0068*(i-1.5),w-0.004 z+0.019,y+0.0068*(i-1.5),w-0.024 r=0.0036 copies=4 color=pick(m,c3,c3,d2)
+    end
+  end

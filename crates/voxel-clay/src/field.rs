@@ -1521,7 +1521,7 @@ impl<'a> Field<'a> {
                 };
                 // Coarse stone is uneven, not speckled: its bumps make light enough.
                 let seen = if c.surface == Surface::Rough && self.calm == 0.0 && size < self.size * 0.03 {
-                    seen * 0.35
+                    seen * 0.18
                 } else {
                     seen
                 };
@@ -1969,7 +1969,7 @@ impl<'a> Field<'a> {
             }
         }
         if ridges || s.get("edges") > 0.0 {
-            let h = k * 0.006;
+            let h = k * if ridges { 0.003 } else { 0.006 };
             let d = self.solid(p - n * h, h);
             // On a ridge the way in is short on all sides.
             let e = ((h + d) / h).clamp(0.0, 1.0);
@@ -2126,7 +2126,7 @@ impl<'a> Field<'a> {
         // Surfaces with a pattern keep it clear to see.
         let plain = match o.surface {
             Surface::Smooth => 1.0,
-            Surface::Wood | Surface::Planks | Surface::Marble | Surface::Knit | Surface::Cloth => 0.35,
+            Surface::Wood | Surface::Planks | Surface::Marble | Surface::Knit | Surface::Wicker | Surface::Cloth => 0.35,
             s if s.is_deep() || matches!(s, Surface::Fur | Surface::Feathers | Surface::Scales) => 0.0,
             _ => 0.7,
         };
@@ -2136,7 +2136,7 @@ impl<'a> Field<'a> {
             if seen > 0.0 { noise::smooth(q * every, seed) * seen } else { 0.0 }
         };
         let fine = grit(420.0, 2101) * 0.45 + grit(190.0, 2102) * 0.4 + grit(70.0, 2103) * 0.35;
-        let patch = noise::rough(q * 5.0, 2105) + noise::rough(q * 37.0, 2109) * 0.45;
+        let patch = noise::rough(q * 5.0, 2105) + noise::rough(q * 37.0, 2109) * 0.25;
         let stain = ramp(0.22, 0.4, patch);
         // Small pits and splashes with a clean rim, a few of them.
         let (a, _, id) = noise::cells(q * 60.0, 2113);
@@ -2160,8 +2160,9 @@ impl<'a> Field<'a> {
         let uneven = noise::rough(q * 42.0, 2141);
         let dirt = (round.tight * (1.0 + 0.6 * uneven)).clamp(0.0, 1.0) * much.min(1.0);
         c = c.lerp(c * Vec3::new(0.4, 0.35, 0.31), dirt * 0.6);
-        let rub = round.ridge * ramp(-0.25, 0.45, uneven) * much * (0.35 + 0.65 * ramp(0.2, 0.5, o.rough));
-        c = c.lerp((c * 1.4 + Vec3::splat(0.1)).min(Vec3::ONE), rub.min(1.0));
+        // Only the edge itself, here and there: a pale rim all round is a toy's.
+        let rub = ramp(0.45, 0.9, round.ridge) * ramp(-0.1, 0.45, uneven) * much * (0.35 + 0.65 * ramp(0.2, 0.5, o.rough));
+        c = c.lerp((c * 1.3 + Vec3::splat(0.05)).min(Vec3::ONE), rub.min(1.0) * 0.8);
         o.rgb = c;
     }
 
