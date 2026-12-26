@@ -1131,10 +1131,25 @@ exactly that, and the engine counts whether it is so.
   meet in one line that stays put in every movement. A person saved by
   engine 0.16 or older gets that when `model_write` saves its text again.
 - Voxels or smooth is the game's choice, made once: `project_look`
-  `{"look": "voxels"}` (the usual: everything, characters too),
+  `{"look": "voxels"}` (the usual: everything, characters too), `"blocky"`
+  or `"lifelike"` (voxels too, saying how people are drawn: see next),
   `"smooth_characters"` (people and creatures smooth, things voxels) or
   `"smooth"` (things too). The world is always voxels. It also changes the
   models there are. A line in one model's text goes before it.
+- A `person` in voxels is either `lifelike` (a real body cut into small
+  cubes) or `blocky`: plain boxes, about five and a half heads tall, a simple
+  face that reads from far away, flat colours, clothes that end in one
+  straight line, in cubes of 1.6 cm. Say it for the game with `project_look`,
+  or in one text with `output voxels blocky` or `output voxels lifelike`. The
+  text is the same for both: `person` (height, build, `smile`, `open`),
+  `skin`, `eyes`, `hair` and `wear` say who it is. Hats, swords and armour on
+  the joints (your own shapes or `use knight_armour`) are fitted to it, and
+  what of the body or its clothes would stick out through a plate is taken
+  away. So for armour over clothes choose `blocky` or `output smooth`;
+  `lifelike` lets cloth through. It ignores `detail`. Joints have the same
+  names, so `motion_write` and scripts work as they are. After a change
+  between the two write a character's movements again, for its arms and legs
+  have other lengths. Smooth models are the realistic ones.
 - Voxels are tidied: paint, holes and copies too close together lose some,
   small paint and strings get whole voxels, shades run together, lone specks
   go, eyes and brows stay. So let what matters be a voxel wide or more and

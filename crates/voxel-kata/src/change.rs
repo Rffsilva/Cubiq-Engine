@@ -187,6 +187,77 @@ pub fn clear_floor(m: &mut Motion, bulk: &Bulk) {
     }
 }
 
+/// A person's hands kept out of a head too broad for them, as a
+/// stylised figure has: what a slim head has room for beside it (arms straight up, a
+/// salute, a guard) goes around a big one. A head no broader than most of
+/// the way between the shoulders is left alone.
+pub fn clear_head(m: &mut Motion, bulk: &Bulk) {
+    let n = m.body.bones.len();
+    let rest = m.body.rest();
+    let Some(head) = m.body.index("head") else { return };
+    let Some((_, half)) = bulk.get(head).copied().flatten() else {
+        return;
+    };
+    let shoulder = m.body.index("arm_r").map_or(0.0, |i| (rest[i].z - rest[head].z).abs());
+    if half.z < 0.7 * shoulder {
+        return;
+    }
+    // The head and what sits on it.
+    let on_head = |mut i: usize| {
+        loop {
+            if i == head {
+                return true;
+            }
+            match m.body.bones[i].parent {
+                Some(p) => i = p,
+                None => return false,
+            }
+        }
+    };
+    let sized = |i: usize| Some((i, bulk.get(i).copied().flatten()?));
+    let boxes: Vec<_> = (0..n).filter(|&i| on_head(i)).filter_map(sized).collect();
+    let hands: Vec<_> = (0..n)
+        .filter(|&i| stem(&m.body.bones[i].name) == "hand")
+        .filter_map(sized)
+        .collect();
+    let mut any = false;
+    for f in 0..m.frames() {
+        let p = m.placed(f);
+        for &(hand, (mid, size)) in &hands {
+            let own = (rest[hand].z - rest[head].z).signum();
+            let was = p.at[hand] + p.rot[hand] * mid;
+            let mut at = was;
+            for &(b, (centre, half)) in &boxes {
+                let room = half + DVec3::splat(size.min_element());
+                let q = (p.rot[b].inverse() * (at - p.at[b]) - centre) / room;
+                // A box with rounded edges.
+                let inside = |q: DVec3| (q * q).length_squared() < 1.0;
+                if !inside(q) {
+                    continue;
+                }
+                // Out to the side or the front, not over the top: an arm
+                // does not reach that far.
+                let way = DVec3::new(q.x, 0.0, q.z + 0.5 * own).normalize_or(DVec3::Z * own);
+                let (mut lo, mut hi) = (0.0, 3.0);
+                for _ in 0..24 {
+                    let s = (lo + hi) / 2.0;
+                    if inside(q + way * s) { lo = s } else { hi = s }
+                }
+                at = p.at[b] + p.rot[b] * ((q + way * hi) * room + centre);
+            }
+            if at != was {
+                any = true;
+                let (root, turns) = (m.root[f], &mut m.turns[f * n..(f + 1) * n]);
+                reach(&m.body, root, turns, hand, p.at[hand] + (at - was));
+                face(&m.body, root, turns, hand, p.rot[hand]);
+            }
+        }
+    }
+    if any {
+        crate::held::other_hands(m);
+    }
+}
+
 pub(crate) fn held_by(from: &Body, body: &Body) -> Vec<Held> {
     let to = |i: usize| body.index(&from.bones[i].name);
     let size = |i: usize, j: usize| body.bones[j].at.length() / from.bones[i].at.length().max(1e-6);

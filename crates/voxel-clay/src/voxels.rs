@@ -1087,9 +1087,15 @@ fn march<'m>(
 /// The model as visible cubes.
 pub fn cubes(model: &Model, cell: f32, finish: bool) -> Mesh {
     let v = voxels(model, cell, finish);
-    let full: HashMap<IVec3, (bool, u32)> = v.cells.iter().map(|c| (c.0, (c.1.clear > 0.0, c.2))).collect();
+    faces(&v.cells, v.origin, cell)
+}
+
+/// Cells (each with its colour and part) as visible cubes; cell 0,0,0
+/// begins at `origin`.
+pub fn faces(cells: &[(IVec3, Paint, u32)], origin: Vec3, cell: f32) -> Mesh {
+    let full: HashMap<IVec3, (bool, u32)> = cells.iter().map(|c| (c.0, (c.1.clear > 0.0, c.2))).collect();
     let mut m = Mesh::default();
-    for (at, paint, part) in &v.cells {
+    for (at, paint, part) in cells {
         for k in 0..6 {
             let (ax, s) = (k / 2, if k % 2 == 0 { 1 } else { -1 });
             let mut n = IVec3::ZERO;
@@ -1108,7 +1114,7 @@ pub fn cubes(model: &Model, cell: f32, finish: bool) -> Mesh {
             let mid = at.as_vec3() + Vec3::splat(0.5) + n.as_vec3() * 0.5;
             let i = m.at.len() as u32;
             for q in [-u - w, u - w, u + w, -u + w] {
-                m.at.push(v.origin + (mid + q) * cell);
+                m.at.push(origin + (mid + q) * cell);
                 m.paint.push(*paint);
             }
             m.faces.push([i, i + 1, i + 2]);
