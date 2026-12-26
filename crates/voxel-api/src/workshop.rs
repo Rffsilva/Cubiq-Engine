@@ -19,6 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 
+use super::act::CUBE;
 use super::{Cancel, EditResult, Session};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::fracture;
@@ -512,6 +513,11 @@ impl Session {
         }
         if let Some(hash) = name.strip_prefix('#') {
             return Ok((hash.to_string(), self.models.get(hash)?, VOXEL));
+        }
+        if let Some(m) = name.strip_prefix(CUBE) {
+            let id = self.materials().resolve("material", &m.into())?;
+            let cube = VoxelModel::new(IVec3::ONE, vec![id]).ok_or_else(|| ApiError::invalid("material", "not a material"))?;
+            return Ok((models::hash(&cube), Arc::new(cube), VOXEL));
         }
         if name.starts_with('@') {
             return super::rigs::builtin_object(name);

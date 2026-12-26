@@ -1,0 +1,7 @@
+model door
+color wood #8a5a33
+color band #3b3f46
+box at=0,1,0 size=1,2,0.1 color=wood
+box at=0,0.45,0 size=1.0,0.12,0.14 color=band
+box at=0,1.55,0 size=1.0,0.12,0.14 color=band
+ball at=0.36,1,0 r=0.07 color=band

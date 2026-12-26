@@ -1,0 +1,6 @@
+format = 1
+name = "contraptions"
+description = "Joints, vehicles and limp figures: a door, a drawbridge, a crane, a seesaw, a van and a raft"
+engine = "0.16.0"
+default_world = "yard"
+created = "2026-12-26T14:39:39Z"

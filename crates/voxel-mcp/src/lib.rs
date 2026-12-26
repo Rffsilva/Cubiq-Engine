@@ -8,11 +8,13 @@
 
 pub mod agentbench;
 mod agentbench_tools;
+mod argcheck;
 mod assetgen_tools;
 pub mod calllog;
 mod clay_tools;
 pub mod client;
 mod combat_tools;
+mod contraption;
 mod cutscene_tools;
 mod describe_tools;
 mod design_tools;
@@ -174,11 +176,12 @@ pub async fn serve_http(
     }
     let mut config = StreamableHttpServerConfig::default();
     config.cancellation_token = stop.child_token();
-    let service = StreamableHttpService::new(
-        move || Ok(server.for_connection()),
-        std::sync::Arc::new(LocalSessionManager::default()),
-        config,
-    );
+    // An agent may think, or write a long script, for longer than the five
+    // minutes a session is kept by default; after that every call is a bare
+    // 404. A day is long enough, and forgotten sessions still go away.
+    let mut sessions = LocalSessionManager::default();
+    sessions.session_config.keep_alive = Some(std::time::Duration::from_secs(24 * 3600));
+    let service = StreamableHttpService::new(move || Ok(server.for_connection()), std::sync::Arc::new(sessions), config);
     let router = axum::Router::new().route_service("/mcp", service);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let bound = listener.local_addr()?;

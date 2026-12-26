@@ -6,7 +6,7 @@
 //! is cheap, stable enough for debris, and deterministic: only + - * / and
 //! sqrt on f64.
 
-use glam::{DQuat, DVec3, IVec3};
+use glam::{DMat3, DQuat, DVec3, IVec3};
 
 use crate::collide::VoxelWorld;
 
@@ -56,7 +56,7 @@ pub struct Body {
     pub size: IVec3,
     solid: Vec<bool>,
     pub sleeping: bool,
-    still: u32,
+    pub(crate) still: u32,
     /// What it weighs in liquid, kg/m³: below [`WATER_DENSITY`] it
     /// floats, above it sinks (stone, the default, sinks). Does not
     /// change its mass.
@@ -71,6 +71,85 @@ pub struct Body {
     pub young: u8,
     /// Share of the body in liquid after the last step, 0 to 1.
     pub wet: f64,
+    /// Moved by the solver for joined things ([`crate::solver`]), which
+    /// knows its true balance and pushes both ways, instead of by
+    /// [`Self::step`].
+    pub exact: bool,
+    /// Its centre of mass from `pos`, in body axes.
+    pub com: DVec3,
+    /// What turns it: the inverse of its inertia about the centre of mass,
+    /// in body axes.
+    pub inv_turn: DMat3,
+    /// The entity's `pos` from the body's, in body axes: zero for a model,
+    /// whose `pos` is the centre of its box.
+    pub origin: DVec3,
+    pub friction: f64,
+    /// How much of a hard hit it springs back with, 0 to 1.
+    pub bounce: f64,
+    /// Times the usual pull (0 floats in the air).
+    pub gravity: f64,
+    /// Slowing by the air, per second.
+    pub drag: f64,
+    /// Steady pushes on it, by name.
+    pub pushes: Vec<Push>,
+    /// Its wheels and engine.
+    pub vehicle: Option<Box<crate::vehicle::Vehicle>>,
+    /// Where it touches things, kept from tick to tick so that what rests
+    /// stays at rest.
+    pub(crate) touches: Vec<crate::solver::Touch>,
+}
+
+/// A steady push on a body (`game.push`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Push {
+    pub name: String,
+    /// Newtons.
+    pub force: DVec3,
+    /// Newton metres.
+    pub torque: DVec3,
+    /// Where, metres from `pos` in body axes; none: the centre of mass.
+    pub at: Option<DVec3>,
+    /// `force` and `torque` turn with the body.
+    pub own: bool,
+    /// The tick it ends on.
+    pub until: Option<u64>,
+}
+
+/// Contact points of a body of the solver, and how far apart they are at
+/// the most, metres.
+const EXACT_POINTS: usize = 500;
+const EXACT_APART: f64 = 0.22;
+
+/// The centre of mass of a voxel grid (from the middle of its box), and the
+/// inverse of its inertia about that.
+fn balance(size: IVec3, solid: &[bool], vs: f64, mass: f64) -> (DVec3, DMat3) {
+    let half = size.as_dvec3() * 0.5;
+    let (mut n, mut sum, mut sq, mut mixed) = (0.0, DVec3::ZERO, DVec3::ZERO, DVec3::ZERO);
+    let mut i = 0;
+    for z in 0..size.z {
+        for y in 0..size.y {
+            for x in 0..size.x {
+                if solid[i] {
+                    let p = DVec3::new(x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5) - half;
+                    n += 1.0;
+                    sum += p;
+                    sq += p * p;
+                    mixed += DVec3::new(p.x * p.y, p.x * p.z, p.y * p.z);
+                }
+                i += 1;
+            }
+        }
+    }
+    let c = sum / n;
+    // A voxel's own share too, or a rod one voxel thick would spin freely.
+    let s = sq / n - c * c + DVec3::splat(1.0 / 12.0);
+    let (xy, xz, yz) = (mixed.x / n - c.x * c.y, mixed.y / n - c.x * c.z, mixed.z / n - c.y * c.z);
+    let turn = DMat3::from_cols(
+        DVec3::new(s.y + s.z, -xy, -xz),
+        DVec3::new(-xy, s.x + s.z, -yz),
+        DVec3::new(-xz, -yz, s.x + s.y),
+    );
+    (c * vs, (turn * (mass * vs * vs)).inverse())
 }
 
 /// The 26 directions whose farthest points approximate the hull.
@@ -178,6 +257,7 @@ impl Body {
         }
         let radius = points.iter().map(|p| p.length()).fold(0.0, f64::max);
         let mass = count as f64 * voxel_size.powi(3) * DENSITY;
+        let (com, inv_turn) = balance(size, &solid, voxel_size, mass);
         // A solid box of the same extent.
         let inertia = mass * (half.x * half.x + half.y * half.y + half.z * half.z) * 2.0 / 9.0;
         Some(Self {
@@ -199,7 +279,115 @@ impl Body {
             kin: 0,
             young: 0,
             wet: 0.0,
+            exact: false,
+            com,
+            inv_turn,
+            origin: DVec3::ZERO,
+            friction: FRICTION,
+            bounce: RESTITUTION,
+            gravity: 1.0,
+            drag: 0.0,
+            pushes: Vec::new(),
+            vehicle: None,
+            touches: Vec::new(),
         })
+    }
+
+    /// Hand it to the solver for joined things, with contact points close
+    /// enough together that no post slips between them.
+    pub fn make_exact(&mut self) {
+        if std::mem::replace(&mut self.exact, true) {
+            return;
+        }
+        let mut apart = (self.radius * 0.25).min(EXACT_APART).max(self.voxel_size);
+        loop {
+            let points = self.spread(apart);
+            if points.len() <= EXACT_POINTS {
+                self.points = points;
+                break;
+            }
+            apart *= 1.3;
+        }
+        self.radius = self.points.iter().map(|p| p.length()).fold(0.0, f64::max);
+    }
+
+    /// Corners of its surface about `apart` metres from each other, the
+    /// outermost of each neighbourhood.
+    fn spread(&self, apart: f64) -> Vec<DVec3> {
+        let half = self.size.as_dvec3() * self.voxel_size * 0.5;
+        let inset = self.voxel_size * 0.02;
+        let mut best: std::collections::BTreeMap<[i32; 3], (f64, DVec3)> = Default::default();
+        let around = [IVec3::X, IVec3::Y, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Y, IVec3::NEG_Z];
+        for z in 0..self.size.z {
+            for y in 0..self.size.y {
+                for x in 0..self.size.x {
+                    let v = IVec3::new(x, y, z);
+                    if !self.local_solid(v) || around.iter().all(|d| self.local_solid(v + *d)) {
+                        continue;
+                    }
+                    for c in 0..8 {
+                        let p = (v + IVec3::new(c & 1, (c >> 1) & 1, (c >> 2) & 1)).as_dvec3() * self.voxel_size - half;
+                        let p = p - p.signum() * inset;
+                        let cell = (p / apart).round().as_ivec3().to_array();
+                        let far = p.length_squared();
+                        let b = best.entry(cell).or_insert((far, p));
+                        if far > b.0 + 1e-12 {
+                            *b = (far, p);
+                        }
+                    }
+                }
+            }
+        }
+        best.into_values().map(|b| b.1).collect()
+    }
+
+    /// Make it weigh this much, kg; how it is spread stays.
+    pub fn set_mass(&mut self, kg: f64) {
+        let times = kg * self.inv_mass;
+        self.inv_mass = 1.0 / kg;
+        self.inv_inertia /= times;
+        self.inv_turn *= 1.0 / times;
+    }
+
+    /// A part of `whole` that goes on in its place: as heavy for its size,
+    /// moved in the same way.
+    pub fn like(&mut self, whole: &Body) {
+        let share = self.count() as f64 * self.voxel_size.powi(3) / (whole.count() as f64 * whole.voxel_size.powi(3)).max(1e-12);
+        self.set_mass((whole.mass() * share).max(1e-6));
+        (self.friction, self.bounce, self.gravity, self.drag) = (whole.friction, whole.bounce, whole.gravity, whole.drag);
+        if whole.exact {
+            self.make_exact();
+        }
+    }
+
+    /// The entity's `pos` for where the body is.
+    pub fn entity_pos(&self) -> DVec3 {
+        self.pos + self.rot * self.origin
+    }
+
+    /// Put it where its entity is, turned `rot`.
+    pub fn place(&mut self, entity: DVec3, rot: DQuat) {
+        self.rot = rot;
+        self.pos = entity - rot * self.origin;
+        self.touches.clear();
+        self.wake();
+    }
+
+    /// The speed of the point of it that is at `p` now.
+    pub fn speed_at(&self, p: DVec3) -> DVec3 {
+        self.vel + self.ang.cross(p - self.pos - self.rot * self.com)
+    }
+
+    /// Push it at a point of the world, kg·m/s: it turns too.
+    pub fn impulse_at(&mut self, j: DVec3, p: DVec3) {
+        if self.fixed {
+            return;
+        }
+        self.wake();
+        self.vel += j * self.inv_mass;
+        let r = p - self.pos - self.rot * self.com;
+        let own = self.rot.inverse() * r.cross(j);
+        self.ang += self.rot * (self.inv_turn * own);
     }
 
     pub fn mass(&self) -> f64 {
@@ -286,7 +474,7 @@ impl Body {
         self.local_solid(v)
     }
 
-    fn local_solid(&self, v: IVec3) -> bool {
+    pub(crate) fn local_solid(&self, v: IVec3) -> bool {
         v.cmpge(IVec3::ZERO).all() && v.cmplt(self.size).all() && self.solid[(v.x + self.size.x * (v.y + self.size.y * v.z)) as usize]
     }
 
@@ -302,6 +490,11 @@ impl Body {
     /// One tick against the world and other bodies (`others` are not
     /// moved here; pairs push each other through their own steps).
     pub fn step(&mut self, w: &mut dyn VoxelWorld, others: &[&Body], dt: f64) {
+        self.step_with(w, others, dt, BODY_GRAVITY);
+    }
+
+    /// [`Self::step`] with another pull, m/s².
+    pub fn step_with(&mut self, w: &mut dyn VoxelWorld, others: &[&Body], dt: f64, gravity: f64) {
         if self.sleeping || self.fixed {
             return;
         }
@@ -322,7 +515,7 @@ impl Body {
             .collect();
         self.young = self.young.saturating_sub(1);
         for _ in 0..SUBSTEPS {
-            self.vel.y -= BODY_GRAVITY * h;
+            self.vel.y -= gravity * h;
             // Liquid: lift by the share of the body in it, and drag.
             let mut in_liquid = u32::from(w.liquid((self.pos / vs).floor().as_ivec3()));
             for i in 0..self.points.len() {
@@ -331,7 +524,7 @@ impl Body {
             }
             self.wet = in_liquid as f64 / (self.points.len() + 1) as f64;
             if in_liquid > 0 {
-                self.vel.y += BODY_GRAVITY * (WATER_DENSITY / self.density.max(1.0)) * self.wet * h;
+                self.vel.y += gravity * (WATER_DENSITY / self.density.max(1.0)) * self.wet * h;
                 let keep = 1.0 - (WATER_DRAG * self.wet * h).min(1.0);
                 self.vel *= keep;
                 self.ang *= keep;

@@ -1,0 +1,50 @@
+format = 1
+model = "7310f5b2e4d865c2fb325c6b2a8bc35f"
+size = [
+    12,
+    12,
+    5,
+]
+solid = 454
+description = "part of the model van"
+source = "part of assets/clay/van.clay"
+created = "2026-12-26T14:40:00Z"
+materials = [
+    [
+    423,
+    158,
+],
+    [
+    424,
+    131,
+],
+    [
+    436,
+    84,
+],
+    [
+    425,
+    38,
+],
+    [
+    429,
+    30,
+],
+    [
+    435,
+    10,
+],
+    [
+    336,
+    3,
+],
+]
+
+[fine]
+model = "ca24f23a9d641e063ce4ce5588f7d7d0"
+size = [
+    46,
+    46,
+    19,
+]
+detail = 4

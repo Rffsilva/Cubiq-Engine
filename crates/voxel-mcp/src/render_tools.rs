@@ -40,6 +40,18 @@ fn map_fov(size: f64) -> f64 {
     narrow.max(needed)
 }
 
+/// A map is put together from square pictures this wide, metres, so that
+/// each is taken from near enough to show roads and paths, which the
+/// coarse far-away world leaves out...
+const MAP_TILE_M: f64 = 100.0;
+/// ...but at most this many a side.
+const MAP_TILES: u32 = 4;
+
+/// Pictures a side of a map `size` metres across and `res` pixels wide.
+fn map_tiles(size: f64, res: u32) -> u32 {
+    ((size / MAP_TILE_M).ceil() as u32).clamp(1, MAP_TILES.min((res / MIN_SIZE).max(1)))
+}
+
 const INLINE_MAX: u32 = 1536;
 const MAX_SIZE: u32 = 2048;
 const MIN_SIZE: u32 = 64;
@@ -489,6 +501,28 @@ impl VoxelServer {
         self.render_world_views(ct, None, views).await
     }
 
+    /// A picture's background for screens: the open world from `view`, or
+    /// one colour, for which nothing is drawn and no graphics are needed.
+    pub(crate) async fn backdrop(
+        &self,
+        ct: CancellationToken,
+        view: ViewRequest,
+        plain: Option<[u8; 3]>,
+    ) -> ApiResult<(Image, PathBuf, PathBuf, RendererInfo)> {
+        if let Some(rgb) = plain {
+            let (root, dir) = self.session_call(|s| Ok((s.project_root()?, s.output_dir("renders")?))).await?;
+            let info = RendererInfo {
+                kind: "none (plain background)".into(),
+                gpu: String::new(),
+                backend: String::new(),
+                software: false,
+            };
+            return Ok((crate::image::blank(view.width, view.height, rgb), root, dir, info));
+        }
+        let (mut images, root, dir, info) = self.render_world_views(ct, None, vec![view]).await?;
+        Ok((images.remove(0), root, dir, info))
+    }
+
     /// Render views of `world`, or of the open world when None.
     pub(crate) async fn render_world_views(
         &self,
@@ -744,7 +778,12 @@ impl VoxelServer {
                 return Err(ApiError::invalid("size", "must be 8 to 2000 m"));
             }
             let res = size("resolution", a.resolution)?;
-            let fov = map_fov(a.size);
+            // Every tile shows whole pixels of the same size as the map's.
+            let n = map_tiles(a.size, res);
+            let px = res.div_ceil(n);
+            let metre = a.size / res as f64;
+            let across = px as f64 * metre;
+            let fov = map_fov(across);
             let ground: f64 = {
                 let pts = vec![[a.center[0], a.center[1]]];
                 let g = self
@@ -752,26 +791,42 @@ impl VoxelServer {
                     .await?;
                 g[0].height.unwrap_or(0.0)
             };
-            let h = (a.size * 0.5) / (fov.to_radians() * 0.5).tan();
-            let cam = CameraPose {
-                position: [a.center[0], ground + h, a.center[1] + 0.001],
-                yaw_deg: -90.0,
-                pitch_deg: -89.9,
-                fov_deg: fov as f32,
-            };
-            let (mut imgs, root, dir, info) = self
-                .render_views_inner(
-                    ct,
-                    vec![ViewRequest {
-                        camera: cam,
-                        width: res,
-                        height: res,
-                        view: a.view,
-                        frames: None,
-                    }],
-                )
-                .await?;
-            let mut img = imgs.remove(0);
+            let h = (across * 0.5) / (fov.to_radians() * 0.5).tan();
+            let first = [0, 1].map(|i| a.center[i] - a.size * 0.5 + across * 0.5);
+            let views: Vec<ViewRequest> = (0..n * n)
+                .map(|i| ViewRequest {
+                    camera: CameraPose {
+                        position: [
+                            first[0] + (i % n) as f64 * across,
+                            ground + h,
+                            first[1] + (i / n) as f64 * across + 0.001,
+                        ],
+                        yaw_deg: -90.0,
+                        pitch_deg: -89.9,
+                        fov_deg: fov as f32,
+                    },
+                    width: px,
+                    height: px,
+                    view: a.view,
+                    frames: None,
+                })
+                .collect();
+            let cameras = views.iter().map(|v| v.camera).collect();
+            // From so high up fog would hide the ground.
+            let mut world = self.session_call(|s| s.world_ref()).await?;
+            world.light.fog_m = 1.0e6;
+            world.light.fog_height = 0.0;
+            world.light.fog_sun = 0.0;
+            let (tiles, root, dir, info) = self.render_world_views(ct, Some(world), views).await?;
+            let mut img = im::blank(res, res, [0, 0, 0]);
+            for (i, t) in tiles.iter().enumerate() {
+                let (x0, y0) = (i as u32 % n * px, i as u32 / n * px);
+                let wide = (res.saturating_sub(x0)).min(px) as usize * 4;
+                for y in 0..px.min(res.saturating_sub(y0)) {
+                    let (from, to) = ((y * px * 4) as usize, (((y0 + y) * res + x0) * 4) as usize);
+                    img.rgba[to..to + wide].copy_from_slice(&t.rgba[from..from + wide]);
+                }
+            }
             if a.grid {
                 draw_grid(&mut img, a.center, a.size);
             }
@@ -782,7 +837,7 @@ impl VoxelServer {
                     path: rel(&root, &path),
                     width: res,
                     height: res,
-                    cameras: vec![cam],
+                    cameras,
                     renderer: info,
                     notes: vec![
                         format!(
@@ -793,7 +848,10 @@ impl VoxelServer {
                             a.center[1] + a.size / 2.0
                         ),
                         format!(
-                            "up is -z, right is +x; camera {h:.0} m above the ground, field of view {fov:.0} degrees: tall things look slightly larger than their footprint and lean out from the middle (perspective)"
+                            "up is -z, right is +x; {n} x {n} pictures from {h:.0} m above the ground, field of view {fov:.0} degrees: tall things look slightly larger than their footprint and lean out from the middle of their picture (perspective)"
+                        ),
+                        format!(
+                            "one pixel is {metre:.2} m, fog is left out; paths narrower than about two pixels may not show: use a smaller size for them"
                         ),
                     ],
                 },

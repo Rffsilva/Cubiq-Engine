@@ -1,0 +1,32 @@
+model van "a chunky delivery van"
+color paint #f5b21a
+color dark #2b2f38
+color glass #7fc4de
+color white #f4f1e6
+color lamp #fff3b0
+color hub #cfd3d8
+part body at=0,0.5,0
+  box at=-0.6,0.62,0 size=2.3,1.5,1.8 color=paint
+  box at=1.05,0.3,0 size=1.1,0.8,1.76 color=paint
+  box at=0.75,0.95,0 size=0.7,0.75,1.6 color=glass
+  box at=0.6,1.36,0 size=0.9,0.1,1.7 color=paint
+  box at=-0.6,0.62,0 size=1.4,0.5,1.84 color=white
+  box at=0,-0.12,0 size=3.4,0.14,1.5 color=dark
+  box at=1.58,0.3,0.6 size=0.08,0.2,0.3 color=lamp
+  box at=1.58,0.3,-0.6 size=0.08,0.2,0.3 color=lamp
+part wheel_fr on body at=1.05,-0.14,0.78
+  cyl 0,0,-0.13 0,0,0.13 r=0.36 color=dark
+  cyl 0,0,0.1 0,0,0.16 r=0.18 color=hub
+  box at=0,0,0.15 size=0.5,0.1,0.04 color=hub
+part wheel_fl on body at=1.05,-0.14,-0.78
+  cyl 0,0,-0.13 0,0,0.13 r=0.36 color=dark
+  cyl 0,0,-0.1 0,0,-0.16 r=0.18 color=hub
+  box at=0,0,-0.15 size=0.5,0.1,0.04 color=hub
+part wheel_rr on body at=-1.05,-0.14,0.78
+  cyl 0,0,-0.13 0,0,0.13 r=0.36 color=dark
+  cyl 0,0,0.1 0,0,0.16 r=0.18 color=hub
+  box at=0,0,0.15 size=0.5,0.1,0.04 color=hub
+part wheel_rl on body at=-1.05,-0.14,-0.78
+  cyl 0,0,-0.13 0,0,0.13 r=0.36 color=dark
+  cyl 0,0,-0.1 0,0,-0.16 r=0.18 color=hub
+  box at=0,0,-0.15 size=0.5,0.1,0.04 color=hub

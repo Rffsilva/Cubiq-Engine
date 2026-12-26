@@ -201,6 +201,8 @@ with scenes (see "Describe a world and write whole levels as scenes").
 - After thousands of edits (`world_info` says so), `world_compact` makes
   the world fast to load and stream again. It changes no voxel, but undo
   history and checkpoints before it are gone, so finish undoing first.
+- A setting a tool does not have is refused before anything happens, and
+  the answer names the one it takes instead; nothing is ignored in silence.
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
 
@@ -1368,7 +1370,8 @@ its own copy.
   same for everyone.
 - Physics: when a dig leaves a piece of the world with nothing holding it
   up, the piece breaks off and falls as a `debris` entity (scripts get a
-  `break` event; `game.impulse` shoves debris). A big piece falls up to
+  `break` event; `game.impulse` shoves debris). Doors, ropes, cars and
+  ragdolls: see "Joints, vehicles and ragdolls". A big piece falls up to
   half a second after the cut: step 15 ticks before you look for it.
   Check a build with
   `world_loose_pieces` around it: floating parts show up there. Pieces
@@ -1980,7 +1983,9 @@ place. Both ways can be mixed in one game.
   draws the screen over the world and warns about elements off the
   screen, overlapping buttons, text too wide for its box and values
   that are used but not given. Pass `aspects: [[1080,1080],[2560,1080]]`
-  to check square and very wide screens too.
+  to check square and very wide screens too, and `plain: true` to leave
+  the world out: done at once, also without a graphics card
+  (`glass_preview` has it as well).
 - Scripts: `game.ui(player, name)` shows it, `game.ui_set(player, key,
   value)` sets values (nil removes), and `game.on("ui_click", function(p,
   button, screen) ... end)` hears button clicks. Up to 1024 values per
@@ -2305,9 +2310,9 @@ pins are the record of what changed and why.
 - `render_views`: four or eight views around a target in one contact
   sheet. The fastest way to check something from every side.
 - `render_map`: top-down map with a coordinate grid and scale bar, for
-  layouts, paths and spacing. Up to 2000 m across: big areas use a wider
-  lens so the camera stays within 1.5 km of the ground (higher, the
-  renderer had nothing loaded below it and the picture came back blank).
+  layouts, paths and spacing, without the world's fog. Up to 2000 m
+  across; put together from up to 16 pictures, so roads show on maps of
+  a few hundred metres. For narrow paths ask for a smaller size.
 - `pixel_pick`: what is at a pixel of a picture (pass the camera and size
   you rendered with). Turns "the gap on the left" into coordinates.
 - `image_compare`: difference between two saved pictures.
@@ -2666,6 +2671,43 @@ digging have power 10.
 - To see it: start a game with `play_start`, strike from a script or as a
   player, and look with `play_view`. `play_observe` says which things near
   you can break, how far they are cracked, and "you broke the barrel".
+
+## Joints, vehicles and ragdolls
+
+Things can have weight, hang on hinges and ropes, drive and go limp. Do
+not move doors, bridges or cars by hand each tick: give them a body and
+let physics do it, then they push, tip over and stop at walls by
+themselves.
+- In a level, by properties of an entity (`entity_place`, `entity_update`):
+  a door is `{"body": {"mass": 40}, "joints": {"kind": "hinge", "at":
+  [-0.5, 0, 0], "limits": [0, 100]}}`, a car `{"vehicle": {"top_speed":
+  15}}`. Joint places are metres from the entity's foot in its own frame (x
+  forward, y up, z right); `"with": "name"` joins it to another entity.
+- In scripts: `game.set_body`, `game.joint` (hinge, ball, fixed, slider,
+  rope, spring; with motors), `game.push`, `game.set_vehicle`,
+  `game.sit`, `game.drive`, `game.limp`. See "Physics: bodies, joints,
+  vehicles, limp figures" in the script reference. Every number has a
+  usual value and can be changed.
+- `physics_test` tries it without a game: it puts `things` into a copy of
+  the world, runs `script`, and tells where each went, whether it tipped
+  over, how hard it hit and how far each joint turned. Read `errors`
+  first: a wrong field in `body` or `joints` is told there. `hardest_pull`
+  of a joint is what to choose its `strength` by.
+- A car from words: `model_write` with a part for each wheel, called
+  `wheel_fl`, `wheel_fr`, `wheel_rl`, `wheel_rr` (their round side facing
+  z), and the front towards +x; then the property `"vehicle": true`. An
+  arrow floating over it goes into `"body": {"without": ["arrow"]}`.
+  It tips over too easily: lower `roll` or `grip`, or `body.centre`
+  lower. It slides: raise `grip`. It drives through people: handle
+  `"run_into"`.
+- Bots drive: seat one with `game.sit` (a script on `interact` does), then
+  `play_step` with `toward` drives there, turns round when it must and
+  stops; `move` drives that way of the world. `play_observe` says "drives
+  van", "hinge 'lid' at 45 degrees", "lies limp"; `play_state` has the
+  same under `physics`. Events for `play_expect`: `impact`, `run_into`,
+  `joint_broke`, `got_up`.
+- `examples/demos/contraptions` has one of each: a door, a drawbridge, a
+  crane, a seesaw, a van to drive, a raft and people to knock down.
 
 ## Taking a city apart
 

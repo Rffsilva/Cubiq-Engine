@@ -188,6 +188,22 @@ impl Session {
                 }
                 continue;
             }
+            if let Some(d) = f.drawn {
+                let turn = DQuat::from_rotation_y(-f.yaw.to_radians());
+                let turn = f.rot.map_or(turn, |q| DQuat::from_array(q).normalize());
+                for x in super::act::moving(d, f.pos, turn, f.scale) {
+                    if let Some((key, m, vs)) = model(&x.model) {
+                        out.push(SceneObject {
+                            key,
+                            model: m,
+                            position: x.position,
+                            rotation: x.rotation,
+                            voxel_size: vs * x.scale,
+                            warp: x.warp,
+                        });
+                    }
+                }
+            }
             if let Some(r) = f.rig {
                 let look = f.drawn.map(|d| (&d.model, &d.parts));
                 let Some(rig) = rigs.entry((r, look)).or_insert_with(|| self.rig_drawn(r, f.drawn).ok()) else {

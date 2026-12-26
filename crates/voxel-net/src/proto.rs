@@ -813,6 +813,9 @@ impl EntityView {
                 *c = (*c * 10000.0).round() / 10000.0;
             }
         }
+        if let Some(d) = &mut self.drawn {
+            d.round();
+        }
         if let Some(f) = &mut self.flight {
             for c in f.v.iter_mut() {
                 *c = (*c * 100.0).round() / 100.0;

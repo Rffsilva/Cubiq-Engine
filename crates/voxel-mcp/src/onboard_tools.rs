@@ -83,6 +83,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "breaking_",
             "break_test",
             "collapse_test",
+            "physics_test",
         ],
     ),
     (
@@ -559,6 +560,92 @@ fn type_of(schema: &Value) -> String {
     "any".into()
 }
 
+/// Lines of types a tool's help shows at most.
+const TYPE_LINES: usize = 90;
+
+/// The types a tool's inputs name, nearest first until the help is long
+/// enough: their settings in words, so nobody has to guess what goes in.
+fn types_in(schema: &Value) -> BTreeMap<String, Vec<String>> {
+    fn refs(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                for (k, x) in o {
+                    match (k.as_str(), x) {
+                        ("$ref", Value::String(r)) => out.extend(r.strip_prefix("#/$defs/").map(str::to_string)),
+                        ("$defs", _) => {}
+                        _ => refs(x, out),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| refs(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = BTreeMap::new();
+    let mut lines = 0;
+    let mut next = Vec::new();
+    refs(schema, &mut next);
+    let mut queue: std::collections::VecDeque<String> = next.into();
+    while let Some(name) = queue.pop_front() {
+        let Some(def) = schema.pointer(&format!("/$defs/{name}")) else {
+            continue;
+        };
+        if out.contains_key(&name) {
+            continue;
+        }
+        let says = type_lines(def);
+        if says.is_empty() || lines + says.len() > TYPE_LINES {
+            continue;
+        }
+        lines += says.len();
+        out.insert(name, says);
+        let mut inner = Vec::new();
+        refs(def, &mut inner);
+        queue.extend(inner);
+    }
+    out
+}
+
+fn type_lines(def: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(p) = def.get("properties").and_then(Value::as_object) {
+        for (k, v) in p {
+            let about = first_sentence(v.get("description").and_then(Value::as_str).unwrap_or(""), 110);
+            let sep = if about.is_empty() { "" } else { ": " };
+            out.push(format!("{k} ({}){sep}{about}", type_of(v)));
+        }
+    }
+    if let Some(e) = def.get("enum").and_then(Value::as_array) {
+        out.push(format!(
+            "one of {}",
+            e.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    for key in ["oneOf", "anyOf"] {
+        for way in def.get(key).and_then(Value::as_array).into_iter().flatten() {
+            if let Some(c) = way.get("const").and_then(Value::as_str) {
+                out.push(format!("\"{c}\""));
+            } else if let Some(p) = way.get("properties").and_then(Value::as_object) {
+                let tag: Vec<String> = p
+                    .iter()
+                    .filter_map(|(k, v)| Some(format!("{k} = {}", v.get("const")?.as_str()?)))
+                    .collect();
+                let rest: Vec<&str> = p
+                    .iter()
+                    .filter(|(_, v)| v.get("const").is_none())
+                    .map(|(k, _)| k.as_str())
+                    .collect();
+                out.push(match (tag.is_empty(), rest.is_empty()) {
+                    (true, _) => rest.join(", "),
+                    (false, true) => tag.join(", "),
+                    _ => format!("{}: {}", tag.join(", "), rest.join(", ")),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// A value of the right shape for an input with no example: required
 /// fields of objects filled in (following `$ref`s into `root`), fixed-size
 /// number arrays as zeros (`[0, 0, 0]` for a point), one item in a list.
@@ -957,6 +1044,10 @@ pub struct ToolDetail {
     pub read_only: bool,
     pub destructive: bool,
     pub inputs: Vec<InputLine>,
+    /// What the types named in `inputs` hold, by name: one line per
+    /// setting, or per way to fill it in ("op = stamp: prefab, at, ...").
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub types: BTreeMap<String, Vec<String>>,
     /// A call to start from (from the description's example when it has
     /// one, otherwise the required inputs with placeholders).
     pub example: Value,
@@ -1316,6 +1407,7 @@ impl VoxelServer {
                 read_only: ann.and_then(|a| a.read_only_hint).unwrap_or(false),
                 destructive: ann.and_then(|a| a.destructive_hint).unwrap_or(false) && !ann.and_then(|a| a.read_only_hint).unwrap_or(false),
                 inputs,
+                types: types_in(&schema),
                 related,
             }),
             guide: vec![],

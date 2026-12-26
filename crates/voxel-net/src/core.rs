@@ -1599,7 +1599,10 @@ impl ServerCore {
         events.extend(self.sim.step(&mut self.world));
         self.event_sounds(&events);
         self.projectile_hits(&events);
-        self.access(|a| a.tend_breakables(&events));
+        self.access(|a| {
+            a.tend_bodies();
+            a.tend_breakables(&events);
+        });
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
         let mut boxes: Vec<(DVec3, DVec3, bool)> = self
