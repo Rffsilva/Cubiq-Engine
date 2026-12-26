@@ -1,0 +1,64 @@
+model nightstand "a carved walnut nightstand with two drawers and brass handles"
+output smooth size=2048
+style plain patina=0.35
+color walnut #744426 rough=0.42
+color front #7c4a2a surface=wood run=right size=0.013 lines=#5b341c rough=0.36
+color frame #6d3f23 surface=wood size=0.012 rough=0.42
+color boards #6a4128 surface=wood run=up size=0.012 rough=0.6
+color top #744527 surface=wood run=right size=0.026 lines=#623820 rough=0.32
+color side #6d4024 surface=wood run=up size=0.012 lines=#573119 rough=0.42
+color string #b5834a rough=0.4
+color dark #22120a rough=0.8
+color brass #b98d45 rough=0.3 metal=1
+color hole #15100a rough=0.9
+
+part case
+  real classicnightstand height=0.62 color=walnut keep=0.2
+  // the space behind the drawers, and the ground behind the carved apron
+  box size=0.28,0.40,0.388 at=0.000,0.39,0 color=dark
+  box size=0.012,0.05,0.38 at=0.150,0.140,0 color=walnut
+  ball size=0.012,0.011,0.015 at=0.168,0.141,0.0195 pair color=walnut
+  // a quieter grain on the big faces, and a thin light string let into the top
+  paint box size=0.34,0.012,0.46 at=0,0.620,0 color=top
+  paint box size=0.233,0.36,0.10 at=-0.020,0.40,0.215 pair color=side
+  line -0.140,0.62,-0.200 0.140,0.62,-0.200 0.140,0.62,0.200 -0.140,0.62,0.200 straight closed width=0.005 color=string
+  // rails between the drawers
+  box size=0.030,0.012,0.384 at=0.143,0.388,0 round=0.002 color=frame
+  box size=0.030,0.020,0.384 at=0.143,0.588,0 round=0.002 color=frame
+  box size=0.030,0.012,0.384 at=0.143,0.193,0 round=0.002 color=frame
+
+// a framed back with upright boards
+part back on case at=-0.168,0.390,0
+  box size=0.006,0.386,0.110 at=-0.001,0,-0.112+i*0.112 copies=3 round=0.0025 color=boards
+  box size=0.014,0.390,0.036 at=-0.002,0,0.186 pair round=0.002 color=frame
+  box size=0.014,0.036,0.340 at=-0.002,0.177,0 round=0.002 color=frame
+  box size=0.014,0.036,0.340 at=-0.002,-0.177,0 round=0.002 color=frame
+
+def bail
+  // back plate of an old brass handle, its two posts and the hanging bow
+  plate -0.048,0.000 -0.045,0.009 -0.036,0.006 -0.030,0.010 -0.022,0.009 -0.014,0.015 -0.006,0.014 0,0.021 \
+    0.006,0.014 0.014,0.015 0.022,0.009 0.030,0.010 0.036,0.006 0.045,0.009 0.048,0 \
+    0.045,-0.009 0.036,-0.006 0.030,-0.010 0.022,-0.007 0.014,-0.012 0.006,-0.010 0,-0.016 \
+    -0.006,-0.010 -0.014,-0.012 -0.022,-0.007 -0.030,-0.010 -0.036,-0.006 -0.045,-0.009 \
+    plane=front thick=0.003 bevel=0.001 color=brass
+  cut ball size=0.006,0.0075,0.0045 at=0.001,0.002,0.0115 pair
+  cut ball size=0.006,0.007,0.0045 at=0.001,0.010,0
+  cyl r=0.006,0.004 height=0.012 aim=front at=0.006,0.001,0.030 round=0.001 pair color=brass
+  ball r=0.0052 at=0.013,0.001,0.030 pair color=brass
+  tube 0.012,0,-0.030 0.015,-0.012,-0.031 0.018,-0.022,-0.020 0.019,-0.021,-0.008 0.019,-0.023,0 0.019,-0.021,0.008 \
+    0.018,-0.022,0.020 0.015,-0.012,0.031 0.012,0,0.030 r=0.002,0.0022,0.0026,0.003,0.0042,0.003,0.0026,0.0022,0.002 color=brass
+end
+
+part drawer on case at=0.152,0.290,0 copies=2 step=0,0.196,0
+  box size=0.020,0.180,0.376 round=0.0025 color=front
+  // a moulded frame around a raised field with hollowed corners
+  cut box size=0.012,0.144,0.340 at=0.012,0,0 round=0.002
+  plate -0.162,0.052 -0.156,0.053 -0.150,0.057 -0.146,0.064 0.146,0.064 0.150,0.057 0.156,0.053 0.162,0.052 \
+    0.162,-0.052 0.156,-0.053 0.150,-0.057 0.146,-0.064 -0.146,-0.064 -0.150,-0.057 -0.156,-0.053 -0.162,-0.052 \
+    plane=front thick=0.012 at=0.004,0,0 bevel=0.004 color=front
+  use bail at=0.0107,-0.008,0 scale=1.2
+  plate 0,0.019 0.007,0.013 0.009,0.004 0.006,-0.006 0.008,-0.013 0,-0.021 -0.008,-0.013 -0.006,-0.006 -0.009,0.004 -0.007,0.013 \
+    plane=front thick=0.0026 at=0.0107,0.038,0 bevel=0.0008 smooth color=brass
+  ball size=0.004,0.0045,0.0045 at=0.0116,0.0405,0 color=hole
+  box size=0.004,0.008,0.0022 at=0.0116,0.0365,0 color=hole
+meant drawer=2

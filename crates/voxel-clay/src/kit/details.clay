@@ -1,0 +1,115 @@
+// Small parts that make a big one look made: they stand on a flat side, face
+// front, and go anywhere with at= and turn=.
+
+def rivets "a row of rivets along the right-left way, facing front" wide=0.3 n=8 r=0.006 color=rivet
+  color rivet #8c9096 rough=0.4 metal=0.9
+  ball size=r*1.1,r*2,r*2 at=0,0,-wide/2+wide*i/(n-1) copies=n color=color
+end
+
+def hatch "a hatch with a hinge, a handle and bolts, facing front" wide=0.4 height=0.3 thick=0.02 color=hatch_paint steel=hatch_steel
+  color hatch_paint #6b7059 rough=0.55
+  color hatch_steel #5a5d61 rough=0.4 metal=0.8
+  let u = min(wide,height)
+  box size=thick*0.6,height,wide at=thick*0.3,0,0 round=thick*0.15 color=color
+  box size=thick,height-u*0.12,wide-u*0.12 at=thick*0.5,0,0 round=thick*0.2 color=color
+  cyl r=u*0.022 height=wide*0.16 at=thick*0.9,height/2,wide*0.25 aim=right pair color=steel
+  tube thick*0.8,-height*0.3,-u*0.12 thick*0.8+u*0.09,-height*0.3,-u*0.1 thick*0.8+u*0.09,-height*0.3,u*0.1 thick*0.8,-height*0.3,u*0.12 r=u*0.016 straight round=u*0.03 color=steel
+  ball size=u*0.02,u*0.045,u*0.045 at=thick,(height/2-u*0.1)*pick(i,1,1,-1,-1),(wide/2-u*0.1)*pick(i,1,-1,1,-1) copies=4 color=steel
+end
+
+def vent "a vent with slanted slats in a frame, facing front" wide=0.3 height=0.2 n=6 deep=0.02 color=vent_paint dark=vent_dark
+  color vent_paint #6b6f73 rough=0.5
+  color vent_dark #17181a rough=0.8
+  let rim = min(wide,height)*0.07
+  box size=deep*0.3,height,wide at=deep*0.15,0,0 color=dark
+  box size=deep,rim,wide at=deep/2,(height-rim)/2*pick(i,1,-1),0 copies=2 round=rim*0.15 color=color
+  box size=deep,height,rim at=deep/2,0,(wide-rim)/2 pair round=rim*0.15 color=color
+  box size=deep*1.1,(height-2*rim)/n*0.28,wide-2*rim at=deep*0.55,-(height-2*rim)/2+(height-2*rim)*(i+0.5)/n,0 turn=-35,0,0 copies=n color=color
+end
+
+def latch "a toggle latch, facing front" size=0.06 color=latch_steel
+  color latch_steel #9a9da1 rough=0.35 metal=0.9
+  let s = size
+  box size=s*0.12,s*0.45,s*0.5 at=s*0.06,-s*0.25,0 round=s*0.03 color=color
+  box size=s*0.2,s*0.55,s*0.26 at=s*0.16,-s*0.12,0 round=s*0.05 color=color
+  box size=s*0.12,s*0.22,s*0.42 at=s*0.06,s*0.36,0 round=s*0.03 color=color
+  ring r=s*0.17 thick=s*0.035 at=s*0.14,s*0.24,0 aim=front color=color
+end
+
+def pull "a drawer pull or a grab handle, a bar on two feet, facing front" wide=0.12 out=0.03 r=0.005 color=pull_metal
+  color pull_metal #b08a4a rough=0.3 metal=1
+  tube 0,0,-wide/2 out,0,-wide/2 out,0,wide/2 0,0,wide/2 r=r straight round=out*0.5 color=color
+  cyl r=r*2 height=r at=r*0.5,0,wide/2 aim=front pair color=color
+end
+
+def knob "a turned knob on its plate, facing front" r=0.016 color=pull_metal
+  color pull_metal #b08a4a rough=0.3 metal=1
+  part turned at=0,0,0 turn=90,0,0
+    lathe 0,0 r*1.15,0 r*1.15,r*0.1 r*0.85,r*0.2 r*0.4,r*0.32 r*0.36,r*0.75 r*0.8,r*1.05 r,r*1.35 r*0.88,r*1.7 r*0.45,r*1.88 0,r*1.92 color=color
+end
+
+def lamp_round "a head lamp: glass over a bright bowl in a ring, facing front" r=0.08 ring=lamp_ring glass=lamp_glass
+  color lamp_ring #c9ccd0 rough=0.12 metal=1
+  color lamp_glass #eef4f7 rough=0.05 clear=0.6
+  color lamp_bowl #dfe3e6 rough=0.12 metal=1
+  color lamp_bulb #fff3cf glow=0.7
+  cyl r=r height=r*0.5 at=0,0,0 aim=front color=ring
+  cut ball size=r*1.1,r*1.76,r*1.76 at=r*0.3,0,0 color=lamp_bowl
+  ball size=r*0.3 at=r*0.02,0,0 color=lamp_bulb
+  part pane at=0,0,0
+    ball size=r*0.3,r*1.8,r*1.8 at=r*0.22,0,0 color=glass
+end
+
+def key_band "a carved band of square spirals (a Greek or Aztec key), facing front; `ends` meet when several stand side by side" wide=0.4 height=0.06 n=5 deep=0.01 color=stone
+  color stone #8d8778 rough=0.85
+  let w = wide/n
+  let h = height
+  let t = h*0.13
+  box size=deep,t,wide at=deep/2,(h-t)/2*pick(i,1,-1),0 copies=2 color=color
+  for k 0..n-1
+    let z = -wide/2+w*(k+0.5)
+    tube 0,-h*0.36,z-w*0.42 0,h*0.24,z-w*0.42 0,h*0.24,z+w*0.26 0,-h*0.2,z+w*0.26 0,-h*0.2,z-w*0.14 0,h*0.03,z-w*0.14 r=t*0.5xdeep straight flat wide=up color=color
+  end
+end
+
+def glyph "a carved square sign, no two alike by seed, facing front: for temples, idols, runes and old doors" size=0.1 deep=0.012 seed=1 color=stone
+  color stone #8d8778 rough=0.85
+  let s = size
+  let a = floor(rnd(seed)*4)
+  let b = floor(rnd(seed+31)*3)
+  box size=deep*0.5,s,s at=deep*0.25,0,0 round=deep*0.2 color=color
+  box size=deep,s*0.09,s at=deep*0.5,s*0.455*pick(i,1,-1),0 copies=2 round=deep*0.2 color=color
+  box size=deep,s,s*0.09 at=deep*0.5,0,s*0.455 pair round=deep*0.2 color=color
+  if a==0
+    ring r=s*0.2 thick=s*0.05 at=deep*0.5,s*0.08,0 aim=front color=color
+    ball size=deep*2,s*0.14,s*0.14 at=deep*0.5,s*0.08,0 color=color
+  end
+  if a==1
+    ball size=deep*2,s*0.2,s*0.2 at=deep*0.5,s*0.1,s*0.16 pair color=color
+    box size=deep*1.6,s*0.24,s*0.1 at=deep*0.6,-s*0.02,0 round=deep*0.2 color=color
+  end
+  if a==2
+    tube deep*0.5,-s*0.05,-s*0.3 deep*0.5,s*0.28,-s*0.3 deep*0.5,s*0.28,s*0.28 deep*0.5,0,s*0.28 deep*0.5,0,-s*0.08 deep*0.5,s*0.14,-s*0.08 r=s*0.045 straight color=color
+  end
+  if a==3
+    box size=deep*1.6,s*0.1,s*(0.68-0.18*i) at=deep*0.6,-s*0.02+s*0.13*i,0 copies=3 round=deep*0.2 color=color
+  end
+  if b==0
+    box size=deep*1.6,s*0.18,s*0.1 at=deep*0.6,-s*0.28,-s*0.27+s*0.18*i copies=4 round=deep*0.2 color=color
+  end
+  if b==1
+    ball size=deep*1.8,s*0.13,s*0.13 at=deep*0.5,-s*0.28,-s*0.24+s*0.24*i copies=3 color=color
+  end
+  if b==2
+    box size=deep*1.6,s*0.08,s*0.66 at=deep*0.6,-s*0.2-s*0.14*i,0 copies=2 round=deep*0.2 color=color
+  end
+end
+
+def panel "a panel line round a door or cover with a screw in each corner, facing front" wide=0.4 height=0.5 r=0.004 color=rivet dark=panel_gap
+  color rivet #8c9096 rough=0.4 metal=0.9
+  color panel_gap #1b1c1d rough=0.9
+  let g = min(wide,height)*0.012
+  box size=g*0.8,g,wide at=0,(height-g)/2*pick(i,1,-1),0 copies=2 color=dark
+  box size=g*0.8,height,g at=0,0,(wide-g)/2 pair color=dark
+  ball size=r,r*2.4,r*2.4 at=r*0.2,(height/2-r*4)*pick(i,1,1,-1,-1),(wide/2-r*4)*pick(i,1,-1,1,-1) copies=4 color=color
+end

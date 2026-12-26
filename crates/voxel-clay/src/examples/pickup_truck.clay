@@ -1,0 +1,207 @@
+model pickup "a red pickup truck, a square-cut single cab of the late seventies"
+style realistic patina=0
+output smooth size=4096 faces=100000
+meant wheel=4 door=2 mirror=2
+color paint #b01217 rough=0.1
+color chrome #a4a9af to=#bcc1c6 along=up rough=0.14 metal=0.8
+color bright #a2a7ac rough=0.25 metal=0.8
+color black #17181a rough=0.6
+color dark #0d0e0f rough=0.8
+color rubber #202123 rough=0.85
+color glass #33424a clear=0.55 rough=0.04
+color lens #b9c6cf rough=0.05
+color lamp #fbfdff rough=0.05 glow=0.35
+color amber #ef8412 rough=0.12
+color tail #b30d14 rough=0.1
+color seat #7d5f41 rough=0.55
+color silver #c3c7cb rough=0.3 metal=0.4
+color oak #a9763f surface=wood rough=0.5
+color cream #efe2c4 rough=0.3
+color white #f1efe6 rough=0.4
+let xa = 1.76
+let xb = -1.46
+let r = 0.39
+let wa = 0.475
+
+part body at=0,0,0 detail=1.6
+  // wings, bonnet and doors in one: crisp flanks with a shoulder
+  loft 2.58,0,0 0,0.60 0.88,0.60 0.945,0.63 0.965,0.80 0.965,0.86 0.935,0.90 0.92,1.0 0.89,1.025 0.62,1.03 0.58,1.045 0,1.05 \
+    2.55,0,0 0,0.58 0.90,0.58 0.96,0.61 0.982,0.80 0.982,0.86 0.95,0.905 0.935,1.02 0.905,1.045 0.64,1.05 0.60,1.066 0,1.072 \
+    1.76,0,0 0,0.50 0.90,0.50 0.965,0.53 0.99,0.81 0.99,0.87 0.956,0.915 0.94,1.075 0.91,1.10 0.66,1.105 0.62,1.125 0,1.135 \
+    0.95,0,0 0,0.44 0.90,0.44 0.965,0.48 0.99,0.82 0.99,0.88 0.956,0.925 0.94,1.11 0.91,1.135 0.68,1.14 0.64,1.16 0,1.17 \
+    -0.62,0,0 0,0.44 0.90,0.44 0.965,0.48 0.99,0.83 0.99,0.89 0.956,0.935 0.94,1.13 0.91,1.15 0.68,1.155 0.64,1.16 0,1.17 \
+    mirror plane=front taut round=0.012 color=paint
+  // the cab
+  loft 0,1.10,0 1.02,0 0.97,0.6 0.84,0.90 -0.58,0.90 -0.62,0.86 -0.62,0 \
+    0,1.72,0 0.52,0 0.48,0.52 0.38,0.755 -0.50,0.755 -0.56,0.70 -0.56,0 \
+    0,1.745,0 0.50,0 0.46,0.515 0.362,0.748 -0.493,0.748 -0.552,0.692 -0.552,0 \
+    0,1.768,0 0.46,0 0.42,0.49 0.33,0.722 -0.472,0.722 -0.53,0.67 -0.53,0 \
+    0,1.786,0 0.40,0 0.36,0.45 0.28,0.67 -0.43,0.67 -0.485,0.62 -0.485,0 \
+    0,1.80,0 0.28,0 0.25,0.36 0.19,0.54 -0.33,0.54 -0.38,0.50 -0.38,0 \
+    0,1.808,0 0.10,0 0.09,0.18 0.07,0.26 -0.17,0.26 -0.2,0.24 -0.2,0 mirror plane=top straight round=0,0.12,0.03,0.03,0.03,0 color=paint
+  // hollow inside
+  cut loft 0,0.62,0 0.80,0 0.80,0.56 0.80,0.84 -0.52,0.84 -0.54,0.80 -0.54,0 \
+    0,1.12,0 0.92,0 0.87,0.54 0.72,0.79 -0.52,0.84 -0.54,0.80 -0.54,0 \
+    0,1.70,0 0.44,0 0.40,0.46 0.25,0.66 -0.44,0.69 -0.48,0.64 -0.48,0 \
+    0,1.755,0 0.36,0 0.32,0.38 0.19,0.57 -0.38,0.60 -0.42,0.56 -0.42,0 mirror plane=top taut color=black
+  // windows
+  cut hull 1.25,1.20,-0.775 1.25,1.20,0.775 1.25,1.705,-0.635 1.25,1.705,0.635 0.62,1.20,-0.775 0.62,1.20,0.775 0.36,1.705,-0.635 0.36,1.705,0.635 round=0.02 color=paint
+  cut plate 0.65,1.185 0.31,1.665 -0.40,1.665 -0.45,1.60 -0.47,1.185 plane=side thick=0.5 at=0,0,0.88 round=0.04 pair color=paint
+  cut hull -0.9,1.23,-0.68 -0.9,1.23,0.68 -0.9,1.60,-0.60 -0.9,1.60,0.60 -0.4,1.23,-0.68 -0.4,1.23,0.68 -0.4,1.60,-0.60 -0.4,1.60,0.60 round=0.03 color=paint
+  // engine room of the front wheels
+  cut cyl xa,r+0.02,0.60 xa,r+0.02,1.2 r=wa pair color=dark
+  // face
+  cut box size=0.14,0.265,1.76 at=2.58,0.862,0 color=dark
+  // gaps
+  seam 0.80,1.12,1 0.80,0.62,1 0.76,0.53,1 0.70,0.505,1 -0.44,0.505,1 -0.50,0.55,1 -0.51,0.62,1 -0.51,1.12,1 straight pair width=0.012
+  seam 0.98,1.16,0.655 1.76,1.11,0.645 2.48,1.07,0.62 straight pair width=0.011
+  seam 2.48,1.08,-0.62 2.48,1.08,0.62 straight width=0.011
+  seam 0.985,1.16,-0.65 1.0,1.17,0 0.985,1.16,0.65 width=0.012
+  line 1.05,1.17,0.34 1.8,1.13,0.32 2.5,1.075,0.30 width=0.045 by=0.016 pair
+  // lip of the arch, and the bright strip down the flank
+  line xa+0.49*cos(-14+i*0),r+0.02+0.49*sin(-14),1 xa+0.49*cos(15),r+0.02+0.49*sin(15),1 xa+0.49*cos(45),r+0.02+0.49*sin(45),1 xa+0.49*cos(70),r+0.02+0.49*sin(70),1 xa,r+0.51,1 xa-0.49*cos(70),r+0.02+0.49*sin(70),1 xa-0.49*cos(45),r+0.02+0.49*sin(45),1 xa-0.49*cos(15),r+0.02+0.49*sin(15),1 xa-0.49*cos(14),r+0.02-0.49*sin(14),1 width=0.03 by=0.010 pair
+  line 2.50,0.965,1 1.76,0.985,1 0.95,1.0,1 -0.60,1.01,1 width=0.011 pair color=cream
+  inlay plate rect=0.17,0.05,0.008 plane=side at=2.42,0.73,1 pair color=amber by=0.006
+
+part bed at=0,0,0 detail=1.5
+  loft -0.655,0,0 0,0.50 0.90,0.44 0.965,0.48 0.99,0.83 0.99,0.89 0.956,0.935 0.94,1.13 0.91,1.15 0.68,1.15 0.64,1.15 0,1.15 \
+    -2.0,0,0 0,0.50 0.90,0.47 0.965,0.50 0.99,0.83 0.99,0.89 0.956,0.935 0.94,1.13 0.91,1.15 0.68,1.15 0.64,1.15 0,1.15 \
+    -2.64,0,0 0,0.52 0.90,0.52 0.96,0.55 0.982,0.83 0.982,0.89 0.95,0.935 0.935,1.13 0.905,1.15 0.68,1.15 0.64,1.15 0,1.15 \
+    mirror plane=front taut round=0.012 color=paint
+  cut box size=1.86,0.8,1.62 at=-1.65,0.70,0 base color=paint
+  box size=0.94,0.30,0.24 at=xb,0.69,0.71 base round=0.05 pair color=paint
+  cut cyl xb,r+0.02,0.62 xb,r+0.02,1.2 r=wa pair color=dark
+  // rolled rail, with holes for stakes
+  line -0.68,1.155,0.875 -2.62,1.155,0.875 straight pair width=0.11 by=0.012
+  cut box size=0.07,0.08,0.045 at=pick(i,-0.80,-1.60,-2.45),1.16,0.875 copies=3 pair color=dark
+  line -0.67,1.01,1 -2.62,1.01,1 straight width=0.011 pair color=cream
+  // tailgate: gaps, a pressed field, letters
+  seam -2.64,1.16,0.80 -2.64,0.60,0.80 -2.64,0.60,-0.80 -2.64,1.16,-0.80 straight width=0.013
+  inlay plate rect=1.40,0.27,0.03 plane=front at=-2.64,0.85,0 by=-0.012 color=paint
+  // lamps at the corners
+  inlay plate rect=0.115,0.36,0.012 plane=front at=-2.64,0.85,0.885 pair color=chrome by=0.006
+  inlay plate rect=0.088,0.13,0.008 plane=front at=-2.64,0.952,0.885 pair color=tail by=0.016
+  inlay plate rect=0.088,0.085,0.008 plane=front at=-2.64,0.838,0.885 pair color=amber by=0.016
+  inlay plate rect=0.088,0.085,0.008 plane=front at=-2.64,0.737,0.885 pair color=lens by=0.016
+  line xb+0.49*cos(14),r+0.02-0.49*sin(14),1 xb+0.49*cos(15),r+0.02+0.49*sin(15),1 xb+0.49*cos(45),r+0.02+0.49*sin(45),1 xb+0.49*cos(70),r+0.02+0.49*sin(70),1 xb,r+0.51,1 xb-0.49*cos(70),r+0.02+0.49*sin(70),1 xb-0.49*cos(45),r+0.02+0.49*sin(45),1 xb-0.49*cos(15),r+0.02+0.49*sin(15),1 xb-0.49*cos(14),r+0.02-0.49*sin(14),1 width=0.03 by=0.010 pair
+  // fuel flap
+  seam -0.80,1.06,-1 -0.98,1.06,-1 -0.98,0.955,-1 -0.80,0.955,-1 closed straight width=0.009
+  inlay plate rect=0.13,0.045,0.008 plane=side at=-2.50,0.70,1 pair color=tail by=0.006
+part floor on bed at=0,0,0
+  box size=1.84,0.03,0.185 at=-1.65,0.715,-0.70+0.2*i copies=8 round=0.004 color=oak
+  box size=1.84,0.012,0.022 at=-1.65,0.732,-0.60+0.2*i copies=7 round=0.004 color=bright
+part latch on bed at=-2.645,1.055,0
+  box size=0.02,0.055,0.20 round=0.008 color=chrome
+  box size=0.03,0.022,0.15 at=-0.008,0.006,0 round=0.008 color=black
+part name on bed at=-2.632,0.85,0
+  text "HIGHLAND" height=0.085 width=0.98 space=0.5 bold=0.2 thick=0.012 face=back color=silver
+
+part strip on body at=0,0,0 pair
+  box size=0.36,0.022,0.02 at=2.37,0.655,0.972 round=0.006 color=chrome
+  box size=1.76,0.022,0.02 at=0.36,0.655,0.985 round=0.006 color=chrome
+  box size=0.24,0.022,0.02 at=-0.79,0.655,0.985 round=0.006 color=chrome
+  box size=0.60,0.022,0.02 at=-2.31,0.655,0.978 round=0.006 color=chrome
+part gutter on body at=0,0,0 pair
+  tube 0.42,1.70,0.762 0.34,1.728,0.758 -0.46,1.728,0.758 -0.55,1.68,0.768 r=0.009 color=chrome round=0.02 straight
+  tube 0.42,1.19,0.883 0.42,1.50,0.803 r=0.011 color=black
+
+part pane on body at=0,0,0 detail=1.5
+  fin 0.790,1.18,-0.82 0.872,1.18,-0.58 0.925,1.18,0 0.872,1.18,0.58 0.790,1.18,0.82 to 0.375,1.72,-0.67 0.445,1.72,-0.50 0.495,1.72,0 0.445,1.72,0.50 0.375,1.72,0.67 thick=0.008 color=glass
+  hull -0.590,1.20,-0.70 -0.590,1.20,0.70 -0.582,1.20,-0.70 -0.582,1.20,0.70 -0.555,1.63,-0.62 -0.555,1.63,0.62 -0.547,1.63,-0.62 -0.547,1.63,0.62 color=glass
+part sidepane on body at=0,0,0 pair detail=1.5
+  hull 0.77,1.17,0.868 -0.49,1.17,0.868 0.37,1.69,0.748 -0.42,1.69,0.748 0.77,1.17,0.860 -0.49,1.17,0.860 0.37,1.69,0.740 -0.42,1.69,0.740 color=glass
+
+part seal on body at=0,0,0
+  // rubber round the glass
+  tube 0.822,1.20,-0.762 0.89,1.20,-0.56 0.935,1.20,0 0.89,1.20,0.56 0.822,1.20,0.762 0.435,1.703,0.622 0.482,1.703,0.50 0.522,1.703,0 0.482,1.703,-0.50 0.435,1.703,-0.622 straight closed round=0.04 r=0.012 color=black
+  tube -0.602,1.23,-0.68 -0.602,1.23,0.68 -0.572,1.60,0.60 -0.572,1.60,-0.60 straight closed round=0.05 r=0.012 color=black
+part sideseal on body at=0,0,0 pair
+  tube 0.65,1.185,0.878 0.31,1.665,0.758 -0.40,1.665,0.758 -0.45,1.60,0.774 -0.47,1.185,0.878 straight closed round=0.04 r=0.010 color=black
+
+part inside on body at=0,0,0
+  loft -0.40,0.95,0 rect=1.5,0.42,0.09 0.12,0.97,0 rect=1.5,0.17,0.07 plane=front taut color=seat
+  loft 0,0.90,0 -0.18,0 -0.18,0.74 -0.38,0.74 -0.38,0 0,1.32,0 -0.36,0 -0.36,0.70 -0.48,0.70 -0.48,0 mirror plane=top taut round=0.03 color=seat
+  box size=0.26,0.24,1.62 at=0.68,1.06,0 round=0.05 color=black
+  ring r=0.185 thick=0.024 at=0.42,1.20,-0.38 turn=-62,0,0 color=black
+  box size=0.05,0.02,0.34 at=0.42,1.20,-0.38 turn=-62,0,0 color=black
+  cyl 0.42,1.20,-0.38 0.70,1.06,-0.38 r=0.025 color=black
+  box size=0.03,0.07,0.22 at=0.47,1.60,0 round=0.012 color=black
+
+part grille on body at=2.56,0.862,0
+  // a chrome frame, fine bars, square lamp bezels
+  plate rect=1.80,0.30,0.02 plane=front thick=0.045 at=0.012,0,0 color=chrome
+  cut plate rect=1.71,0.225,0.012 plane=front thick=0.2 color=chrome
+  box size=0.02,0.009,1.16 at=-0.012,-0.0875+0.025*i,0 copies=8 color=bright
+  box size=0.024,0.225,0.012 at=-0.008,0,-0.435+0.145*i copies=7 color=bright
+  box size=0.03,0.018,1.16 at=0.008,0,0 color=chrome
+part badge on grille at=0.028,0,0
+  plate -0.075,0.03 0.075,0.03 0.055,-0.018 0,-0.045 -0.055,-0.018 plane=front thick=0.014 bevel=0.004 color=paint
+  plate -0.085,0.038 0.085,0.038 0.062,-0.023 0,-0.054 -0.062,-0.023 plane=front thick=0.008 at=-0.004,0,0 color=chrome
+part lampcase on grille at=0,0,0.715 pair
+  plate rect=0.27,0.235,0.02 plane=front thick=0.05 at=0,0,0 color=chrome
+  cut cyl 0.0,0,0 0.2,0,0 r=0.106 color=black
+  cyl -0.01,0,0 0.012,0,0 r=0.104 color=black
+  ball at=0.010,0,0 size=0.05,0.178,0.178 color=lens
+  ball at=0.029,0,0 size=0.012,0.075,0.075 color=lamp
+  box size=0.004,0.15,0.003 at=0.032-0.0022*abs(i-3)*abs(i-3)*0.6,0,-0.06+0.02*i copies=7 color=bright
+  ring r=0.094 thick=0.012 aim=front at=0.026,0,0 color=chrome
+
+part bumper on body at=0,0,0
+  // a pressed chrome blade that wraps the corners
+  path blade 2.30,0,-1.0 2.56,0,-0.995 2.68,0,-0.88 2.71,0,-0.5 2.72,0,0 2.71,0,0.5 2.68,0,0.88 2.56,0,0.995 2.30,0,1.0
+  tube 2.30,0.545,-1.0 2.56,0.545,-0.995 2.67,0.545,-0.90 2.705,0.545,-0.5 2.715,0.545,0 2.705,0.545,0.5 2.67,0.545,0.90 2.56,0.545,0.995 2.30,0.545,1.0 r=0.082x0.022 wide=up flat round=0.01 color=chrome
+  tube 2.32,0.545,-1.015 2.56,0.545,-1.01 2.69,0.545,-0.90 2.725,0.545,-0.5 2.735,0.545,0 2.725,0.545,0.5 2.69,0.545,0.90 2.56,0.545,1.01 2.32,0.545,1.015 r=0.02x0.014 wide=up flat color=black
+  box size=0.20,0.08,0.06 at=2.60,0.52,0.45 pair color=dark
+  hull 2.60,0.47,-0.80 2.60,0.47,0.80 2.50,0.36,-0.72 2.50,0.36,0.72 2.44,0.36,-0.72 2.44,0.36,0.72 2.50,0.58,-0.80 2.50,0.58,0.80 color=black
+part plate on bumper at=2.79,0.545,0
+  box size=0.03,0.135,0.33 round=0.004 color=white
+  paint text "KLM 478" height=0.075 width=0.27 bold=0.19 thick=0.03 at=0.016,0,0 color=black
+
+part step on bed at=0,0,0
+  loft -2.66,0.51,0 rect=1.92,0.13,0.02 -2.79,0.51,0 rect=1.94,0.13,0.02 -2.82,0.51,0 rect=1.90,0.10,0.02 plane=front straight color=chrome
+  cut box size=0.2,0.06,0.44 at=-2.78,0.58,0 color=black
+  box size=0.13,0.008,0.62 at=-2.74,0.577,0.60 round=0.003 pair color=black
+  cut box size=0.05,0.11,0.36 at=-2.825,0.49,0 color=chrome
+  box size=0.012,0.095,0.32 at=-2.806,0.49,0 color=white
+  paint text "KLM 478" face=back height=0.06 bold=0.19 thick=0.03 at=-2.812,0.49,0 color=black
+  box size=0.10,0.05,0.08 at=-2.78,0.38,0 color=black
+  ball size=0.05 at=-2.80,0.422,0 color=chrome
+
+part mirror on body at=0.70,1.155,0.92 pair
+  tube 0,-0.01,0 0.02,0.06,0.09 0.0,0.10,0.14 r=0.009 color=chrome
+  tube -0.05,-0.01,0 -0.01,0.05,0.09 r=0.007 color=chrome
+  box size=0.05,0.185,0.135 at=0,0.13,0.165 round=0.018 color=chrome
+  box size=0.01,0.155,0.108 at=-0.022,0.13,0.165 round=0.008 color=lens
+part door on body at=-0.36,1.02,0.955 pair
+  box size=0.18,0.055,0.012 round=0.005 at=0,0,-0.004 color=chrome
+  box size=0.15,0.022,0.03 at=0,0.008,0.012 round=0.008 color=chrome
+  cyl 0,-0.055,-0.02 0,-0.055,0.008 r=0.013 color=chrome
+
+part wiper on body at=0,0,0
+  tube 0.99,1.175,0.10 0.86,1.33,0.38 r=0.007 color=black
+  tube 0.99,1.175,-0.62 0.86,1.33,-0.34 r=0.007 color=black
+  box size=0.04,0.012,0.50 at=1.06,1.168,0.36 pair color=black
+part aerial on body at=1.15,1.13,0.80
+  cyl 0,0,0 0,0.02,0 r=0.014 color=chrome
+  cyl 0,0,0 -0.10,0.72,0 r=0.0035 color=chrome
+
+part under at=0,0,0
+  box size=4.9,0.13,0.08 at=0,0.43,0.42 pair color=dark
+  box size=3.0,0.10,1.5 at=0.3,0.49,0 color=dark
+  cyl xa,r,-0.8 xa,r,0.8 r=0.045 color=dark
+  cyl xb,r,-0.8 xb,r,0.8 r=0.05 color=dark
+  ball size=0.30,0.27,0.28 at=xb,r,0 color=dark
+  cyl 1.2,0.40,0.1 xb,0.38,0 r=0.035 color=dark
+  tube 1.2,0.34,0.30 -0.9,0.34,0.32 -1.46,0.50,0.52 -2.2,0.38,0.60 -2.58,0.36,0.70 r=0.028 color=bright
+  tube xb+0.6,0.46,0.55 xb,0.36,0.55 xb-0.6,0.46,0.55 r=0.02x0.035 wide=up pair color=dark
+part gap on bed at=-0.638,0.80,0
+  box size=0.05,0.62,1.80 color=dark
+part flap on bed at=xb-0.56,0.42,0.84 pair
+  box size=0.012,0.30,0.27 color=rubber
+
+part wheel at=pick(i,xa,xb),0,0.855 copies=2 pair is=car_wheel r=r wide=0.25 rim=0.6 spokes=0 metal=bright
+part marks on wheel at=0,r,0
+  ring r=r*0.80 thick=0.006,0.004 at=0,0,0.125 aim=right color=white
+  ring r=r*0.605 thick=0.014,0.02 at=0,0,0.112 aim=right color=chrome
+  cyl 0,0,0.08 0,0,0.125 r=0.062,0.05 round=0.008 color=chrome
+  cyl 0,0,0.12 0,0,0.13 r=0.022 color=paint

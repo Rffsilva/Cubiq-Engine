@@ -372,6 +372,8 @@ pub enum Surface {
     Rings,
     /// Sheet metal in even waves.
     Corrugated,
+    /// Canes woven over and under upright stakes.
+    Wicker,
 }
 
 impl Surface {
@@ -387,7 +389,7 @@ impl Surface {
     pub fn is_grain(self) -> bool {
         matches!(
             self,
-            Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers | Surface::Scales
+            Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks | Surface::Feathers | Surface::Scales | Surface::Wicker
         ) || self.is_grown()
     }
 
@@ -415,6 +417,7 @@ impl Surface {
             Surface::Wood => 0.009,
             Surface::Marble => 0.15,
             Surface::Knit => 0.012,
+            Surface::Wicker => 0.02,
             Surface::Feathers => 0.05,
             Surface::Fur => 0.006,
             Surface::Scales => 0.04,
@@ -453,6 +456,7 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("husk", Surface::Husk),
     ("rings", Surface::Rings),
     ("corrugated", Surface::Corrugated),
+    ("wicker", Surface::Wicker),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

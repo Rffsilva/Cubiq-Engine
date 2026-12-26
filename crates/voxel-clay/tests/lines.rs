@@ -362,3 +362,35 @@ fn a_still_file_has_a_figure_and_no_joints() {
     let said = String::from_utf8_lossy(&smooth::still(&m, &s)).into_owned();
     assert!(said.contains("\"meshes\"") && !said.contains("\"skins\""));
 }
+
+#[test]
+fn every_stance_keeps_the_feet_on_the_floor() {
+    for word in ["heroic", "strike", "crouch", "kneel", "cheer"] {
+        let m = read(&format!("model t\nperson man\npose {word}"));
+        let low = |m: &Model| mesh(m, Fine::default()).bounds().0.y;
+        let y = low(&m.posed());
+        assert!((-0.06..0.03).contains(&y), "{word} {y}");
+    }
+}
+
+#[test]
+fn small_parts_face_the_front_and_stay_whole() {
+    for part in [
+        "rivets",
+        "hatch",
+        "vent",
+        "latch",
+        "pull",
+        "knob",
+        "lamp_round",
+        "panel",
+        "key_band",
+        "glyph seed=1",
+        "glyph seed=2",
+        "glyph seed=5",
+    ] {
+        let m = read(&format!("model t\nuse {part}"));
+        let (lo, hi) = mesh(&m, Fine::default()).bounds();
+        assert!(hi.x > 0.0 && hi.x + lo.x >= -1e-3, "{part} {lo} {hi}");
+    }
+}

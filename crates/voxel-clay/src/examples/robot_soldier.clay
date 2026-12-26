@@ -1,0 +1,280 @@
+model robot_soldier "a military robot soldier with a helmet, a field pack and a rifle at the low ready"
+output smooth size=2048 faces=100000
+style realistic patina=0.3 shade=0.2
+color olive #6d7450 rough=0.5
+color olive2 #434a32 rough=0.55
+color cover #666b48 rough=0.9 surface=cloth size=0.006 depth=0.0003 patches=#474a30 every=0.07 amount=0.4
+color frame #565b60 rough=0.42 metal=0.7
+color dark #2a2d30 rough=0.6
+color rod #b9bec3 rough=0.18 metal=1
+color bolt #7d8286 rough=0.35 metal=0.9
+color coyote #9a8259 rough=0.92 surface=cloth size=0.007 depth=0.0004
+color webbing #6a583a rough=0.95
+color rubber #232425 rough=0.9
+color visor #0f1316 rough=0.06
+color lens #ff9a24 rough=0.1 glow=0.9
+color stencil #dcdccb rough=0.6
+color screen #1b3a3f rough=0.08
+
+person man height=1.86
+wear none
+wear gloves dark
+bare hips
+bare spine
+bare chest
+bare neck
+bare head
+bare jaw
+bare eye
+bare collar
+bare arm
+bare arm_twist
+bare elbow
+bare elbow_twist
+bare leg
+bare knee
+bare foot
+bare toe
+
+// a hydraulic ram between two places is written each time as sleeve + rod
+
+// ---------------------------------------------------------------- pelvis
+part pelvis on hips at=0,0,0
+  hull 0.07,0.06,-0.1 0.07,0.06,0.1 -0.08,0.06,-0.1 -0.08,0.06,0.1 0.05,-0.03,-0.08 0.05,-0.03,0.08 -0.07,-0.04,-0.08 -0.07,-0.04,0.08 0.02,-0.1,-0.03 0.02,-0.1,0.03 -0.04,-0.1,-0.03 -0.04,-0.1,0.03 round=0.01 color=frame
+  hull 0.06,0.05,-0.06 0.06,0.05,0.06 0.1,0.035,-0.045 0.1,0.035,0.045 0.09,-0.05,-0.035 0.09,-0.05,0.035 0.05,-0.12,-0.018 0.05,-0.12,0.018 0.02,-0.11,-0.03 0.02,-0.11,0.03 round=0.006 color=olive
+  line 0.12,0.005,-0.05 0.12,-0.02,0 0.12,0.005,0.05 straight width=0.005 by=-0.003 color=dark
+  hull -0.07,0.05,-0.08 -0.07,0.05,0.08 -0.105,0.03,-0.06 -0.105,0.03,0.06 -0.1,-0.06,-0.045 -0.1,-0.06,0.045 -0.06,-0.1,-0.03 -0.06,-0.1,0.03 round=0.006 color=olive
+  cyl 0,0,0.06 0,0,0.185 r=0.056 pair color=frame
+  cyl 0,0,0.18 0,0,0.2 r=0.046 round=0.004 pair color=dark
+  ball size=0.012 at=0.034*cos(i*60),0.034*sin(i*60),0.2 copies=6 pair color=bolt
+part belt on hips at=0,0.085,0
+  loft 0,-0.024,0 rect=0.2,0.27,0.06 0,0.024,0 rect=0.2,0.265,0.06 color=webbing
+  box size=0.016,0.044,0.07 at=0.103,0,0 round=0.004 color=frame
+  box size=0.045,0.085,0.075 at=0.02,-0.02,0.15 turn=0,0,90 round=0.01 color=coyote
+  box size=0.045,0.085,0.075 at=0.02,-0.02,-0.15 turn=0,0,-90 round=0.01 color=coyote
+  box size=0.05,0.03,0.08 at=0.02,0.018,0.151 turn=0,0,90 round=0.008 color=webbing
+  box size=0.05,0.03,0.08 at=0.02,0.018,-0.151 turn=0,0,-90 round=0.008 color=webbing
+  box size=0.06,0.1,0.13 at=-0.125,-0.015,0 round=0.014 color=coyote
+  box size=0.066,0.035,0.136 at=-0.125,0.025,0 round=0.01 color=webbing
+
+// ---------------------------------------------------------------- waist: bare machinery
+part waist on spine at=0.02,0,0
+  cyl 0,-0.07,0 0,0.18,0 r=0.055 color=dark
+  ring r=0.072,0.088 thick=0.02,0.018 at=0,-0.0+0.03*i,0 copies=5 color=frame
+  cyl 0.05,-0.06,0.1 0.055,0.06,0.115 r=0.016 pair color=frame
+  cyl 0.055,0.05,0.114 0.06,0.17,0.13 r=0.009 pair color=rod
+  cyl -0.05,-0.06,0.09 -0.055,0.06,0.105 r=0.016 pair color=frame
+  cyl -0.055,0.05,0.104 -0.06,0.17,0.12 r=0.009 pair color=rod
+  tube 0.08,0.15,0.03 0.1,0.07,0.045 0.07,-0.03,0.05 r=0.007 pair color=rubber
+
+// ---------------------------------------------------------------- chest
+part cage on chest at=0.03,0,0
+  loft 0,-0.02,0 rect=0.17,0.22,0.03 0,0.1,0 rect=0.2,0.31,0.035 0,0.26,0 rect=0.19,0.33,0.03 0,0.33,0 rect=0.14,0.2,0.03 straight color=frame
+  // breast plates: two flat planes that meet in an edge
+  hull 0.08,0.315,0.012 0.075,0.31,0.135 0.08,0.05,0.01 0.07,0.06,0.13 0.13,0.255,0.012 0.108,0.25,0.15 0.14,0.12,0.01 0.112,0.12,0.14 0.05,0.25,0.172 0.05,0.1,0.165 round=0.007 pair color=olive
+  hull 0.08,0.32,0.02 0.08,0.32,-0.02 0.12,0.27,0.008 0.12,0.27,-0.008 0.14,0.13,0.008 0.14,0.13,-0.008 0.08,0.05,0.008 0.08,0.05,-0.008 color=dark
+  hull -0.08,0.31,-0.13 -0.08,0.31,0.13 -0.07,0.0,-0.11 -0.07,0.0,0.11 -0.115,0.27,-0.12 -0.115,0.27,0.12 -0.11,0.04,-0.1 -0.11,0.04,0.1 round=0.008 color=olive
+  // side ribs
+  box size=0.1,0.014,0.03 at=0,0.09+i*0.028,0.158 copies=4 pair round=0.004 color=dark
+  line 0.15,0.22,0.04 0.15,0.215,0.14 straight width=0.004 by=-0.003 pair color=dark
+  ball size=0.008,0.013,0.013 at=0.121,0.285,0.03+0.09*i copies=2 pair color=bolt
+  text "07" height=0.03 thick=0.008 at=0.128,0.243,0.05 turn=-2,0,8 color=stencil
+  box size=0.008,0.02,0.05 at=0.128,0.243,-0.05 turn=0,0,-8 round=0.003 color=dark
+  box size=0.008,0.008,0.036 at=0.132,0.243,-0.05 turn=0,0,-8 color=lens
+part collar_guard on chest at=0.03,0.31,0
+  loft 0,0,0 rect=0.17,0.21,0.06 0,0.05,0 rect=0.185,0.2,0.07 straight color=olive2
+  cut loft 0.0,0.012,0 rect=0.14,0.165,0.055 0,0.08,0 rect=0.155,0.17,0.06 straight color=dark
+  cut hull 0.05,0.02,-0.05 0.05,0.02,0.05 0.05,0.08,-0.09 0.05,0.08,0.09 0.15,0.02,-0.05 0.15,0.02,0.05 0.15,0.08,-0.09 0.15,0.08,0.09 color=olive2
+// magazine pouches on a webbing panel
+part rig on chest at=0.03,0,0
+  loft 0,-0.035,0 rect=0.215,0.25,0.04 0,0.07,0 rect=0.265,0.325,0.05 straight color=webbing
+  cut box size=0.6,0.4,0.6 at=-0.27,0,0 color=webbing
+  box size=0.045,0.125,0.074 at=0.138,0.012,-0.084+0.084*i copies=3 round=0.008 color=coyote
+  box size=0.052,0.042,0.078 at=0.139,0.06,-0.084+0.084*i copies=3 round=0.008 color=coyote
+  box size=0.006,0.05,0.022 at=0.166,0.04,-0.084+0.084*i copies=3 round=0.002 color=webbing
+  box size=0.004,0.01,0.075 at=0.162,-0.012,-0.084+0.084*i copies=3 color=webbing
+
+// ---------------------------------------------------------------- neck and head
+part throat on neck at=0,0,0
+  tube 0,-0.05,0 0.02,0.03,0 0.045,0.11,0 r=0.042 color=dark
+  ring r=0.05 thick=0.012,0.012 at=0.005+0.012*i,-0.01+0.026*i,0 turn=15,0,0 copies=4 color=frame
+  tube 0.03,-0.05,0.055 0.055,0.02,0.062 0.05,0.09,0.05 r=0.008 pair color=rod
+part skull on head at=0.02,0,0 care=2
+  loft 0,-0.085,0 rect=0.1,0.085,0.02 0.0,-0.03,0 rect=0.155,0.135,0.03 0,0.04,0 rect=0.175,0.15,0.035 0,0.13,0 rect=0.16,0.14,0.05 straight color=frame
+  // face mask: brow, cheeks, chin
+  hull 0.07,0.0,-0.066 0.07,0.0,0.066 0.105,-0.005,-0.045 0.105,-0.005,0.045 0.118,-0.012,-0.016 0.118,-0.012,0.016 0.108,-0.078,-0.02 0.108,-0.078,0.02 0.06,-0.1,-0.026 0.06,-0.1,0.026 0.04,-0.05,-0.066 0.04,-0.05,0.066 round=0.005 color=olive
+  line 0.13,-0.05-0.012*i,-0.026 0.13,-0.05-0.012*i,0.026 straight width=0.0055 by=-0.004 copies=3 color=dark
+  line 0.1,0.0,0.03 0.1,-0.045,0.046 0.06,-0.075,0.05 straight width=0.0035 by=-0.0025 pair color=dark
+  // the visor band and two sights behind it
+  hull 0.06,0.0,-0.071 0.06,0.0,0.071 0.06,0.058,-0.073 0.06,0.058,0.073 0.106,0.004,-0.046 0.106,0.004,0.046 0.11,0.056,-0.048 0.11,0.056,0.048 round=0.004 color=visor
+  cyl r=0.015 height=0.012 at=0.107,0.03,0.028 aim=front pair color=frame
+  cyl r=0.0105 height=0.016 at=0.107,0.03,0.028 aim=front pair color=lens
+  // ear housings
+  cyl 0,0.0,0.06 0,0.0,0.093 r=0.036 round=0.005 pair color=dark
+  cyl 0,0.0,0.09 0,0.0,0.098 r=0.022 round=0.002 pair color=frame
+part helmet on head at=0.015,0,0 care=2
+  loft 0,-0.035,0 ellipse=0.262,0.226 0,0.03,0 ellipse=0.276,0.236 0,0.09,0 ellipse=0.268,0.23 0,0.145,0 ellipse=0.226,0.194 0,0.178,0 ellipse=0.15,0.13 0,0.19,0 ellipse=0.03,0.03 smooth color=cover
+  // cut away over the face and up over the ears
+  cut hull 0.2,0.068,-0.2 0.2,0.068,0.2 0.07,0.06,-0.2 0.07,0.06,0.2 0.035,0.03,-0.2 0.035,0.03,0.2 -0.035,0.03,-0.2 -0.035,0.03,0.2 -0.07,-0.06,-0.2 -0.07,-0.06,0.2 0.2,-0.06,-0.2 0.2,-0.06,0.2 color=rubber
+  cut loft 0,-0.05,0 ellipse=0.225,0.19 0,0.05,0 ellipse=0.225,0.19 color=rubber
+  // a short peak
+  hull 0.125,0.07,-0.045 0.125,0.07,0.045 0.09,0.07,-0.09 0.09,0.07,0.09 0.125,0.082,-0.045 0.125,0.082,0.045 0.09,0.084,-0.09 0.09,0.084,0.09 0.148,0.068,-0.03 0.148,0.068,0.03 round=0.003 color=olive2
+  // night sight mount
+  box size=0.012,0.045,0.042 at=0.126,0.11,0 turn=-14,0,0 round=0.004 color=dark
+  box size=0.018,0.022,0.024 at=0.133,0.108,0 turn=-14,0,0 round=0.003 color=frame
+  // rails, screws, elastic band, name tape
+  box size=0.11,0.016,0.014 at=-0.005,0.058,0.116 turn=-6,-4,0 round=0.003 pair color=dark
+  box size=0.008,0.02,0.017 at=-0.045+0.02*i,0.056+0.002*i,0.117 turn=-6,-4,0 copies=5 pair color=frame
+  line 0.13,0.098,0 0.09,0.1,0.09 0,0.096,0.13 -0.1,0.092,0.08 -0.14,0.09,0 -0.1,0.092,-0.08 0,0.096,-0.13 0.09,0.1,-0.09 closed width=0.016 by=0.003 color=webbing
+  box size=0.012,0.045,0.08 at=-0.133,0.03,0 round=0.005 color=coyote
+  seam 0.1,0.165,0 0,0.2,0 -0.11,0.15,0 width=0.003
+part chinstrap on head at=0.02,0,0
+  tube 0.03,0.05,0.104 0.04,-0.03,0.088 0.065,-0.1,0.03 0.066,-0.106,0 r=0.008x0.0032 pair color=webbing
+  tube -0.05,0.03,0.106 -0.01,-0.02,0.098 0.04,-0.04,0.084 r=0.008x0.0032 pair color=webbing
+
+// ---------------------------------------------------------------- pack
+part pack on chest at=-0.085,0.1,0
+  box size=0.05,0.42,0.27 at=-0.02,0.03,0 round=0.02 color=webbing
+  hull -0.03,-0.2,-0.13 -0.03,-0.2,0.13 -0.03,0.22,-0.14 -0.03,0.22,0.14 -0.19,-0.19,-0.12 -0.19,-0.19,0.12 -0.2,0.1,-0.13 -0.2,0.1,0.13 -0.15,0.21,-0.12 -0.15,0.21,0.12 round=0.022 color=coyote
+  // the lid laps over the edge
+  hull -0.02,0.25,-0.14 -0.02,0.25,0.14 -0.02,0.2,-0.15 -0.02,0.2,0.15 -0.16,0.245,-0.125 -0.16,0.245,0.125 -0.215,0.14,-0.14 -0.215,0.14,0.14 -0.12,0.17,-0.15 -0.12,0.17,0.15 round=0.014 color=coyote
+  line -0.24,0.15,-0.16 -0.24,0.15,0.16 width=0.006 color=webbing by=0.002
+  // pocket, side pouches with flaps
+  box size=0.07,0.2,0.2 at=-0.215,-0.06,0 round=0.02 color=coyote
+  box size=0.078,0.06,0.208 at=-0.217,0.022,0 round=0.014 color=coyote
+  box size=0.11,0.2,0.06 at=-0.11,-0.08,0.155 round=0.018 pair color=coyote
+  box size=0.118,0.055,0.068 at=-0.11,0.005,0.156 round=0.013 pair color=coyote
+  // straps and buckles
+  tube -0.02,0.265,0.075 -0.165,0.262,0.075 -0.232,0.14,0.075 -0.262,0.03,0.075 -0.262,-0.04,0.075 r=0.012x0.0025 wide=right straight round=0.02 pair color=webbing
+  box size=0.012,0.03,0.034 at=-0.263,-0.03,0.075 round=0.003 pair color=dark
+  box size=0.014,0.024,0.03 at=-0.172,-0.0,0.156 round=0.003 pair color=dark
+  box size=0.005,0.016,0.17 at=-0.251,-0.1-0.035*i,0 copies=2 color=webbing
+  text "07" height=0.05 thick=0.005 at=-0.2515,-0.055,0 face=back color=stencil
+  // carrying loop
+  tube -0.02,0.24,-0.03 -0.02,0.285,-0.025 -0.02,0.285,0.025 -0.02,0.24,0.03 r=0.01x0.003 wide=front color=webbing
+part roll on pack at=-0.12,-0.255,0
+  cyl 0,0,-0.17 0,0,0.17 r=0.062 round=0.012 color=olive2
+  path coil spiral r=0.006,0.054 turns=4
+  ring r=0.064 thick=0.006,0.022 at=0,0,0.09 aim=right pair color=webbing
+  ring r=0.012+0.013*i thick=0.004 at=0,0,0.17 aim=right copies=4 pair color=dark
+part radio on pack at=-0.07,0.17,-0.17
+  box size=0.07,0.17,0.045 at=0,0,0 round=0.008 color=olive2
+  cyl r=0.009 height=0.03 at=0.012,0.095,0 color=dark
+  tube 0.012,0.1,0 0.008,0.2,-0.006 -0.012,0.36,-0.012 r=0.0045,0.0035,0.0022 color=rubber
+  cyl r=0.01 height=0.018 at=-0.018,0.092,0 color=bolt
+part straps on chest at=0,0,0
+  tube -0.1,0.33,0.095 -0.03,0.365,0.1 0.06,0.352,0.105 0.128,0.3,0.112 0.156,0.22,0.118 0.158,0.12,0.12 0.12,0.05,0.14 r=0.021x0.007 wide=right pair color=webbing
+  box size=0.014,0.035,0.05 at=0.166,0.17,0.12 round=0.004 pair color=dark
+  tube 0.166,0.2,0.1 0.172,0.2,0 0.166,0.2,-0.1 r=0.009x0.003 wide=up color=webbing
+  box size=0.012,0.028,0.04 at=0.176,0.2,0 round=0.003 color=dark
+
+// ---------------------------------------------------------------- legs
+part thigh on leg at=0,0,0
+  cyl 0,0,0 0,-0.455,0 r=0.038 color=frame
+  loft 0.004,-0.045,0.008 rect=0.1508,0.1334,0.03 0.006,-0.09,0.01 rect=0.1914,0.1717,0.035 0.002,-0.22,0.006 rect=0.1833,0.1647,0.035 0,-0.37,0 rect=0.1369,0.1299,0.028 straight color=olive
+  // the back is open: a ram in a slot
+  cut box size=0.06,0.25,0.06 at=-0.0870,-0.23,0.0058 round=0.006 color=dark
+  cyl -0.055,-0.1,0.005 -0.055,-0.25,0.005 r=0.015 color=frame
+  cyl -0.055,-0.24,0.005 -0.045,-0.4,0.0 r=0.009 color=rod
+  // front plate, with an edge down its middle
+  hull 0.0928,-0.08,0.0580 0.0928,-0.08,-0.0406 0.1195,-0.12,0.0093 0.1044,-0.14,0.0580 0.1044,-0.14,-0.0418 0.0974,-0.3,0.0000 0.0696,-0.33,0.0418 0.0696,-0.33,-0.0394 0.0464,-0.35,0.0000 round=0.005 color=olive2
+  line 0.06,-0.2,0.09 -0.07,-0.17,0.09 straight width=0.004 by=-0.003 color=dark
+  line 0.02,-0.2,0.09 0.02,-0.36,0.07 straight width=0.004 by=-0.003 color=dark
+  ball size=0.014,0.014,0.01 at=0.045-0.08*i,-0.115,0.097 copies=2 color=bolt
+  ring r=0.052 thick=0.012,0.02 at=0,-0.385,0 color=dark
+  hull 0.03,-0.285,0.06 -0.045,-0.285,0.06 0.02,-0.365,0.05 -0.036,-0.365,0.05 0.024,-0.292,0.083 -0.039,-0.292,0.083 0.015,-0.357,0.069 -0.03,-0.357,0.069 round=0.003 color=olive2
+  ball size=0.011,0.011,0.008 at=0.012-0.04*i,-0.305,0.0815 copies=2 color=bolt
+part hipguard on leg at=0,0,0
+  hull 0.06,0.045,0.088 -0.06,0.045,0.088 0.075,-0.01,0.088 -0.075,-0.01,0.088 0.045,-0.085,0.088 -0.045,-0.085,0.088 0.05,0.035,0.11 -0.05,0.035,0.11 0.062,-0.008,0.118 -0.062,-0.008,0.118 0.036,-0.075,0.112 -0.036,-0.075,0.112 round=0.004 color=olive2
+  ball size=0.013,0.013,0.01 at=0.042*pick(i,1,-1),0.012,0.1165 copies=2 color=bolt
+  box size=0.05,0.007,0.004 at=0,-0.03-0.014*i,0.1175 copies=2 color=stencil
+part holster on leg_r at=0.005,-0.2,0.11
+  box size=0.1,0.13,0.03 at=0,0,0 round=0.008 color=dark
+  box size=0.04,0.055,0.022 at=-0.035,0.08,0.002 turn=-18,0,0 round=0.007 color=rubber
+  box size=0.11,0.024,0.036 at=0.01,0.045,0 round=0.004 color=webbing
+  box size=0.18,0.024,0.004 at=0,0.03,-0.008 color=webbing
+part medpouch on leg_l at=0.0,-0.2,0.114
+  box size=0.12,0.13,0.05 round=0.014 color=coyote
+  box size=0.126,0.05,0.056 at=0,0.045,0 round=0.012 color=coyote
+  box size=0.05,0.014,0.004 at=0,-0.02,0.026 color=stencil
+  box size=0.014,0.05,0.004 at=0,-0.02,0.026 color=stencil
+part shin on knee at=0,0,0
+  cyl 0,0,-0.062 0,0,0.062 r=0.05 round=0.006 color=frame
+  cyl 0,0,0.055 0,0,0.072 r=0.034 round=0.003 pair color=dark
+  ball size=0.009 at=0.022*cos(i*72),0.022*sin(i*72),0.072 copies=5 color=bolt
+  cyl 0,0,0 -0.005,-0.47,0 r=0.034 color=frame
+  // kneecap
+  hull 0.0410,0.075,0.0468 0.0410,0.075,-0.0468 0.0877,0.055,0.0304 0.0877,0.055,-0.0304 0.0994,-0.01,0.0398 0.0994,-0.01,-0.0398 0.0819,-0.07,0.0281 0.0819,-0.07,-0.0281 0.0410,0.0,0.0679 0.0410,0.0,-0.0679 0.0410,-0.075,0.0421 0.0410,-0.075,-0.0421 round=0.006 color=dark
+  line 0.09,0.03-0.022*i,-0.03 0.09,0.03-0.022*i,0.03 straight width=0.004 by=-0.003 copies=3 color=rubber
+  // shell: a full calf, a slim ankle
+  loft 0.0,-0.075,0 rect=0.1346,0.1228,0.03 -0.012,-0.15,0.004 rect=0.1872,0.1615,0.035 -0.012,-0.24,0.003 rect=0.1778,0.1521,0.035 -0.002,-0.4,0 rect=0.1264,0.1170,0.028 straight color=olive
+  hull 0.0585,-0.095,0.0398 0.0585,-0.095,-0.0398 0.1100,-0.135,0.0000 0.0877,-0.15,0.0585 0.0877,-0.15,-0.0538 0.1030,-0.27,0.0000 0.0585,-0.38,0.0421 0.0585,-0.38,-0.0421 0.0772,-0.375,0.0000 round=0.005 color=olive2
+  cut box size=0.05,0.13,0.066 at=-0.1170,-0.2,0.0035 round=0.005 color=dark
+  box size=0.016,0.009,0.07 at=-0.1,-0.155-0.019*i,0.003 turn=30,0,0 copies=6 color=frame
+  line 0.05,-0.2,0.08 -0.07,-0.23,0.08 straight width=0.004 by=-0.003 color=dark
+  hull 0.045,-0.165,0.074 -0.06,-0.165,0.074 0.035,-0.33,0.062 -0.045,-0.33,0.062 0.036,-0.18,0.093 -0.052,-0.18,0.093 0.026,-0.31,0.078 -0.036,-0.31,0.078 round=0.003 color=olive2
+  ball size=0.012,0.012,0.009 at=0.022-0.06*i,-0.197,0.0925 copies=2 color=bolt
+  ball size=0.012,0.012,0.009 at=0.016-0.042*i,-0.297,0.0805 copies=2 color=bolt
+  text "07" height=0.026 thick=0.007 at=-0.008,-0.245,0.0855 face=right turn=0,6,0 color=stencil
+  box size=0.06,0.007,0.004 at=-0.006,-0.268+0.045*i,0.0845+0.004*i copies=2 color=stencil
+  ring r=0.05 thick=0.012,0.018 at=-0.004,-0.41,0 color=dark
+  cyl 0.036,-0.4,0.028 0.045,-0.462,0.03 r=0.007 color=rod
+  cyl 0.036,-0.4,-0.028 0.045,-0.462,-0.03 r=0.007 color=rod
+  cyl -0.05,-0.36,0 -0.058,-0.455,0 r=0.008 color=rod
+part boot on foot at=0,0.009,0 scale=1.08
+  cyl 0,0,-0.045 0,0,0.045 r=0.036 round=0.005 color=frame
+  cyl 0,0,0.04 0,0,0.055 r=0.022 pair color=bolt
+  hull -0.075,-0.055,-0.036 -0.075,-0.055,0.036 -0.07,0.005,-0.03 -0.07,0.005,0.03 0.05,0.02,-0.036 0.05,0.02,0.036 0.16,-0.03,-0.044 0.16,-0.03,0.046 0.16,-0.055,-0.048 0.16,-0.055,0.05 round=0.006 color=olive2
+  hull 0.02,0.035,-0.03 0.02,0.035,0.03 0.06,0.04,-0.024 0.06,0.04,0.024 0.15,-0.012,-0.03 0.15,-0.012,0.03 0.06,-0.02,-0.047 0.06,-0.02,0.047 round=0.005 color=olive
+  box size=0.245,0.02,0.1 at=0.038,-0.067,0.001 round=0.004 color=rubber
+  box size=0.016,0.012,0.106 at=-0.07+0.03*i,-0.073,0.001 copies=8 color=rubber
+  hull -0.085,-0.05,-0.03 -0.085,-0.05,0.03 -0.09,-0.01,-0.024 -0.09,-0.01,0.024 -0.06,0.0,-0.03 -0.06,0.0,0.03 -0.06,-0.05,-0.036 -0.06,-0.05,0.036 round=0.005 color=dark
+part toecap on toe at=0.011,0.0,0 scale=1.08
+  hull 0.004,-0.012,-0.048 0.004,-0.012,0.05 0.004,0.022,-0.042 0.004,0.022,0.044 0.075,-0.012,-0.034 0.075,-0.012,0.036 0.065,0.006,-0.03 0.065,0.006,0.032 round=0.006 color=dark
+  box size=0.075,0.018,0.09 at=0.038,-0.019,0.001 round=0.006 color=rubber
+
+// ---------------------------------------------------------------- arms
+part upper on arm at=0,0,0
+  ball size=0.13,0.13,0.115 color=frame
+  cyl 0,0,-0.07 0,0,0 r=0.045 color=dark
+  cyl 0,0,0 0,-0.27,0 r=0.03 color=frame
+  loft 0,-0.07,0.004 rect=0.1120,0.0986,0.022 0,-0.12,0.004 rect=0.1254,0.1120,0.024 0,-0.21,0.002 rect=0.1030,0.0941,0.02 straight color=olive2
+  line 0.06,-0.15,0.04 -0.06,-0.15,0.05 straight width=0.004 by=-0.003 color=dark
+  cyl 0.05,-0.13,-0.01 0.048,-0.2,-0.005 r=0.012 color=frame
+  cyl 0.048,-0.19,-0.005 0.04,-0.26,0 r=0.007 color=rod
+part pauldron on arm at=0,0,0
+  // three plates that lap like tiles
+  hull 0.075,0.055,0.0 -0.075,0.055,0.0 0.06,0.085,0.01 -0.06,0.085,0.01 0.085,0.02,0.065 -0.085,0.02,0.065 0.06,0.07,0.06 -0.06,0.07,0.06 0.07,-0.05,0.092 -0.07,-0.05,0.092 0.06,0.02,0.1 -0.06,0.02,0.1 0.075,-0.05,0.07 -0.075,-0.05,0.07 round=0.006 color=olive
+  hull 0.068,-0.03,0.065 -0.068,-0.03,0.065 0.062,-0.03,0.088 -0.062,-0.03,0.088 0.058,-0.095,0.085 -0.058,-0.095,0.085 0.058,-0.095,0.066 -0.058,-0.095,0.066 round=0.005 color=olive2
+  ball size=0.012,0.012,0.008 at=0.052*pick(i,1,-1),-0.036,0.0945 copies=2 color=bolt
+  line 0.075,0.045,0.12 -0.075,0.045,0.12 straight width=0.004 by=-0.003 color=dark
+part mark on pauldron_r at=0.0,-0.012,0.097
+  text "07" height=0.04 thick=0.008 at=0,0,0 face=right turn=0,-6,0 color=stencil
+part chev on pauldron_l at=0.0,-0.012,0.0965
+  tube -0.024,-0.012+0.013*i,0 0,0.004+0.013*i,0 0.024,-0.012+0.013*i,0 r=0.0035x0.002 wide=up straight copies=2 color=stencil
+part fore on elbow at=0,0,0
+  cyl 0,0,-0.046 0,0,0.05 r=0.041 round=0.005 color=frame
+  cyl 0,0,0.045 0,0,0.06 r=0.027 round=0.003 color=dark
+  ball size=0.008 at=0.017*cos(i*72),0.017*sin(i*72),0.06 copies=5 color=bolt
+  cyl 0,0,0 0,-0.29,0.018 r=0.026 color=frame
+  loft 0.002,-0.055,0.004 rect=0.1049,0.0980,0.022 0.002,-0.1,0.009 rect=0.1368,0.1231,0.026 0.002,-0.17,0.012 rect=0.1277,0.1140,0.026 0,-0.255,0.016 rect=0.0912,0.0855,0.02 straight color=olive
+  hull 0.0342,-0.08,0.0627 -0.0342,-0.08,0.0627 0.0365,-0.11,0.0844 -0.0365,-0.11,0.0844 0.0296,-0.2,0.0798 -0.0296,-0.2,0.0798 0.0251,-0.235,0.0570 -0.0251,-0.235,0.0570 round=0.005 color=olive2
+  line 0.07,-0.13,-0.05 0.07,-0.13,0.03 straight width=0.004 by=-0.003 color=dark
+  hull -0.0513,-0.07,-0.0228 -0.0513,-0.07,0.0342 -0.0513,-0.2,-0.0228 -0.0513,-0.2,0.0342 -0.0798,-0.09,-0.0137 -0.0798,-0.09,0.0251 -0.0752,-0.18,-0.0137 -0.0752,-0.18,0.0251 round=0.004 color=dark
+  ring r=0.036 thick=0.012,0.022 at=0,-0.268,0.017 color=frame
+part wristscreen on elbow_l at=0,-0.155,0.089
+  box size=0.075,0.1,0.018 round=0.005 color=dark
+  box size=0.058,0.075,0.004 at=0,0.004,0.009 color=screen
+  box size=0.03,0.004,0.002 at=-0.006,0.024-0.012*i,0.0115 copies=4 color=lens
+part knuckles on hand at=0,0,0
+  hull 0.03,-0.02,0.022 -0.026,-0.02,0.022 0.03,-0.02,0.01 -0.026,-0.02,0.01 0.042,-0.085,0.024 -0.03,-0.082,0.024 0.042,-0.085,0.008 -0.03,-0.082,0.008 round=0.004 color=frame
+
+// ---------------------------------------------------------------- rifle and stance
+part rifle in hand_r
+  use modern_gun kind=rifle sight=dot light=1
+pose heroic
+aim hand_r at=1,0.55,-1.1 with=front from=0.25,1.08,0.12
+grab rifle with hand_l at=0.3,0.07,0
+pose head twist=16 bend=4
+weather scratches amount=0.12 only=olive,olive2
+weather dirt amount=0.12

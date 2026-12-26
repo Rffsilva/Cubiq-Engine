@@ -44,7 +44,7 @@ struct Spot {
 impl Lie {
     /// `way`: where hair and scales point, in the shape's own frame.
     pub fn new(i: &Item, c: &Colour, way: Vec3) -> Lie {
-        let knit = matches!(c.surface, Surface::Knit | Surface::Feathers);
+        let knit = matches!(c.surface, Surface::Knit | Surface::Feathers | Surface::Wicker);
         let (lo, hi) = i.shape.bounds();
         let e = hi - lo;
         let mut axes = [0usize, 1, 2];
@@ -138,6 +138,7 @@ impl Lie {
             Surface::Scales => 0.3,
             Surface::Hammered | Surface::Feathers => 0.35,
             Surface::Knit => 0.2,
+            Surface::Wicker => 0.3,
             Surface::Cloth => 0.12,
             Surface::Fur => 0.08,
             _ => return c.size,
@@ -183,6 +184,7 @@ impl Lie {
                 let (t, l) = marble(q, least / size);
                 (0.0, t, l)
             }
+            Surface::Wicker => self.wicker(&self.spot(i, p), self.size(c).max(least * 5.0)),
             Surface::Feathers => self.feathers(&self.spot(i, p), self.size(c).max(least * 4.0)),
             Surface::Scales => {
                 let size = self.size(c).max(least * 3.4);
@@ -379,6 +381,36 @@ impl Lie {
         let bow = (1.0 - (w * 2.0 - 1.0).powi(2)).max(0.0).sqrt();
         let h = (leg * bow).clamp(0.0, 1.0);
         (h * 2.0 - 1.0, (h - 0.6) * 0.12, (1.0 - h).powi(2) * 0.8)
+    }
+
+    /// Thin canes that run round, in front of one stake and behind the
+    /// next; every row the other way about. `size`: from stake to stake.
+    fn wicker(&self, s: &Spot, size: f32) -> (f32, f32, f32) {
+        let end = s.along.abs() / self.half.x > s.a.hypot(s.b) / self.half.y.max(self.half.z);
+        let (u, across) = if self.round && !end {
+            // An even number of stakes, so that the rows meet.
+            let n = ((TAU * self.half.y.max(self.half.z) / size * 0.5).round() * 2.0).max(6.0);
+            (s.b.atan2(s.a) / TAU * n, s.along)
+        } else if end {
+            (s.a / size, s.b)
+        } else {
+            (self.side(s).0 / size, s.along)
+        };
+        let v = across / size * 2.4;
+        let row = v.floor();
+        let f = (v - row) * 2.0 - 1.0;
+        let wave = (std::f32::consts::PI * (u + row)).sin();
+        let cane = (1.0 - f * f).max(0.0).sqrt() * (0.62 + 0.38 * wave);
+        let g = (u - 0.5 - (u - 0.5).round()) * 3.2;
+        let stake = (1.0 - g * g).max(0.0).sqrt() * 0.5;
+        let h = cane.max(stake);
+        let own = hash3(row as i32, ((u + row) * 0.5).floor() as i32, 3, 919) - 0.5;
+        let fibre = smooth(Vec3::new(u * 1.2, v * 9.0, row * 5.3), 921);
+        (
+            h * 2.0 - 1.0,
+            own * 0.2 + fibre * 0.1 - if stake > cane { 0.18 } else { 0.0 },
+            (1.0 - h).powi(2) * 0.9,
+        )
     }
 }
 
