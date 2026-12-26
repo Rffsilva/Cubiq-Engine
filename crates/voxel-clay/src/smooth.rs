@@ -9,6 +9,7 @@ use glam::{Affine3A, Mat4, Vec2, Vec3, Vec4};
 use serde_json::{Value, json};
 
 use crate::bake::{Baked, bake_from};
+use crate::field::Paint;
 use crate::mesh::Fine;
 use crate::model::Model;
 use crate::original::weld;
@@ -775,6 +776,30 @@ impl Smooth {
     }
 }
 
+/// Coloured faces by what they are made of: first what is no metal, then
+/// metals from polished to dull. Without this armour would be grey plaster.
+fn kinds(faces: &[[u32; 3]], paint: &[Paint]) -> Vec<(Value, Vec<[u32; 3]>)> {
+    const STEPS: usize = 5;
+    let mut out: Vec<Vec<[u32; 3]>> = vec![vec![]; STEPS + 1];
+    for t in faces {
+        let mean = |f: fn(&Paint) -> f32| t.iter().map(|i| f(&paint[*i as usize])).sum::<f32>() / 3.0;
+        let k = if mean(|p| p.metal) > 0.5 {
+            1 + ((mean(|p| p.rough) * STEPS as f32) as usize).min(STEPS - 1)
+        } else {
+            0
+        };
+        out[k].push(*t);
+    }
+    out.into_iter()
+        .enumerate()
+        .filter(|(k, f)| *k == 0 || !f.is_empty())
+        .map(|(k, f)| {
+            let rough = if k == 0 { 0.8 } else { (k as f32 - 0.5) / STEPS as f32 };
+            (json!({"metallicFactor": (k > 0) as u8, "roughnessFactor": rough}), f)
+        })
+        .collect()
+}
+
 /// Packed harder than pictures to look at: these are kept in files.
 fn png(width: usize, height: usize, rgb: Vec<u8>) -> Vec<u8> {
     let mut out = Vec::new();
@@ -928,10 +953,11 @@ fn file(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>, still: Option<&
             let mut attributes = corners(&mut o, w.at.clone(), w.normal.clone(), joint, w.weight.clone());
             let c = list(&mut w.paint.iter().flat_map(|p| p.rgb.to_array()).map(lin));
             attributes["COLOR_0"] = o.put(c, w.paint.len(), "VEC3", 5126, Some(34962)).into();
-            materials.push(json!({"name": "wear", "doubleSided": true,
-                "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.8}}));
-            let levels = [w.faces.clone(), vec![], vec![], vec![]];
-            add(&mut o, "wear", &attributes, &levels, materials.len() - 1);
+            for (k, (kind, faces)) in kinds(&w.faces, &w.paint).into_iter().enumerate() {
+                let name = if k == 0 { "wear".to_string() } else { format!("wear_metal{k}") };
+                materials.push(json!({"name": name, "doubleSided": true, "pbrMetallicRoughness": kind}));
+                add(&mut o, &name, &attributes, &[faces, vec![], vec![], vec![]], materials.len() - 1);
+            }
         }
     }
     // Who stands still in it: coloured faces that go with one joint.
@@ -960,10 +986,17 @@ fn file(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>, still: Option<&
         let count = at.len();
         let mut attributes = corners(&mut o, at, normal, joint, vec![[1.0, 0.0, 0.0, 0.0]; count]);
         attributes["COLOR_0"] = o.put(list(&mut paint.into_iter()), count, "VEC3", 5126, Some(34962)).into();
-        materials.push(json!({"name": "tights", "doubleSided": true,
-            "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.8}}));
-        let levels = [(0..n).map(|t| [t * 3, t * 3 + 1, t * 3 + 2]).collect(), vec![], vec![], vec![]];
-        add(&mut o, "figures", &attributes, &levels, materials.len() - 1);
+        let own: Vec<Paint> = who.faces.iter().flat_map(|t| t.map(|i| who.paint[i as usize])).collect();
+        let faces: Vec<[u32; 3]> = (0..n).map(|t| [t * 3, t * 3 + 1, t * 3 + 2]).collect();
+        for (k, (kind, faces)) in kinds(&faces, &own).into_iter().enumerate() {
+            let (name, mesh) = if k == 0 {
+                ("tights".to_string(), "figures".to_string())
+            } else {
+                (format!("metal{k}"), format!("figures_metal{k}"))
+            };
+            materials.push(json!({"name": name, "doubleSided": true, "pbrMetallicRoughness": kind}));
+            add(&mut o, &mesh, &attributes, &[faces, vec![], vec![], vec![]], materials.len() - 1);
+        }
     }
     let mut images: Vec<Value> = Vec::new();
     if !s.corners.is_empty() {

@@ -1,0 +1,914 @@
+// Tanks and other armoured vehicles, their running gear and what is carried on them.
+
+// one link: forward is along the track, up is away from the wheels
+def arm_link pitch=0.16 width=0.6 metal=arm_track pad=arm_pad bright=arm_bright
+  let w = width
+  let p = pitch
+  box size=p*0.8,0.04,w*0.9 round=0.006 color=metal
+  // two rubber blocks with a groove between them, and the ribs beside
+  hull p*-0.36,0.015,w*0.06 p*0.36,0.015,w*0.06 p*-0.36,0.015,w*0.42 p*0.36,0.015,w*0.42 p*-0.27,0.056,w*0.08 p*0.27,0.056,w*0.08 p*-0.27,0.056,w*0.4 p*0.27,0.056,w*0.4 pair color=pad
+  // pins and the clasps that join link to link
+  cyl r=0.02 height=w*0.94 at=p*0.5,0,0 aim=right color=metal
+  box size=p*0.62,0.062,w*0.06 at=p*0.5,0,w*0.47 round=0.012 pair color=bright
+  box size=p*0.5,0.05,w*0.07 at=p*0.5,0,0 round=0.008 color=metal
+  // the horn that runs between the wheels
+  hull p*-0.3,-0.01,-0.032 p*-0.3,-0.01,0.032 p*0.3,-0.01,-0.032 p*0.3,-0.01,0.032 p*-0.1,-0.105,-0.013 p*-0.1,-0.105,0.013 p*0.12,-0.105,-0.013 p*0.12,-0.105,0.013 color=bright
+end
+
+// a double road wheel round its axle, its outer side to the right
+def arm_roadwheel r=0.34 width=0.6 color=arm_paint rubber=arm_rubber metal=arm_bright bolts=8 mud=arm_mud
+  let w = width
+  let t = r*0.17
+  lathe r-t,w*0.07 r-0.012,w*0.07 r,w*0.09 r,w*0.4 r-0.012,w*0.42 r-t,w*0.42 r-t,w*0.07 aim=right pair color=rubber
+  lathe 0,w*0.1 r-t+0.005,w*0.1 r-t+0.005,w*0.425 r-t-0.022,w*0.425 r*0.68,w*0.33 r*0.5,w*0.27 r*0.36,w*0.29 r*0.34,w*0.4 r*0.28,w*0.43 0,w*0.43 aim=right color=color
+  lathe 0,-w*0.1 r-t+0.005,-w*0.1 r-t+0.005,-w*0.425 r-t-0.022,-w*0.425 r*0.5,-w*0.27 0,-w*0.27 aim=right color=color
+  cyl 0,0,w*0.42 0,0,w*0.475 r=r*0.17 round=0.008 color=metal
+  cyl r*0.43*cos(i*360/bolts),r*0.43*sin(i*360/bolts),w*0.26 r*0.43*cos(i*360/bolts),r*0.43*sin(i*360/bolts),w*0.315 r=r*0.042 sides=6 copies=bolts color=metal
+  ball size=r*0.05,r*0.05,r*0.03 at=r*0.23*cos(i*72+18),r*0.23*sin(i*72+18),w*0.43 copies=5 color=metal
+  // dried dirt in the dish
+  paint ring r=r*0.62 thick=r*0.26,w at=0,0,w*0.3 aim=right blend=r*0.24 color=mud
+end
+
+def tank_track "the whole running gear of one side, standing on the ground with its middle at the joint and its outer side to the right: links with pads and horns round drive sprocket, idler, road wheels and return rollers; `pair` makes the other side" \
+  length=6.6 height=1.0 width=0.6 wheels=7 rollers=3 wheel=0 sag=0.03 pitch=0.165 drive=back reach=0.12 arms=1 \
+  color=arm_paint metal=arm_track pad=arm_pad rubber=arm_rubber mud=arm_mud
+  color arm_paint #62664f rough=0.7
+  color arm_mud #7a6b52 rough=0.97 patches=#6b5d47 every=0.12 amount=0.45
+  color arm_track #45413b rough=0.7 metal=0.35
+  color arm_track_dirt #45413b rough=0.8 metal=0.2 patches=#655845 every=0.16 amount=0.45
+  color arm_pad #2d2c2a rough=0.95
+  color arm_pad_dirt #2d2c2a rough=0.95 patches=#554b3d every=0.13 amount=0.4
+  color arm_bright #66635c rough=0.45 metal=0.7
+  color arm_bright_dirt #66635c rough=0.5 metal=0.6 patches=#554c3f every=0.1 amount=0.45
+  color arm_rubber #2a2a28 rough=0.92
+  if wheels<2
+    refuse "a track needs two road wheels or more: wheels={wheels}"
+  end
+  // r2 and r1: how far the links' middle runs from the axles of the end wheels and the road wheels
+  let re = height*0.285
+  let r2 = re+0.03
+  let xi = length/2-r2-0.058
+  let yt = height-0.058
+  let yi = yt-r2
+  let xa = length/2-height*0.86
+  let gap = 2*xa/(wheels-1)
+  let rw = wheel+(wheel==0)*min(gap*0.475,height*0.37)
+  let r1 = rw+0.03
+  let ya = 0.058+r1
+  let far = sqrt((xi-xa)^2+(yi-ya)^2)
+  let v = atan(yi-ya,xi-xa)-acos((r1-r2)/far)
+  let round_it = 4*xi*1.003+2*xa-2*xi+2*sqrt(far^2-(r1-r2)^2)+2*(r2*(90-v)+r1*(v+90))*0.0174533
+  let links = round(round_it/pitch)
+  let w0 = width*0.36
+  path arm_run closed straight -xi+xi*0.0000,yt-sag*abs(sin(0.0000*(rollers+1))),0 -xi+xi*0.0833,yt-sag*abs(sin(7.5000*(rollers+1))),0 -xi+xi*0.1667,yt-sag*abs(sin(15.0000*(rollers+1))),0 -xi+xi*0.2500,yt-sag*abs(sin(22.5000*(rollers+1))),0 \
+    -xi+xi*0.3333,yt-sag*abs(sin(30.0000*(rollers+1))),0 -xi+xi*0.4167,yt-sag*abs(sin(37.5000*(rollers+1))),0 -xi+xi*0.5000,yt-sag*abs(sin(45.0000*(rollers+1))),0 -xi+xi*0.5833,yt-sag*abs(sin(52.5000*(rollers+1))),0 \
+    -xi+xi*0.6667,yt-sag*abs(sin(60.0000*(rollers+1))),0 -xi+xi*0.7500,yt-sag*abs(sin(67.5000*(rollers+1))),0 -xi+xi*0.8333,yt-sag*abs(sin(75.0000*(rollers+1))),0 -xi+xi*0.9167,yt-sag*abs(sin(82.5000*(rollers+1))),0 \
+    -xi+xi*1.0000,yt-sag*abs(sin(90.0000*(rollers+1))),0 -xi+xi*1.0833,yt-sag*abs(sin(97.5000*(rollers+1))),0 -xi+xi*1.1667,yt-sag*abs(sin(105.0000*(rollers+1))),0 -xi+xi*1.2500,yt-sag*abs(sin(112.5000*(rollers+1))),0 \
+    -xi+xi*1.3333,yt-sag*abs(sin(120.0000*(rollers+1))),0 -xi+xi*1.4167,yt-sag*abs(sin(127.5000*(rollers+1))),0 -xi+xi*1.5000,yt-sag*abs(sin(135.0000*(rollers+1))),0 -xi+xi*1.5833,yt-sag*abs(sin(142.5000*(rollers+1))),0 \
+    -xi+xi*1.6667,yt-sag*abs(sin(150.0000*(rollers+1))),0 -xi+xi*1.7500,yt-sag*abs(sin(157.5000*(rollers+1))),0 -xi+xi*1.8333,yt-sag*abs(sin(165.0000*(rollers+1))),0 -xi+xi*1.9167,yt-sag*abs(sin(172.5000*(rollers+1))),0 \
+    -xi+xi*2.0000,yt-sag*abs(sin(180.0000*(rollers+1))),0 xi+r2*cos(90+(v-90)*0.1250),yi+r2*sin(90+(v-90)*0.1250),0 xi+r2*cos(90+(v-90)*0.2500),yi+r2*sin(90+(v-90)*0.2500),0 xi+r2*cos(90+(v-90)*0.3750),yi+r2*sin(90+(v-90)*0.3750),0 \
+    xi+r2*cos(90+(v-90)*0.5000),yi+r2*sin(90+(v-90)*0.5000),0 xi+r2*cos(90+(v-90)*0.6250),yi+r2*sin(90+(v-90)*0.6250),0 xi+r2*cos(90+(v-90)*0.7500),yi+r2*sin(90+(v-90)*0.7500),0 xi+r2*cos(90+(v-90)*0.8750),yi+r2*sin(90+(v-90)*0.8750),0 \
+    xi+r2*cos(90+(v-90)*1.0000),yi+r2*sin(90+(v-90)*1.0000),0 xa+r1*cos(v+(-90-v)*0.0000),ya+r1*sin(v+(-90-v)*0.0000),0 xa+r1*cos(v+(-90-v)*0.2500),ya+r1*sin(v+(-90-v)*0.2500),0 xa+r1*cos(v+(-90-v)*0.5000),ya+r1*sin(v+(-90-v)*0.5000),0 \
+    xa+r1*cos(v+(-90-v)*0.7500),ya+r1*sin(v+(-90-v)*0.7500),0 xa+r1*cos(v+(-90-v)*1.0000),ya+r1*sin(v+(-90-v)*1.0000),0 -xa-r1*cos(-90+(v+90)*0.0000),ya+r1*sin(-90+(v+90)*0.0000),0 -xa-r1*cos(-90+(v+90)*0.2500),ya+r1*sin(-90+(v+90)*0.2500),0 \
+    -xa-r1*cos(-90+(v+90)*0.5000),ya+r1*sin(-90+(v+90)*0.5000),0 -xa-r1*cos(-90+(v+90)*0.7500),ya+r1*sin(-90+(v+90)*0.7500),0 -xa-r1*cos(-90+(v+90)*1.0000),ya+r1*sin(-90+(v+90)*1.0000),0 -xi-r2*cos(v+(90-v)*0.0000),yi+r2*sin(v+(90-v)*0.0000),0 \
+    -xi-r2*cos(v+(90-v)*0.1250),yi+r2*sin(v+(90-v)*0.1250),0 -xi-r2*cos(v+(90-v)*0.2500),yi+r2*sin(v+(90-v)*0.2500),0 -xi-r2*cos(v+(90-v)*0.3750),yi+r2*sin(v+(90-v)*0.3750),0 -xi-r2*cos(v+(90-v)*0.5000),yi+r2*sin(v+(90-v)*0.5000),0 \
+    -xi-r2*cos(v+(90-v)*0.6250),yi+r2*sin(v+(90-v)*0.6250),0 -xi-r2*cos(v+(90-v)*0.7500),yi+r2*sin(v+(90-v)*0.7500),0 -xi-r2*cos(v+(90-v)*0.8750),yi+r2*sin(v+(90-v)*0.8750),0 
+  part track at=0,0,0
+    if rollers>0
+      cyl 0,0,width*0.09 0,0,width*0.36 at=-xi+2*xi*(i+1)/(rollers+1),yt-0.03-height*0.095,0 r=height*0.095 round=0.01 copies=rollers color=rubber
+      cyl 0,0,-width*0.36 0,0,-width*0.09 at=-xi+2*xi*(i+1)/(rollers+1),yt-0.03-height*0.095,0 r=height*0.095 round=0.01 copies=rollers color=rubber
+      cyl 0,0,-width*0.5-reach 0,0,width*0.39 at=-xi+2*xi*(i+1)/(rollers+1),yt-0.03-height*0.095,0 r=height*0.05 copies=rollers color=color
+    end
+    use arm_link along=arm_run copies=links pitch=round_it/links width=width metal=metal pad=pad
+    // dirt that differs from link to link
+    paint box size=length+1,height*3,width*2 color=arm_pad_dirt only=arm_pad
+    paint box size=length+1,height*3,width*2 color=arm_track_dirt only=arm_track
+    paint box size=length+1,height*3,width*2 color=arm_bright_dirt only=arm_bright
+  part road_wheel on track at=-xa+gap*i,ya,0 copies=wheels turn=0,0,0
+    use arm_roadwheel r=rw width=width color=color rubber=rubber mud=mud
+    if arms>0
+      cyl 0,0,-width*0.5-reach 0,0,-width*0.2 r=rw*0.2 color=metal
+      hull 0,0.07,-width*0.5 0,-0.07,-width*0.5 0,0.07,-width*0.44 0,-0.07,-width*0.44 gap*0.45,0.17,-width*0.5 gap*0.45,0.05,-width*0.5 gap*0.45,0.17,-width*0.44 gap*0.45,0.05,-width*0.44 color=metal
+    end
+  let dir = 1
+  if drive==front
+    let dir = -1
+  end
+  part sprocket on track at=-xi*dir,yi,0
+    let teeth = round(6.2832*r2/pitch)
+    lathe 0,w0 re*0.86,w0 re*0.9,w0+0.012 re*0.9,w0+0.04 re*0.8,w0+0.05 re*0.56,w0-0.01 re*0.5,w0+0.05 re*0.42,w0+0.09 0,w0+0.09 aim=right pair color=color
+    cyl 0,0,-width*0.36 0,0,width*0.36 r=re*0.6 color=metal
+    hull re*0.8,-0.05,w0+0.008 re*0.8,0.05,w0+0.008 re*0.8,-0.05,w0+0.042 re*0.8,0.05,w0+0.042 re*1.17,-0.018,w0+0.012 re*1.17,0.018,w0+0.012 re*1.17,-0.018,w0+0.038 re*1.17,0.018,w0+0.038 ring=teeth axis=right color=arm_bright
+    cyl 0,0,-width*0.5-reach 0,0,0 r=re*0.42 color=metal
+  part idler on track at=xi*dir,yi,0
+    use arm_roadwheel r=re width=width color=color rubber=metal bolts=10 mud=mud
+    cyl 0,0,-width*0.5-reach 0,0,0 r=re*0.22 color=metal
+end
+
+def side_skirt "a row of armour plates that hang beside a track, their top edge at the joint and their outer side to the right: seams, bolts, hinges, a rubber edge, no two hanging quite alike; heavy=2 makes the first two thick blocks; gone=3 leaves the third one off" \
+  length=6 height=0.62 plates=7 thick=0.022 heavy=0 uneven=1 rubber=0.14 gone=0 color=arm_paint steel=arm_bright edge=arm_rubber mud=arm_mud wear=0.5 camo=0 camo_x=0 camo_y=1 camo_z=1.8 camo_long=7
+  color arm_paint #62664f rough=0.7
+  color arm_mud #7a6b52 rough=0.97 patches=#6b5d47 every=0.12 amount=0.45
+  color arm_bright #66635c rough=0.45 metal=0.7
+  color arm_rubber #2a2a28 rough=0.92
+  color arm_dust #a3977c rough=0.95
+  color arm_dark #191a18 rough=0.9
+  color arm_streak #6f6a54 rough=0.9
+  color arm_chip #85857c rough=0.5 metal=0.5 patches=color every=0.05 amount=0.55
+  let each = length/plates
+  let hp = height-rubber
+  // the rail they hang from
+  box size=length*0.995,0.035,0.05 at=0,-0.03,-0.035 color=color
+  part plate at=length/2-each*(i+0.5),rnd(i+41)*-0.006*uneven,0 turn=(rnd(i*3+4)-0.5)*1.5*uneven,(rnd(i*3+5)-0.35)*1.6*uneven,0 copies=plates
+    let k = i+1
+    if k!=gone
+      let fat = thick+(k<=heavy)*0.055
+      let g = each/2-0.009
+      // the first and the last are cut off at the lower corner
+      let cf = (k==1)*hp*0.42
+      let cb = (k==plates)*hp*0.42
+        plate -g,0 g,0 g,-hp+cf g-cf*0.8,-hp -g+cb*0.8,-hp -g,-hp+cb plane=side thick=fat bevel=0.004 at=0,0,fat/2 color=color
+        if rubber>0
+          plate -g+cb*0.8,-hp+0.04 g-cf*0.8,-hp+0.04 g-cf*0.8-0.01,-height+rnd(k+7)*0.02 mix(-g,g,0.55),-height+0.012*rnd(k+11) -g+cb*0.8+0.008,-height+rnd(k+9)*0.025 plane=side thick=0.014 at=0,0,0.002 color=edge
+          box size=2*g-(cf+cb)*0.8-0.03,0.03,0.008 at=(cb-cf)*0.4,-hp+0.025,fat+0.003 round=0.002 color=color
+        end
+        // hinges on top, bolts, a pressed rib and the grip
+        box size=0.09,0.075,0.016 at=pick(i,-0.3,0.3)*each,-0.03,fat+0.007 round=0.003 copies=2 color=color
+        cyl r=0.014 height=0.1 at=pick(i,-0.3,0.3)*each,0.006,fat+0.004 aim=front copies=2 color=steel
+        cyl r=0.012 height=0.012 at=pick(i,-0.3,0.3)*each+pick(i,-0.024,-0.024,0.024,0.024),-0.045,fat+0.018 aim=right sides=6 copies=4 color=steel
+        cyl r=0.013 height=0.014 at=(g-0.05)*pick(i,-1,-1,1,1),-hp*pick(i,0.32,0.55),fat+0.005 aim=right sides=6 copies=4 color=steel
+        if fat>0.05
+          line -g,-hp*0.5,fat g,-hp*0.5,fat straight width=0.012 by=-0.008
+          line -g*0.0,0,fat 0,-hp*0.5,fat straight width=0.012 by=-0.008
+        else
+          box size=each*0.5,0.026,0.012 at=0,-hp*0.3,fat+0.003 round=0.005 color=color
+          tube -0.07,-hp*0.62,fat -0.07,-hp*0.62,fat+0.035 0.07,-hp*0.62,fat+0.035 0.07,-hp*0.62,fat r=0.008 straight round=0.015 color=steel
+        end
+        if camo>0
+          use arm_camo fore=camo_x+length/2-each*(k-0.5) down=camo_y out=camo_z long=camo_long
+        end
+        if wear>0
+          line -g,-0.004,fat g,-0.004,fat straight width=0.016*wear+0.004 color=arm_chip
+          line -g+0.004,0,fat -g+0.004,-hp+cb,fat straight width=0.016*wear+0.004 color=arm_chip
+          line g-0.004,0,fat g-0.004,-hp+cf,fat straight width=0.016*wear+0.004 color=arm_chip
+        end
+        // its own tone, wear along the lower edge, dirt from below
+        paint box size=each*1.2,height*1.3,0.1 at=0,-height/2,fat+0.05+0.035-0.018*rnd(k+20) blend=0.1 color=pick(k,arm_dust,arm_dark,arm_dust,arm_dust,arm_dark) only=color
+        paint box size=each*1.2,height,0.3 at=0,-height-height*0.2+rnd(k+30)*0.06,0 blend=height*0.7 color=mud
+        line (rnd(i+k*5)-0.5)*each*0.9,-hp*pick(i,0.1,0.35,0.2),fat (rnd(i+k*5)-0.5)*each*0.9+0.01,-hp*pick(i,0.7,0.8,0.6),fat width=0.005,0.009,0.002 straight copies=3 color=arm_streak
+    end
+  // the end of the plates
+end
+
+def smoke_tubes "a bank of smoke launchers on its bracket, thrown up and forward and fanned out; the middle of its foot at the joint" tubes=4 rows=1 r=0.04 long=0.24 tilt=38 fan=9 capped=1 color=arm_paint dark=arm_dark steel=arm_bright
+  color arm_paint #62664f rough=0.7
+  color arm_dark #191a18 rough=0.9
+  color arm_bright #66635c rough=0.45 metal=0.7
+  let gap = r*2.55
+  for q 0..rows-1
+    hull 0.03,q*gap-0.02,-gap*tubes/2 0.03,q*gap-0.02,gap*tubes/2 -0.05,q*gap-0.02,-gap*tubes/2 -0.05,q*gap-0.02,gap*tubes/2 -0.05,q*gap+0.05,-gap*tubes/2 -0.05,q*gap+0.05,gap*tubes/2 color=color
+  end
+  part tube at=0.01-floor(i/tubes)*gap*0.5,floor(i/tubes)*gap+0.03,gap*(i%tubes-(tubes-1)/2) copies=tubes*rows turn=90-tilt,0,fan*(i%tubes-(tubes-1)/2)
+      cyl 0,-0.05,0 0,long*0.35,0 r=r*1.14 round=0.004 color=color
+      cyl 0,-0.02,0 0,long,0 r=r open=0.006 inside=dark color=color
+      ring r=r thick=0.012 at=0,long-0.006,0 color=color
+      if capped>0
+        lathe 0,long-0.02 r-0.004,long-0.02 r-0.004,long-0.008 r*0.4,long+0.006 0,long+0.006 color=dark
+      end
+      cyl r=0.008 height=0.03 at=0,0.02,r*1.12 aim=right color=steel
+end
+
+def periscope "an armoured periscope or vision block, standing on its joint and looking forward; sight=1 is a large gunner's sight with open doors" wide=0.2 height=0.12 deep=0.14 sight=0 color=arm_paint glass=arm_glass steel=arm_bright
+  color arm_paint #62664f rough=0.7
+  color arm_glass #27363a to=#5b7076 along=up rough=0.05
+  color arm_dark #191a18 rough=0.9
+  color arm_bright #66635c rough=0.45 metal=0.7
+  let w = wide/2
+  let h = height
+  hull -deep*0.5,0,-w -deep*0.5,0,w deep*0.5,0,-w deep*0.5,0,w -deep*0.5,h*0.62,-w*0.94 -deep*0.5,h*0.62,w*0.94 deep*0.28,h,-w*0.94 deep*0.28,h,w*0.94 -deep*0.15,h,-w*0.94 -deep*0.15,h,w*0.94 deep*0.42,h*0.96,-w*0.94 deep*0.42,h*0.96,w*0.94 round=h*0.025 color=color
+  cut box size=deep*0.24,h*0.6,wide*0.82 at=deep*0.5,h*0.54,0 color=arm_dark
+  box size=deep*0.14,h*0.56,wide*0.8 at=deep*0.4,h*0.54,0 turn=-12,0,0 color=glass
+  if sight>0
+    box size=deep*0.1,h*0.6,h*0.05 at=deep*0.4,h*0.54,wide*0.08 color=color
+    plate deep*0.5,h*0.2 deep*0.5,h*0.86 deep*0.78,h*0.8 deep*0.78,h*0.24 plane=side thick=wide*0.035 at=0,0,w*0.95 turn=0,0,0 pair color=color
+    box size=deep*0.7,h*0.06,wide*0.5 at=-deep*0.1,h*1.01,0 color=color
+  end
+  ball size=max(h*0.12,0.016) at=deep*pick(i,0.2,-0.3),h*0.18,w*0.99 pair copies=2 color=steel
+end
+
+def tow_cable "a steel tow rope with an eye at each end, lying along the front-back way on what is below it and held by clips; its middle at the joint; hang= lets it sag, to the right side of a wall with turn=0,-90,0" long=2.6 r=0.018 hang=0 bow=0.05 clips=3 color=arm_rope steel=arm_bright
+  color arm_rope #4a4842 rough=0.55 metal=0.5
+  color arm_bright #66635c rough=0.45 metal=0.7
+  let e = long/2
+  path rope -e+0.2,r,0 -e*0.66,r-hang*0.4,bow -e*0.33,r-hang*0.85,-bow*0.4 0,r-hang,bow*0.5 e*0.33,r-hang*0.85,-bow*0.6 e*0.66,r-hang*0.4,bow*0.7 e-0.2,r,0
+  tube rope r=r color=color
+  // the lay of the strands
+  box size=r*0.7,r*2.12,r*2.12 along=rope copies=round(long/r/2.4) turn=35,0,20 round=r*0.4 color=color
+  for q 0..1
+    let s = 1-2*q
+    cyl s*(e-0.22),r,0 s*(e-0.12),r,0 r=r*1.5,r*1.75 round=0.003 color=steel
+    ring r=r*2.9,r*2.2 thick=r*1.3 at=s*(e-0.055),r,0 color=steel
+  end
+  if clips>0
+    box size=0.05,r*2.6,r*5 at=long*0.36*(i-(clips-1)/2)*2/max(clips-1,1),r*1.1-hang*(1-0.8*abs(i-(clips-1)/2)),0 round=r*0.4 copies=clips color=steel
+  end
+end
+
+def tow_hook "a towing lug with a shackle, on a plate that faces front" size=0.2 shackle=1 color=arm_paint steel=arm_bright
+  color arm_paint #62664f rough=0.7
+  color arm_bright #66635c rough=0.45 metal=0.7
+  let s = size
+  box size=s*0.1,s*0.95,s*0.75 at=s*0.05,0,0 round=s*0.02 color=color
+  cyl r=s*0.05 height=s*0.05 at=s*0.11,s*0.38*pick(i,1,1,-1,-1),s*0.28*pick(i,1,-1,1,-1) aim=front sides=6 copies=4 color=steel
+  plate 0,s*0.3 s*0.42,s*0.2 s*0.55,0 s*0.42,-s*0.2 0,-s*0.32 plane=side thick=s*0.16 bevel=s*0.015 at=0,0,s*0.14 pair color=color
+  cyl 0,0,-s*0.3 0,0,s*0.3 r=s*0.075 at=s*0.38,0,0 color=steel
+  if shackle>0
+    tube s*0.38,0,-s*0.27 s*0.46,-s*0.25,-s*0.27 s*0.5,-s*0.5,-s*0.19 s*0.51,-s*0.58,0 s*0.5,-s*0.5,s*0.19 s*0.46,-s*0.25,s*0.27 s*0.38,0,s*0.27 r=s*0.065 color=steel
+  else
+    hull s*0.32,s*0.1,-s*0.07 s*0.32,s*0.1,s*0.07 s*0.46,s*0.1,-s*0.07 s*0.46,s*0.1,s*0.07 s*0.34,-s*0.3,-s*0.07 s*0.34,-s*0.3,s*0.07 s*0.5,-s*0.3,-s*0.07 s*0.5,-s*0.3,s*0.07 color=steel
+    tube s*0.42,-s*0.26,0 s*0.46,-s*0.5,0 s*0.62,-s*0.56,0 s*0.72,-s*0.42,0 s*0.7,-s*0.28,0 r=s*0.085,s*0.05 color=steel
+  end
+end
+
+def tool_rack "shovel, axe, pry bar and jack strapped to a wall, facing front and lying along the right-left way; on a deck with turn=-90,0,90" wide=1.3 shovel=1 axe=1 bar=1 jack=1 color=arm_paint handle=arm_wood steel=arm_tool
+  color arm_paint #62664f rough=0.7
+  color arm_wood #86693f rough=0.75 surface=wood run=right
+  color arm_tool #4d4c48 rough=0.5 metal=0.6
+  color arm_edge #8b8a85 rough=0.35 metal=0.9
+  color arm_strap #3d3a2f rough=0.9
+  let w = wide/2
+  let y1 = 0.2
+  if shovel>0
+    tube 0.04,y1,-w 0.045,y1,w*0.3 r=0.018 color=handle
+    tube 0.04,y1-0.06,-w 0.04,y1+0.06,-w r=0.016 color=handle
+    cyl 0.045,y1,w*0.2 0.04,y1,w*0.5 r=0.024 color=steel
+    plate w*0.42,y1-0.1 w*0.42,y1+0.1 w*0.85,y1+0.105 w*0.95,y1+0.05 w,y1 w*0.95,y1-0.05 w*0.85,y1-0.105 plane=front thick=0.012 curve=0.02 bevel=0.003 at=0.035,0,0 color=steel
+    hull 0.03,y1-0.02,w*0.46 0.03,y1+0.02,w*0.46 0.062,y1,w*0.46 0.03,y1,w*0.8 0.03,y1-0.01,w*0.7 color=steel
+  end
+  if axe>0
+    tube 0.04,0.05,-w*0.2 0.045,0.045,w*0.3 0.04,0.055,w*0.82 r=0.021x0.015 wide=up color=handle
+    hull 0.02,0.1,w*0.72 0.06,0.1,w*0.72 0.02,0.1,w*0.86 0.06,0.1,w*0.86 0.015,0.02,w*0.74 0.065,0.02,w*0.74 0.015,0.02,w*0.85 0.065,0.02,w*0.85 color=steel
+    hull 0.024,0.03,w*0.75 0.056,0.03,w*0.75 0.024,0.03,w*0.84 0.056,0.03,w*0.84 0.04,-0.1,w*0.65 0.04,-0.1,w*0.95 color=arm_edge
+  end
+  if jack>0
+    box size=0.13,0.13,0.2 at=0.065,0.0,-w*0.62 round=0.012 color=steel
+    cyl 0.065,0,-w*0.62+0.1 0.065,0,-w*0.62+0.24 r=0.04 color=arm_edge
+    cyl 0.065,0,-w*0.62+0.24 0.065,0,-w*0.62+0.27 r=0.052 sides=8 color=steel
+    cyl 0.13,0.03,-w*0.62 0.15,0.03,-w*0.62 r=0.03 color=arm_edge
+  end
+  if bar>0
+    tube 0.03,-0.13,-w*0.95 0.03,-0.13,w*0.78 0.055,-0.125,w*0.86 r=0.014 sides=6 color=steel
+  end
+  // clamps
+  box size=0.018,0.42,0.045 at=0.009,0.05,w*pick(i,-0.32,0.36) copies=2 color=color
+  box size=0.068,0.055,0.04 at=0.034,pick(i,y1,y1,-0.13,-0.13),w*pick(i,-0.32,0.36) round=0.008 copies=4 color=arm_strap
+  box size=0.07,0.06,0.04 at=0.035,0.047,w*0.36 round=0.008 color=arm_strap
+end
+
+// a tarpaulin rolled up and tied, lying along the right-left way on its joint
+def arm_roll wide=0.9 r=0.1 straps=2 color=arm_canvas strap=arm_strap seed=1
+  color arm_canvas #75694c rough=0.95 surface=cloth size=0.008 depth=0.0006
+  color arm_strap #3d3a2f rough=0.9
+  let w = wide/2
+  loft 0,r*0.95,-w 0.02,0 0,0.02 -0.02,0 0,-0.02 0,r*0.95,-w+0.001 r*0.86,0 r*0.6,r*0.66 0,r*0.9 r*-0.66,r*0.6 r*-0.9,0 r*-0.6,r*-0.7 0,r*-0.86 r*0.62,r*-0.64 \
+    0.0,r*0.95,-w*0.55 r*1,0 r*0.72,r*0.7 0,r*1.02 r*-0.7,r*0.72 r*-1,0 r*-0.72,r*-0.76 0,r*-0.95 r*0.74,r*-0.72 \
+    r*0.08,r*0.92,0 r*1.02,0 r*0.76,r*0.7 0,r*0.98 r*-0.74,r*0.68 r*-1.04,0 r*-0.74,r*-0.76 0,r*-0.92 r*0.76,r*-0.74 \
+    0,r*0.96,w*0.55 r*0.98,0 r*0.7,r*0.74 0,r*1.04 r*-0.7,r*0.7 r*-1,0 r*-0.7,r*-0.74 0,r*-0.96 r*0.7,r*-0.74 \
+    0,r*0.94,w r*0.88,0 r*0.6,r*0.62 0,r*0.88 r*-0.62,r*0.62 r*-0.88,0 r*-0.62,r*-0.66 0,r*-0.88 r*0.62,r*-0.62 plane=side smooth color=color
+  line r*0.6,r*1.7,-w*0.98 r*0.75,r*1.6,-w*0.3 r*0.55,r*1.75,w*0.4 r*0.68,r*1.6,w*0.98 width=0.014 by=-0.008
+  ring r=r*1.0 thick=0.016,0.05 at=0,r*0.95,w*1.2*(i/max(straps-1,1)-0.5) aim=right copies=straps color=strap
+  box size=0.02,0.05,0.06 at=r*0.75,r*1.62,w*1.2*(i/max(straps-1,1)-0.5) turn=45,0,0 round=0.004 copies=straps color=arm_bright
+  path coil spiral r=0.01,r*0.8 turns=3
+  tube coil at=0,r*0.95,w-0.004 aim=right r=0.006 pair color=strap
+end
+
+def stowage "what a crew ties on: rolled tarpaulins, ammunition boxes and cans in a basket of bars, standing on its joint with its back to a wall and its front open to the front; kind=rack, or pile for the things alone" kind=rack wide=1.9 deep=0.42 height=0.36 rolls=2 boxes=2 can=1 color=arm_paint tarp=arm_canvas tarp2=arm_canvas2 crate=arm_box
+  color arm_paint #62664f rough=0.7
+  color arm_canvas #75694c rough=0.95 surface=cloth size=0.008 depth=0.0006
+  color arm_canvas2 #54573f rough=0.95 surface=cloth size=0.008 depth=0.0006
+  color arm_box #4c5339 rough=0.65
+  color arm_strap #3d3a2f rough=0.9
+  color arm_bright #66635c rough=0.45 metal=0.7
+  let w = wide/2
+  let d = deep
+  if kind==rack
+    tube 0,height,-w d,height,-w d,height,w 0,height,w r=0.014 straight round=0.03 color=color
+    tube 0,0.02,-w d,0.02,-w d,0.02,w 0,0.02,w r=0.014 straight round=0.03 color=color
+    tube 0,height*0.52,-w d,height*0.52,-w d,height*0.52,w 0,height*0.52,w r=0.009 straight round=0.03 color=color
+    cyl d,0.02,-w+wide*i/6 d,height,-w+wide*i/6 r=0.011 copies=7 color=color
+    cyl d*0.5,0.02,w d*0.5,height,w r=0.011 pair color=color
+    box size=d,0.012,0.03 at=d/2,0.018,-w+wide*(i+0.5)/12 copies=12 color=color
+    box size=0.02,0.07,0.07 at=0.01,pick(i,0.03,height-0.02),w-0.03 pair copies=2 color=color
+  end
+  let wr = wide*(0.96-0.24*min(boxes,1)-0.1*can)
+  part load at=0,0.03,-w+wide*0.02
+  if rolls>0
+    part roll on load at=d*0.3,0,wr/2
+      use arm_roll wide=wr r=d*0.245 color=tarp
+  end
+  if rolls>1
+    part roll_b on load at=d*0.72,0,wr*0.47
+      use arm_roll wide=wr*0.9 r=d*0.22 color=tarp2 seed=5
+  end
+  if rolls>2
+    part roll_c on load at=d*0.5,d*0.37,wr*0.52
+      use arm_roll wide=wr*0.8 r=d*0.2 color=tarp seed=9
+  end
+  if boxes>0
+      part ammo on load at=d*0.5,i*0.2,wr+wide*0.12 turn=0,0,(rnd(i+3)-0.5)*10 copies=boxes
+        box size=d*0.8,0.185,wide*0.2 base round=0.008 color=crate
+        box size=d*0.83,0.035,wide*0.21 at=0,0.17,0 round=0.006 color=crate
+        box size=0.012,0.07,0.05 at=d*0.41,0.135,0 round=0.004 color=arm_bright
+        tube -0.07,0.186,0 -0.05,0.215,0 0.05,0.215,0 0.07,0.186,0 r=0.007 color=arm_strap
+        paint box size=0.1,0.025,wide*0.12 at=d*0.4,0.08,0 color=arm_canvas
+  end
+  if can>0
+    part can on load at=d*0.5,0,wr+wide*0.275
+      box size=0.32*min(1,d/0.4),0.4*min(1,height/0.3),0.14 base round=0.02 color=tarp2
+      box size=0.13,0.03,0.09 at=0,0.41*min(1,height/0.3),0 round=0.01 color=crate
+      line -0.11,0.06,0.07 0.11,0.32*min(1,height/0.3),0.07 straight width=0.018 by=-0.006 pair
+      line 0.11,0.06,0.07 -0.11,0.32*min(1,height/0.3),0.07 straight width=0.018 by=-0.006 pair
+  end
+end
+
+// ---- what the vehicles share; each works on the part that uses it, `down` is
+// ---- how high that part's joint stands, `fore` how far forward
+
+// soft-edged bands of a second and third colour that run over everything
+def arm_camo fore=0 down=0 out=0 deck=1.5 long=7.2 on=arm_base c1=arm_camo1 c2=arm_camo2
+  let u = long/7.2
+  for q 0..7
+    let x0 = long*0.5-long*(q+0.5)/8-fore+0.4*(rnd(q)-0.5)*u
+    let s = 1-2*(q%2)
+    // it follows the deck, and falls with the slope of the nose
+    let y0 = deck-0.27*max(0,x0+fore-long*0.22)-down
+    let z0 = u*pick(q,0.3,-0.35,0.1,-0.1)-out
+    paint tube x0+0.75*s*u,0.1-down,1.95*u-out x0+0.2*s*u,0.8*u-down,1.9*u-out x0-0.35*s*u,y0-0.1,1.5*u-out x0-0.1*s*u,y0+0.05,0.7*u+z0*0.5 x0+0.4*s*u,y0+0.05,z0 x0+0.05*s*u,y0,-0.8*u-out x0-0.45*s*u,y0-0.1,-1.55*u-out x0+0.25*s*u,0.75*u-down,-1.9*u-out x0-0.5*s*u,0.1-down,-1.95*u-out \
+      r=(0.16+0.3*rnd(q+4))*u,(0.14+0.24*rnd(q+5))*u,(0.24+0.2*rnd(q+6))*u,(0.12+0.16*rnd(q+7))*u,(0.24+0.24*rnd(q+8))*u,(0.12+0.18*rnd(q+9))*u,(0.24+0.2*rnd(q+10))*u,(0.13+0.24*rnd(q+11))*u,(0.16+0.3*rnd(q+12))*u blend=0.06 color=pick(q,c1,c2) only=on
+  end
+end
+
+// dust on top, mud from below, a thin film between
+def arm_grime down=0 mud=0.5 top=1.6 wet=arm_mud
+  if mud>0
+    paint box size=20,2,20 at=0,-down-1.0+0.5+0.62*mud,0 blend=0.95 color=wet
+    paint box size=20,4,20 at=0,top-down+2.0+0.17,0 blend=0.5+0.2*mud color=arm_dust
+  end
+end
+
+// a thin film of another tone on one plate: `out` is the plate's face, the box lies just before it
+def arm_film long=0.5 tall=0.4 color=arm_dust much=0.2
+  paint box size=long,0.5,tall at=0,0.25+0.1*(0.5-much),0 blend=0.1 color=color only=arm_base
+end
+
+// a grille in a frame, looking up
+def arm_grille long=0.8 wide=0.9 bars=9 color=arm_paint
+  box size=long,0.04,wide at=0,0.012,0 color=arm_dark
+  box size=long,0.075,0.05 at=0,0.03,wide/2-0.025 pair round=0.006 color=color
+  box size=0.05,0.075,wide at=(long/2-0.025)*pick(i,1,-1),0.03,0 copies=2 round=0.006 color=color
+  box size=(long-0.1)/bars*0.36,0.07,wide-0.09 at=-long/2+0.05+(long-0.1)*(i+0.5)/bars,0.035,0 turn=32,0,0 copies=bars color=color
+  box size=long-0.08,0.02,0.03 at=0,0.07,0 color=color
+  cyl r=0.014 height=0.02 at=(long/2-0.025)*pick(i,1,1,-1,-1),0.07,(wide/2-0.08)*pick(i,1,-1,1,-1) sides=6 copies=4 color=arm_bright
+end
+
+// a round hatch with hinge, handle and rim, looking up, hinge at the back
+def arm_hatch r=0.3 blocks=0 color=arm_paint open=0
+  cyl r=r*1.16 height=0.06 base at=0,-0.01,0 round=0.008 color=color
+  lathe 0,0.05 r,0.05 r,0.085 r*0.93,0.1 r*0.5,0.115 0,0.115 color=color
+  box size=0.1,0.06,r*0.8 at=-r*1.12,0.075,0 round=0.01 color=color
+  cyl r=0.028 height=r*0.95 at=-r*1.17,0.1,0 aim=right color=arm_bright
+  tube 0,0.11,-r*0.32 0,0.16,-r*0.28 0,0.16,r*0.28 0,0.11,r*0.32 r=0.012 at=r*0.3,0,0 color=arm_bright
+  if blocks>0
+    use periscope wide=r*0.52 height=0.12 deep=0.12 at=r*1.3*cos(-105+210*i/(blocks-1)),0,r*1.3*sin(-105+210*i/(blocks-1)) turn=0,0,-105+210*i/(blocks-1) copies=blocks
+  end
+end
+
+// a head lamp in its box behind a guard of bars, looking forward
+def arm_lamp size=0.17 color=arm_paint red=0
+  let s = size
+  box size=s*0.8,s*1.05,s*1.55 base round=s*0.05 color=color
+  cyl r=s*0.4 height=s*0.2 at=s*0.42,s*0.55,-s*0.32 aim=front color=arm_dark
+  cyl r=s*0.34 height=s*0.12 at=s*0.49,s*0.55,-s*0.32 aim=front round=s*0.02 color=pick(red,arm_lens,arm_red)
+  box size=s*0.12,s*0.26,s*0.42 at=s*0.42,s*0.76,s*0.42 round=s*0.02 color=arm_amber
+  box size=s*0.12,s*0.26,s*0.42 at=s*0.42,s*0.38,s*0.42 round=s*0.02 color=arm_dark
+  if red<1
+    tube -s*0.3,0,-s*0.95 -s*0.1,s*1.3,-s*0.95 s*0.85,s*1.15,-s*0.95 s*0.95,0,-s*0.95 r=s*0.06 straight round=s*0.2 pair color=color
+    tube s*0.87,s*0.9,-s*0.95 s*0.87,s*0.9,s*0.95 r=s*0.05 color=color
+    tube s*0.92,s*0.35,-s*0.95 s*0.92,s*0.35,s*0.95 r=s*0.05 color=color
+  end
+end
+
+// a whip antenna on its foot
+def arm_whip height=1.6 lean=-6 color=arm_dark
+  cyl r=0.05 height=0.05 base color=arm_paint
+  part mast at=0,0.04,0 turn=lean,0,0
+    lathe 0,0 0.034,0 0.036,0.1 0.022,0.13 0.026,0.16 0.016,0.22 0.012,0.24 0,0.24 color=color
+    tube 0,0,0 0,height*0.6,0 -0.03,height,0 r=0.0095,0.007,0.005 color=color
+    ball size=0.022 at=-0.03,height,0 color=color
+end
+
+// a heavy machine gun on its pintle, the pintle's foot at the joint
+def arm_mg size=1 rise=0.3 color=arm_gun shield=0
+  part mg at=0,0,0 scale=size
+    lathe 0,0 0.06,0 0.055,0.04 0.03,0.06 0.028,rise-0.05 0,rise-0.05 color=arm_paint
+    box size=0.24,0.05,0.09 at=0,rise-0.045,0 round=0.006 color=color
+    box size=0.5,0.12,0.085 at=-0.02,rise+0.04,0 round=0.008 color=color
+    box size=0.3,0.025,0.1 at=0.05,rise+0.105,0 round=0.006 color=color
+    cyl 0.22,rise+0.05,0 0.62,rise+0.05,0 r=0.03 color=color
+    ring r=0.03 thick=0.008 at=0.28+0.06*i,rise+0.05,0 aim=front copies=6 color=color
+    cyl 0.6,rise+0.05,0 1.05,rise+0.05,0 r=0.0165 color=color
+    cyl 1.03,rise+0.05,0 1.14,rise+0.05,0 r=0.027 open=0.008 inside=arm_dark color=color
+    tube 0.2,rise+0.12,0 0.24,rise+0.17,0 0.34,rise+0.17,0 0.38,rise+0.09,0 r=0.009 color=color
+    box size=0.02,0.045,0.02 at=-0.2,rise+0.13,0 color=color
+    tube -0.26,rise+0.03,0 -0.36,rise+0.03,0.07 -0.37,rise+0.09,0.07 r=0.013 pair color=color
+    // belt and its box on the left
+    box size=0.3,0.2,0.13 at=0.02,rise-0.05,-0.15 round=0.01 color=arm_box
+    box size=0.31,0.025,0.14 at=0.02,rise+0.045,-0.15 round=0.006 color=arm_box
+    hull -0.03,rise+0.05,-0.12 0.08,rise+0.05,-0.12 -0.03,rise+0.085,-0.03 0.08,rise+0.085,-0.03 -0.03,rise+0.035,-0.12 0.08,rise+0.035,-0.12 -0.03,rise+0.06,-0.03 0.08,rise+0.06,-0.03 color=arm_brass
+    if shield>0
+      plate -0.07,-0.1 -0.28,-0.07 -0.3,0.14 -0.22,0.22 -0.07,0.24 plane=front thick=0.014 at=0.2,rise,0 pair color=arm_paint
+    end
+end
+
+// a mirror on its bent arm, beside the driver
+def arm_mirror
+  tube 0,0,0 0.02,0.2,0.02 0.02,0.3,0.12 r=0.011 straight round=0.03 color=arm_dark
+  box size=0.03,0.24,0.15 at=0.02,0.33,0.14 turn=0,0,-12 round=0.015 color=arm_paint
+  box size=0.008,0.21,0.125 at=0.002,0.33,0.14 turn=0,0,-12 color=arm_glass
+end
+
+def arm_battle_tank camo=0 mud=0.6 wear=0.6 skirts=1 stow=1 tubes=4 mark=0 wheels=7 gun=5.1 traverse=0 raise_gun=1.5 color=arm_paint
+  part hull at=0,0,0 detail=1.3
+    // the tub between the tracks
+    plate 3.42,0.93 3.02,0.5 -3.15,0.5 -3.42,0.78 -3.42,1.1 3.42,1.1 plane=side thick=2.2 bevel=0.012 color=arm_base
+    // the long glacis, and the sides over the tracks
+    plate 3.6,0.98 3.5,0.86 1.4,0.86 1.4,1.51 1.72,1.5 plane=side thick=2.26 bevel=0.01 color=arm_base
+    hull 2.95,1.0,-1.72 2.95,1.0,1.72 2.95,1.07,-1.72 2.95,1.07,1.72 1.85,1.45,-1.6 1.85,1.45,1.6 1.5,1.5,-1.56 1.5,1.5,1.56 -3.36,1.0,-1.72 -3.36,1.0,1.72 -3.36,1.2,-1.72 -3.36,1.2,1.72 -3.3,1.48,-1.58 -3.3,1.48,1.58 1.7,1.2,-1.72 1.7,1.2,1.72 round=0.006 color=arm_base
+    // add-on armour on the glacis, its bolts and the splash board
+    plate 3.32,1.085 3.3,1.062 1.95,1.42 1.97,1.462 plane=side thick=1.9 bevel=0.01 color=arm_base
+    line 2.65,1.28,-0.95 2.65,1.28,0.95 straight width=0.016 by=-0.012
+    line 3.35,1.08,0.32 2.65,1.28,0.32 straight width=0.016 by=-0.012 pair
+    cyl r=0.022 height=0.03 at=mix(3.18,2.04,floor(i/2)/4),mix(1.13,1.455,floor(i/2)/4)-0.004,0.86-0.44*(i%2) aim=0.27,1,0 sides=6 copies=10 pair color=arm_bright
+    hull 1.86,1.44,-1.35 1.86,1.44,1.35 1.89,1.44,-1.35 1.89,1.44,1.35 2.0,1.56,-1.35 2.0,1.56,1.35 2.02,1.56,-1.35 2.02,1.56,1.35 color=arm_base
+    // fenders with their bent fronts and rubber flaps
+    hull 2.6,1.0,1.14 2.6,1.0,1.8 2.6,1.03,1.14 2.6,1.03,1.8 3.3,1.0,1.14 3.3,1.0,1.8 3.3,1.03,1.14 3.3,1.03,1.8 pair color=arm_base
+    hull 3.28,1.0,1.14 3.28,1.0,1.8 3.28,1.03,1.14 3.28,1.03,1.8 3.5,0.88,1.14 3.5,0.88,1.8 3.52,0.9,1.14 3.52,0.9,1.8 pair color=arm_base
+    box size=0.02,0.26,0.62 at=3.5,0.78,1.47 turn=-6,0,0 pair color=arm_rubber
+    box size=0.02,0.42,0.62 at=-3.44,0.82,1.47 turn=5,0,0 pair color=arm_rubber
+    box size=6.1,0.03,0.12 at=-0.3,1.015,1.77 pair color=arm_base
+    // boxes on the sides, over the tracks
+    box size=0.92,0.3,0.14 at=pick(i,0.95,-0.05,-1.05,-2.05),1.25,1.72 turn=0,-14,0 round=0.008 copies=4 pair color=arm_base
+    box size=0.05,0.05,0.02 at=pick(i,1.2,0.7,0.2,-0.3,-0.8,-1.3,-1.8,-2.3),1.32,1.782 turn=0,-14,0 round=0.004 copies=8 pair color=arm_bright
+    seam pick(i,0.95,-0.05,-1.05,-2.05)-0.42,1.36,1.76 pick(i,0.95,-0.05,-1.05,-2.05)+0.42,1.36,1.76 width=0.01 straight copies=4 pair
+    // engine deck: a raised back with its panels
+    hull -1.5,1.47,-1.4 -1.5,1.47,1.4 -1.62,1.585,-1.32 -1.62,1.585,1.32 -3.3,1.585,-1.32 -3.3,1.585,1.32 -3.34,1.47,-1.4 -3.34,1.47,1.4 color=arm_base
+    seam -2.42,1.59,-1.32 -2.42,1.59,1.32 width=0.014 straight
+    seam -1.6,1.59,0 -3.3,1.59,0 width=0.014 straight
+    // back plate: a step, the exhausts, seams
+    hull -3.36,0.78,-1.68 -3.36,0.78,1.68 -3.36,1.46,-1.6 -3.36,1.46,1.6 -3.45,0.82,-1.64 -3.45,0.82,1.64 -3.45,1.4,-1.56 -3.45,1.4,1.56 color=arm_base
+    box size=0.09,0.36,0.86 at=-3.47,1.17,0.88 pair round=0.01 color=arm_base
+    box size=0.04,0.27,0.76 at=-3.51,1.17,0.88 pair color=arm_dark
+    box size=0.05,0.018,0.76 at=-3.525,1.07+0.05*i,0.88 turn=30,0,0 copies=5 pair color=arm_base
+    box size=0.05,0.27,0.03 at=-3.53,1.17,0.88+pick(i,-0.2,0.2) copies=2 pair color=arm_base
+    box size=0.13,0.3,0.36 at=-3.5,1.2,0 round=0.012 color=arm_base
+    seam -3.57,1.28,-0.17 -3.57,1.28,0.17 width=0.01 straight
+    // lids for the drain and the fuel, weld lines
+    cyl r=0.1 height=0.04 at=-1.0,1.5,1.3 round=0.008 pair color=arm_base
+    line 3.0,0.5,0 3.0,0.5,1.09 straight width=0.02 by=0.006 pair
+    line 1.95,1.2,1.7 -3.3,1.2,1.7 straight width=0.014 by=0.006 pair
+    // no two plates of quite one tone
+    use arm_film long=0.92 tall=0.32 color=pick(i,arm_dust,arm_dark,arm_dust,arm_dark) much=pick(i,0.2,0.16,0.12,0.1) at=pick(i,0.95,-0.05,-1.05,-2.05),1.25,1.79 turn=0,76,0 copies=4
+    use arm_film long=0.92 tall=0.32 color=pick(i,arm_dark,arm_dust,arm_dust,arm_dark) much=pick(i,0.14,0.18,0.1,0.17) at=pick(i,0.95,-0.05,-1.05,-2.05),1.25,-1.79 turn=0,-76,0 copies=4
+    use arm_film long=0.72 tall=1.2 much=0.14 at=2.32,1.385,0.35 turn=15,0,0
+    use arm_film long=0.7 tall=0.6 color=arm_dark much=0.12 at=3.0,1.2,-0.62 turn=15,0,0
+    use arm_film long=1.7 tall=1.3 color=arm_dark much=0.1 at=-2.45,1.585,-0.67
+    if wear>0
+      line 3.6,0.985,-1.1 3.6,0.985,1.1 straight width=0.05*wear+0.004 color=arm_chip
+      line 3.52,0.9,1.16 3.52,0.9,1.8 straight width=0.04*wear+0.004 color=arm_chip pair
+      line 3.3,1.035,1.79 2.6,1.035,1.79 straight width=0.03*wear+0.004 color=arm_chip pair
+      line 1.72,1.5,1.13 3.55,1.0,1.13 straight width=0.03*wear+0.004 color=arm_chip pair
+      line -1.62,1.585,1.32 -3.3,1.585,1.32 straight width=0.03*wear+0.004 color=arm_chip pair
+      line -3.45,1.4,-1.5 -3.45,1.4,1.5 straight width=0.03*wear+0.004 color=arm_chip
+    end
+    if camo>0
+      use arm_camo
+    end
+    use arm_grime mud=mud
+  part running on hull at=-0.02,0,1.46 pair
+    use tank_track length=6.75 height=1.0 width=0.6 wheels=wheels color=arm_base reach=0.1
+  if skirts>0
+    part skirts on hull at=-0.12,1.035,1.84 pair
+      use side_skirt length=5.9 height=0.6 plates=7 heavy=2 wear=wear color=arm_base camo=camo camo_x=-0.12 camo_y=1.04 camo_z=1.84 camo_long=7.2
+  end
+  part deck on hull at=0,0,0 detail=2
+    use arm_grille long=0.68 wide=1.15 bars=8 at=-2.02,1.585,0.66 pair
+    use arm_grille long=0.7 wide=1.15 bars=8 at=-2.87,1.585,0.66 pair
+    use arm_hatch r=0.27 at=1.55,1.5,-0.62
+    use periscope wide=0.2 height=0.1 deep=0.12 at=1.9,1.47,-0.62+0.24*(i-1) copies=3
+    use arm_lamp size=0.17 at=3.0,1.03,1.4 pair
+    use arm_mirror at=2.72,1.03,1.62 pair
+    use tow_hook size=0.24 at=3.24,0.74,0.75 turn=42,0,0 pair
+    use tow_hook size=0.24 at=-3.44,0.92,0.42 turn=0,0,180 shackle=0 pair
+    use arm_lamp size=0.12 red=1 at=-3.44,1.24,1.44 turn=0,0,180 pair
+    box size=0.03,0.05,0.1 at=-3.52,1.32,1.4 pair color=arm_red
+    use tow_cable long=2.7 at=-2.0,1.49,1.49 turn=0,0,0 pair
+    use tool_rack wide=1.3 at=0.55,1.5,1.36 turn=-90,0,90 jack=0
+    if camo>0
+      use arm_camo long=7.2 deck=1.5 on=arm_paint
+    end
+  part turret on hull at=0.1,1.5,0 turn=0,0,traverse detail=1.3
+    cyl r=1.16 height=0.12 base at=0,-0.02,0 color=arm_dark
+    // the core, faceted
+    hull 1.2,0.08,-0.5 1.2,0.08,0.5 0.2,0.08,-1.25 0.2,0.08,1.25 -1.5,0.1,-1.25 -1.5,0.1,1.25 -2.2,0.2,-1.0 -2.2,0.2,1.0 1.3,0.36,-0.5 1.3,0.36,0.5 0.15,0.34,-1.4 0.15,0.34,1.4 -1.6,0.34,-1.4 -1.6,0.34,1.4 -2.35,0.42,-1.12 -2.35,0.42,1.12 0.75,0.7,-0.5 0.75,0.7,0.5 0.1,0.76,-1.12 0.1,0.76,1.12 -1.55,0.78,-1.12 -1.55,0.78,1.12 -2.3,0.76,-0.95 -2.3,0.76,0.95 round=0.006 color=arm_base
+    // wedge blocks on the cheeks
+    hull 1.72,0.33,0.5 1.62,0.14,0.52 1.0,0.7,0.5 1.0,0.12,0.5 1.0,0.12,0.92 0.96,0.34,1.1 0.62,0.72,0.86 0.9,0.3,0.5 pair color=arm_base
+    hull 0.94,0.34,1.13 0.98,0.12,0.94 0.6,0.725,0.9 0.12,0.12,1.42 0.1,0.36,1.62 0.08,0.76,1.18 0.1,0.12,1.2 0.6,0.12,0.8 0.6,0.72,0.8 0.1,0.76,1.0 pair color=arm_base
+    // side blocks with gaps between them
+    hull 0.24-0.56*i,0.1,1.2 0.24-0.56*i,0.12,1.42 0.24-0.56*i,0.36,1.58 0.24-0.56*i,0.755,1.2 0.24-0.56*i,0.755,1.05 -0.29-0.56*i,0.1,1.2 -0.29-0.56*i,0.12,1.42 -0.29-0.56*i,0.36,1.58 -0.29-0.56*i,0.755,1.2 -0.29-0.56*i,0.755,1.05 at=-0.2,0,0 copies=3 pair color=arm_base
+    cyl r=0.02 height=0.02 at=-0.05-0.56*floor(i/2)-0.32*(i%2),0.62,1.335 aim=0,0.6,1 sides=6 copies=6 pair color=arm_bright
+    // locker behind the side blocks
+    box size=0.5,0.34,0.16 at=-1.78,0.44,1.3 turn=0,0,-14 round=0.01 pair color=arm_base
+    use arm_film long=0.5 tall=0.52 color=pick(i,arm_dust,arm_dark,arm_dust) much=pick(i,0.16,0.14,0.08) at=-0.22-0.56*i,0.56,1.39 turn=0,44,0 copies=3
+    use arm_film long=0.5 tall=0.52 color=pick(i,arm_dark,arm_dust,arm_dark) much=pick(i,0.13,0.16,0.08) at=-0.22-0.56*i,0.56,-1.39 turn=0,-44,0 copies=3
+    // eyes to lift it by, weld beads
+    ring r=0.045 thick=0.022 at=pick(i,0.35,-1.95),0.75,pick(i,0.92,0.9) turn=0,90,30 copies=2 pair color=arm_base
+    line -1.62,0.34,1.42 -1.56,0.77,1.13 straight width=0.018 by=0.006 pair
+    // the slot for the gun
+    cut box size=1.4,0.62,0.8 at=1.75,0.4,0 color=arm_dark
+    // roof seams, ring of the loader, vent dome
+    seam 0.45,0.75,-1.0 0.45,0.75,1.0 width=0.012 straight
+    seam -1.62,0.79,-1.1 -1.62,0.79,1.1 width=0.012 straight
+    lathe 0,0 0.13,0 0.13,0.05 0.1,0.075 0,0.085 at=-1.35,0.77,0 color=arm_base
+    box size=0.42,0.02,0.6 at=-1.95,0.775,0.5 round=0.006 pair color=arm_base
+    if wear>0
+      line 1.72,0.33,0.52 0.96,0.34,1.1 straight width=0.045*wear+0.004 color=arm_chip pair
+      line 0.94,0.34,1.13 0.1,0.36,1.62 straight width=0.045*wear+0.004 color=arm_chip pair
+      line 0.03,0.36,1.58 -1.6,0.36,1.58 straight width=0.035*wear+0.004 color=arm_chip pair
+      line 1.0,0.7,0.5 0.62,0.72,0.86 0.08,0.76,1.18 straight width=0.03*wear+0.004 color=arm_chip pair
+    end
+    if camo>0
+      use arm_camo fore=0.1 down=1.5 deck=2.25
+    end
+    paint box size=20,2,20 at=0,0.76+1.0+0.09,0 blend=0.26 color=arm_dust only=arm_base
+    if mark>0
+      paint text "{mark}" height=0.22 at=-0.8,0.55,1.42 face=right thick=0.4 color=arm_white
+      paint text "{mark}" height=0.22 at=-0.8,0.55,-1.42 face=left thick=0.4 color=arm_white
+    end
+  part gun on turret at=1.0,0.38,0 turn=-raise_gun,0,0
+    // the mantlet: a wedge round the foot of the barrel
+    hull -0.2,-0.24,-0.36 -0.2,-0.24,0.36 -0.2,0.27,-0.36 -0.2,0.27,0.36 0.42,-0.22,-0.34 0.42,-0.22,0.34 0.3,0.27,-0.34 0.3,0.27,0.34 0.62,-0.1,-0.24 0.62,-0.1,0.24 0.6,0.12,-0.24 0.6,0.12,0.24 round=0.006 color=arm_base
+    cyl 0.5,0,0 0.86,0,0 r=0.19,0.15 round=0.01 color=arm_base
+    ring r=0.16 thick=0.03 at=0.86,0,0 aim=front color=arm_dark
+    cyl 0.6,0.02,-0.24 0.7,0.02,-0.24 r=0.04 color=arm_base
+    cyl 0.55,0.02,-0.24 0.78,0.02,-0.24 r=0.022 open=0.006 inside=arm_dark color=arm_gun
+    // the barrel in its sleeves, the extractor, the muzzle
+    cyl 0.8,0,0 gun,0,0 r=0.088,0.066 color=arm_base
+    cyl 1.0,0,0 gun*0.44,0,0 r=0.102,0.096 round=0.012 color=arm_base
+    cyl gun*0.62,0,0 gun-0.34,0,0 r=0.085,0.078 round=0.012 color=arm_base
+    ring r=0.1 thick=0.018,0.05 at=pick(i,1.05,1.5,1.95,gun*0.43),0,0 aim=front copies=4 color=arm_base
+    ring r=0.083 thick=0.018,0.05 at=pick(i,gun*0.63,gun*0.78,gun-0.38),0,0 aim=front copies=3 color=arm_base
+    lathe 0,-0.42 0.09,-0.42 0.122,-0.34 0.126,-0.1 0.126,0.18 0.118,0.32 0.085,0.42 0,0.42 at=gun*0.53,0,0 aim=front color=arm_base
+    cyl gun-0.06,0,0 gun+0.06,0,0 r=0.08 round=0.008 color=arm_base
+    cut cyl gun-0.6,0,0 gun+0.2,0,0 r=0.055 color=arm_dark
+    box size=0.1,0.05,0.06 at=gun-0.02,0.09,0 round=0.008 color=arm_base
+    if camo>0
+      use arm_camo fore=1.1 down=1.88 deck=2.1
+      paint box size=0.7,1,1 at=gun*0.75,0,0 blend=0.06 color=arm_camo1 only=arm_base
+    end
+    paint box size=0.5,1,1 at=gun+0.12,0,0 blend=0.4 color=arm_soot
+    paint box size=20,1,20 at=0,0.86,0 blend=0.24 color=arm_dust only=arm_base
+  part sights on turret at=0,0,0
+    use periscope sight=1 wide=0.42 height=0.26 deep=0.4 at=0.35,0.7,0.72
+    use arm_hatch r=0.31 blocks=7 at=-0.62,0.765,0.52
+    use arm_hatch r=0.29 blocks=0 at=-0.62,0.765,-0.55
+    use periscope wide=0.2 height=0.12 deep=0.13 at=-0.18,0.765,-0.55
+    // the commander's all-round sight on its drum
+    lathe 0,0 0.15,0 0.15,0.07 0.12,0.09 0.12,0.16 0,0.16 at=0.05,0.76,-0.72 color=arm_paint
+    use periscope wide=0.24 height=0.26 deep=0.26 at=0.05,0.9,-0.72 turn=0,0,0
+    // wind mast
+    cyl r=0.012 height=0.42 base at=-1.72,0.78,0 color=arm_dark
+    cyl r=0.035 height=0.07 base at=-1.72,1.18,0 color=arm_paint
+    tube -0.3,0.62,1.31 -0.3,0.68,1.4 0.0,0.68,1.4 0.0,0.62,1.31 r=0.012 at=-1.0,0,0 pair color=arm_paint
+    if camo>0
+      use arm_camo long=7.2 fore=0.1 down=1.5 deck=2.3 on=arm_paint
+    end
+  part mg on turret at=-0.2,0.77,-0.55
+    use arm_mg rise=0.34 shield=1
+  part whips on turret at=-2.05,0.77,0.85 pair
+    use arm_whip height=1.7
+  if tubes>0
+    part launcher on turret at=-1.62,0.62,1.36 turn=0,0,72 pair
+      use smoke_tubes tubes=tubes
+  end
+  part bustle on turret at=-2.27,0.24,0 turn=0,0,180
+    if stow>0
+      use stowage wide=2.0 deep=0.42 height=0.42 rolls=3
+    else
+      use stowage wide=2.0 deep=0.42 height=0.42 rolls=0 boxes=0 can=0
+    end
+end
+
+// the gun of a small turret: a sleeve, a stepped barrel and a slotted brake; its foot at the joint
+def arm_autocannon long=2.4 r=0.032
+  cyl 0,0,0 long*0.34,0,0 r=r*2.3,r*2 round=0.008 color=arm_base
+  cyl long*0.3,0,0 long*0.62,0,0 r=r*1.45 round=0.004 color=arm_gun
+  cyl long*0.6,0,0 long,0,0 r=r*1.05 color=arm_gun
+  ring r=r*2.2 thick=0.016,0.04 at=long*pick(i,0.04,0.17,0.31),0,0 aim=front copies=3 color=arm_base
+  cyl long*0.93,0,0 long*1.06,0,0 r=r*1.75 round=0.005 color=arm_gun
+  cut box size=0.03,r*5,r*1.3 at=long*(0.965+0.03*i),0,0 copies=3 color=arm_dark
+  cut cyl long*0.9,0,0 long*1.1,0,0 r=r*0.7 color=arm_dark
+end
+
+def arm_carrier camo=0 mud=0.6 wear=0.6 skirts=1 stow=1 tubes=4 mark=0 wheels=6 traverse=0 raise_gun=3 missiles=1
+  part hull at=0,0,0 detail=1.3
+    plate 3.08,0.9 2.75,0.46 -2.95,0.46 -3.14,0.7 -3.14,1.1 3.08,1.1 plane=side thick=2.12 bevel=0.012 color=arm_base
+    // the sloped nose, the straight sides and the roof that leans in
+    hull 3.25,0.94,-1.06 3.25,0.94,1.06 3.12,0.8,-1.06 3.12,0.8,1.06 1.2,1.72,-1.06 1.2,1.72,1.06 0.9,1.78,-1.06 0.9,1.78,1.06 0.9,0.8,-1.06 0.9,0.8,1.06 color=arm_base
+    hull 2.55,0.93,-1.6 2.55,0.93,1.6 2.45,1.12,-1.6 2.45,1.12,1.6 1.35,1.55,-1.4 1.35,1.55,1.4 0.85,1.78,-1.24 0.85,1.78,1.24 1.7,1.3,-1.6 1.7,1.3,1.6 -3.14,0.93,-1.6 -3.14,0.93,1.6 -3.2,1.3,-1.6 -3.2,1.3,1.6 -3.1,1.78,-1.24 -3.1,1.78,1.24 round=0.006 color=arm_base
+    // bolted plates: on the straight wall, and on the leaning one
+    box size=0.72,0.31,0.05 at=1.25-0.76*i,1.115,1.615 round=0.008 copies=6 pair color=arm_base
+    cyl r=0.02 height=0.02 at=1.25-0.76*floor(i/4)+0.29*pick(i,1,-1,1,-1),1.115+0.1*pick(i,1,1,-1,-1),1.645 aim=right sides=6 copies=24 pair color=arm_bright
+    hull 0.88-0.98*i,1.35,1.55 -0.04-0.98*i,1.35,1.55 0.88-0.98*i,1.36,1.62 -0.04-0.98*i,1.36,1.62 0.88-0.98*i,1.72,1.34 -0.04-0.98*i,1.72,1.34 0.88-0.98*i,1.7,1.26 -0.04-0.98*i,1.7,1.26 copies=4 pair color=arm_base
+    cyl r=0.02 height=0.02 at=0.78-0.98*floor(i/4)-0.72*(i%2),1.435+0.21*floor((i%4)/2),1.566-0.163*floor((i%4)/2) aim=0,0.8,1 sides=6 copies=16 pair color=arm_bright
+    // the nose: a cover over the engine with its seams, the wave board
+    hull 3.18,1.0,-0.98 3.18,1.0,0.98 3.2,0.965,-0.98 3.2,0.965,0.98 2.42,1.29,-0.98 2.42,1.29,0.98 2.4,1.25,-0.98 2.4,1.25,0.98 color=arm_base
+    line 2.35,1.28,-0.2 1.32,1.67,-0.2 1.32,1.67,1.0 2.35,1.28,1.0 closed straight width=0.016 by=-0.012
+    box size=0.09,0.05,0.12 at=pick(i,2.3,1.4),pick(i,1.33,1.665),pick(i,0.05,0.05) turn=20,0,0 copies=2 round=0.01 color=arm_bright
+    cyl r=0.02 height=0.02 at=mix(3.1,2.5,i%2),mix(1.035,1.265,i%2),0.85-0.4*floor(i/2) aim=0.37,1,0 sides=6 copies=6 pair color=arm_bright
+    // fenders
+    hull 2.4,0.93,1.08 2.4,0.93,1.6 2.4,0.96,1.08 2.4,0.96,1.6 2.95,0.93,1.08 2.95,0.93,1.6 2.95,0.96,1.08 2.95,0.96,1.6 pair color=arm_base
+    hull 2.93,0.93,1.08 2.93,0.93,1.6 2.93,0.96,1.08 2.93,0.96,1.6 3.12,0.8,1.08 3.12,0.8,1.6 3.14,0.82,1.08 3.14,0.82,1.6 pair color=arm_base
+    box size=0.02,0.24,0.5 at=3.12,0.71,1.34 turn=-6,0,0 pair color=arm_rubber
+    box size=0.02,0.36,0.5 at=-3.13,0.76,1.34 turn=5,0,0 pair color=arm_rubber
+    use arm_film long=0.92 tall=0.42 color=pick(i,arm_dust,arm_dark,arm_dust,arm_dark) much=pick(i,0.1,0.14,0.2,0.08) at=0.42-0.98*i,1.545,1.49 turn=0,52,0 copies=4
+    use arm_film long=0.92 tall=0.42 color=pick(i,arm_dark,arm_dust,arm_dark,arm_dust) much=pick(i,0.12,0.18,0.08,0.14) at=0.42-0.98*i,1.545,-1.49 turn=0,-52,0 copies=4
+    use arm_film long=0.72 tall=0.31 color=pick(i,arm_dark,arm_dust,arm_dust) much=pick(i,0.1,0.16,0.05,0.14) at=1.25-0.76*i,1.115,1.64 turn=0,90,0 copies=6
+    use arm_film long=0.72 tall=0.31 color=pick(i,arm_dust,arm_dark,arm_dust) much=pick(i,0.12,0.13,0.05,0.17) at=1.25-0.76*i,1.115,-1.64 turn=0,-90,0 copies=6
+    use arm_film long=1.0 tall=1.15 much=0.14 at=1.83,1.475,0.4 turn=20.6,0,0
+    // the exhaust on the right side
+    box size=0.62,0.2,0.09 at=1.02,1.5,1.52 turn=0,-35,0 round=0.01 color=arm_base
+    // roof: seams of the troop hatches
+    seam -1.55,1.785,0 -3.0,1.785,0 width=0.014 straight
+    // the ramp at the back with a door in it
+    hull -3.15,0.56,-0.82 -3.15,0.56,0.82 -3.16,1.62,-0.78 -3.16,1.62,0.78 -3.27,0.58,-0.8 -3.27,0.58,0.8 -3.24,1.6,-0.76 -3.24,1.6,0.76 color=arm_base
+    box size=0.03,0.8,0.62 at=-3.275,1.1,-0.2 round=0.012 color=arm_base
+    box size=0.03,0.16,0.24 at=-3.3,1.3,-0.2 round=0.01 color=arm_base
+    box size=0.02,0.05,0.17 at=-3.315,1.3,-0.2 color=arm_glass
+    tube -3.29,0.98,0.03 -3.34,0.98,0.03 -3.34,1.16,0.03 -3.29,1.16,0.03 r=0.012 color=arm_bright
+    cyl r=0.03 height=0.16 at=-3.24,0.58,pick(i,-0.6,0,0.6) aim=right copies=3 color=arm_bright
+    cyl r=0.022 height=0.12 at=-3.29,pick(i,0.85,1.35),-0.53 copies=2 color=arm_bright
+    box size=0.05,0.09,0.09 at=-3.27,pick(i,0.72,1.5),0.68 round=0.01 copies=2 pair color=arm_base
+    // lockers beside the ramp
+    box size=0.24,0.52,0.42 at=-3.28,1.22,1.22 round=0.012 pair color=arm_base
+    line -3.4,1.4,1.03 -3.4,1.4,1.41 straight width=0.012 by=-0.008 pair
+    box size=0.02,0.06,0.05 at=-3.405,1.37,1.22 round=0.005 pair color=arm_bright
+    line 1.8,0.93,1.6 -3.1,0.93,1.6 straight width=0.014 by=0.006 pair
+    if wear>0
+      line 3.25,0.945,-1.05 3.25,0.945,1.05 straight width=0.05*wear+0.004 color=arm_chip
+      line 1.7,1.3,1.6 2.45,1.12,1.6 straight width=0.04*wear+0.004 color=arm_chip pair
+      line 0.85,1.78,1.24 -3.1,1.78,1.24 straight width=0.035*wear+0.004 color=arm_chip pair
+      line 0.88-0.98*i,1.36,1.62 -0.04-0.98*i,1.36,1.62 straight width=0.035*wear+0.004 copies=4 color=arm_chip pair
+      line -3.24,1.6,-0.76 -3.24,1.6,0.76 straight width=0.035*wear+0.004 color=arm_chip
+      line 1.61-0.76*i,1.27,1.64 0.89-0.76*i,1.27,1.64 straight width=0.025*wear+0.004 copies=6 color=arm_chip pair
+    end
+    if camo>0
+      use arm_camo long=6.5 deck=1.75
+    end
+    use arm_grime mud=mud top=1.85
+  part running on hull at=0,0,1.3 pair
+    use tank_track length=6.05 height=0.92 width=0.44 wheels=wheels color=arm_base reach=0.06 drive=front pitch=0.15
+  if skirts>0
+    part skirts on hull at=-0.15,0.95,1.57 pair
+      use side_skirt length=5.1 height=0.48 plates=6 rubber=0.13 wear=wear color=arm_base camo=camo camo_x=-0.15 camo_y=0.95 camo_z=1.57 camo_long=6.5
+  end
+  part deck on hull at=0,0,0 detail=2
+    use arm_grille long=0.6 wide=0.74 bars=8 at=1.8,1.485,0.52 turn=20.6,0,0
+    box size=0.5,0.13,0.05 at=1.02,1.52,1.56 turn=0,-35,0 color=arm_soot
+    box size=0.035,0.14,0.06 at=0.83+0.095*i,1.525,1.565 turn=0,-35,0 copies=5 color=arm_base
+    use arm_hatch r=0.26 at=0.98,1.75,-0.66
+    use periscope wide=0.19 height=0.1 deep=0.12 at=1.36,1.65,-0.66+0.23*(i-1) turn=8,0,0 copies=3
+    // long hatches over the troops
+    box size=1.3,0.05,0.56 at=-2.32,1.795,0.33 round=0.012 pair color=arm_base
+    cyl r=0.024 height=0.3 at=-2.32+pick(i,-0.42,0.42),1.81,0.62 aim=front copies=2 pair color=arm_bright
+    tube -0.14,0,0 -0.14,0.05,0 0.14,0.05,0 0.14,0,0 r=0.011 at=-2.2,1.815,0.14 pair color=arm_bright
+    use periscope wide=0.18 height=0.1 deep=0.11 at=-1.9-0.5*i,1.78,0.92 turn=0,0,90 copies=3 pair
+    use arm_lamp size=0.16 at=2.72,0.96,1.34 pair
+    use arm_mirror at=2.5,0.96,1.48 pair
+    use tow_hook size=0.22 at=2.92,0.68,0.7 turn=37,0,0 pair
+    use tow_hook size=0.2 at=-3.13,0.6,0.95 turn=0,0,180 shackle=0 pair
+    use arm_lamp size=0.11 red=1 at=-3.2,1.52,1.24 turn=0,0,180 pair
+    use tow_cable long=2.3 at=-1.9,1.78,1.12
+    use tool_rack wide=1.2 at=-0.1,1.72,1.36 turn=-52,0,90 jack=0
+    if stow>0
+      use arm_roll wide=1.0 r=0.12 at=-2.35,1.82,0.0 turn=0,0,86 color=arm_canvas
+    end
+    if camo>0
+      use arm_camo long=6.5 deck=1.75 on=arm_paint
+    end
+  part turret on hull at=-0.45,1.78,-0.12 turn=0,0,traverse detail=1.4
+    cyl r=0.92 height=0.09 base at=0,-0.02,0 color=arm_dark
+    hull 1.05,0.07,-0.34 1.05,0.07,0.34 0.3,0.07,-0.92 0.3,0.07,0.92 -0.8,0.07,-0.92 -0.8,0.07,0.92 -1.12,0.14,-0.7 -1.12,0.14,0.7 1.12,0.24,-0.32 1.12,0.24,0.32 0.55,0.52,-0.3 0.55,0.52,0.3 0.2,0.58,-0.62 0.2,0.58,0.62 -0.75,0.58,-0.68 -0.75,0.58,0.68 -1.1,0.54,-0.56 -1.1,0.54,0.56 0.3,0.2,-0.98 0.3,0.2,0.98 -0.8,0.2,-0.98 -0.8,0.2,0.98 round=0.005 color=arm_base
+    // thicker plates on cheeks and sides
+    hull 1.13,0.12,0.4 1.16,0.24,0.38 0.62,0.52,0.38 0.42,0.12,0.92 0.4,0.21,0.98 0.28,0.55,0.66 0.9,0.12,0.3 0.3,0.12,0.75 0.6,0.5,0.25 0.25,0.54,0.55 pair color=arm_base
+    hull 0.24-0.5*i,0.1,0.94 0.24-0.5*i,0.2,1.04 0.24-0.5*i,0.54,0.74 -0.22-0.5*i,0.1,0.94 -0.22-0.5*i,0.2,1.04 -0.22-0.5*i,0.54,0.76 0.24-0.5*i,0.1,0.8 -0.22-0.5*i,0.1,0.8 0.24-0.5*i,0.5,0.6 -0.22-0.5*i,0.5,0.6 copies=2 pair color=arm_base
+    cyl r=0.018 height=0.018 at=0.16-0.5*floor(i/2)-0.3*(i%2),0.4,0.868 aim=0,0.85,1 sides=6 copies=4 pair color=arm_bright
+    cut box size=0.9,0.42,0.42 at=1.05,0.32,0 color=arm_dark
+    seam -0.45,0.59,-0.66 -0.45,0.59,0.66 width=0.012 straight
+    if wear>0
+      line 1.16,0.24,0.38 0.4,0.21,0.98 straight width=0.04*wear+0.004 color=arm_chip pair
+      line 0.24,0.2,1.04 -0.72,0.2,1.04 straight width=0.035*wear+0.004 color=arm_chip pair
+      line 0.62,0.52,0.38 0.28,0.55,0.66 straight width=0.03*wear+0.004 color=arm_chip pair
+    end
+    if camo>0
+      use arm_camo long=6.5 fore=-0.45 down=1.78 deck=2.35
+    end
+    paint box size=20,2,20 at=0,0.58+1.0+0.09,0 blend=0.26 color=arm_dust only=arm_base
+    if mark>0
+      paint text "{mark}" height=0.2 at=-0.49,0.33,0.95 face=right thick=0.4 color=arm_white
+      paint text "{mark}" height=0.2 at=-0.49,0.33,-0.95 face=left thick=0.4 color=arm_white
+    end
+  part gun on turret at=0.72,0.31,0 turn=-raise_gun,0,0
+    hull -0.15,-0.17,-0.19 -0.15,-0.17,0.19 -0.15,0.18,-0.19 -0.15,0.18,0.19 0.42,-0.14,-0.18 0.42,-0.14,0.18 0.3,0.17,-0.18 0.3,0.17,0.18 0.5,-0.06,-0.13 0.5,-0.06,0.13 0.5,0.07,-0.13 0.5,0.07,0.13 round=0.005 color=arm_base
+    cyl 0.4,0.03,-0.13 0.64,0.03,-0.13 r=0.02 open=0.006 inside=arm_dark color=arm_gun
+    use arm_autocannon long=2.5 r=0.034 at=0.42,0,0
+  part sights on turret at=0,0,0
+    use periscope sight=1 wide=0.32 height=0.24 deep=0.32 at=0.25,0.55,0.42
+    use arm_hatch r=0.27 blocks=5 at=-0.42,0.575,0.36
+    use arm_hatch r=0.25 at=-0.42,0.575,-0.36
+    lathe 0,0 0.12,0 0.12,0.05 0.1,0.07 0.1,0.16 0,0.16 at=0.05,0.57,-0.4 color=arm_base
+    use periscope wide=0.2 height=0.22 deep=0.22 at=0.05,0.72,-0.4
+    if missiles>0
+      // two missiles in their boxes on an arm
+      box size=0.3,0.1,0.22 at=-0.15,0.36,-1.02 round=0.01 color=arm_paint
+      box size=1.2,0.2,0.18 at=-0.08,0.46+0.21*i,-1.17 round=0.012 copies=2 color=arm_paint
+      box size=0.05,0.21,0.19 at=pick(i,0.5,0.5,-0.66,-0.66,0,0),0.46+0.21*(i%2),-1.17 round=0.012 copies=6 color=arm_paint
+      box size=0.012,0.15,0.13 at=0.528,0.46+0.21*i,-1.17 copies=2 color=arm_dark
+      box size=0.012,0.15,0.13 at=-0.688,0.46+0.21*i,-1.17 copies=2 color=arm_dark
+    end
+    if camo>0
+      use arm_camo long=6.5 fore=-0.45 down=1.78 deck=2.45 on=arm_paint
+    end
+  part whips on turret at=-0.95,0.55,0.5 pair
+    use arm_whip height=1.6
+  if tubes>0
+    part launcher on turret at=0.42,0.3,0.86 turn=0,0,48 pair
+      use smoke_tubes tubes=min(tubes,4) r=0.036 long=0.2 tilt=42
+  end
+  if stow>0
+    part bustle on turret at=-1.08,0.16,0 turn=0,0,180
+      use stowage wide=1.3 deep=0.34 height=0.32 rolls=2 boxes=1
+  end
+end
+
+def arm_scout camo=0 mud=0.6 wear=0.6 skirts=1 stow=1 tubes=4 mark=0 wheels=5 traverse=0 raise_gun=4
+  part hull at=0,0,0 detail=1.4
+    plate 2.2,0.76 1.95,0.4 -2.2,0.4 -2.35,0.62 -2.35,0.9 2.2,0.9 plane=side thick=1.62 bevel=0.01 color=arm_base
+    // a long flat nose between the tracks, a cabin of flat faces behind it
+    hull 2.42,0.8,-0.81 2.42,0.8,0.81 2.3,0.68,-0.81 2.3,0.68,0.81 1.0,1.16,-0.81 1.0,1.16,0.81 0.6,1.16,-0.81 0.6,1.16,0.81 0.6,0.7,-0.81 0.6,0.7,0.81 color=arm_base
+    hull 1.95,0.8,-1.24 1.95,0.8,1.24 1.9,0.88,-1.24 1.9,0.88,1.24 1.0,1.1,-1.18 1.0,1.1,1.18 -2.35,0.8,-1.24 -2.35,0.8,1.24 -2.4,1.0,-1.22 -2.4,1.0,1.22 -2.32,1.14,-1.1 -2.32,1.14,1.1 0.8,1.14,-1.1 0.8,1.14,1.1 color=arm_base
+    hull 1.02,1.08,-0.86 1.02,1.08,0.86 0.5,1.42,-0.72 0.5,1.42,0.72 -1.2,1.42,-0.76 -1.2,1.42,0.76 -2.0,1.32,-0.8 -2.0,1.32,0.8 -2.2,1.08,-1.0 -2.2,1.08,1.0 0.5,1.08,-1.04 0.5,1.08,1.04 round=0.005 color=arm_base
+    // plates on nose and sides
+    hull 2.36,0.84,-0.72 2.36,0.84,0.72 2.38,0.81,-0.72 2.38,0.81,0.72 1.2,1.135,-0.72 1.2,1.135,0.72 1.2,1.09,-0.72 1.2,1.09,0.72 color=arm_base
+    line 1.75,0.98,-0.72 1.75,0.98,0.72 straight width=0.014 by=-0.01
+    cyl r=0.017 height=0.02 at=mix(2.28,1.28,(i%3)/2),mix(0.862,1.118,(i%3)/2),0.62-0.42*floor(i/3) aim=0.25,1,0 sides=6 copies=6 pair color=arm_bright
+    box size=0.62,0.18,0.04 at=1.1-0.66*i,0.92,1.24 turn=0,-5,0 round=0.008 copies=5 pair color=arm_base
+    cyl r=0.016 height=0.018 at=1.1-0.66*floor(i/2)+0.25*(1-2*(i%2)),0.97,1.262 aim=right sides=6 copies=10 pair color=arm_bright
+    // lockers along the cabin
+    box size=0.74,0.2,0.22 at=0.0-0.8*i,1.22,0.98 turn=0,-10,0 round=0.01 copies=3 pair color=arm_base
+    box size=0.05,0.05,0.02 at=0.2-0.8*floor(i/2)-0.4*(i%2),1.25,1.098 turn=0,-10,0 round=0.004 copies=6 pair color=arm_bright
+    seam 0.33-0.8*i,1.285,1.09 -0.33-0.8*i,1.285,1.09 width=0.01 straight copies=3 pair
+    use arm_film long=0.74 tall=0.2 color=pick(i,arm_dust,arm_dark,arm_dust) much=pick(i,0.18,0.12,0.06) at=0.0-0.8*i,1.22,1.09 turn=0,80,0 copies=3
+    use arm_film long=0.74 tall=0.2 color=pick(i,arm_dark,arm_dust,arm_dark) much=pick(i,0.12,0.16,0.06) at=0.0-0.8*i,1.22,-1.09 turn=0,-80,0 copies=3
+    use arm_film long=0.62 tall=0.18 color=pick(i,arm_dark,arm_dust) much=pick(i,0.1,0.14,0.16) at=1.1-0.66*i,0.92,1.26 turn=0,85,0 copies=5
+    use arm_film long=0.62 tall=0.18 color=pick(i,arm_dust,arm_dark) much=pick(i,0.1,0.14,0.16) at=1.1-0.66*i,0.92,-1.26 turn=0,-85,0 copies=5
+    // fenders, flaps
+    hull 1.9,0.79,0.83 1.9,0.79,1.24 1.9,0.815,0.83 1.9,0.815,1.24 2.2,0.79,0.83 2.2,0.79,1.24 2.2,0.815,0.83 2.2,0.815,1.24 pair color=arm_base
+    hull 2.19,0.79,0.83 2.19,0.79,1.24 2.19,0.815,0.83 2.19,0.815,1.24 2.36,0.69,0.83 2.36,0.69,1.24 2.37,0.71,0.83 2.37,0.71,1.24 pair color=arm_base
+    box size=0.018,0.2,0.4 at=2.355,0.61,1.03 turn=-6,0,0 pair color=arm_rubber
+    box size=0.018,0.28,0.4 at=-2.36,0.68,1.03 turn=5,0,0 pair color=arm_rubber
+    // the back: a door with its hinges and a window
+    hull -2.36,0.5,-0.42 -2.36,0.5,0.42 -2.36,1.06,-0.42 -2.36,1.06,0.42 -2.42,0.52,-0.4 -2.42,0.52,0.4 -2.42,1.04,-0.4 -2.42,1.04,0.4 color=arm_base
+    cyl r=0.02 height=0.12 at=-2.42,pick(i,0.62,0.94),-0.42 copies=2 color=arm_bright
+    tube -2.41,0.7,0.3 -2.46,0.7,0.3 -2.46,0.86,0.3 -2.41,0.86,0.3 r=0.011 color=arm_bright
+    box size=0.03,0.14,0.26 at=-2.425,0.92,-0.04 round=0.008 color=arm_base
+    box size=0.02,0.05,0.18 at=-2.44,0.93,-0.04 color=arm_glass
+    box size=0.14,0.34,0.42 at=-2.43,0.88,0.82 round=0.012 pair color=arm_base
+    line -2.5,1.0,0.63 -2.5,1.0,1.01 straight width=0.01 by=-0.007 pair
+    if wear>0
+      line 2.42,0.805,-0.8 2.42,0.805,0.8 straight width=0.04*wear+0.004 color=arm_chip
+      line 1.02,1.085,-0.85 1.02,1.085,0.85 straight width=0.03*wear+0.004 color=arm_chip
+      line 0.5,1.42,0.72 1.02,1.08,0.86 straight width=0.03*wear+0.004 color=arm_chip pair
+      line 0.37-0.8*i,1.32,1.07 -0.37-0.8*i,1.32,1.07 straight width=0.03*wear+0.004 copies=3 color=arm_chip pair
+      line 1.0,1.1,1.18 -2.3,1.1,1.14 straight width=0.03*wear+0.004 color=arm_chip pair
+    end
+    if camo>0
+      use arm_camo long=4.8 deck=1.35
+    end
+    use arm_grime mud=mud*0.8 top=1.45
+  part running on hull at=0,0,1.02 pair
+    use tank_track length=4.6 height=0.78 width=0.38 wheels=wheels color=arm_base reach=0.06 drive=front pitch=0.13 rollers=2
+  if skirts>0
+    part skirts on hull at=-0.1,0.83,1.215 pair
+      use side_skirt length=3.8 height=0.34 plates=5 rubber=0.1 wear=wear color=arm_base thick=0.018 camo=camo camo_x=-0.1 camo_y=0.83 camo_z=1.215 camo_long=4.8
+  end
+  part deck on hull at=0,0,0 detail=2
+    use arm_grille long=0.5 wide=0.6 bars=7 at=1.5,1.05,0.36 turn=14.5,0,0
+    use arm_hatch r=0.24 at=0.28,1.41,-0.4
+    use periscope wide=0.18 height=0.1 deep=0.11 at=0.6,1.355,-0.4+0.21*(i-1) turn=8,0,0 copies=3
+    // the thick windscreen block beside the driver
+    use periscope sight=1 wide=0.36 height=0.17 deep=0.18 at=0.62,1.33,0.36
+    use arm_lamp size=0.15 at=2.0,0.815,1.02 pair
+    use arm_mirror at=1.84,0.815,1.12 pair
+    use tow_hook size=0.18 at=2.13,0.58,0.56 turn=35,0,0 pair
+    use tow_hook size=0.17 at=-2.34,0.5,0.62 turn=0,0,180 shackle=0 pair
+    use arm_lamp size=0.1 red=1 at=-2.4,1.06,0.92 turn=0,0,180 pair
+    use tow_cable long=1.5 r=0.015 at=1.5,1.045,-0.76 turn=14.2,0,0 clips=2
+    use tool_rack wide=1.0 at=-1.4,1.4,0.44 turn=-92,0,90 jack=0 bar=0
+    if stow>0
+      use stowage at=-2.02,1.2,-0.02 wide=1.5 deep=0.36 height=0.26 turn=0,0,180 rolls=2 boxes=1
+    end
+    if camo>0
+      use arm_camo long=4.8 deck=1.35 on=arm_paint
+    end
+  part turret on hull at=-0.5,1.42,0 turn=0,0,traverse detail=1.5
+    cyl r=0.62 height=0.07 base at=0,-0.02,0 color=arm_dark
+    hull 0.72,0.06,-0.3 0.72,0.06,0.3 0.25,0.06,-0.66 0.25,0.06,0.66 -0.6,0.06,-0.66 -0.6,0.06,0.66 -0.78,0.1,-0.5 -0.78,0.1,0.5 0.78,0.17,-0.28 0.78,0.17,0.28 0.4,0.42,-0.26 0.4,0.42,0.26 -0.6,0.46,-0.42 -0.6,0.46,0.42 0.24,0.16,-0.7 0.24,0.16,0.7 -0.6,0.16,-0.7 -0.6,0.16,0.7 round=0.005 color=arm_base
+    hull 0.18-0.4*i,0.09,0.68 0.18-0.4*i,0.17,0.75 0.18-0.4*i,0.4,0.53 -0.19-0.4*i,0.09,0.68 -0.19-0.4*i,0.17,0.75 -0.19-0.4*i,0.4,0.53 0.18-0.4*i,0.09,0.5 -0.19-0.4*i,0.09,0.5 0.18-0.4*i,0.38,0.4 -0.19-0.4*i,0.38,0.4 copies=2 pair color=arm_base
+    cut box size=0.7,0.34,0.34 at=0.78,0.26,0 color=arm_dark
+    if wear>0
+      line 0.18,0.17,0.75 -0.59,0.17,0.75 straight width=0.03*wear+0.004 color=arm_chip pair
+      line 0.78,0.17,0.28 0.25,0.16,0.7 straight width=0.03*wear+0.004 color=arm_chip pair
+    end
+    if camo>0
+      use arm_camo long=4.8 fore=-0.5 down=1.42 deck=1.85
+    end
+    paint box size=20,2,20 at=0,0.46+1.0+0.09,0 blend=0.26 color=arm_dust only=arm_base
+    if mark>0
+      paint text "{mark}" height=0.16 at=-0.405,0.26,0.7 face=right thick=0.4 color=arm_white
+      paint text "{mark}" height=0.16 at=-0.405,0.26,-0.7 face=left thick=0.4 color=arm_white
+    end
+  part gun on turret at=0.52,0.25,0 turn=-raise_gun,0,0
+    hull -0.12,-0.14,-0.15 -0.12,-0.14,0.15 -0.12,0.14,-0.15 -0.12,0.14,0.15 0.28,-0.11,-0.14 0.28,-0.11,0.14 0.2,0.14,-0.14 0.2,0.14,0.14 0.36,-0.05,-0.1 0.36,-0.05,0.1 0.36,0.06,-0.1 0.36,0.06,0.1 color=arm_base
+    cyl 0.28,0.02,-0.1 0.48,0.02,-0.1 r=0.017 open=0.005 inside=arm_dark color=arm_gun
+    use arm_autocannon long=1.75 r=0.026 at=0.3,0,0
+  part sights on turret at=0,0,0
+    use arm_hatch r=0.24 blocks=5 at=-0.25,0.44,0.14
+    // the eyes of a scout: cameras on a short mast
+    lathe 0,0 0.09,0 0.09,0.04 0.05,0.06 0.045,0.42 0.07,0.44 0.07,0.48 0,0.48 at=-0.5,0.44,-0.28 color=arm_base
+    hull -0.62,0.92,-0.46 -0.62,0.92,-0.1 -0.38,0.92,-0.46 -0.38,0.92,-0.1 -0.62,1.12,-0.44 -0.62,1.12,-0.12 -0.4,1.14,-0.44 -0.4,1.14,-0.12 round=0.012 color=arm_base
+    cyl r=0.07 height=0.03 at=-0.385,1.03,-0.36 aim=front color=arm_dark
+    cyl r=0.055 height=0.02 at=-0.37,1.03,-0.36 aim=front color=arm_glass
+    box size=0.02,0.09,0.12 at=-0.38,1.03,-0.2 round=0.006 color=arm_glass
+    use periscope sight=1 wide=0.24 height=0.17 deep=0.22 at=0.2,0.4,-0.2
+    if camo>0
+      use arm_camo long=4.8 fore=-0.5 down=1.42 deck=1.95 on=arm_paint
+    end
+  part whips on turret at=-0.66,0.42,0.34 pair
+    use arm_whip height=1.35
+  if tubes>0
+    part launcher on turret at=0.36,0.22,0.6 turn=0,0,48 pair
+      use smoke_tubes tubes=min(tubes,3) r=0.033 long=0.18 tilt=42
+  end
+end
+
+def armoured_vehicle "a modern tracked fighting vehicle, its nose to the front, standing on the ground: kind=battle_tank, carrier (troops, a door at the back) or scout; quiet plain paint until camo=1; mark=231 a number on the turret; several in one model share their colours, so put tanks of other colours in models of their own" \
+  kind=battle_tank size=0 color=#62664f camo=0 camo1=#4b3f2f camo2=#2d3029 mud=0.6 wear=0.6 skirts=1 stow=1 tubes=4 mark=0 traverse=0 raise=1.5
+  color arm_paint color rough=0.68
+  color arm_base color rough=0.68
+  color arm_camo1 camo1 rough=0.72
+  color arm_camo2 camo2 rough=0.72
+  color arm_mud #7a6b52 rough=0.97 patches=#6b5d47 every=0.16 amount=0.45
+  color arm_dust #a3977c rough=0.95
+  color arm_soot #1a1917 rough=0.95
+  color arm_dark #191a18 rough=0.9
+  color arm_gun #2c2d2e rough=0.45 metal=0.5
+  color arm_brass #9a7a3c rough=0.35 metal=0.8
+  color arm_white #bcbaa9 rough=0.75 patches=color every=0.05 amount=0.2
+  color arm_red #7d1712 rough=0.25
+  color arm_amber #b0701f rough=0.25
+  color arm_lens #d5dcdd rough=0.08
+  color arm_glass #27363a to=#5b7076 along=up rough=0.05
+  color arm_box #4c5339 rough=0.65
+  color arm_rubber #2a2a28 rough=0.92
+  color arm_bright #66635c rough=0.45 metal=0.7
+  color arm_chip #85857c rough=0.5 metal=0.5 patches=color every=0.05 amount=0.5
+  let known = 0
+  if kind==battle_tank
+    let known = 1
+    part vehicle at=0,0,0 scale=(size+(size==0)*7.2)/7.2
+      use arm_battle_tank camo=camo mud=mud wear=wear skirts=skirts stow=stow tubes=tubes mark=mark traverse=traverse raise_gun=raise
+  end
+  if kind==carrier
+    let known = 1
+    part vehicle at=0,0,0 scale=(size+(size==0)*6.5)/6.5
+      use arm_carrier camo=camo mud=mud wear=wear skirts=skirts stow=stow tubes=tubes mark=mark traverse=traverse raise_gun=raise
+  end
+  if kind==scout
+    let known = 1
+    part vehicle at=0,0,0 scale=(size+(size==0)*4.8)/4.8
+      use arm_scout camo=camo mud=mud wear=wear skirts=skirts stow=stow tubes=tubes mark=mark traverse=traverse raise_gun=raise
+  end
+  if known<1
+    refuse "'{kind}' is no kind of armoured vehicle: battle_tank carrier scout"
+  end
+end

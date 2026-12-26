@@ -311,7 +311,9 @@ pub fn of(f: &Field, g: &Group, cell: f32, long: f32) -> Option<Faces> {
         .map(|i| &m.items[*i])
         .filter(|i| matches!(i.op, Op::Cut | Op::Keep))
         .collect();
-    if !real && (!cuts.is_empty() || ["facets", "wobble", "round"].iter().any(|k| m.style.get(k) != 0.0)) {
+    if cuts.iter().any(|c| c.depth > 0.0)
+        || !real && (!cuts.is_empty() || ["facets", "wobble", "round"].iter().any(|k| m.style.get(k) != 0.0))
+    {
         return None;
     }
     let (mut at, mut tri) = faces(it)?;

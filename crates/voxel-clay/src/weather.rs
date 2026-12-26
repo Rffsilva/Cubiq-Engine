@@ -6,12 +6,26 @@ use glam::Vec3;
 
 use crate::field::{Around, Paint};
 use crate::model::Only;
-use crate::noise::{hash3, rough, smooth};
+use crate::noise::{cells_at, hash3, rough, smooth};
 
 /// 0 below `a`, 1 above `b`, soft between.
 fn ramp(a: f32, b: f32, v: f32) -> f32 {
     let t = ((v - a) / (b - a).max(1e-6)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// How far from an edge chips lie, in widths of the rubbed line.
+pub const REACH: f32 = 4.0;
+
+/// What shows where paint is rubbed off: a metal's own colour, brighter, or
+/// the grey ground under paint, told apart from it but never white.
+fn bare(own: Vec3, metal: f32) -> Vec3 {
+    let l = own.dot(Vec3::new(0.3, 0.59, 0.11));
+    if metal > 0.5 {
+        return (own * 1.3 + Vec3::splat(0.05)).min(Vec3::ONE);
+    }
+    let grey = if l > 0.5 { l * 0.62 } else { l * 0.75 + 0.24 };
+    Vec3::new(grey, grey * 0.985, grey * 0.955).lerp(own, 0.22)
 }
 
 /// How a layer finds its places.
@@ -23,6 +37,10 @@ pub enum Way {
     Scratches,
     /// Down from ledges and holes.
     Drips,
+    /// A thin broken line along sharp edges, with chips beside it.
+    Edges,
+    /// Metal as time leaves it: dark in its hollows, bright on its edges.
+    Antique,
 }
 
 /// What a kind looks like when the text says nothing else.
@@ -90,8 +108,8 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "edges",
-        about: "paint worn off along sharp edges and corners; `color=` is what is under it",
-        way: Way::Patches,
+        about: "a thin broken line of rubbed paint along sharp edges, with small chips; `color=` is what is under it",
+        way: Way::Edges,
         rgb: None,
         to: None,
         sums: [-0.6, 1.9, 0.0, 0.35, 0.5],
@@ -100,6 +118,20 @@ pub const KINDS: &[Kind] = &[
         rough: None,
         metal: None,
         depth: -0.15,
+        pits: 0.0,
+    },
+    Kind {
+        name: "antique",
+        about: "old metal: dark in its hollows and grooves, bright on its edges; other things stay as they are",
+        way: Way::Antique,
+        rgb: None,
+        to: None,
+        sums: [1.15, 1.0, -0.12, 0.25, 0.22],
+        soft: 0.5,
+        strength: 1.0,
+        rough: None,
+        metal: None,
+        depth: 0.0,
         pits: 0.0,
     },
     Kind {
@@ -197,6 +229,8 @@ pub struct Weather {
     pub sums: [f32; 5],
     pub soft: f32,
     pub strength: f32,
+    /// How many chips there are beside worn edges, 1 is usual.
+    pub chips: f32,
     pub rough: Option<f32>,
     pub metal: Option<f32>,
     pub seed: u32,
@@ -225,6 +259,7 @@ impl Weather {
             sums: k.sums,
             soft: k.soft,
             strength: k.strength,
+            chips: 1.0,
             rough: k.rough,
             metal: k.metal,
             seed: 1,
@@ -249,7 +284,51 @@ impl Weather {
 
     /// Metres of its grain on a model `whole` metres big.
     pub fn grain(&self, whole: f32) -> f32 {
-        self.size.unwrap_or(whole * 0.006)
+        match self.way {
+            Way::Edges | Way::Antique => self.width(whole, 0.0),
+            _ => self.size.unwrap_or(whole * 0.006),
+        }
+    }
+
+    /// How wide the rubbed line along an edge is, in metres: a few
+    /// millimetres, less on small things. `least`: what can be shown.
+    pub fn width(&self, whole: f32, least: f32) -> f32 {
+        self.size.unwrap_or((whole * 0.004).clamp(0.0005, 0.01)).max(least)
+    }
+
+    /// It follows single edges, felt dot by dot.
+    pub fn by_edge(&self) -> bool {
+        matches!(self.way, Way::Edges | Way::Antique)
+    }
+
+    /// The rubbed line: how much of it there is at a place, and how far
+    /// inside it the place is. `w`: how wide it is.
+    fn rubbed(&self, p: Vec3, a: &Around, w: f32) -> (f32, f32) {
+        let Some(far) = a.rim else { return (0.0, 0.0) };
+        // The text's numbers against those of the kind.
+        let [_, edges, _, patches, grain] = self.sums;
+        let (edges, patches, grain) = (edges / 1.9, patches / 0.35, grain / 0.5);
+        let o = Vec3::splat(hash3(3, 1, 4, self.seed) * 70.0);
+        // Hands and knocks come to some stretches more than to others.
+        let broad = smooth(p / (w * 26.0) + o, 1351) * 0.75 + smooth(p / (w * 8.0) + o, 1353) * 0.45;
+        let mid = rough(p / (w * 2.6) + o, 1355);
+        let fine = smooth(p / (w * 0.8) + o, 1359);
+        let much = self.amount * 1.7 - 0.36 + broad * 1.05 * patches;
+        let line = w * edges * (much.min(1.0) * 1.1 + (mid * 0.5 + fine * 0.22) * grain);
+        let mut v = line - far;
+        if self.chips > 0.0 && far < w * REACH {
+            // Fewer and smaller the farther they are from the edge.
+            let every = w * 5.0;
+            let (d, _, id, _) = cells_at(p / every + o, 1361);
+            let near = 1.0 - far / (w * REACH);
+            let there = self.amount * self.chips * (0.3 + 0.7 * near) + broad * 0.12;
+            if id < there * 0.8 {
+                let r = w * (0.35 + 1.0 * hash3((id * 9000.0) as i32, 5, 5, self.seed)) * (0.4 + 0.6 * near);
+                v = v.max(r * (1.0 + mid * 0.55 + fine * 0.3) - d * every);
+            }
+        }
+        let soft = (w * self.soft).max(1e-7);
+        (ramp(-soft, soft, v), v / w)
     }
 
     /// How much of it there is at a place, 0 to 1, how far inside a patch
@@ -267,7 +346,12 @@ impl Weather {
         let fine = rough(p / s * 0.55 + o, 1301);
         let new = ramp(0.0, 0.06, self.amount);
         match self.way {
-            Way::Patches => {
+            Way::Edges if least <= 0.0 => {
+                let (m, v) = self.rubbed(p, a, self.width(whole, a.least));
+                (m * new, v, fine)
+            }
+            Way::Antique => (0.0, 0.0, 0.0),
+            Way::Patches | Way::Edges => {
                 let patch = (own * 9.0).max(least * 3.5);
                 // Large stretches that are bad, and spots within them.
                 let broad = rough(p / patch + o, 1303) * 0.55 + smooth(p / (patch * 4.0) + o, 1305) * 0.75;
@@ -279,6 +363,8 @@ impl Weather {
                 } else {
                     (2.4, -1.45)
                 };
+                // A whole voxel is wide for a rubbed edge: only here and there.
+                let from = if self.way == Way::Edges { from - 0.95 } else { from };
                 let v = self.amount * grow + from + feels.iter().zip(self.sums).map(|(f, k)| f * k).sum::<f32>();
                 (ramp(-self.soft, self.soft, v) * new, v, fine * seen)
             }
@@ -327,6 +413,13 @@ impl Weather {
 
     /// Lays it over a colour.
     pub fn over(&self, c: &mut Paint, p: Vec3, n: Vec3, a: &Around, whole: f32, least: f32) {
+        if self.way == Way::Antique {
+            return self.aged(c, p, n, a, whole, least);
+        }
+        // Lamps and glass have no paint to lose.
+        if self.way == Way::Edges && (c.clear > 0.0 || c.glow > 0.25) {
+            return;
+        }
         let (m, v, fine) = self.mask(p, n, a, whole, least);
         let m = m * self.strength;
         if m <= 0.0 {
@@ -337,6 +430,8 @@ impl Weather {
             let l = own.dot(Vec3::new(0.3, 0.59, 0.11));
             if self.kind == "fade" {
                 (own.lerp(Vec3::splat(l), 0.45) * 0.75 + Vec3::splat(0.25)).min(Vec3::ONE)
+            } else if self.way == Way::Edges {
+                bare(own, c.metal)
             } else {
                 (own.lerp(Vec3::splat(l), 0.3) * 1.35 + Vec3::splat(0.14)).min(Vec3::ONE)
             }
@@ -359,6 +454,42 @@ impl Weather {
         }
         if let Some(k) = self.metal {
             c.metal += (k - c.metal) * m;
+        }
+    }
+
+    /// Metal as it ages: its colour stays, deeper in the hollows and paler
+    /// where hands and cloths come.
+    fn aged(&self, c: &mut Paint, p: Vec3, n: Vec3, a: &Around, whole: f32, least: f32) {
+        if c.metal < 0.3 || self.amount <= 0.0 {
+            return;
+        }
+        let own = c.rgb;
+        let w = self.width(whole, a.least.max(least));
+        let o = Vec3::splat(hash3(3, 1, 4, self.seed) * 70.0);
+        let [hollows, edges, up, patches, grain] = self.sums;
+        let broad = rough(p / (w * 34.0) + o, 1371);
+        let fine = rough(p / (w * 3.2) + o, 1373);
+        let v = hollows * (a.low * 0.9 + a.pit * 1.1 + a.tight * 0.5) + up * n.y + patches * broad + grain * fine;
+        let dark = ramp(0.12 - self.soft * 0.4, 0.45 + self.soft * 0.6, v + self.amount * 0.5 - 0.15);
+        // The more it covers the darker it is, never black.
+        let dark = dark * (0.45 + 0.55 * self.amount) * self.strength;
+        let tarnish = self.rgb.unwrap_or(own * Vec3::new(0.27, 0.23, 0.2) + Vec3::new(0.012, 0.01, 0.008));
+        c.rgb = c.rgb.lerp(tarnish, dark);
+        c.rough += (0.75f32.max(c.rough) - c.rough) * dark * 0.8;
+        // Rubbed bright again on ridges and along sharp edges.
+        let near = a
+            .rim
+            .map_or(0.0, |r| 1.0 - ramp(0.2, 1.0, r / (w * 2.2) + fine * 0.35 * grain / 0.25));
+        let rub = edges * near.max(ramp(0.35, 0.9, a.out) * 0.8) * (0.35 + 0.65 * self.amount) * self.strength;
+        let rub = rub.clamp(0.0, 1.0) * (1.0 - dark * 0.5);
+        let pale = self.to.unwrap_or((own * 1.22 + own.lerp(Vec3::ONE, 0.5) * 0.12).min(Vec3::ONE));
+        c.rgb = c.rgb.lerp(pale, rub).clamp(Vec3::ZERO, Vec3::ONE);
+        c.rough += (c.rough * 0.7 - c.rough) * rub;
+        if let Some(r) = self.rough {
+            c.rough += (r - c.rough) * dark;
+        }
+        if let Some(k) = self.metal {
+            c.metal += (k - c.metal) * dark;
         }
     }
 

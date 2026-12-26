@@ -1,9 +1,12 @@
 //! A model after its text has been worked out: parts, shapes in place,
 //! colours and the style.
 
+use std::sync::Arc;
+
 use glam::{Affine3A, Mat3A, Vec3};
 
 use crate::body::Body;
+use crate::camo::Camo;
 use crate::dress::Dress;
 use crate::shape::Shape;
 use crate::style::Style;
@@ -64,6 +67,13 @@ impl Figure {
         for p in &mut f.parts {
             p.frame = to * p.frame;
         }
+        // Wear that names the figure lies on it too.
+        let named = |w: &&crate::weather::Weather| w.on.iter().any(|o| matches!(o, Only::Parts(p) if p.contains(&self.part)));
+        f.weather.extend(m.weather.iter().filter(named).map(|w| crate::weather::Weather {
+            on: vec![],
+            off: w.off.iter().filter(|o| matches!(o, Only::Colour(_))).cloned().collect(),
+            ..w.clone()
+        }));
         f
     }
 }
@@ -100,10 +110,24 @@ impl Model {
         for (k, f) in self.figures.iter().enumerate() {
             let s = f.stand(self);
             let n = m.colours.len();
-            // People do not rust with the things around them.
+            // People do not rust with the things around them, but what they
+            // wear may have wear of its own.
             for w in &mut m.weather {
                 w.off.push(Only::Parts(vec![f.part]));
             }
+            let there = |o: &Only| match o {
+                Only::Colour(c) => Only::Colour(c + n),
+                o => o.clone(),
+            };
+            m.weather.extend(s.weather.iter().map(|w| crate::weather::Weather {
+                on: if w.on.is_empty() {
+                    vec![Only::Parts(vec![f.part])]
+                } else {
+                    w.on.iter().map(there).collect()
+                },
+                off: w.off.iter().map(there).collect(),
+                ..w.clone()
+            }));
             m.colours.extend(s.colours);
             m.items.extend(s.items.into_iter().map(|i| Item {
                 part: f.part,
@@ -183,7 +207,38 @@ pub struct Part {
     pub detail: f32,
     /// How much more of the pictures' dots it gets than the rest.
     pub care: f32,
+    /// Camouflage over it and all that hangs on it.
+    pub camo: Option<Over>,
     pub line: usize,
+}
+
+/// Camouflage over several shapes: which of their colours take it.
+#[derive(Clone, Debug)]
+pub struct Over {
+    pub camo: Arc<Camo>,
+    /// Names of colours; none: all but glass, lamps, bare metal and black.
+    pub only: Vec<String>,
+    pub but: Vec<String>,
+}
+
+impl Over {
+    fn takes(&self, c: &Colour) -> bool {
+        if !self.only.is_empty() {
+            return self.only.contains(&c.name);
+        }
+        let plain = c.clear <= 0.0 && c.glow < 0.25 && c.metal <= 0.5 && c.rgb.max_element() > 0.16;
+        plain && !self.but.contains(&c.name)
+    }
+
+    /// Lays it on shapes that have none of their own.
+    pub fn lay<'a>(&self, colours: &[Colour], items: impl Iterator<Item = &'a mut Item>) {
+        for i in items {
+            let form = i.op == Op::Add && i.word != crate::body::WORD;
+            if form && i.camo.is_none() && self.takes(&colours[i.colour]) {
+                i.camo = Some(self.camo.clone());
+            }
+        }
+    }
 }
 
 impl Part {
@@ -246,6 +301,11 @@ pub struct Item {
     pub stretch: f32,
     pub blend: f32,
     pub hollow: f32,
+    /// A cut that goes only so deep under the surface it finds, in metres;
+    /// 0: all the way.
+    pub depth: f32,
+    /// Camouflage of its own, over its colour.
+    pub camo: Option<Arc<Camo>>,
     pub colour: usize,
     pub lay: Lay,
     /// The kit pieces it came out of, outermost first: what one cuts
@@ -257,6 +317,25 @@ pub struct Item {
 }
 
 impl Model {
+    /// The camouflage on a shape: its own, or that of its colour.
+    pub fn camo<'a>(&'a self, it: &'a Item) -> Option<&'a Camo> {
+        let c = it.camo.as_deref().or(self.colours[it.colour].camo.as_deref());
+        c.filter(|c| !c.tones.is_empty())
+    }
+
+    /// Gives the shapes the camouflage of the parts they are on: the nearest
+    /// one counts.
+    pub fn camo_parts(&mut self) {
+        for k in (0..self.parts.len()).rev() {
+            let Some(over) = self.parts[k].camo.take() else { continue };
+            let mut on = vec![false; self.parts.len()];
+            for i in k..on.len() {
+                on[i] = i == k || self.parts[i].parent.is_some_and(|p| on[p]);
+            }
+            over.lay(&self.colours, self.items.iter_mut().filter(|i| on[i.part]));
+        }
+    }
+
     /// How thick the wall of an open pipe is: its bore comes right after it.
     pub fn wall(&self, i: usize) -> Option<f32> {
         let (it, bore) = (&self.items[i], self.items.get(i + 1)?);
@@ -474,6 +553,9 @@ pub struct Colour {
     pub to: Option<(Vec3, Along)>,
     pub rough: f32,
     pub metal: f32,
+    /// How much of a sky and a ground is painted into a polished metal, 0 to
+    /// 1, so that it looks like metal in a plain light too.
+    pub mirror: f32,
     pub glow: f32,
     /// How much light goes through: 0 solid, 1 not there.
     pub clear: f32,
@@ -495,6 +577,7 @@ pub struct Colour {
     /// The axis of a shape that boards and grain follow, else its longest.
     pub run: Option<usize>,
     pub marks: Option<(Marks, Vec3, f32, f32)>,
+    pub camo: Option<Arc<Camo>>,
 }
 
 impl Colour {
@@ -512,6 +595,7 @@ impl Colour {
             to: None,
             rough: 0.75,
             metal: 0.0,
+            mirror: 0.5,
             glow: 0.0,
             clear: 0.0,
             surface: Surface::Smooth,
@@ -525,6 +609,7 @@ impl Colour {
             lines: None,
             run: None,
             marks: None,
+            camo: None,
         }
     }
 }

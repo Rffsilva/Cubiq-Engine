@@ -1,11 +1,12 @@
 //! Reading Clay: text in, a [`Model`] out.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3};
 
 use crate::body::Body;
+use crate::camo::Camo;
 use crate::dress::{Said, Value};
 use crate::expr::{Env, Val, number, numbers, split};
 use crate::letters::{Hand, Letters};
@@ -117,6 +118,8 @@ struct Reader {
     last: Option<(String, usize, usize)>,
     /// The piece being carried out is a drawing to be laid onto the skin.
     stamp: Option<Stamp>,
+    /// Reads somebody who stands in a model, not a model.
+    figure: bool,
 }
 
 /// How a drawing is laid on: `inlay use emblem by=0.003`.
@@ -126,6 +129,8 @@ struct Stamp {
     /// How far it reaches in and out to find the skin.
     deep: Option<f32>,
     painted: bool,
+    /// One colour for all of it, whatever it was drawn in.
+    fill: Option<usize>,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -386,6 +391,11 @@ const KIT: &[&str] = &[
     include_str!("kit/office.clay"),
     include_str!("kit/hats.clay"),
     include_str!("kit/details.clay"),
+    include_str!("kit/frogs.clay"),
+    include_str!("kit/armoured.clay"),
+    include_str!("kit/robots.clay"),
+    include_str!("kit/roadster.clay"),
+    include_str!("kit/ornate.clay"),
 ];
 
 /// The ready-made pieces, written in Clay.
@@ -1055,6 +1065,67 @@ const PLACE_KEYS: &[&str] = &[
     "seed", "land", "along", "up", "wrap",
 ];
 
+/// Words of a line that lays camouflage on what it makes.
+const CAMO_KEYS: &[&str] = &["camo", "camo_size", "camo_amount", "camo_ragged", "camo_pixels", "camo_seed"];
+/// Which colours of a whole piece take it.
+const CAMO_ON: &[&str] = &["camo_only", "camo_not"];
+
+/// Whether a word of a `part` or `use` line is about where and how the piece
+/// is put, and not a setting of its own. `takes`: the settings it has.
+fn is_place(k: &str, takes: &[&str]) -> bool {
+    if k == "seed" || CAMO_KEYS.contains(&k) || CAMO_ON.contains(&k) {
+        return !takes.contains(&k);
+    }
+    PLACE_KEYS.contains(&k)
+}
+
+/// Reads `camo=woodland camo_size=0.4` and its like. `bring`: a camouflage
+/// with a name brings its first colour too. `get` finds a colour.
+fn camo_of(a: &Args, bring: bool, get: impl Fn(&str) -> Res<Vec3>) -> Res<Option<Arc<Camo>>> {
+    const HOW: &str = "camo=woodland (or jungle desert urban snow digital none), or 1 to 5 colours of your own: camo=#4f5c36,#5c432b";
+    let Some(said) = a.word("camo") else {
+        if let Some(k) = a.keys.iter().find(|k| CAMO_KEYS.contains(&k.0)) {
+            return fault(a.line, format!("{} goes with camo=", k.0), HOW);
+        }
+        return Ok(None);
+    };
+    let mut c = match said.as_str() {
+        "none" => Camo::new(None, vec![]),
+        "digital" => Camo {
+            pixels: -1.0,
+            ..Camo::named("woodland", bring).unwrap_or_else(|| Camo::new(None, vec![]))
+        },
+        one => match Camo::named(one, bring) {
+            Some(c) => c,
+            None => {
+                let all = one.split(',').map(&get).collect::<Res<Vec<Vec3>>>();
+                let all = all.or_else(|e| fault(a.line, format!("camo: {}", e.message), HOW))?;
+                if all.len() > crate::camo::MOST {
+                    return fault(a.line, format!("camo: at most {} colours", crate::camo::MOST), HOW);
+                }
+                Camo::new(None, all)
+            }
+        },
+    };
+    let more = |key: &str| -> Res<Option<f32>> {
+        match a.nums(key)?.as_deref() {
+            None => Ok(None),
+            Some([v]) if *v > 0.0 => Ok(Some(*v)),
+            _ => a.bad(key, "metres, more than 0".into()),
+        }
+    };
+    c.size = more("camo_size")?;
+    c.pixels = more("camo_pixels")?.unwrap_or(c.pixels);
+    for (key, v) in [("camo_amount", &mut c.amount), ("camo_ragged", &mut c.ragged)] {
+        *v = a.num(key, *v)?;
+        if !(0.0..=1.0).contains(v) {
+            return a.bad(key, "from 0 to 1".into());
+        }
+    }
+    c.seed = a.num("camo_seed", 1.0)? as i32 as u32;
+    Ok(Some(Arc::new(c)))
+}
+
 pub const SHAPES: &[&str] = &[
     "ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "stone", "loft", "fin", "text", "skin", "real", "line", "seam",
 ];
@@ -1087,6 +1158,16 @@ fn pick(text: &str, env: &Env) -> Result<Option<String>, String> {
     }))
 }
 
+/// How far a line or an inlay stands out: `by=`, or `carve=` metres in.
+fn carved(a: &Args, usual: f32) -> Res<f32> {
+    let Some(v) = a.nums("carve")? else { return a.num("by", usual) };
+    match v[..] {
+        [v] if v > 0.0 && a.raw("by").is_none() => Ok(-v),
+        [v] if v > 0.0 => a.bad("carve", "is the same as by= below 0: write one of them".into()),
+        _ => a.bad("carve", "how deep it is cut into the skin, more than 0 metres: carve=0.003".into()),
+    }
+}
+
 /// How high the shoes are that somebody wears: of the last such line.
 fn heels(nodes: &[Node], env: &Env) -> Option<f32> {
     let mut high = None;
@@ -1108,6 +1189,64 @@ fn heels(nodes: &[Node], env: &Env) -> Option<f32> {
 pub const HEELS: f32 = 0.07;
 
 impl Reader {
+    /// A colour by its name or number, without adding it to the model.
+    fn tone(&self, line: &Line, name: &str, env: &Env) -> Res<Vec3> {
+        let name = match env.get(name) {
+            Some(Val::Word(w)) => w.as_str(),
+            _ => name,
+        };
+        let known = || self.model.colours.iter().find(|c| c.name == name).map(|c| c.rgb);
+        match hex(name).or_else(known) {
+            Some(c) => Ok(c),
+            None => fault(line, format!("'{name}' is not a colour"), "use #rrggbb or a colour named before"),
+        }
+    }
+
+    /// Camouflage on a whole part or piece, and which colours take it.
+    fn camo_over(&self, a: &Args, env: &Env) -> Res<Option<Over>> {
+        let camo = camo_of(a, true, |c| self.tone(a.line, c, env))?;
+        let list = |key: &str| -> Res<Vec<String>> {
+            let Some(said) = a.word(key) else { return Ok(vec![]) };
+            if camo.is_none() {
+                return a.bad(key, "goes with camo=".into());
+            }
+            let name = |n: &str| match env.get(n) {
+                Some(Val::Word(w)) => w.clone(),
+                _ => n.to_string(),
+            };
+            Ok(said.split(',').map(name).collect())
+        };
+        let (only, but) = (list("camo_only")?, list("camo_not")?);
+        Ok(camo.map(|camo| Over { camo, only, but }))
+    }
+
+    /// The colours that camouflage names must be there.
+    fn camo_known(&self, over: &Over, line: usize) -> Res<()> {
+        let there = |n: &&String| !self.model.colours.iter().any(|c| c.name == **n);
+        match over.only.iter().chain(&over.but).find(there) {
+            None => Ok(()),
+            Some(n) => Err(Fault {
+                line,
+                message: format!("camo_only and camo_not name colours, and there is none called '{n}'"),
+                hint: format!(
+                    "there are: {}",
+                    self.model.colours.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(" ")
+                ),
+            }),
+        }
+    }
+
+    /// Lays the camouflage of the parts on their shapes.
+    fn camo_parts(&mut self) -> Res<()> {
+        for p in &self.model.parts {
+            if let Some(over) = &p.camo {
+                self.camo_known(over, p.line)?;
+            }
+        }
+        self.model.camo_parts();
+        Ok(())
+    }
+
     fn colour(&mut self, line: &Line, name: &str, env: &Env) -> Res<usize> {
         let picked = pick(name, env).or_else(|e| fault(line, e, "for example: color=pick(i,red,white,blue)"))?;
         let name = picked.as_deref().unwrap_or(name);
@@ -1171,6 +1310,15 @@ impl Reader {
         }
         c.rough = a.num("rough", c.rough)?.clamp(0.0, 1.0);
         c.metal = a.num("metal", 0.0)?.clamp(0.0, 1.0);
+        if a.raw("mirror").is_some() {
+            c.mirror = a.num("mirror", 0.0)?;
+            if c.metal <= 0.5 || !(0.0..=1.0).contains(&c.mirror) {
+                return a.bad(
+                    "mirror",
+                    "goes with metal=1: from 0, one plain tone, to 1, a strong sky and ground in it".into(),
+                );
+            }
+        }
         c.glow = a.num("glow", 0.0)?.clamp(0.0, 1.0);
         c.clear = a.num("clear", 0.0)?;
         if !(0.0..=1.0).contains(&c.clear) {
@@ -1230,6 +1378,7 @@ impl Reader {
                 ));
             }
         }
+        c.camo = camo_of(&a, false, get)?;
         a.done(false)?;
         match self.model.colours.iter_mut().find(|x| x.name == *name) {
             Some(x) => *x = c,
@@ -1324,6 +1473,7 @@ impl Reader {
             melt: 0.0,
             detail: 1.0,
             care: parent.map_or(1.0, |p| self.model.parts[p].care),
+            camo: None,
             line: if line.kit { 0 } else { line.n },
         });
         Ok(self.model.parts.len() - 1)
@@ -1369,11 +1519,7 @@ impl Reader {
             let takes: Vec<&str> = def.params.iter().map(|p| p.0.as_str()).collect();
             let (mine, theirs): (Vec<String>, Vec<String>) = l.words[2..].iter().cloned().partition(|w| {
                 let k = w.split('=').next().unwrap_or("");
-                !w.contains('=')
-                    || w.contains(',') && !takes.contains(&k)
-                    || PLACE_KEYS.contains(&k) && !(k == "seed" && takes.contains(&k))
-                    || k == "is"
-                    || k == "on"
+                !w.contains('=') || w.contains(',') && !takes.contains(&k) || is_place(k, &takes) || k == "is" || k == "on"
             });
             call.words = theirs;
             l.words.truncate(2);
@@ -1465,7 +1611,8 @@ impl Reader {
                 None => base,
             };
             let cling = a.flag("cling");
-            let known = ["is", "on", "melt", "detail", "care", "cling"];
+            let camo = self.camo_over(&a, &env)?;
+            let known = [&["is", "on", "melt", "detail", "care", "cling"], CAMO_KEYS, CAMO_ON].concat();
             let (mut places, count) = placing_each(&l, 2, &env, &known, &self.twigs_in(base))?;
             if let Some(on) = self.landing(&a)? {
                 self.land(base, &mut places, &on);
@@ -1495,6 +1642,7 @@ impl Reader {
                 self.model.parts[id].melt = melt;
                 self.model.parts[id].cling = cling || parent.is_some_and(|p| self.model.parts[p].cling);
                 self.model.parts[id].detail = detail;
+                self.model.parts[id].camo = camo.clone();
                 if care > 0.0 {
                     self.model.parts[id].care = care;
                 }
@@ -1794,6 +1942,7 @@ impl Reader {
         let inside = |p: Vec3| {
             -items.iter().fold(f32::MAX, |d, i| match i.op {
                 Op::Add => d.min(i.distance(p)),
+                Op::Cut if i.depth > 0.0 => d.max((-i.distance(p)).min(d + i.depth)),
                 Op::Cut => d.max(-i.distance(p)),
                 _ => d.max(i.distance(p)),
             })
@@ -2229,10 +2378,11 @@ impl Reader {
                 };
                 self.start(l, scope, here)?;
                 // A piece that grows by chance has a seed of its own.
-                let seeds = self.def(l, name)?.params.iter().any(|p| p.0 == "seed");
+                let def = self.def(l, name)?;
+                let takes: Vec<&str> = def.params.iter().map(|p| p.0.as_str()).collect();
                 let (mine, theirs): (Vec<String>, Vec<String>) = l.words[2..].iter().cloned().partition(|w| {
                     let k = w.split('=').next().unwrap_or("");
-                    !w.contains('=') || PLACE_KEYS.contains(&k) && !(k == "seed" && seeds)
+                    !w.contains('=') || is_place(k, &takes)
                 });
                 let place = Line {
                     words: [vec!["use".into()], mine].concat(),
@@ -2244,7 +2394,7 @@ impl Reader {
                 };
                 for h in here.clone() {
                     let e = with_here(env, &h);
-                    let (mut places, of) = placing_each(&place, 1, &e, &["wrap"], &self.twigs_in(h.frame))?;
+                    let (mut places, of) = placing_each(&place, 1, &e, &[&["wrap"], CAMO_KEYS, CAMO_ON].concat(), &self.twigs_in(h.frame))?;
                     if let Some(on) = self.landing(&Args::new(&place, 1, &e))? {
                         self.land(h.frame, &mut places, &on);
                     }
@@ -2272,6 +2422,10 @@ impl Reader {
                         let done = self.call(l, name, p, h.part, h.frame * c.frame, self.model.parts[h.part].stem.clone());
                         self.wrap = was;
                         done?;
+                        if let Some(over) = self.camo_over(&Args::new(&place, 1, &e), &e)? {
+                            self.camo_known(&over, if l.kit { self.at } else { l.n })?;
+                            over.lay(&self.model.colours, self.model.items[first..].iter_mut());
+                        }
                         if let Some(s) = stamp {
                             self.stamped(l, s, first, h.part, h.frame * c.frame)?;
                             self.stamp = stamp;
@@ -2297,20 +2451,30 @@ impl Reader {
                 };
                 if w == "inlay" && l.words.get(1).is_some_and(|w| w == "use") {
                     // `inlay use emblem at=... by=0.003`
-                    let taken = |w: &str| w == "plain" || w.starts_with("by=") || w.starts_with("deep=");
+                    let taken = |w: &str| w == "plain" || ["by=", "deep=", "carve=", "fill="].iter().any(|k| w.starts_with(k));
                     let (mine, rest): (Vec<String>, Vec<String>) = l.words[1..].iter().cloned().partition(|w| taken(w));
                     let mine = Line { words: mine, ..l.clone() };
                     let a = Args::new(&mine, 0, env);
-                    let (by, plain) = (a.num("by", 0.0)?, a.flag("plain"));
+                    let (by, plain) = (carved(&a, 0.0)?, a.flag("plain"));
+                    let fill = match a.raw("fill") {
+                        Some(_) if plain => return a.bad("fill", "colours the drawing, and `plain` leaves it as it was".into()),
+                        Some(c) => Some(self.colour(l, c, env)?),
+                        None => None,
+                    };
                     if by == 0.0 && plain {
                         return fault(
                             l,
                             "nothing would show of this drawing",
-                            "give it by=0.002 to raise it, or leave `plain` out to paint it",
+                            "give it by=0.002 to raise it or carve=0.002 to cut it in, or leave `plain` out to paint it",
                         );
                     }
                     let deep = a.nums("deep")?.map(|d| d[0].max(1e-4));
-                    self.stamp = Some(Stamp { by, deep, painted: !plain });
+                    self.stamp = Some(Stamp {
+                        by,
+                        deep,
+                        painted: !plain,
+                        fill,
+                    });
                     let done = self.line(&Line { words: rest, ..l.clone() }, env, scope, here);
                     self.stamp = None;
                     return done;
@@ -2746,6 +2910,8 @@ impl Reader {
                 stretch: 1.0,
                 blend: 0.0,
                 hollow: 0.0,
+                depth: 0.0,
+                camo: None,
                 colour: colours[colour],
                 lay: Lay::No,
                 within: self.within.clone(),
@@ -2812,6 +2978,7 @@ impl Reader {
                 limbs: Default::default(),
                 last: None,
                 stamp: None,
+                figure: true,
             };
             let mut e = with_here(env, &h);
             e.entry("i".into()).or_insert(Val::Num(0.0));
@@ -2834,6 +3001,8 @@ impl Reader {
             }
             self.steps = r.steps;
             r.limbs()?;
+            r.weather_on()?;
+            r.camo_parts()?;
             crate::body::paint_small(&mut r.model);
             if !r.model.items.iter().any(|i| i.op == Op::Add) {
                 return fault(
@@ -2855,10 +3024,10 @@ impl Reader {
     fn weather(&mut self, l: &Line, env: &Env) -> Res<()> {
         use crate::weather::{KINDS, SUMS, Weather};
         let names = || KINDS.iter().map(|k| k.name).collect::<Vec<_>>().join(" ");
-        if self.depth > 0 {
+        if self.depth > self.figure as usize {
             return fault(
                 l,
-                "`weather` is for the whole model, not for a piece or a figure",
+                "`weather` is for the whole model or a figure, not for a piece",
                 "write it outside, and name what it lies on: weather rust only=slide",
             );
         }
@@ -2918,6 +3087,12 @@ impl Reader {
                 *v = a.num(key, *v)?;
             }
             w.pits = a.num("pits", w.pits)?.max(0.0);
+            if matches!(name, "edges" | "old") {
+                w.chips = a.num("chips", w.chips)?;
+                if !(0.0..=3.0).contains(&w.chips) {
+                    return a.bad("chips", "from 0, none, to 3, many; 1 is usual".into());
+                }
+            }
             w.soft = a.num("soft", w.soft)?.max(0.01);
             w.strength = share("strength", a.num("strength", w.strength)?)?;
             for (key, v) in [("rough", &mut w.rough), ("metal", &mut w.metal)] {
@@ -2945,6 +3120,11 @@ impl Reader {
                     let parts: Vec<usize> = (0..m.parts.len()).filter(|i| matches(&m.parts[*i], n)).collect();
                     match m.colours.iter().position(|c| c.name == *n) {
                         Some(c) => Ok(Only::Colour(c)),
+                        None if !parts.is_empty() && self.figure => Err(Fault {
+                            line,
+                            message: format!("weather in a figure keeps to colours, and '{n}' is a part"),
+                            hint: "name the colour of what should wear: weather rust only=steel".into(),
+                        }),
                         None if !parts.is_empty() => Ok(Only::Parts(parts)),
                         None => Err(Fault {
                             line,
@@ -3077,7 +3257,9 @@ impl Reader {
             let a = Args::new(l, from, &ei);
             let (places, _) = placing(&a, &twigs, Some(i))?;
             let own = if word == RAYS { a.raw("ray_color") } else { None };
-            let colour = match own.or(a.raw("color")).or(a.raw("colour")) {
+            // The dark in an engraved line.
+            let fill = if lay != Lay::No { a.raw("fill") } else { None };
+            let colour = match own.or(fill).or(a.raw("color")).or(a.raw("colour")) {
                 Some(c) => self.colour(l, c, &ei)?,
                 // A real thing has colours of its own.
                 None if word == "real" => self.colour(l, "#b0a89c", &ei)?,
@@ -3094,6 +3276,16 @@ impl Reader {
             };
             let blend = a.num("blend", 0.0)?.max(0.0);
             let hollow = a.num("hollow", 0.0)?.max(0.0);
+            let painted = a.keys.iter().any(|k| k.0 == "color" || k.0 == "colour");
+            let camo = camo_of(&a, !painted, |c| self.tone(l, c, &ei))?;
+            let depth = if op == Op::Cut { a.num("depth", 0.0)? } else { 0.0 };
+            if depth < 0.0 || depth == 0.0 && op == Op::Cut && a.raw("depth").is_some() {
+                return a.bad(
+                    "depth",
+                    "how far under the skin the floor of the recess lies, more than 0 metres".into(),
+                );
+            }
+            let depth = depth * h.frame.matrix3.x_axis.length();
             let (mut shape, own) = build(&a, word)?;
             if word == "real" {
                 let mut new = [None; 3];
@@ -3135,13 +3327,13 @@ impl Reader {
                 } else {
                     0.0
                 };
-                let by = a.num("by", usual)?;
-                let painted = a.keys.iter().any(|k| k.0 == "color" || k.0 == "colour");
+                let by = carved(&a, usual)?;
+                let painted = painted || fill.is_some();
                 if by == 0.0 && !painted {
                     return fault(
                         l,
                         format!("nothing would show of this {}", l.words[0]),
-                        "give it a color=, or by=0.002 to raise it, by=-0.002 to press it in, or both",
+                        "give it a color=, or by=0.002 to raise it, or carve=0.002 fill=#201a14 to cut it in, or both",
                     );
                 }
                 ops.clear();
@@ -3179,12 +3371,44 @@ impl Reader {
                 ),
             })?;
             let seed = if forks > 0.0 { a.num("seed", 1.0)? } else { 1.0 };
+            // A rope or a plait in place of the tube.
+            let mut twined = Vec::new();
+            if word == "tube" {
+                let (n, plait) = (a.num("strands", 0.0)?, a.flag("plait"));
+                let lay = a.nums("lay")?;
+                if n == 0.0 && !plait && lay.is_some() {
+                    return a.bad("lay", "goes with strands=3 or plait: metres along the rope for one turn".into());
+                }
+                if n != 0.0 && !(2.0..=12.0).contains(&n) || plait && n != 0.0 && n != 3.0 {
+                    return a.bad("strands", "2 to 12 that turn round each other; a plait has 3".into());
+                }
+                if n > 0.0 || plait {
+                    if op != Op::Add {
+                        return a.bad("strands", "a rope is added: leave the word before `tube` out".into());
+                    }
+                    let thick = match &shape {
+                        Shape::Tube { stops, .. } => stops.iter().map(|s| s.wide).fold(0.0, f32::max),
+                        _ => 0.0,
+                    };
+                    let lay = match lay.as_deref() {
+                        None => thick * if plait { 6.0 } else { 7.0 },
+                        Some([v]) if *v != 0.0 => *v,
+                        _ => return a.bad("lay", "metres along the rope for one turn; below 0 it turns the other way".into()),
+                    };
+                    let n = if plait { 3 } else { n.round() as usize };
+                    twined = crate::rope::strands(&shape, n, lay, plait).or_else(|e| a.bad("lay", e))?;
+                    shape = twined.remove(0);
+                }
+            }
             // A pipe: a wall this thick, its ends open.
             let open = if matches!(word, "tube" | "cyl") { a.num("open", 0.0)? } else { 0.0 };
             let mut bore = None;
             if open != 0.0 {
                 if op != Op::Add {
                     return a.bad("open", "is for a shape that is added, not for one that cuts or paints".into());
+                }
+                if !twined.is_empty() {
+                    return a.bad("open", "a rope is no pipe: leave out open= or strands=".into());
                 }
                 if !(open > 0.0 && open < shape.thinnest() * 0.5) {
                     return a.bad("open", "how thick the wall is, less than half as thick as the whole".into());
@@ -3223,6 +3447,8 @@ impl Reader {
                     stretch: 1.0,
                     blend,
                     hollow,
+                    depth: if op == Op::Cut { depth } else { 0.0 },
+                    camo: camo.clone(),
                     colour,
                     lay,
                     within: within.clone(),
@@ -3236,6 +3462,10 @@ impl Reader {
                         all.push(Item { shape, ..item.clone() });
                     }
                 }
+                all.extend(twined.iter().map(|s| Item {
+                    shape: s.clone(),
+                    ..item.clone()
+                }));
                 if let Some((shape, colour)) = &bore {
                     all.push(Item {
                         shape: shape.clone(),
@@ -3341,6 +3571,7 @@ impl Reader {
             i.within = self.within.clone();
             i.blend = 0.0;
             i.hollow = 0.0;
+            i.colour = s.fill.unwrap_or(i.colour);
             if i.op == Op::Add && s.by != 0.0 {
                 self.model.items.push(Item {
                     op: Op::Press(s.by * grown),
@@ -3574,6 +3805,8 @@ impl Reader {
                     stretch: 1.0,
                     blend: if thick { b.r[0] * 0.8 } else { 0.0 },
                     hollow: 0.0,
+                    depth: 0.0,
+                    camo: None,
                     colour,
                     lay: Lay::No,
                     within: self.within.clone(),
@@ -4711,6 +4944,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         limbs: Default::default(),
         last: None,
         stamp: None,
+        figure: false,
     };
     r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
     let plain = Line {
@@ -4750,6 +4984,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
     r.run(&rest, &mut env, &scope, &mut vec![])?;
     r.limbs()?;
     r.weather_on()?;
+    r.camo_parts()?;
     crate::body::paint_small(&mut r.model);
     if r.model.body.is_some() {
         let on_body = |i: &&Item| {

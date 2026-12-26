@@ -66,7 +66,8 @@ fn paint_wears_off_at_edges_and_dust_lies_on_top() {
     let red = |m: &Mesh, on: &dyn Fn(Vec3) -> bool| mean(m, on, &|c| c.x);
     let rim = |p: Vec3| p.abs().cmpgt(Vec3::splat(0.485)).bitmask().count_ones() >= 2;
     let flat = |p: Vec3| p.abs().cmpgt(Vec3::splat(0.4)).bitmask().count_ones() == 1;
-    assert!(red(&m, &rim) > red(&m, &flat) + 0.3, "{} {}", red(&m, &rim), red(&m, &flat));
+    // Only a thin line of it, and not all along.
+    assert!(red(&m, &rim) > red(&m, &flat) + 0.1, "{} {}", red(&m, &rim), red(&m, &flat));
     let m = made(&format!("{box_}weather dust amount=0.9 color=#ff0000"));
     let (top, side) = (red(&m, &|p| p.y > 0.499), red(&m, &|p| p.y.abs() < 0.3));
     assert!(top > side + 0.3, "{top} {side}");
@@ -255,4 +256,156 @@ fn the_new_pieces_of_the_kit_fill_the_size_asked_for() {
             assert!(size[k] == 0.0 || got[k] < size[k] * 1.3 && got[k] > size[k] * 0.6, "{text}: {got}");
         }
     }
+}
+
+/// The model as a picture with dots of `dot` metres shows a place.
+fn seen(text: &str, dot: f32, at: &[(Vec3, Vec3)]) -> Vec<voxel_clay::Paint> {
+    let m = parse(text).unwrap().flat();
+    let f = voxel_clay::Field::shown(&m, |_| (dot * 1.3, dot));
+    at.iter()
+        .map(|(p, n)| {
+            let near = f.near(*p, 0.05);
+            f.dot(&near, *p, *n, dot, f.around(&near, *p, *n)).0
+        })
+        .collect()
+}
+
+#[test]
+fn camouflage_lies_on_any_shape_part_and_piece() {
+    let base = "style plain\ncolor c #808080\ncolor k #101010\ncolor g #cfe6ff clear=0.7\n";
+    let kinds = |m: &Mesh, on: &dyn Fn(Vec3) -> bool| {
+        let mut all: Vec<[u8; 3]> = vec![];
+        for (p, c) in m.at.iter().zip(&m.paint).filter(|x| on(*x.0)) {
+            let _ = p;
+            let c = (c.rgb * 20.0).round().to_array().map(|v| v as u8);
+            if !all.contains(&c) {
+                all.push(c);
+            }
+        }
+        all.len()
+    };
+    let every = |_: Vec3| true;
+    for line in [
+        "box size=1 color=c camo=woodland",
+        "box size=1 color=c camo=#ff0000,#00ff00,#0000ff camo_size=0.3",
+        "part a camo=desert\n  box size=1 color=c",
+        "def crate\n  box size=1 color=c\nend\nuse crate camo=urban camo_pixels=0.04",
+        "color d #707a50 camo=digital camo_size=0.4\nbox size=1 color=d",
+    ] {
+        let n = kinds(&made(&format!("{base}{line}")), &every);
+        assert!(n >= 4, "{line}: {n} colours");
+    }
+    // Glass and black things keep their colour, unless they are named.
+    let two = "part a camo=desert MORE\n  box size=1 color=c\npart b on a at=0,0,2\n  box size=1 color=k\n  box size=1 at=2,0,0 color=g";
+    let takes = |more: &str| -> Vec<bool> {
+        let m = parse(&format!("{base}{}", two.replace("MORE", more))).unwrap();
+        m.items.iter().map(|i| i.camo.is_some()).collect()
+    };
+    assert_eq!(takes(""), [true, false, false]);
+    assert_eq!(takes("camo_only=k,g"), [false, true, true]);
+    assert_eq!(takes("camo_not=c"), [false, false, false]);
+    wrong("part a camo=snow camo_only=nobody\n  box size=1", 1, "nobody");
+    // Large patches with many small bits at their edges: far more changes
+    // of colour along a line than there are patches.
+    let m = parse(&format!("{base}box size=4 color=c camo=#000000,#ffffff camo_size=1")).unwrap();
+    let f = voxel_clay::Field::new(&m);
+    let at = |i: i32, j: i32| {
+        f.paint(&f.groups[0], Vec3::new(i as f32 * 0.004 - 2.0, j as f32 * 0.4 - 1.8, 2.0))
+            .0
+            .rgb
+    };
+    let turns: usize = (0..10).map(|j| (1..1000).filter(|i| at(*i, j) != at(i - 1, j)).count()).sum();
+    assert!((80..1500).contains(&turns), "{turns}");
+    // Voxels wear it too.
+    let v = voxel_clay::voxels::voxels(&parse("box size=2 camo=snow camo_size=0.6").unwrap(), 0.05, false);
+    let mut all: Vec<[u8; 3]> = v.cells.iter().map(|c| (c.1.rgb * 20.0).to_array().map(|v| v as u8)).collect();
+    all.sort_unstable();
+    all.dedup();
+    assert!(all.len() >= 4, "{all:?}");
+    wrong("box size=1 camo=tiger", 1, "woodland");
+    wrong("box size=1 camo_size=0.2", 1, "goes with camo=");
+    wrong(
+        "part a camo=snow\n  box size=1 camo=#ff0000,#00ff00,#0000ff,#ffffff,#000000,#111111",
+        2,
+        "at most",
+    );
+}
+
+#[test]
+fn rubbed_edges_are_thin_crisp_and_broken() {
+    let text = |more: &str| {
+        format!("style plain patina=0\ncolor c #2050a0 rough=0.5\nbox size=1 color=c\nweather edges amount=0.45 color=#ff0000 {more}")
+    };
+    // Beside an upright edge, `off` metres from it.
+    let row = |more: &str, off: f32| {
+        let at: Vec<(Vec3, Vec3)> = (0..300)
+            .map(|i| (Vec3::new(0.5, i as f32 * 0.003 - 0.45, 0.5 - off), Vec3::X))
+            .collect();
+        let all = seen(&text(more), 0.0008, &at);
+        all.iter().filter(|c| c.rgb.x > 0.6).count() as f32 / 300.0
+    };
+    let (rim, near, far) = (row("", 0.0006), row("", 0.007), row("", 0.03));
+    assert!(rim > 0.35 && rim < 0.97, "{rim} on the edge");
+    assert!(near < rim * 0.5, "{near} beside it, {rim} on it");
+    assert_eq!(far, 0.0);
+    // A width of its own, and no chips.
+    assert!(row("size=0.012", 0.007) > near + 0.15);
+    assert!(row("chips=0", 0.009) <= row("chips=3", 0.009));
+    wrong("box size=1\nweather edges chips=9", 2, "chips");
+}
+
+#[test]
+fn old_metal_is_dark_in_its_grooves_and_keeps_its_hue() {
+    let text = |more: &str| {
+        format!(
+            "color gold #d9a441 rough=0.3 metal=1\ncolor wood #6b4226\nbox size=1 color=gold\nseam -0.4,0.5,0 0.4,0.5,0 width=0.03\nbox size=1 at=0,0,2 color=wood\n{more}"
+        )
+    };
+    let at = [
+        (Vec3::new(0.1, 0.49, 0.0), Vec3::Y),
+        (Vec3::new(0.1, 0.5, 0.25), Vec3::Y),
+        (Vec3::new(0.1, 0.5, 2.0), Vec3::Y),
+    ];
+    let (new, old) = (seen(&text(""), 0.001, &at), seen(&text("weather antique amount=0.7"), 0.001, &at));
+    let light = |c: &voxel_clay::Paint| c.rgb.element_sum();
+    assert!(light(&old[0]) < light(&new[0]) * 0.75, "{:?} {:?}", new[0].rgb, old[0].rgb);
+    assert!(light(&old[1]) > light(&old[0]) * 1.5);
+    assert!(old[1].rgb.x > old[1].rgb.z * 1.5 && old[1].metal > 0.9);
+    // Only metal ages so.
+    assert_eq!(new[2].rgb, old[2].rgb);
+}
+
+#[test]
+fn polished_metal_has_a_sky_and_a_ground_in_it() {
+    let look = |mirror: &str| {
+        let text = format!("color chrome #e8eaee rough=0.05 metal=1 {mirror}\nball size=1 color=chrome");
+        let way = Vec3::new(1.0, -0.35, 0.0).normalize();
+        let c = seen(&text, 0.002, &[(Vec3::Y * 0.5, Vec3::Y), (way * 0.5, way)]);
+        c[1].rgb.y / c[0].rgb.y
+    };
+    assert!(look("") < 0.75, "{}", look(""));
+    assert!(look("mirror=0") > 0.85, "{}", look("mirror=0"));
+    wrong("color c #ffffff mirror=0.5\nball size=1 color=c", 1, "metal=1");
+}
+
+#[test]
+fn a_figure_may_have_wear_of_its_own() {
+    let text = |inside: &str, outside: &str| {
+        format!(
+            "color steel #8d9196\nbox size=0.4 at=0,0.2,0 color=steel\nfigure a at=0,0,1\n  ball size=0.4 at=0,0.3,0 color=steel\n  {inside}\nend\n{outside}"
+        )
+    };
+    let there = |p: Vec3| p.z > 0.6;
+    let of = |inside: &str, outside: &str| {
+        let m = made(&text(inside, outside));
+        (rusty(&m, there), rusty(&m, |p| !there(p)))
+    };
+    let (own, other) = of("weather rust amount=1 only=steel", "");
+    assert!(own > 0.7 && other == 0.0, "{own} {other}");
+    let (own, other) = of("", "weather rust amount=1");
+    assert!(own == 0.0 && other > 0.7, "{own} {other}");
+    assert!(of("", "weather rust amount=1 only=a").0 > 0.7);
+    // The same where all is one, as in voxels.
+    let all = parse(&text("weather rust amount=1 only=steel", "")).unwrap().flat();
+    assert!(all.weather[0].takes(all.items[1].colour, all.items[1].part) && !all.weather[0].takes(all.items[0].colour, all.items[0].part));
 }

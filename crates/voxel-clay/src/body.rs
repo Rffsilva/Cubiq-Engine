@@ -611,6 +611,50 @@ fn finer_paint(m: &Model, o: &mut Outfit) {
     }
 }
 
+/// Lays the wear of the text on the metal somebody wears: plates, helmets,
+/// buckles. Cloth stays clean. Hollows and edges are felt from the faces
+/// around each corner.
+fn wear_metal(m: &Model, o: &Outfit, at: &[Vec3], normal: &[Vec3], paint: &mut [Paint]) {
+    let (lo, hi) = at.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let whole = (hi - lo).max_element().max(1e-3);
+    // The mean of what lies around, by corner; twins at a seam share it.
+    let key = |i: u32| at[i as usize].to_array().map(|v| (v * 2e4).round() as i32);
+    let mut near: HashMap<[i32; 3], (Vec3, f32, f32)> = HashMap::new();
+    for t in &o.faces {
+        for k in 0..3 {
+            if paint[t[k] as usize].metal < 0.3 {
+                continue;
+            }
+            let e = near.entry(key(t[k])).or_default();
+            for j in [t[(k + 1) % 3], t[(k + 2) % 3]] {
+                e.0 += at[j as usize];
+                e.1 += 1.0;
+                e.2 += at[j as usize].distance(at[t[k] as usize]);
+            }
+        }
+    }
+    let mut done = vec![false; at.len()];
+    for i in o.faces.iter().flatten().copied() {
+        let c = &mut paint[i as usize];
+        if std::mem::replace(&mut done[i as usize], true) || c.metal < 0.3 {
+            continue;
+        }
+        let (p, n) = (at[i as usize], normal[i as usize]);
+        let Some((sum, many, long)) = near.get(&key(i)) else { continue };
+        let up = (*sum / *many - p).dot(n) / (long / many).max(1e-6);
+        let round = crate::field::Around {
+            low: (up * 5.0).clamp(0.0, 1.0),
+            out: (-up * 3.5 - 0.15).clamp(0.0, 1.0),
+            pit: (up * 5.0).clamp(0.0, 1.0),
+            ..Default::default()
+        };
+        for w in m.weather.iter().filter(|w| w.on.is_empty()) {
+            // As large as the faces can show it.
+            w.over(c, p, n, &round, whole, (long / many) * 0.4);
+        }
+    }
+}
+
 /// Puts an outfit on the model's person. `bare`: the skin shows where
 /// nothing covers it; otherwise a plain suit does.
 pub fn put_on(m: &mut Model, mut outfit: Outfit, bare: bool) {
@@ -683,6 +727,9 @@ impl Body {
         let (at, normal) = o.posed_on(&self.figure, &self.moves(m));
         let mut paint = o.paint.clone();
         self.paint_cloth(m, o, &at, &normal, &mut paint);
+        if !m.weather.is_empty() {
+            wear_metal(m, o, &at, &normal, &mut paint);
+        }
         if finish && m.style.values != crate::style::Style::default().values {
             let field = Field::new(m);
             let todo: Vec<usize> = (0..at.len()).collect();
