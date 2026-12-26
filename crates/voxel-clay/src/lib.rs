@@ -24,6 +24,7 @@ pub mod field;
 mod fin;
 pub mod glb;
 pub mod grain;
+pub mod joints;
 pub mod lang;
 pub mod letters;
 mod limbs;
