@@ -40,6 +40,9 @@ pub struct LoopView {
     /// name that everyone hears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<u32>,
+    /// Which volume group it plays in (`game.set_volume`); None: "effects".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 fn one() -> f32 {
@@ -65,6 +68,9 @@ impl LoopView {
         }
         if let Some(e) = self.entity {
             t.push_str(&format!(", on entity {e}"));
+        }
+        if let Some(g) = &self.group {
+            t.push_str(&format!(", group {g}"));
         }
         t.push(')');
         t
@@ -165,6 +171,7 @@ mod tests {
             pos: None,
             entity: None,
             player,
+            group: None,
         }
     }
 

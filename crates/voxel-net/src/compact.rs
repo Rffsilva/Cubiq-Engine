@@ -624,6 +624,7 @@ mod tests {
             if t % 7 == 0 {
                 s.platforms.push([5.0, r.f(9.0), 1.0, 0.0, r.f(0.1), 0.0, -0.0]);
                 s.sounds.push(SoundCue {
+                    group: None,
                     name: "step".into(),
                     pos: Some([r.f(9.0), 1.0, 2.0]),
                     volume: 0.6,

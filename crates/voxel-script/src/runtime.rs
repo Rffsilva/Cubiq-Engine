@@ -391,6 +391,19 @@ fn describe(e: &mlua::Error) -> String {
     }
 }
 
+/// A sound's volume group (`game.set_volume`): 1 to 40 letters, digits,
+/// '_' or '-'. "effects" is the default, so it is kept as None.
+fn sound_group(call: &str, group: Option<String>) -> mlua::Result<Option<String>> {
+    let Some(g) = group else { return Ok(None) };
+    let ok = !g.is_empty() && g.len() <= 40 && g.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !ok || g == "master" {
+        return Err(rt_err(format!(
+            "{call}: a volume group is 1 to 40 letters, digits, '_' or '-', like \"music\" or \"effects\" (not \"master\")"
+        )));
+    }
+    Ok((g != voxel_net::proto::Volumes::EFFECTS).then_some(g))
+}
+
 fn voxel_audio_names() -> String {
     voxel_api::session::sounds::BUILTIN_NAMES.join(", ")
 }
@@ -1918,11 +1931,12 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "sound",
         scope.create_function(
-            move |_, (name, pos, volume, material): (String, Value, Option<f32>, Option<String>)| {
+            move |_, (name, pos, volume, material, group): (String, Value, Option<f32>, Option<String>, Option<String>)| {
                 let pos = match pos {
                     Value::Nil => None,
                     v => Some(vec3(&v, "game.sound: pos")?.to_array()),
                 };
+                let group = sound_group("game.sound", group)?;
                 let mut a = ac.borrow_mut();
                 if !a.session.sound_exists(&name) {
                     return Err(rt_err(format!(
@@ -1932,6 +1946,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 }
                 a.sound(
                     voxel_net::proto::SoundCue {
+                        group,
                         name,
                         pos,
                         volume: volume.unwrap_or(1.0).clamp(0.0, 4.0),
@@ -1976,23 +1991,27 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "sound_to",
-        scope.create_function(move |_, (player, name, volume): (u32, String, Option<f32>)| {
-            let mut a = ac.borrow_mut();
-            if !a.session.sound_exists(&name) {
-                return Err(rt_err(format!("game.sound_to: there is no sound '{name}'")));
-            }
-            a.sound(
-                voxel_net::proto::SoundCue {
-                    name,
-                    pos: None,
-                    volume: volume.unwrap_or(1.0).clamp(0.0, 4.0),
-                    material: None,
-                    by: None,
-                },
-                Some(EntityId(player)),
-            );
-            Ok(())
-        })?,
+        scope.create_function(
+            move |_, (player, name, volume, group): (u32, String, Option<f32>, Option<String>)| {
+                let group = sound_group("game.sound_to", group)?;
+                let mut a = ac.borrow_mut();
+                if !a.session.sound_exists(&name) {
+                    return Err(rt_err(format!("game.sound_to: there is no sound '{name}'")));
+                }
+                a.sound(
+                    voxel_net::proto::SoundCue {
+                        group,
+                        name,
+                        pos: None,
+                        volume: volume.unwrap_or(1.0).clamp(0.0, 4.0),
+                        material: None,
+                        by: None,
+                    },
+                    Some(EntityId(player)),
+                );
+                Ok(())
+            },
+        )?,
     )?;
     // Looping sounds in named slots (rain, birds, music).
     let set_loop = move |call: &str, player: Option<u32>, slot: String, name: Option<String>, opts: Option<Table>| -> mlua::Result<()> {
@@ -2019,6 +2038,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             pos: None,
             entity: None,
             player,
+            group: None,
         };
         if let Some(t) = opts {
             for pair in t.pairs::<String, Value>() {
@@ -2061,9 +2081,13 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                         }
                         _ => view.pos = Some(vec3(&v, &format!("{call}: at"))?.to_array()),
                     },
+                    "group" => match v {
+                        Value::String(g) => view.group = sound_group(call, Some(g.to_str()?.to_string()))?,
+                        _ => return Err(rt_err(format!("{call}: group is a name, like \"music\""))),
+                    },
                     _ => {
                         return Err(rt_err(format!(
-                            "{call}: unknown option '{k}' (options: volume, pitch, fade, at, player)"
+                            "{call}: unknown option '{k}' (options: volume, pitch, fade, at, player, group)"
                         )));
                     }
                 }
@@ -2073,6 +2097,63 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             .set(view)
             .map_err(|e| rt_err(format!("{call}: {e}; end one with game.end_loop(slot)")))
     };
+    set(
+        "set_volume",
+        scope.create_function(move |_, (player, levels): (Option<u32>, Table)| {
+            // Only the levels given change; the rest stay as they were.
+            let mut set: Vec<(String, f32)> = Vec::new();
+            for pair in levels.pairs::<String, Value>() {
+                let (k, v) = pair?;
+                let x = match v {
+                    Value::Integer(n) => n as f64,
+                    Value::Number(n) => n,
+                    _ => f64::NAN,
+                };
+                if !(0.0..=voxel_net::proto::Volumes::MAX as f64).contains(&x) {
+                    return Err(rt_err(format!(
+                        "game.set_volume: {k} is a level from 0 (silent) to 1 (as made), up to 4"
+                    )));
+                }
+                if k != "master" {
+                    sound_group("game.set_volume", Some(k.clone()))?;
+                }
+                set.push((k, x as f32));
+            }
+            ac.borrow_mut().first_person(player.map(EntityId), |f| {
+                for (k, x) in &set {
+                    if k == "master" {
+                        f.volume.master = *x;
+                    } else if *x == 1.0 {
+                        f.volume.groups.remove(k);
+                    } else {
+                        f.volume.groups.insert(k.clone(), *x);
+                    }
+                }
+            });
+            Ok(())
+        })?,
+    )?;
+    set(
+        "volume",
+        scope.create_function(move |lua, player: u32| {
+            let a = ac.borrow();
+            let Some(c) = a.clients.values().find(|c| c.entity == EntityId(player)) else {
+                return Ok(Value::Nil);
+            };
+            let v = &c.first_person.volume;
+            // Levels travel as f32: read back as the number that was set.
+            let read = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
+            let t = lua.create_table()?;
+            t.set("master", read(v.master))?;
+            for g in [voxel_net::proto::Volumes::EFFECTS, "music", voxel_net::proto::Volumes::STEPS] {
+                t.set(g, read(v.group(g)))?;
+            }
+            for (g, x) in &v.groups {
+                t.set(g.as_str(), read(*x))?;
+            }
+            Ok(Value::Table(t))
+        })?,
+    )?;
     set(
         "loop",
         scope.create_function(move |_, (slot, name, opts): (String, Option<String>, Option<Table>)| {
@@ -2105,6 +2186,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 t.set("volume", l.volume)?;
                 t.set("pitch", l.pitch)?;
                 t.set("fade", l.fade)?;
+                if let Some(g) = &l.group {
+                    t.set("group", g.as_str())?;
+                }
                 if let Some(p) = l.player {
                     t.set("player", p)?;
                 }

@@ -563,6 +563,10 @@ pub struct BotState {
     /// rain (volume 0.40)`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub loops: Vec<String>,
+    /// How loud the game made this player's sound (`game.set_volume`):
+    /// master and each group's level; left out while all are 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<voxel_net::proto::Volumes>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -2315,6 +2319,7 @@ impl PlaySession {
                     flares: self.flares_now(b.client.entity),
                     marks: b.client.marks.iter().map(|m| m.describe()).collect(),
                     loops: b.client.loops.iter().filter(|l| !l.name.is_empty()).map(|l| l.describe()).collect(),
+                    volume: Some(b.client.first_person.volume.clone()).filter(|v| !v.is_default()),
                 }
             })
             .collect()

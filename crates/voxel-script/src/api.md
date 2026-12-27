@@ -198,7 +198,7 @@ end)
   text and theirs never replace each other.
 
 ### Sound
-- `game.sound(name, pos, volume, material)`: play a sound at a place
+- `game.sound(name, pos, volume, material, group?)`: play a sound at a place
   for the players near it (within 80 m). `pos = nil` plays it for
   everyone, not placed. `volume` defaults to 1; `material` (like "bark"
   or "rock") changes how built-in sounds sound. Built-in sounds: step,
@@ -210,8 +210,23 @@ end)
   snow, wood, metal, glass, water). More takes, `step_grass_1` to
   `step_grass_9`, play in turn; any project sound can have them. A
   silent WAV switches a sound off.
-- `game.sound_to(player, name, volume)`: a sound only that player hears
-  (interface sounds).
+- `game.sound_to(player, name, volume, group?)`: a sound only that
+  player hears (interface sounds).
+- `game.set_volume(player, levels)`: how loud that player hears the game
+  (`player = nil`: every player), for a volume setting in your menu.
+  `levels`: `master` (everything) and any group: `effects` (sounds that
+  name no group, and the engine's digs, breaks and falls), `music`,
+  `steps` (the engine's own footsteps, jumps and landings, which
+  `effects` turns down too) or a group your sounds name. Each is 0
+  (silent) to 1 (as made), up to 4; only the levels given change.
+  `game.set_volume(p, {master = 0.8, music = 0.6, effects = 1})`. It works
+  on that player's own machine, so their own steps are never late. A
+  sound names its group as `game.sound`'s fifth argument
+  (`game.sound("theme", nil, 1, nil, "music")`), `game.sound_to`'s fourth,
+  or `game.loop`'s `group` option.
+- `game.volume(player)`: that player's levels: `{master, effects, music,
+  steps, ...}` (each group the game set too). Bots see them in
+  `play_state` (`volume`, left out while all are 1).
 - `game.loop(slot, name, opts?)`: keep a sound playing over and over in a
   named slot ("weather", "place", "music"): rain, birds by day, crickets
   by night, a cave's drip, boss music. Putting another sound in the slot
@@ -221,8 +236,9 @@ end)
   `game.loop("engine", "motor", {at = van, pitch = 0.6 + speed / 15})` every
   few ticks), `fade` (seconds a change takes, 0 to 60, default 1), `at`
   (a position: heard near it, within 80 m; or an entity id: it follows
-  the entity, a waterfall or a boss's hum) and `player` (only that player
-  hears it). Write the sound as a seamless loop (Hum's `loop`). At most 32
+  the entity, a waterfall or a boss's hum), `player` (only that player
+  hears it) and `group` (its volume group, `"music"` for music; see
+  `game.set_volume`). Write the sound as a seamless loop (Hum's `loop`). At most 32
   slots everyone hears, and 32 more of each player's own (counted apart,
   so every player can have their own ambience); a silent slot makes way
   for a new one, and a player's own slots go when they leave. Calling it again with the same sound and settings changes
@@ -235,7 +251,8 @@ end)
 - `game.end_loop(slot, player?)`: forget a slot (one player's own: they
   hear everyone's slot again). True if it was there.
 - `game.loops(player?)`: the slots (what that player hears, or all of
-  them): `{slot, name, volume, pitch, fade, pos?, entity?, player?}`.
+  them): `{slot, name, volume, pitch, fade, pos?, entity?, player?,
+  group?}`.
   Bots see the slots in `play_state` (`loops`) and `play_observe`
   (`hearing weather: rain ...`), and each change in `play_step`'s
   `sounds` with its `slot`.
@@ -1248,11 +1265,23 @@ play`), and everything a block game needs:
   each `game.hold` (a sword bigger than a torch). `play_view` through a
   bot's eyes draws the hand the same way, swing included.
 - `game.swing(player)`: swing the arm once from a script.
-- `game.aim(player)`: `dir, eye`: where they look now (length 1) and
-  where their eyes are.
+- `game.aim(player, how?)`: `dir, eye, at`: where they look now (length
+  1), where their eyes are, and `at`, the point under the middle of their
+  screen (nil: nothing within `reach`). `at` comes from their real camera,
+  so in third person (`game.set_camera{view = "third", side = 0.7}`) it is
+  what the crosshair is on, not what is straight ahead of the eyes. `how`:
+  `{screen = true}` gives the camera's own line instead, `dir, camera,
+  at`: where the camera looks and where it is, after walls pulled it in,
+  so `game.hit_scan(camera, dir, 20, {player})` hits what is under the
+  crosshair. To shoot from the eyes at the crosshair, aim from `eye` at
+  `at`. `reach` (100 metres, counted from the eyes) is how far `at` is
+  looked for. In first person all three ways are the same line.
 - `game.block_cursor(player, size, reach?)`: outline the block they look
-  at, on a grid of `size` metres, within `reach` metres (5). `size = nil`
-  turns it off. It points through water, like `game.hit_scan`.
+  at, on a grid of `size` metres, within `reach` metres (5) of their eyes.
+  `size = nil` turns it off. It points through water, like
+  `game.hit_scan`, and goes by the middle of the screen in third person
+  too: the outlined block is `game.aim`'s `at`. Mine it with
+  `game.aim(p, {reach = 5})`.
 - `game.block_progress(player, done)`: cracks on that block, 0 to 1.
 - `game.set_inventory(player, on)`: with `false`, the I key is an
   `"inventory"` action for your own screen instead of opening the

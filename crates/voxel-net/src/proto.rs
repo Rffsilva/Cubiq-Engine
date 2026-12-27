@@ -1,5 +1,7 @@
 //! Messages between game clients and the server.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_api::ops::Record;
@@ -435,6 +437,73 @@ pub struct FirstPerson {
     /// until it goes on; menus and clicks still work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    /// How loud this player hears the game (`game.set_volume`): only what
+    /// the game changed.
+    #[serde(default, skip_serializing_if = "Volumes::is_default")]
+    pub volume: Volumes,
+}
+
+/// How loud one player hears the game (`game.set_volume`), applied on
+/// their own machine to everything they hear, the engine's own sounds
+/// too. Each level is 0 (silent) to 1 (as made), up to 4.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Volumes {
+    /// Everything.
+    #[serde(default = "one_f32", skip_serializing_if = "is_one_f32")]
+    pub master: f32,
+    /// Each group's level: "effects" (every sound that names no group,
+    /// and the engine's digs, breaks and falls), "music", "steps" (the
+    /// engine's own footsteps, jumps and landings, also under
+    /// "effects"), and any group a game's sounds name. A group not
+    /// listed plays at 1.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, f32>,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self {
+            master: 1.0,
+            groups: BTreeMap::new(),
+        }
+    }
+}
+
+impl Volumes {
+    /// Groups a sound plays in when it names none.
+    pub const EFFECTS: &'static str = "effects";
+    /// The engine's own footsteps, jumps and landings (also in "effects").
+    pub const STEPS: &'static str = "steps";
+    /// The loudest a level can be.
+    pub const MAX: f32 = 4.0;
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// One group's level (1 if the game never set it), not counting master.
+    pub fn group(&self, name: &str) -> f32 {
+        self.groups.get(name).copied().unwrap_or(1.0)
+    }
+
+    /// How loud a sound in `group` (None: "effects") plays, master included.
+    pub fn of(&self, group: Option<&str>) -> f32 {
+        self.master * self.group(group.unwrap_or(Self::EFFECTS))
+    }
+
+    /// The engine's own footsteps, jumps and landings: "steps" and
+    /// "effects", master included.
+    pub fn steps(&self) -> f32 {
+        self.of(None) * self.group(Self::STEPS)
+    }
+}
+
+fn one_f32() -> f32 {
+    1.0
+}
+
+fn is_one_f32(v: &f32) -> bool {
+    *v == 1.0
 }
 
 impl FirstPerson {
@@ -760,6 +829,9 @@ pub struct SoundCue {
     /// The entity that caused it (its own client already played it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<u32>,
+    /// Which volume group it plays in (`game.set_volume`); None: "effects".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// A cutscene a player is watching (crate voxel-cutscene).

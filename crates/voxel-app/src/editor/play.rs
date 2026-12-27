@@ -106,6 +106,9 @@ pub struct PlayUi {
     pub icons: super::screens::Icons,
     /// The arm, held thing and block outline scripts gave the player.
     pub first_person: voxel_net::proto::FirstPerson,
+    /// Where the player's eyes are drawn: the block outline's reach is
+    /// counted from them, also with the camera behind them.
+    pub eye: [f64; 3],
     /// Labels, rising text, beams and rings to draw this frame.
     pub marks: Vec<ShownMark>,
     pub hand: std::rc::Rc<std::cell::RefCell<super::hands::HandState>>,
@@ -515,6 +518,7 @@ impl Play {
         ui.hud = c.core.hud.clone();
         ui.busy = c.core.busy.clone();
         ui.first_person = c.core.first_person.clone();
+        ui.eye = c.core.drawn_eye().to_array();
         ui.marks = shown_marks(&c.core, now);
         let v = c.core.predicted.vel;
         let speed = if c.core.predicted.on_ground { v[0].hypot(v[2]) } else { 0.0 };

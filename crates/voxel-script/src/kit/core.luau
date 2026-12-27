@@ -100,6 +100,65 @@ function kit.emit(event, ...)
     end
 end
 
+---------------------------------------------------------------- wind-ups
+
+-- A blow players can see coming (kit/npc, kit/enemy): a clip plays and the
+-- blow lands at its "hit" or "launch" event, or after a set time.
+local winding = {}
+
+game.on("clip_event", function(id, name)
+    local w = winding[id]
+    if w and not w.timed and (name == "hit" or name == "launch") then
+        winding[id] = nil
+        game.cancel(w.timer)
+        w.land()
+    end
+end)
+
+-- Wind up a blow of `id`: play `clip` once if its rig has it, then call
+-- land(). `seconds` (a number) lands it that long after; nil lands it at
+-- the clip's "hit" or "launch" event, or at 0.6 of the clip's length if it
+-- has none, and after `fallback` seconds without a clip. False if `id` is
+-- winding up already. land() checks itself that the blow still lands.
+function kit.windup(id, clip, seconds, fallback, land)
+    if winding[id] then
+        return false
+    end
+    local clips = game.clips(id)
+    local length = if type(clip) == "string" and clip ~= "" then clips[clip] else nil
+    if length then
+        game.play(id, clip, { once = true })
+    end
+    local wait = seconds or (if length then length * 0.6 else fallback)
+    if wait <= 0 then
+        land()
+        return true
+    end
+    local w = { land = land, timed = seconds ~= nil or length == nil }
+    w.timer = game.after(wait, function()
+        if winding[id] == w then
+            winding[id] = nil
+            land()
+        end
+    end)
+    winding[id] = w
+    return true
+end
+
+-- Is `id` winding up a blow?
+function kit.winding(id)
+    return winding[id] ~= nil
+end
+
+-- Stop a wind-up without the blow (it was removed).
+function kit.end_windup(id)
+    local w = winding[id]
+    if w then
+        winding[id] = nil
+        game.cancel(w.timer)
+    end
+end
+
 ---------------------------------------------------------------- small helpers
 
 function kit.prop(id, key, default)

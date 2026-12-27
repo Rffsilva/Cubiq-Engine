@@ -716,16 +716,61 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "aim",
-        scope.create_function(move |lua, player: u32| {
-            let a = ac.borrow();
+        scope.create_function(move |lua, (player, how): (u32, Option<Table>)| {
+            // {screen = true}: the line through the middle of the screen,
+            // from the camera, instead of from the eyes; {reach = m}: how
+            // far the point under the crosshair is looked for (100).
+            let (mut screen, mut reach) = (false, 100.0);
+            if let Some(t) = how {
+                for pair in t.pairs::<String, Value>() {
+                    let (k, v) = pair?;
+                    match (k.as_str(), v) {
+                        ("screen", Value::Boolean(b)) => screen = b,
+                        ("reach", Value::Integer(n)) => reach = n as f64,
+                        ("reach", Value::Number(n)) => reach = n,
+                        (k, _) => {
+                            return Err(rt_err(format!(
+                                "game.aim: unknown or wrong option '{k}'; options are screen (true/false) and reach (metres)"
+                            )));
+                        }
+                    }
+                }
+            }
+            if !(reach.is_finite() && reach > 0.0 && reach <= voxel_sim::hit::MAX_RANGE) {
+                return Err(rt_err(format!(
+                    "game.aim: reach must be more than 0 and at most {} m",
+                    voxel_sim::hit::MAX_RANGE
+                )));
+            }
+            let mut guard = ac.borrow_mut();
+            let acc = &mut **guard;
             let id = EntityId(player);
-            let (Some(e), Some(i)) = (a.sim.entities.get(&id), a.sim.input_of(id)) else {
-                return Ok((Value::Nil, Value::Nil));
+            let Some(aim) = acc.screen_aim(id) else {
+                return Ok((Value::Nil, Value::Nil, Value::Nil));
             };
-            let (yaw, pitch) = ((i.yaw as f64 / 100.0).to_radians(), (i.pitch as f64 / 100.0).to_radians());
-            let dir = [yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos()];
-            let eye = e.pos() + DVec3::Y * a.sim.eye_height_of(id);
-            Ok((Value::Table(pos_table(lua, dir)?), Value::Table(pos_table(lua, eye.to_array())?)))
+            // What is under the crosshair: along the camera's line, not
+            // counting the player's own body, the distance from the eyes.
+            let under = acc
+                .sim
+                .hit_scan(
+                    &mut *acc.world,
+                    aim.camera,
+                    aim.dir,
+                    (reach + aim.camera.distance(aim.eye)).min(voxel_sim::hit::MAX_RANGE),
+                    &[id],
+                )
+                .map(|h| h.point)
+                .filter(|p| p.distance(aim.eye) <= reach);
+            let (dir, from) = if screen { (aim.dir, aim.camera) } else { (aim.look, aim.eye) };
+            let at = match under {
+                Some(p) => Value::Table(pos_table(lua, p.to_array())?),
+                None => Value::Nil,
+            };
+            Ok((
+                Value::Table(pos_table(lua, dir.to_array())?),
+                Value::Table(pos_table(lua, from.to_array())?),
+                at,
+            ))
         })?,
     )?;
     set(

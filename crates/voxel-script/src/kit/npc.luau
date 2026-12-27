@@ -28,6 +28,13 @@
 --   range (number, default 1.8 for melee, 12 for ranged): how close it
 --     must be to attack, metres.
 --   cooldown (number, default 1.2): seconds between its attacks.
+--   attack_clip (text, default "attack", ranged "shoot" or else "attack"):
+--     the clip it plays as it winds up, if its rig has it; "" = none.
+--   windup (number, default: the clip's "hit" or "launch" event): seconds
+--     from the start of an attack to the blow, while it stands still. With
+--     no such event the blow comes at 0.6 of the clip, without a clip after
+--     0.3 s. It lands only if the target is still within reach (melee) and
+--     it was not stunned (busy_until) or beaten meanwhile. 0 = at once.
 --   speed (number, default 25): ranged: how fast its projectile flies, m/s.
 --   gravity (number, default 0): ranged: how much its projectile drops, m/s².
 --   explode (number, default 0): ranged: its projectile blows a hole of
@@ -72,7 +79,8 @@
 --
 -- Events:
 --   "npc_state" (id, state, before): it changed state.
---   "npc_attack" (id, player): it attacked a player.
+--   "npc_windup" (id, player): it starts an attack (a sound, a flash).
+--   "npc_attack" (id, player): its blow lands, or its shot leaves.
 --   "npc_down" (id, player): it was beaten (player may be nil).
 --   Also "damage" and "death" from kit/health.
 
@@ -259,9 +267,31 @@ local function strike(self, e, target, te)
     end
 end
 
+-- An attack players see coming: it stops, faces the target and plays
+-- its clip; the blow comes when kit.windup says, if it still can.
+local function windup(self, e, target, te)
+    game.stop(self.id)
+    game.move(self.id, e.pos, math.deg(math.atan2(te.pos.z - e.pos.z, te.pos.x - e.pos.x)))
+    kit.emit("npc_windup", self.id, target)
+    kit.windup(self.id, self.attack_clip, self.windup, 0.3, function()
+        local me, now_te = game.entity(self.id), game.entity(target)
+        if me == nil or now_te == nil or me.props.dead or now_te.props.dead then
+            return
+        end
+        if (me.props.busy_until or 0) > game.time() or health.get(self.id) <= 0 then
+            return
+        end
+        -- Stepped out of reach: the blow misses.
+        if self.attack ~= "ranged" and kit.dist(now_te.pos, me.pos) > self.range * 1.25 then
+            return
+        end
+        strike(self, me, target, now_te)
+    end)
+end
+
 local function think(self)
     local e = game.entity(self.id)
-    if e == nil or (e.props.busy_until or 0) > game.time() then
+    if e == nil or (e.props.busy_until or 0) > game.time() or kit.winding(self.id) then
         return
     end
     local now = game.time()
@@ -345,7 +375,7 @@ local function think(self)
             end
             if now >= self.next_attack then
                 self.next_attack = now + self.cooldown
-                strike(self, e, t, te)
+                windup(self, e, t, te)
             end
         else
             set_state(self, "chase")
@@ -428,6 +458,10 @@ function npc.init(self)
     self.damage = kit.prop(id, "damage", 10)
     self.range = kit.prop(id, "range", if self.attack == "ranged" then 12 else 1.8)
     self.cooldown = kit.prop(id, "cooldown", 1.2)
+    local clips = game.clips(id)
+    local clip = if self.attack == "ranged" and clips.shoot then "shoot" else "attack"
+    self.attack_clip = kit.prop(id, "attack_clip", clip)
+    self.windup = kit.prop(id, "windup", nil)
     self.flee_below = kit.prop(id, "flee_below", 0.25)
     self.flee_time = kit.prop(id, "flee_time", 5)
     self.heal = kit.prop(id, "heal", 5)
@@ -468,6 +502,7 @@ end
 
 function npc.removed(self)
     all[self.id] = nil
+    kit.end_windup(self.id)
     game.cancel(self.timer)
 end
 

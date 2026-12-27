@@ -10,6 +10,13 @@
 --   damage (number, default 10): health a touch takes from a player.
 --   hit_every (number, default 1): seconds between its hits.
 --   reach (number, default 1.4): how close counts as touching, metres.
+--   attack_clip (text, default "attack"): the clip it plays as it winds up
+--     a hit, if its rig has it; "" = none.
+--   windup (number, default: the clip's "hit" event): seconds from the
+--     start of a hit to the blow, while it stands still. With no such
+--     event the blow comes at 0.6 of the clip, without a clip after 0.3 s.
+--     It lands only if the target is still within reach and the enemy was
+--     not stunned (busy_until) or beaten meanwhile. 0 = at once, on touch.
 --   sight (number, default 20): how far it notices players, metres.
 --   needs_sight (true/false, default true): only chase players it can
 --     really see (not through walls).
@@ -34,6 +41,7 @@
 --   enemy.clear(): remove them all.
 --
 -- Events:
+--   "enemy_windup" (enemy_id, player): an enemy starts a hit (a sound, a flash).
 --   "enemy_hit" (enemy_id, player, damage): an enemy hurt a player.
 --   "enemy_down" (enemy_id, player): a player beat an enemy (player may be nil).
 --   Also "death" from kit/health for both players and enemies.
@@ -147,7 +155,7 @@ end
 
 local function think(self)
     local e = game.entity(self.id)
-    if e == nil or busy(self.id) then
+    if e == nil or busy(self.id) or kit.winding(self.id) then
         return
     end
     local t = self.target
@@ -190,6 +198,8 @@ function enemy.init(self)
     self.damage = kit.prop(id, "damage", 10)
     self.hit_every = kit.prop(id, "hit_every", 1)
     self.reach = kit.prop(id, "reach", 1.4)
+    self.attack_clip = kit.prop(id, "attack_clip", "attack")
+    self.windup = kit.prop(id, "windup", nil)
     self.sight = kit.prop(id, "sight", 20)
     self.needs_sight = kit.prop(id, "needs_sight", true)
     self.run = kit.prop(id, "run", false)
@@ -222,6 +232,7 @@ end
 
 function enemy.removed(self)
     all[self.id] = nil
+    kit.end_windup(self.id)
     game.cancel(self.timer)
 end
 
@@ -252,11 +263,28 @@ function enemy.tick(self)
                 health.damage(self.id, self.stomp_damage, p.id)
                 return
             end
-            if now >= self.next_hit and flat <= self.reach * self.reach and math.abs(above) < 1.6 then
+            if now >= self.next_hit and not kit.winding(self.id) and flat <= self.reach * self.reach and math.abs(above) < 1.6 then
                 self.next_hit = now + self.hit_every
-                kit.sound("hurt", q)
-                kit.emit("enemy_hit", self.id, p.id, self.damage)
-                health.damage(p.id, self.damage, self.id)
+                local target = p.id
+                game.stop(self.id)
+                game.move(self.id, pos, math.deg(math.atan2(dz, dx)))
+                kit.emit("enemy_windup", self.id, target)
+                kit.windup(self.id, self.attack_clip, self.windup, 0.3, function()
+                    local me, te = game.entity(self.id), game.entity(target)
+                    if me == nil or te == nil or unseen(target) or busy(self.id) or health.get(self.id) <= 0 then
+                        return
+                    end
+                    -- Stepped out of reach: the blow misses.
+                    local rx, rz = te.pos.x - me.pos.x, te.pos.z - me.pos.z
+                    local r = self.reach * 1.25
+                    if rx * rx + rz * rz > r * r or math.abs(te.pos.y - me.pos.y) >= 1.6 then
+                        return
+                    end
+                    kit.sound("hurt", te.pos)
+                    kit.emit("enemy_hit", self.id, target, self.damage)
+                    health.damage(target, self.damage, self.id)
+                end)
+                return
             end
         end
     end

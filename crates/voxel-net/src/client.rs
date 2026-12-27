@@ -890,22 +890,9 @@ impl ClientCore {
     /// Where the camera is: the eyes, or behind them in third person
     /// (`game.set_camera`), pulled in before a wall comes between.
     pub fn camera_pos(&mut self) -> DVec3 {
-        let cam = &self.first_person.camera;
-        if let Some(at) = cam.at {
-            return DVec3::from_array(at);
-        }
         let eye = self.eye();
-        if !cam.third_person {
-            return eye;
-        }
-        let (yaw, pitch) = cam.fixed_look(self.look, eye).unwrap_or(self.look);
-        let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
-        let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
-        let want = cam.wanted(eye, fwd);
-        let Some(w) = self.world.as_mut().filter(|_| !cam.through_walls) else {
-            return want;
-        };
-        camera_clear(w, eye, want)
+        let world = self.world.as_mut().map(|w| w as &mut dyn VoxelWorld);
+        camera_place(&self.first_person.camera, eye, self.look, world)
     }
 
     /// Whether the player's own figure is drawn: the camera is outside it
@@ -1533,6 +1520,33 @@ fn began(a: &Option<voxel_sim::entity::Anim>, t: f64) -> bool {
 
 /// The furthest point from `eye` towards `want` a small camera box gets
 /// before a solid voxel (a little short of it).
+/// Where the camera is for eyes at `eye` and a player looking `look`
+/// (yaw, pitch, degrees): the eyes, the game's fixed place, or behind the
+/// eyes in third person, pulled in before a wall of `world` (none: not
+/// pulled in). The window ([`ClientCore::camera_pos`]) and the server
+/// (`game.aim` with `screen`) both work it out here, so the line through
+/// the middle of the screen is the same on both.
+pub fn camera_place(cam: &crate::proto::CameraView, eye: DVec3, look: (f64, f64), world: Option<&mut dyn VoxelWorld>) -> DVec3 {
+    if let Some(at) = cam.at {
+        return DVec3::from_array(at);
+    }
+    if !cam.third_person {
+        return eye;
+    }
+    let want = cam.wanted(eye, look_dir(cam.fixed_look(look, eye).unwrap_or(look)));
+    match world.filter(|_| !cam.through_walls) {
+        Some(w) => camera_clear(w, eye, want),
+        None => want,
+    }
+}
+
+/// The direction (length 1) of a look, (yaw, pitch) in degrees: yaw 0 is
+/// +x and 90 is +z, pitch up is positive.
+pub fn look_dir((yaw, pitch): (f64, f64)) -> DVec3 {
+    let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
+    DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos())
+}
+
 pub fn camera_clear(w: &mut dyn VoxelWorld, eye: DVec3, want: DVec3) -> DVec3 {
     let d = want - eye;
     let len = d.length();

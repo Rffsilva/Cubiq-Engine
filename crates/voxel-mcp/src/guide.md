@@ -56,7 +56,9 @@ over between calls, so use a saved play test (`play_test_run`) or
   so it also streams many times faster than a smooth landscape.
 - In scripts: `game.set_fall_limit(0)` (blocks stay where they are),
   `game.set_movement{jump = 1.28}` (jump one block),
-  `game.block_cursor`, `game.held` + `game.aim` (hold to mine),
+  `game.block_cursor`, `game.held` + `game.aim` (hold to mine; in third
+  person `game.aim`'s third value is the point under the crosshair, and
+  `game.aim(p, {screen = true})` the camera's own line),
   `game.block_progress` (cracks), `game.box` and `game.stamp` (one edit
   per block, seen within a frame or two), `game.hold` (the arm and what
   it holds). `script_reference` has a whole mining script.
@@ -78,6 +80,12 @@ over between calls, so use a saved play test (`play_test_run`) or
   p)` brings back everyone's. Up to 32 slots for everyone plus 32 of each
   player's own. `play_state` bots list `loops`;
   `play_step` `sounds` show each change with its `slot`.
+- A volume setting: `game.set_volume(p, {master = 0.8, music = 0.6,
+  effects = 1, steps = 0.5})` sets how loud one player hears everything,
+  the engine's own steps too, on their own machine. Sounds and loops name
+  their group (`game.sound(name, pos, vol, material, "music")`,
+  `game.loop(slot, name, {group = "music"})`); `game.volume(p)` reads the
+  levels back, and bots see them in `play_state` `volume`.
 - `game.attach(id, part, model, {scale, offset, turn})` /
   `game.detach(id, part?)` / `game.attached(id)`: weapons, helmets and
   armour on a rig's parts, seen by every player and in `play_view`
@@ -1553,6 +1561,14 @@ buttons act at the middle of the view.
   or goes past its `leash`. `"hostile": false` makes a peaceful
   villager that runs when hurt. Give both `"rig": "player"` (or your
   own rig) so they are drawn. `kit_list` has every prop.
+- Their attacks are seen coming: each stops, faces its target and plays
+  its `attack_clip` ("attack", or "shoot" for a ranged npc, if the rig
+  has it), and the blow lands at the clip's "hit" or "launch" event, or
+  after `windup` seconds (without a clip, 0.3 s). A player who steps out
+  of reach meanwhile is missed, and a stunned (`busy_until`) or beaten
+  attacker never strikes. `"npc_windup"` and `"enemy_windup"` (kit
+  events) are the moment for a sound or a flash; `windup = 0` hits at
+  once, as before.
 - All damage goes through one place, `game.damage(target, amount,
   source)`, and `kit/health` applies it: players and entities with an
   `hp` prop lose health, everything else ignores it. So a kit weapon
