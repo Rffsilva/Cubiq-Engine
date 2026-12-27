@@ -10,17 +10,23 @@
   const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
   fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`).then(r => r.ok ? r.json() : []).then(rels => {
     for (const game of document.querySelectorAll('[data-game]')) {
-      const shown = game.querySelector('.gver'), links = [...game.querySelectorAll('[data-for]')];
-      let best = shown.textContent, files = null;
-      for (const rel of rels) {
-        const m = /^(.+)-v([\d.]+)$/.exec(rel.tag_name);
-        if (rel.draft || rel.prerelease || !m || m[1] !== game.dataset.game || !newer(m[2], best)) continue;
-        const found = links.map(a => rel.assets.find(f => f.name.endsWith(`-${a.dataset.for}.zip`)));
-        if (found.every(f => f && f.browser_download_url.startsWith(`https://github.com/${repo}/`))) { best = m[2]; files = found; }
+      const shown = game.querySelector('.gver'), links = [...game.querySelectorAll('[data-for]')], versions = [];
+      // A release can have files for one system only, so each link finds its own newest version.
+      for (const a of links) {
+        let best = /-v([\d.]+)\//.exec(a.href)[1], file = null;
+        for (const rel of rels) {
+          const m = /^(.+)-v([\d.]+)$/.exec(rel.tag_name);
+          if (rel.draft || rel.prerelease || !m || m[1] !== game.dataset.game || !newer(m[2], best)) continue;
+          const found = rel.assets.find(f => f.name.endsWith(`-${a.dataset.for}.zip`));
+          if (found && found.browser_download_url.startsWith(`https://github.com/${repo}/`)) { best = m[2]; file = found; }
+        }
+        versions.push(best);
+        if (!file) continue;
+        a.href = file.browser_download_url;
+        a.querySelector('.size').textContent = Math.round(file.size / 1e6) + ' MB';
       }
-      if (!files) continue;
-      links.forEach((a, i) => { a.href = files[i].browser_download_url; a.querySelector('.size').textContent = Math.round(files[i].size / 1e6) + ' MB'; });
-      shown.textContent = best;
+      shown.textContent = versions.every(v => v === versions[0]) ? versions[0]
+        : links.map((a, i) => `${versions[i]} for ${a.querySelector('strong').textContent}`).join(', ');
     }
   }).catch(() => {});
 }
