@@ -16,7 +16,8 @@ Install on Windows (PowerShell): `irm https://github.com/Rffsilva/Cubiq-Engine/r
 ## Games made with it
 
 - [Games to download](https://cubiqengine.com/demos): Emberwick, Loamhold and Moonlit Blade, for Mac and Windows
-- [Their source](https://github.com/Rffsilva/Cubiq-game-studio): each game is a complete Cubiq project
+- [Loamhold](https://rffsilva.github.io/Loamhold/): its own website; the source is at https://github.com/Rffsilva/Loamhold
+- [Source of the other two](https://github.com/Rffsilva/Cubiq-game-studio): each game is a complete Cubiq project
 
 ## Languages
 
