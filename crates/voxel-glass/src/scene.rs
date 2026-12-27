@@ -794,6 +794,11 @@ pub(crate) fn styled(look: &crate::lang::Look, n: &Node, states: &[State], open:
     for r in mine.iter().filter(|m| m.1.state == State::Plain) {
         out.over(&r.1.style);
     }
+    // A colour the screen gives an icon itself beats the look's colour for
+    // icons in general.
+    if n.kind.name == "icon" && n.style.color.is_some() && n.style.icon_color.is_none() {
+        out.icon_color = None;
+    }
     out.over(&n.style);
     for s in states {
         for r in mine.iter().filter(|m| m.1.state == *s) {

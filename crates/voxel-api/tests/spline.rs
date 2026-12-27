@@ -323,3 +323,49 @@ fn a_road_over_hills_is_smooth_and_blends_into_the_ground() {
     let again: Vec<f64> = plan.samples.iter().step_by(16).map(|p| ground(&s, p[0], p[2])).collect();
     assert_eq!(built, again);
 }
+
+/// Far away the ground is made of bigger voxels that round up. A road, a
+/// smoothed or lowered hill must not have the ground from before lie on
+/// it there, as strips of grass across the asphalt.
+#[test]
+fn nothing_of_the_old_ground_lies_on_a_road_seen_from_afar() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    s.world_create("w", "terrain", &json!({}), 7, "", true).unwrap();
+    let run = SplineRun {
+        points: vec![[0.0, 0.0, 0.0], [14.0, 0.0, 6.0], [26.0, 0.0, -4.0], [40.0, 0.0, 2.0]],
+        width: Some(6.0),
+        ..Default::default()
+    };
+    let plan = s.spline_plan("spline", &run).unwrap();
+    s.edit("me", &[EditOp::Spline(run)], None).unwrap();
+    let source = s.world_source().unwrap().1;
+    for level in 1..=2i8 {
+        let vs = 0.0625 * f64::from(1 << level);
+        let mut far = voxel_api::query::Sampler::new(source.clone(), level);
+        let (mut seen, mut other) = (0, Vec::new());
+        for p in &plan.samples {
+            let at = |y: f64| glam::DVec3::new(p[0], y, p[2]);
+            // Down from 3 m above the road to the first voxel.
+            let top = (0..).map(|k| p[1] + 3.0 - k as f64 * vs).find(|y| far.voxel_at(at(*y)) != 0);
+            let name = mat_of(&s, far.voxel_at(at(top.unwrap())));
+            seen += 1;
+            if name != "asphalt" {
+                other.push((p[0], name, top.unwrap() - p[1]));
+            }
+        }
+        assert!(
+            seen > 50 && other.is_empty(),
+            "level {level}: {} of {seen}: {:?}",
+            other.len(),
+            other.first()
+        );
+    }
+}
+
+fn mat_of(s: &Session, id: u16) -> String {
+    s.materials().label(id)
+}

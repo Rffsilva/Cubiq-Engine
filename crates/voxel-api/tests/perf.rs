@@ -148,8 +148,8 @@ fn check(name: &str, got: &str, want: &str) {
 #[test]
 fn same_results_spline() {
     for (style, seed, len, want_preview, want) in [
-        ("gentle", 1, 36.0, "1de5a421ebf387eb", "f7d9a3fb07f50177"),
-        ("mountains", 7, 24.0, "f7fad390add090fd", "4aa02370907d611d"),
+        ("gentle", 1, 36.0, "1de5a421ebf387eb", "847bc48e418f02d1"),
+        ("mountains", 7, 24.0, "f7fad390add090fd", "8d254ceb74ea3012"),
     ] {
         let d = tempfile::tempdir().unwrap();
         let mut s = terrain(&d, style, seed);
@@ -223,7 +223,7 @@ fn same_results_scatter_and_graph() {
         None,
     )
     .unwrap();
-    check("graph", &fingerprint(&s), "ff03de49c98aac68");
+    check("graph", &fingerprint(&s), "ec65b4039d312d9b");
 }
 
 #[test]
@@ -293,11 +293,13 @@ fn same_results_other_generators() {
     // Updated again when the ready-made layered example got
     // climate_spread 2.5 so it makes its desert and tundra; worlds saved
     // without the setting stay as they were, see voxel-gen's golden
-    // chunk hashes.)
+    // chunk hashes. All that build with a spline or a graph changed when
+    // their stamps started to hold the air above what they change,
+    // 2026-12-27: the voxels are the same.)
     for (generator, params, want) in [
-        ("layered", Value::Null, "59beac82c5b69c1c"),
-        ("flat", json!({"height": 2}), "4d25698b14469d38"),
-        ("forest", Value::Null, "17dabba0e2e463c6"),
+        ("layered", Value::Null, "ad78bfab55e3ed79"),
+        ("flat", json!({"height": 2}), "a8b54b9c5dc403b4"),
+        ("forest", Value::Null, "b1028bf03f7bd1f7"),
     ] {
         let d = tempfile::tempdir().unwrap();
         let mut s = Session::new(SessionConfig {

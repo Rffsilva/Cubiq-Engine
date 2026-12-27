@@ -1100,3 +1100,22 @@ end)
     let info = run(&mut core, 2);
     assert_eq!(info, ["playstation playstation Square R3 right stick"]);
 }
+
+#[test]
+fn a_script_sees_the_liquid_at_a_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = server(
+        dir.path(),
+        &[
+            json!({"op": "carve", "shape": {"kind": "box", "min": [4, -2, -2], "max": [8, 0, 2]}}),
+            json!({"op": "fill", "shape": {"kind": "box", "min": [4, -2, -2], "max": [8, -0.5, 2]}, "material": "water"}),
+        ],
+        &[],
+        &[(
+            "look",
+            "game.after(0.1, function() game.log(tostring(game.voxel({x = 6, y = -1, z = 0})), tostring(game.voxel({x = 6, y = 1, z = 0}))) end)",
+        )],
+    );
+    let log = run(&mut core, 10).join("\n");
+    assert!(log.contains("water") && log.contains("nil"), "{log}");
+}

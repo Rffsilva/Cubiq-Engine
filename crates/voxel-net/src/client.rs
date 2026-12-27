@@ -634,10 +634,14 @@ impl ClientCore {
             // The tick before moves with the correction; the first state
             // has no tick before.
             self.prev_pos = if self.placed { self.prev_pos - diff } else { st.pos() };
-            // The first state places the character: not a correction.
+            // The first state places the character: not a correction. Nor
+            // is it one when what the player sits on carries it along:
+            // the seat is drawn, not the prediction.
             if d > 1e-6 && self.placed {
-                self.stats.corrections += 1;
-                self.stats.last_correction_m = d;
+                if self.params.seat.is_none() {
+                    self.stats.corrections += 1;
+                    self.stats.last_correction_m = d;
+                }
                 self.error = if d < SNAP_ERROR { self.error + diff } else { DVec3::ZERO };
             }
             self.predicted = st;

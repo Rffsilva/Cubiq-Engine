@@ -625,6 +625,7 @@ fn raise_tile(
     let idx = |x: i32, y: i32, z: i32| (x + sx * (y + sy * z)) as usize;
     let mut block = vec![0u16; (sx * sy * sz) as usize];
     s.read_box(IVec3::new(tx, y0, tz), IVec3::new(sx, sy, sz), &mut block);
+    let was_air: Vec<bool> = block.iter().map(|m| *m == 0).collect();
     // Water is not ground: columns are shaped from their bed.
     for m in block.iter_mut() {
         if liquids.is(*m) {
@@ -677,6 +678,7 @@ fn raise_tile(
     if !changed {
         return Ok(Vec::new());
     }
+    crate::sculpt::air_above(&mut out, IVec3::new(sx, sy, sz), |v| was_air[idx(v.x, v.y, v.z)]);
     if sy <= voxel_gen::MAX_MODEL_EDGE {
         let model = VoxelModel::new(IVec3::new(sx, sy, sz), out).ok_or_else(|| ApiError::internal("raise block out of model limits"))?;
         return Ok(vec![(crate::models::Prepared::new(model), [tx, y0, tz])]);
