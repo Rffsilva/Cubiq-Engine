@@ -64,6 +64,9 @@ struct Voice {
     id: VoiceId,
     play: Play,
     at: f64,
+    /// The pitch now: it slides to a new one, so an engine that speeds up
+    /// has no steps in it.
+    pitch: f64,
     /// 0 clear .. 1 fully blocked.
     occlusion: f32,
     lp: [f32; 2],
@@ -84,6 +87,7 @@ impl Voice {
     fn new(id: VoiceId, play: Play) -> Self {
         Self {
             id,
+            pitch: play.pitch as f64,
             play,
             at: 0.0,
             occlusion: 0.0,
@@ -325,7 +329,7 @@ impl Mixer {
             let cut = 18000.0 * (1.0 - v.occlusion).powi(2) + 600.0;
             let cut = cut / (1.0 + dist / 60.0);
             let a = 1.0 - (-2.0 * std::f32::consts::PI * cut / self.rate as f32).exp();
-            let step = step_base * v.play.pitch as f64;
+            let slide = 1.0 - (-1.0 / (0.05 * self.rate as f64)).exp();
             let s = &v.play.samples;
             for f in 0..frames {
                 let mut i = v.at as usize;
@@ -354,7 +358,8 @@ impl Mixer {
                     out[f * 2 + c] += v.lp[c] * g;
                 }
                 send[f] += v.lp[0] * (target[0] + target[1]) * 0.5 * wet_k;
-                v.at += step;
+                v.pitch += (v.play.pitch as f64 - v.pitch) * slide;
+                v.at += step_base * v.pitch;
             }
             v.gain = target;
         }
@@ -414,6 +419,26 @@ mod tests {
 
     fn energy(out: &[f32], c: usize) -> f32 {
         out.chunks(2).map(|f| f[c] * f[c]).sum()
+    }
+
+    #[test]
+    fn a_loops_pitch_slides_to_a_new_one() {
+        let mut m = Mixer::new(RATE);
+        let play = Play {
+            samples: tone(),
+            pos: None,
+            volume: 1.0,
+            pitch: 1.0,
+        };
+        let id = m.play_loop(play, 0.0).unwrap();
+        let mut out = vec![0.0; 64];
+        m.render(&mut out);
+        m.set_pitch(id, 2.0);
+        m.render(&mut out);
+        assert!((1.0..1.1).contains(&m.voices[0].pitch), "{}", m.voices[0].pitch);
+        let mut out = vec![0.0; RATE as usize];
+        m.render(&mut out);
+        assert!((m.voices[0].pitch - 2.0).abs() < 1e-3);
     }
 
     #[test]

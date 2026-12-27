@@ -879,6 +879,13 @@ impl GameRules for Recorder {
             r.profile_reset();
         }
     }
+
+    fn eval(&mut self, core: &mut CoreAccess<'_>, ask: &voxel_net::core::EvalAsk) -> Result<voxel_net::core::Eval, String> {
+        match self.inner.as_mut() {
+            Some(r) => r.eval(core, ask),
+            None => Err("this game has no scripts".into()),
+        }
+    }
 }
 
 struct Bot {
@@ -2200,6 +2207,16 @@ impl PlaySession {
             r.profile_reset();
         }
         p
+    }
+
+    /// Run code in the game's scripts (see [`voxel_net::core::GameRules::eval`]):
+    /// what it returned and the lines it logged.
+    pub fn eval(&mut self, ask: &voxel_net::core::EvalAsk) -> ApiResult<(voxel_net::core::Eval, Vec<String>)> {
+        self.collect_log();
+        let done = self.core.eval(ask);
+        let logged = self.collect_log();
+        let done = done.map_err(|e| ApiError::invalid("code", e).with_hint("without code it lists the script's variables"))?;
+        Ok((done, logged))
     }
 
     pub fn log_tail(&self, n: usize) -> Vec<String> {

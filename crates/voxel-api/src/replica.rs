@@ -262,6 +262,7 @@ impl Session {
                 format!("entries name models this copy does not have: {}", missing.join(", ")),
             ));
         }
+        self.drop_covered(0);
         for e in entries {
             let w = self.world.as_mut().ok_or_else(|| ApiError::precondition("no world is open"))?;
             let expected = w.history.last_seq() + 1;

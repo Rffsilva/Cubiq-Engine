@@ -569,7 +569,8 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
 /// `hits`: struck modes found on an earlier try (they do not depend on
 /// the layer split), filled in on the first.
 fn match_once(target: &[f32], o: &MatchOptions, hits: &mut Option<Vec<Ring>>) -> Matched {
-    let max = (super::MAX_SECONDS * SR) as usize;
+    // Matching a recording takes long: its first 20 s.
+    let max = (20.0 * SR) as usize;
     let raw = &target[..target.len().min(max)];
     let heard = super::compare::audible(raw);
     let x = &heard[..];

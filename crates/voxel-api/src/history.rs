@@ -248,6 +248,15 @@ impl History {
         self.groups.iter().filter(|g| g.active).map(|g| g.ops.len()).sum()
     }
 
+    /// Forget the ops in effect marked false, in the order of
+    /// [`Self::active_ops`] (see [`crate::Session::set_durable`]).
+    pub(crate) fn keep_ops(&mut self, keep: &[bool]) {
+        let mut k = keep.iter();
+        for g in self.groups.iter_mut().filter(|g| g.active) {
+            g.ops.retain(|_| k.next().copied().unwrap_or(true));
+        }
+    }
+
     pub fn checkpoint(&self, name: &str) -> Option<u64> {
         self.checkpoints.iter().rev().find(|c| c.0 == name).map(|c| c.1)
     }

@@ -25,13 +25,13 @@ use crate::query::Sampler;
 use crate::session::Session;
 
 /// Most nodes in one graph.
-pub const MAX_NODES: usize = 64;
+pub const MAX_NODES: usize = 200;
 /// Most outputs in one graph.
 pub const MAX_OUTPUTS: usize = 16;
 /// Largest side of the area a graph runs on, metres.
-pub const MAX_GRAPH_SIDE: f64 = 128.0;
-/// Largest side of an area a `raise` output may change, metres.
-pub const MAX_RAISE_SIDE: f64 = 64.0;
+pub const MAX_GRAPH_SIDE: f64 = 512.0;
+/// Larger areas are worked through in parts of this side, metres.
+const GRAPH_PART: f64 = 128.0;
 /// Most a `raise` output moves the ground, metres either way.
 pub const MAX_RAISE_M: f64 = 32.0;
 const MAX_GRAPH_BYTES: usize = 64 * 1024;
@@ -234,8 +234,8 @@ pub enum GraphSource {
 pub struct GraphRun {
     /// A saved graph's name, or a graph object.
     pub graph: GraphSource,
-    /// Corners of the area, [x, z] metres (at most 128 m a side; raise
-    /// outputs at most 64 m).
+    /// Corners of the area, [x, z] metres (at most 512 m a side; a whole
+    /// town's hills take a minute or more).
     pub min: [f64; 2],
     pub max: [f64; 2],
     /// Added to every noise seed: another layout from the same graph.
@@ -569,8 +569,8 @@ impl GroundGrid {
     }
 }
 
-/// One tile of a raise: the stamp of the voxels it changes and where
-/// it goes. `(tx, tz, sx, sz)` is the tile's corner and size, voxels.
+/// One tile of a raise: the stamps of the voxels it changes and where
+/// they go (more than one above another where it holds a high cliff). `(tx, tz, sx, sz)` is the tile's corner and size, voxels.
 fn raise_tile(
     source: &std::sync::Arc<dyn voxel_gen::ChunkSource>,
     grid: &GroundGrid,
@@ -578,7 +578,7 @@ fn raise_tile(
     amount: &(dyn Fn(f64, f64, &mut Vec<f64>) -> f64 + Sync),
     liquids: voxel_core::materials::Liquids,
     (tx, tz, sx, sz): (i32, i32, i32, i32),
-) -> ApiResult<Option<(crate::models::Prepared, [i32; 3])>> {
+) -> ApiResult<Vec<(crate::models::Prepared, [i32; 3])>> {
     let mut vals = Vec::new();
     // Amounts per column (voxels), and the tile's height range.
     let mut amt = vec![0i32; (sx * sz) as usize];
@@ -592,7 +592,7 @@ fn raise_tile(
         }
     }
     if most == 0 {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let (gl, gh) = grid.range(
         [tx as f64 * VOXEL, tz as f64 * VOXEL],
@@ -661,10 +661,31 @@ fn raise_tile(
         }
     }
     if !changed {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let model = VoxelModel::new(IVec3::new(sx, sy, sz), out).ok_or_else(|| ApiError::internal("raise block out of model limits"))?;
-    Ok(Some((crate::models::Prepared::new(model), [tx, y0, tz])))
+    let row = |y: i32| (0..sz).flat_map(move |z| (0..sx).map(move |x| (x, y, z)));
+    let used = |y: i32| row(y).any(|(x, y, z)| out[idx(x, y, z)] != MODEL_KEEP);
+    let mut parts = Vec::new();
+    let mut y = 0;
+    while y < sy {
+        if !used(y) {
+            y += 1;
+            continue;
+        }
+        let mut top = (y + voxel_gen::MAX_MODEL_EDGE).min(sy);
+        while !used(top - 1) {
+            top -= 1;
+        }
+        let mut part = Vec::with_capacity((sx * (top - y) * sz) as usize);
+        for z in 0..sz {
+            part.extend_from_slice(&out[idx(0, y, z)..idx(0, top, z)]);
+        }
+        let model =
+            VoxelModel::new(IVec3::new(sx, top - y, sz), part).ok_or_else(|| ApiError::internal("raise block out of model limits"))?;
+        parts.push((crate::models::Prepared::new(model), [tx, y0 + y, tz]));
+        y = top;
+    }
+    Ok(parts)
 }
 
 fn check_name(name: &str) -> ApiResult<()> {
@@ -839,7 +860,7 @@ impl Session {
         if lo.iter().chain(&hi).any(|v| !v.is_finite()) || hi[0] - lo[0] > MAX_GRAPH_SIDE || hi[1] - lo[1] > MAX_GRAPH_SIDE {
             return Err(ApiError::invalid(
                 format!("{field}.min"),
-                format!("finite corners, sides at most {MAX_GRAPH_SIDE} m"),
+                format!("finite corners, sides at most {MAX_GRAPH_SIDE} m (run it again beside this for more)"),
             ));
         }
         Ok((c, lo, hi))
@@ -848,19 +869,37 @@ impl Session {
     /// Bake a graph op: each output in order, each seeing the last.
     pub(crate) fn graph_bake(&self, field: &str, run: &GraphRun) -> ApiResult<Vec<StoredOp>> {
         let (c, lo, hi) = self.graph_prepare(field, run)?;
-        let step = if hi[0] - lo[0] > 64.0 || hi[1] - lo[1] > 64.0 { 2.0 } else { 1.0 };
-        let mut grid = self.ground_grid(lo, hi, step)?;
+        let cuts = |a: f64, b: f64| -> Vec<(f64, f64)> {
+            let n = ((b - a) / GRAPH_PART).ceil().max(1.0) as usize;
+            let at = |k: usize| if k == n { b } else { a + k as f64 * GRAPH_PART };
+            (0..n).map(|k| (at(k), at(k + 1))).collect()
+        };
         let mut out = Vec::new();
-        for (i, o) in c.outputs.iter().enumerate() {
+        // A large area in parts, one output after the other over all of it,
+        // so that each output sees the whole of the one before.
+        for i in 0..c.outputs.len() {
+            for z in cuts(lo[1], hi[1]) {
+                for x in cuts(lo[0], hi[0]) {
+                    out.extend(self.graph_bake_part(field, run, &c, i, [x.0, z.0], [x.1, z.1])?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// One output of a graph over one part of its area.
+    fn graph_bake_part(&self, field: &str, run: &GraphRun, c: &Compiled, i: usize, lo: [f64; 2], hi: [f64; 2]) -> ApiResult<Vec<StoredOp>> {
+        let step = if hi[0] - lo[0] > 64.0 || hi[1] - lo[1] > 64.0 { 2.0 } else { 1.0 };
+        let grid = self.ground_grid(lo, hi, step)?;
+        let mut out = Vec::new();
+        // Each part of a large area scatters its own way.
+        let corner = [run.min[0].min(run.max[0]), run.min[1].min(run.max[1])];
+        let part = [0, 1].map(|k| ((lo[k] - corner[k]) / GRAPH_PART).round() as u32);
+        let part = part[0] * 104_729 + part[1] * 1_299_709;
+        {
             let f = format!("{field}.outputs[{i}]");
-            match o {
+            match &c.outputs[i] {
                 Output::Raise { amount, material } => {
-                    if hi[0] - lo[0] > MAX_RAISE_SIDE || hi[1] - lo[1] > MAX_RAISE_SIDE {
-                        return Err(ApiError::invalid(
-                            &f,
-                            format!("raise works on areas up to {MAX_RAISE_SIDE} m a side"),
-                        ));
-                    }
                     let mat = material.as_ref().map(|m| self.materials().resolve(&f, m)).transpose()?;
                     let amount_at = |x: f64, z: f64, vals: &mut Vec<f64>| {
                         c.eval(&grid.here(x, z), vals);
@@ -868,8 +907,6 @@ impl Session {
                     };
                     let ops = self.raise_bake(&grid, lo, hi, mat, &amount_at)?;
                     out.extend(ops);
-                    // Later outputs see the new ground.
-                    grid = self.ground_grid(lo, hi, step)?;
                 }
                 Output::Paint {
                     mask,
@@ -884,7 +921,7 @@ impl Session {
                     let b = [(hi[0] / VOXEL).ceil() as i32, (hi[1] / VOXEL).ceil() as i32];
                     let (sx, sz) = ((b[0] - a[0]) as usize, (b[1] - a[1]) as usize);
                     // A row of columns at a time, rows side by side.
-                    let (c, grid) = (&c, &grid);
+                    let grid = &grid;
                     let rows = crate::par::map(sz, |z| {
                         let mut vals = Vec::new();
                         let mut row = Vec::with_capacity(sx);
@@ -897,26 +934,54 @@ impl Session {
                     });
                     let yes = rows.concat();
                     if !yes.iter().any(|v| *v) {
-                        continue;
+                        return Ok(out);
                     }
-                    let (gl, gh) = grid.range(lo, hi);
-                    let tex = Texture {
-                        shape: ShapeSpec::Box {
-                            min: [lo[0], gl - depth - 1.0, lo[1]],
-                            max: [hi[0], gh + 1.0, hi[1]],
-                        },
-                        materials: materials.clone(),
-                        pattern: *pattern,
-                        scale: *scale,
-                        depth: Some(*depth),
-                        only: only.clone(),
-                        seed: run.seed,
+                    let tex = |lo: [f64; 2], hi: [f64; 2]| {
+                        let (gl, gh) = grid.range(lo, hi);
+                        Texture {
+                            shape: ShapeSpec::Box {
+                                min: [lo[0], gl - depth - 1.0, lo[1]],
+                                max: [hi[0], gh + 1.0, hi[1]],
+                            },
+                            materials: materials.clone(),
+                            pattern: *pattern,
+                            scale: *scale,
+                            depth: Some(*depth),
+                            only: only.clone(),
+                            seed: run.seed,
+                        }
                     };
                     let m = |x: i32, z: i32| {
                         let (ix, iz) = (x - a[0], z - a[1]);
                         ix >= 0 && iz >= 0 && (ix as usize) < sx && (iz as usize) < sz && yes[ix as usize + sx * iz as usize]
                     };
-                    out.extend(self.texture_bake_masked(&f, &tex, Some(&m))?);
+                    // Steep ground makes the box tall: halve it until it is
+                    // one a brush can take, and leave out what the mask does.
+                    let mut boxes = vec![(lo, hi)];
+                    while let Some((lo, hi)) = boxes.pop() {
+                        let (gl, gh) = grid.range(lo, hi);
+                        let (w, d) = (hi[0] - lo[0], hi[1] - lo[1]);
+                        let voxels = (w / VOXEL + 2.0) * (d / VOXEL + 2.0) * ((gh - gl + depth + 2.0) / VOXEL + 2.0);
+                        if voxels > crate::bake::MAX_TEXTURE_VOXELS as f64 && w.max(d) > 1.0 {
+                            // On whole voxels, so the halves share no column.
+                            let k = usize::from(d > w);
+                            let mid = ((lo[k] + hi[k]) / 2.0).round();
+                            if mid > lo[k] && mid < hi[k] {
+                                let (mut a, mut b) = (hi, lo);
+                                a[k] = mid;
+                                b[k] = mid;
+                                boxes.push((b, hi));
+                                boxes.push((lo, a));
+                                continue;
+                            }
+                        }
+                        let ix = |v: f64, k: usize| ((v / VOXEL).floor() as i32 - a[k]).max(0) as usize;
+                        let any = (ix(lo[1], 1)..ix(hi[1], 1).max(ix(lo[1], 1) + 1).min(sz))
+                            .any(|z| yes[z * sx + ix(lo[0], 0).min(sx)..z * sx + (ix(hi[0], 0) + 1).min(sx)].contains(&true));
+                        if any {
+                            out.extend(self.texture_bake_masked(&f, &tex(lo, hi), Some(&m))?);
+                        }
+                    }
                 }
                 Output::Scatter {
                     mask,
@@ -938,7 +1003,7 @@ impl Session {
                         heights: None,
                         turn: *turn,
                         sink: *sink,
-                        seed: run.seed.wrapping_add(i as u32 * 7919),
+                        seed: run.seed.wrapping_add(i as u32 * 7919).wrapping_add(part),
                     };
                     let cell = std::cell::RefCell::new(Vec::new());
                     let m = |x: f64, z: f64, y: f64, slope: f64| {
@@ -974,6 +1039,32 @@ impl Session {
                 tiles.push((tx, tz, (b[0] - tx).min(TILE), (b[1] - tz).min(TILE)));
             }
         }
+        // On a cliff a tile is very tall: cut it smaller until its block
+        // is one a model can hold.
+        let mut k = 0;
+        while k < tiles.len() {
+            let (tx, tz, sx, sz) = tiles[k];
+            let (gl, gh) = grid.range(
+                [tx as f64 * VOXEL, tz as f64 * VOXEL],
+                [(tx + sx) as f64 * VOXEL, (tz + sz) as f64 * VOXEL],
+            );
+            let rows = ((gh - gl + 2.0 * MAX_RAISE_M) / VOXEL) as usize + 34;
+            if (sx * sz) as usize * rows > voxel_gen::MAX_MODEL_VOXELS && sx.max(sz) > 16 {
+                let (hx, hz) = ((sx / 2).max(8).min(sx), (sz / 2).max(8).min(sz));
+                tiles[k] = (tx, tz, hx, hz);
+                for (x, z, w, d) in [
+                    (tx + hx, tz, sx - hx, hz),
+                    (tx, tz + hz, hx, sz - hz),
+                    (tx + hx, tz + hz, sx - hx, sz - hz),
+                ] {
+                    if w > 0 && d > 0 {
+                        tiles.push((x, z, w, d));
+                    }
+                }
+            } else {
+                k += 1;
+            }
+        }
         let (_, source, edits) = self.world_source()?;
         let mut ops = Vec::new();
         let threads = crate::par::threads();
@@ -983,17 +1074,18 @@ impl Session {
                 raise_tile(&source, grid, material, amount, liquids, batch[i])
             });
             for stamp in baked {
-                let Some((model, origin)) = stamp? else { continue };
-                let (hash, _) = self.models.put_prepared(model)?;
-                let op = StoredOp::Stamp {
-                    model: hash,
-                    origin,
-                    turns: 0,
-                    mirror: false,
-                    carve_air: true,
-                };
-                edits.push(op.to_edit(&self.models)?);
-                ops.push(op);
+                for (model, origin) in stamp? {
+                    let (hash, _) = self.models.put_prepared(model)?;
+                    let op = StoredOp::Stamp {
+                        model: hash,
+                        origin,
+                        turns: 0,
+                        mirror: false,
+                        carve_air: true,
+                    };
+                    edits.push(op.to_edit(&self.models)?);
+                    ops.push(op);
+                }
             }
         }
         Ok(ops)

@@ -35,8 +35,8 @@ pub use render::{Played, Rendered, render, render_with};
 /// The language reference agents read (Markdown).
 pub const LANGUAGE: &str = include_str!("LANGUAGE.md");
 
-/// Longest sound, seconds (a project sound is at most 20 s).
-pub const MAX_SECONDS: f32 = 20.0;
+/// Longest sound, seconds.
+pub const MAX_SECONDS: f32 = 60.0;
 
 use schemars::JsonSchema;
 use serde::Serialize;

@@ -13,7 +13,7 @@ row at=top y=56 w=92% along=apart across=end
     title "{map}" size=92
   col gap=0 across=end
     label "Room code"
-    number "{code}" size=56
+    number "{code}" size=44
 
 row at=center y=-60 w=92% h=470 gap=16 across=fill stagger=0.05
   card each=players grow=1 on=it.me enter=rise,0.25 pad=16,18 h=full fill=pane/85
@@ -47,4 +47,4 @@ row at=bottom y=-56 w=92% gap=14 across=middle
   space grow=1
   button leave "Leave" .quiet
   choice "" value=kit options=Assault|Medic|Scout|Engineer w=300
-  button ready "Ready" .primary first icon=check key="Enter" w=380 min_h=84 size=44
+  button ready "Ready" .primary first icon=check key="Enter" min_w=380 min_h=84 size=40

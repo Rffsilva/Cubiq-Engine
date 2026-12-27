@@ -111,6 +111,7 @@ impl Session {
         if saved.ops.is_empty() {
             return Ok(0);
         }
+        self.drop_covered(saved.ops.len());
         let room = MAX_EDITS_PER_WORLD.saturating_sub(self.world()?.history.active_op_count());
         if saved.ops.len() > room {
             return Err(ApiError::new(

@@ -71,7 +71,7 @@ over between calls, so use a saved play test (`play_test_run`) or
   places). `play_state` marks it `hidden`; bots' pictures and
   `play_observe` leave it out. `{untouchable = true}` as a third argument
   lets attacks pass through it too (a burrowed boss keeps its id).
-- Ambience and music: `game.loop(slot, name, {volume, fade, at, player})`
+- Ambience and music: `game.loop(slot, name, {volume, pitch, fade, at, player})`
   keeps a looping sound playing in a named slot ("weather", "place",
   "music"); another name crossfades, `nil` fades out; `game.loop_to(p,
   slot, ...)` gives one player their own (a cave), `game.end_loop(slot,
@@ -128,6 +128,10 @@ over between calls, so use a saved play test (`play_test_run`) or
   `cooldown_for`).
 - kit/enemy and kit/npc hunt other kinds too: prop `targets =
   "player,pet"`.
+- `play_eval`: look into the running test game's scripts. Without code it
+  lists a script's variables; code sees them by name (`wave, #enemies`),
+  may change them (`gold = 500`) and may call the script's functions, so
+  you can go straight to wave 9 or a nearly lost game to test it.
 - `play_profile`: where script time goes in the running test game, per
   script and handler.
 - Nothing is reserved: `game.set_keys` changes the key of every control
@@ -981,7 +985,7 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   `params` back with that field changed (`"overwrite": true`). Scripts
   play it with `game.sound("pickup", pos)`.
 - `music_compose {"name": "theme", "words": "calm village"}`: a looping
-  tune up to 20 s (moods happy, calm, heroic, sad, tense, spooky, action,
+  tune (add `"seconds": 45` for another length, 4 to 60; moods happy, calm, heroic, sad, tense, spooky, action,
   mystery; fast, slow, soft, loud, retro, smooth, no drums, drums only,
   short, long, "in D"). The answer lists the key, tempo, chords per bar
   and melody notes, and `play_it` is the Luau that loops it for every
@@ -1582,7 +1586,8 @@ buttons act at the middle of the view.
   numbers over the ground; outputs `raise`, `paint` and `scatter` use them.
 - Tune it with `graph_preview` (a map per node) and run it with the edit
   tool: `{"op": "graph", "graph": "name", "min": [x, z], "max": [x, z]}`.
-  Areas up to 128 m a side (raise up to 64 m); tile bigger areas. One
+  Areas up to 512 m a side in one call (a whole town's hills: a minute or
+  more), up to 200 nodes. One
   undo step. Another `seed` gives another layout.
 
 ## Places in generated worlds: villages, roads, rivers, dungeons
@@ -3248,6 +3253,35 @@ check: `design.toml` in the project folder.
 - The loop: design_save, build, design_check, fix `next`, repeat until
   `complete: true`. Change the design when the person changes their mind,
   not to make a check pass.
+
+## Before you call a game finished
+
+A game can pass every check and still be thin. These are the things that
+people who judged games made with the engine marked down most; they are
+about games in general, not about tools. Play the game from start to end
+with bots (`play_step`, `play_eval` to jump to a late moment) and ask:
+
+- Does the middle bring something new? A second half that repeats the
+  first with bigger numbers is the most common weakness: add a new enemy,
+  rule, place or tool about every third of the way.
+- Does danger grow faster than the player does? Try the last wave or room
+  with what a good player has by then. If nothing can go wrong, raise it.
+- Is there one best choice? Play once with only the strongest weapon,
+  tower or route. If that wins easily, give the others a job it cannot do.
+- Is there always something worth buying? Work out what a player has
+  earned near the end and what is left to spend it on.
+- Can everything be reached and used? Walk a bot to every chest, door and
+  item (`nav_path`, `game_check`).
+- Does the player always know what to do and why something failed? Every
+  refused action says why on the screen, and a day, level or puzzle that
+  can no longer be won ends or offers a restart by itself.
+- Do messages wait for each other? Look at the screen in the busiest
+  moment (`play_view`, `glass_preview`): nothing covers anything else, no
+  text is cut, and numbers and plurals are right ("1 coin").
+- Is the light right? Look at every room and time of day with
+  `render_views`: neither washed out white nor too dark to read.
+- Does it end well? Winning and losing each say so, sum up what the
+  player did and offer another go.
 
 ## Is it fun? playtest_report
 

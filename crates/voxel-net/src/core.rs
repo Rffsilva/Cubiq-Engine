@@ -341,6 +341,35 @@ pub trait GameRules: Send {
 
     /// Start counting again.
     fn profile_reset(&mut self) {}
+
+    /// Run code beside a script of the running game (tools and tests).
+    fn eval(&mut self, _core: &mut CoreAccess<'_>, _ask: &EvalAsk) -> Result<Eval, String> {
+        Err("this game has no scripts".into())
+    }
+}
+
+/// Code to run in the running game (see [`GameRules::eval`]).
+#[derive(Clone, Debug, Default)]
+pub struct EvalAsk {
+    /// Empty: list the script's variables.
+    pub code: String,
+    /// The script whose variables it sees ("main" or the first).
+    pub script: Option<String>,
+    /// An entity whose script it runs beside, as `self`.
+    pub entity: Option<u32>,
+}
+
+/// What [`GameRules::eval`] found.
+#[derive(Clone, Debug, Default, serde::Serialize, schemars::JsonSchema)]
+pub struct Eval {
+    /// The script whose variables the code saw.
+    pub script: String,
+    /// What the code returned, written out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
+    /// The script's variables and what they hold (without code).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub variables: std::collections::BTreeMap<String, String>,
 }
 
 /// Where script time went (see [`GameRules::profile`]).
@@ -1548,6 +1577,16 @@ impl ServerCore {
             self.access(|acc| r.on_tick(acc, events));
             self.rules = Some(r);
         }
+    }
+
+    /// Run code beside a script of the game (see [`GameRules::eval`]).
+    pub fn eval(&mut self, ask: &EvalAsk) -> Result<Eval, String> {
+        let Some(mut r) = self.rules.take() else {
+            return Err("this game has no scripts".into());
+        };
+        let done = self.access(|acc| r.eval(acc, ask));
+        self.rules = Some(r);
+        done
     }
 
     /// Change the game the way its rules do (give items, set saved data,

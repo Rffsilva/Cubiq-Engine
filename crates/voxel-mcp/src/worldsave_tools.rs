@@ -49,6 +49,31 @@ pub struct PlayProfile {
     pub profile: voxel_net::core::Profile,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayEvalArgs {
+    /// Luau: an expression ("wave", "#enemies", "game.position(3)") or
+    /// statements ("gold = 500"). Left out: the script's variables.
+    #[serde(default)]
+    pub code: String,
+    /// The script whose variables the code sees by name ("main" when left
+    /// out, or the entity's own).
+    #[serde(default)]
+    pub script: Option<String>,
+    /// Run beside this entity's script, which is `self` in the code.
+    #[serde(default)]
+    pub entity: Option<u32>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlayEval {
+    #[serde(flatten)]
+    pub done: voxel_net::core::Eval,
+    /// What the code logged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<String>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PlayReopened {
     pub world: String,
@@ -126,6 +151,29 @@ impl VoxelServer {
                 );
             }
             Ok(PlayProfile { summary, profile })
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))
+        .and_then(|r| r);
+        r.map(Json).map_err(ToolError)
+    }
+
+    #[tool(
+        description = "Look into the scripts of the running test game (play_start) and change them there: runs Luau beside a script, which sees that script's own local variables and functions by name, and gives back what the code returns, tables written out. No code lists the variables and what they hold. Use it to find out why a game does what it does, instead of adding game.log lines, and to set up a moment to test (gold = 500; start_wave(9)). Nothing is saved to the script files. Examples: {} or {\"code\": \"wave, #enemies, towers[1]\"} or {\"code\": \"gold = 500\"} or {\"entity\": 12, \"code\": \"self.health\"} or {\"script\": \"shop\", \"code\": \"prices.sword\"}."
+    )]
+    async fn play_eval(&self, Parameters(a): Parameters<PlayEvalArgs>) -> Result<Json<PlayEval>, ToolError> {
+        let slot = self.play_slot().clone();
+        let r: ApiResult<PlayEval> = tokio::task::spawn_blocking(move || {
+            let mut g = slot.lock().unwrap();
+            let s = g
+                .as_mut()
+                .ok_or_else(|| ApiError::precondition("no game is running").with_hint("call play_start first"))?;
+            let (done, log) = s.eval(&voxel_net::core::EvalAsk {
+                code: a.code,
+                script: a.script,
+                entity: a.entity,
+            })?;
+            Ok(PlayEval { done, log })
         })
         .await
         .map_err(|e| ApiError::internal(e.to_string()))

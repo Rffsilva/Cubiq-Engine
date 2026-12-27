@@ -12,7 +12,7 @@ async fn ok(c: &mut InProcess, tool: &str, args: Value) -> Value {
 }
 
 const GAME: &str = r##"
-game.loop("weather", "whoosh", {volume = 0.4, fade = 2})
+game.loop("weather", "whoosh", {volume = 0.4, pitch = 0.9, fade = 2})
 game.on("chat", function(p, text)
     if text == "cave" then game.loop_to(p, "place", "dig", {volume = 0.3}) end
     if text == "out" then game.end_loop("place", p) end
@@ -54,7 +54,12 @@ async fn slots_play_change_and_go_quiet() {
     let sounds = s["sounds"].to_string();
     assert!(sounds.contains("\"slot\":\"weather\""), "{s}");
     let st = ok(&mut c, "play_state", json!({})).await;
-    assert!(st["bots"][0]["loops"].to_string().contains("weather: whoosh (volume 0.40)"), "{st}");
+    assert!(
+        st["bots"][0]["loops"]
+            .to_string()
+            .contains("weather: whoosh (volume 0.40, pitch 0.90)"),
+        "{st}"
+    );
 
     let say = |who: &str, text: &str| json!({"ticks": 3, "inputs": [{"bot": who, "chat": text}]});
     // Everyone's birds; Ana walks into a cave and hears the cave instead.

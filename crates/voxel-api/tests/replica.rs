@@ -220,3 +220,56 @@ fn joiner_has_the_same_villages() {
     }
     assert!(kinds.len() > 4, "houses are there: {kinds:?}");
 }
+
+/// A game that writes the same places again and again, as moving water
+/// does, never fills the world: what is written over is forgotten. An
+/// editor keeps it all, to undo.
+#[test]
+fn a_game_can_redraw_the_same_places_for_ever() {
+    let board = |s: &mut Session, turn: usize| {
+        let ops: Vec<_> = (0..900)
+            .map(|i| {
+                let (x, z) = ((i % 30) as f64, (i / 30) as f64);
+                let top = 0.25 * (1 + (turn + i) % 4) as f64;
+                let wet =
+                    json!({"op": "fill", "shape": {"kind": "box", "min": [x, 0, z], "max": [x + 1.0, top, z + 1.0]}, "material": "water"});
+                let dry = json!({"op": "carve", "shape": {"kind": "box", "min": [x, 0, z], "max": [x + 1.0, 1, z + 1.0]}});
+                [dry, wet]
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        s.edit("agent", &ops_of(ops[..900].to_vec()), None).unwrap();
+        s.edit("agent", &ops_of(ops[900..].to_vec()), None).unwrap().active_ops_in_world
+    };
+    fn ops_of(v: Vec<serde_json::Value>) -> Vec<voxel_api::ops::EditOp> {
+        ops(serde_json::Value::Array(v))
+    }
+    let d = tempfile::tempdir().unwrap();
+    let mut game = session(d.path());
+    game.set_durable(false);
+    game.project_create("g", None, "").unwrap();
+    game.world_create("w", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    let jd = tempfile::tempdir().unwrap();
+    let mut j = join(&game, jd.path());
+    let mut most = 0;
+    for turn in 0..130 {
+        most = most.max(board(&mut game, turn));
+        if turn % 40 == 0 {
+            assert!(sync(&game, &mut j));
+        }
+    }
+    assert!((15_000..25_000).contains(&most), "{most}");
+    assert!(sync(&game, &mut j));
+    assert_eq!(probe(&j), probe(&game));
+    // Opened again, it is as short, and saved the same.
+    let saved = game.edits_after(0).unwrap();
+    assert!(saved.ops.len() < 25_000, "{}", saved.ops.len());
+    let e = tempfile::tempdir().unwrap();
+    let mut editor = session(e.path());
+    editor.project_create("g", None, "").unwrap();
+    editor.world_create("w", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    for turn in 0..14 {
+        board(&mut editor, turn);
+    }
+    assert_eq!(board(&mut editor, 14), 15 * 1800);
+}

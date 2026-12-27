@@ -199,7 +199,13 @@ struct OpenWorld {
     /// The newest entries this session wrote, so that games can pass them
     /// on without reading the journal back (see `journal_since`).
     recent: std::collections::VecDeque<Entry<Record>>,
+    /// In a game: how many ops there may be before the ones written over
+    /// are dropped (see [`Session::drop_covered`]).
+    fold_at: usize,
 }
+
+/// The first [`OpenWorld::fold_at`].
+const FOLD_AT: usize = 20_000;
 
 /// Entries kept in [`OpenWorld::recent`].
 const RECENT_ENTRIES: usize = 512;
@@ -819,7 +825,9 @@ impl Session {
             journal,
             history,
             recent: Default::default(),
+            fold_at: FOLD_AT,
         });
+        self.drop_covered(0);
         self.emit(Event::WorldOpened { world: name.to_string() });
         let mut info = self.world_info("")?;
         info.notes.extend(self.biome_notes());
@@ -1128,6 +1136,28 @@ impl Session {
         Ok(entry)
     }
 
+    /// In a game's copy of a world, forget the changes that later ones have
+    /// written over, once there are many: a game that moves water or opens
+    /// doors would fill the world's list otherwise. An editor keeps them
+    /// all, to undo.
+    pub(crate) fn drop_covered(&mut self, coming: usize) {
+        if self.durable {
+            return;
+        }
+        let Some(w) = self.world.as_mut() else { return };
+        let n = w.history.active_op_count();
+        if n + coming < w.fold_at || w.edits.len() != n {
+            return;
+        }
+        let keep = voxel_gen::covered::needed(&w.edits.snapshot());
+        w.edits.keep(&keep);
+        w.history.keep_ops(&keep);
+        let left = keep.iter().filter(|k| **k).count();
+        // Not again before the list has grown well, or it would be gone
+        // through on every change.
+        w.fold_at = (left * 2).clamp(FOLD_AT, MAX_EDITS_PER_WORLD.max(left + 1000));
+    }
+
     fn sync_edits(&mut self) -> ApiResult<()> {
         let w = self.world()?;
         let mut list = Vec::with_capacity(w.history.active_op_count());
@@ -1199,7 +1229,26 @@ impl Session {
             match r {
                 Ok(v) => stored.extend(v),
                 Err(e) => {
-                    err = Some(e);
+                    // The other mistakes of the batch too, unless looking
+                    // for them would mean baking.
+                    let more: Vec<String> = ops[i + 1..]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, op)| !op.is_baked())
+                        .filter_map(|(k, op)| op.resolve(&format!("ops[{}]", i + 1 + k), &self.models, &self.materials).err())
+                        .map(|e| format!("{}: {}", e.field.as_deref().unwrap_or("?"), e.message))
+                        .collect();
+                    err = Some(match more.len() {
+                        0 => e,
+                        n => {
+                            let mut list = more[..n.min(8)].join("; ");
+                            if n > 8 {
+                                list += &format!("; and {} more", n - 8);
+                            }
+                            let hint = e.hint.clone().map(|h| h + ". ").unwrap_or_default();
+                            e.with_hint(format!("{hint}Also wrong in this batch: {list}"))
+                        }
+                    });
                     break;
                 }
             }
@@ -1212,10 +1261,12 @@ impl Session {
             return Err(e);
         }
         if stored.is_empty() {
-            return Err(
-                ApiError::precondition("the batch changes nothing (the brush found no ground to shape)")
-                    .with_hint("aim the stroke path at the ground surface"),
-            );
+            let hint = if ops.iter().any(|o| matches!(o, EditOp::Graph(_))) {
+                "every output's amount or mask is 0 over this area (graph_preview shows them): nothing to do here, so go on with the next area, or fix the graph"
+            } else {
+                "aim the stroke path at the ground surface"
+            };
+            return Err(ApiError::precondition("the batch changes nothing (there was nothing to shape where it reaches)").with_hint(hint));
         }
         self.commit_stored(author, label, stored, ops.len())
     }
@@ -1229,12 +1280,14 @@ impl Session {
         stored: Vec<StoredOp>,
         ops_applied: usize,
     ) -> ApiResult<EditResult> {
+        self.drop_covered(stored.len());
         let w = self.writable_world()?;
         if w.history.active_op_count() + stored.len() > MAX_EDITS_PER_WORLD {
             return Err(ApiError::new(
                 ErrorCode::LimitExceeded,
                 format!("the world would hold more than {MAX_EDITS_PER_WORLD} edit ops"),
-            ));
+            )
+            .with_hint("changes that later ones write over do not count in a running game; use fewer, larger boxes, put what does not change into the world before the game starts (then world_compact), and give an endless world its villages and roads with places_set, which uses none"));
         }
         let bounds = op_bounds(&stored, &self.models)?;
         if let Some((lo, hi)) = bounds {

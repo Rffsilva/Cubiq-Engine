@@ -163,15 +163,24 @@ local function think(self)
     if self.target then
         return
     end
+    -- The nearest one it can see and get to.
+    local near = {}
     for _, p in candidates(self) do
-        if kit.dist(p.pos, e.pos) <= self.sight and not unseen(p.id) then
-            if not self.needs_sight or game.can_see(self.id, p.id) then
-                local ok, found = pcall(game.follow, self.id, p.id, 0.8, { run = self.run, later = true })
-                if ok and found then
-                    self.target = p.id
-                end
-                return
+        local d = kit.dist(p.pos, e.pos)
+        if d <= self.sight and not unseen(p.id) then
+            table.insert(near, { id = p.id, d = d })
+        end
+    end
+    table.sort(near, function(a, b)
+        return if a.d == b.d then a.id < b.id else a.d < b.d
+    end)
+    for _, p in near do
+        if not self.needs_sight or game.can_see(self.id, p.id) then
+            local ok, found = pcall(game.follow, self.id, p.id, 0.8, { run = self.run, later = true })
+            if ok and found then
+                self.target = p.id
             end
+            return
         end
     end
 end

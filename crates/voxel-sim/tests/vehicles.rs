@@ -337,3 +337,38 @@ fn somebody_in_the_way_is_run_over_and_a_raft_carries() {
     println!("{at:?} on {van_at:?}");
     assert!(van_at.x > 6.0 && (at.x - van_at.x + 0.5).abs() < 0.6 && at.y > 1.95);
 }
+
+#[test]
+fn a_light_thing_it_knocks_over_is_no_crash() {
+    // A cone of 6 kg, asleep, and a crate as heavy as the van.
+    for (kg, hard) in [(6.0, false), (1400.0, true)] {
+        for z in [0.0, 0.7] {
+            let (mut sim, mut w) = (Sim::new(&[], DVec3::ZERO), flat());
+            let id = van(&mut sim, [0.0; 3], 0.0, |_| {});
+            let n = IVec3::splat(if hard { 16 } else { 7 });
+            let half = n.y as f64 * VS * 0.5;
+            let mut b = Body::from_voxels(n, vec![true; (n.x * n.y * n.z) as usize], VS, DVec3::new(20.0, half, z)).unwrap();
+            b.set_mass(kg);
+            b.make_exact();
+            let mut e = Entity::new("cone", [20.0, half, z]);
+            e.rot = Some([0.0, 0.0, 0.0, 1.0]);
+            e.body = Some(Box::new(b));
+            let cone = sim.spawn(e).0;
+            run(&mut sim, &mut w, 40);
+            drive(&mut sim, id, 1.0, 0.0);
+            let (mut mine, mut its) = (0.0f64, 0.0f64);
+            for e in run(&mut sim, &mut w, 110) {
+                if let SimEvent::Impact { entity, speed } = e {
+                    if entity.0 == id {
+                        mine = mine.max(speed);
+                    } else if entity.0 == cone {
+                        its = its.max(speed);
+                    }
+                }
+            }
+            println!("{kg} kg at {z}: van {mine:.1}, thing {its:.1}, van at {:?}", foot(&sim, id));
+            assert!(its > 6.0, "{its}");
+            assert_eq!(mine > 5.0, hard, "{mine}");
+        }
+    }
+}

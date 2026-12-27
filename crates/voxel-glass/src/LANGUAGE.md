@@ -79,7 +79,9 @@ page leave
 - `set=tab:stats` sets a value on this screen only when clicked; a `tab`
   whose `set` holds is `on`, and a row of tabs starts on its first. `go=PAGE` and `go=back` change the page. A click
   is told to the game as well, by id; one written without an id goes by its
-  words: "New game" is `new_game`.
+  words: "New game" is `new_game`. Two things may share an id when they never
+  show together: on different pages, or each under its own `if`
+  (`button play "Continue" if=saved` and `button play "Play" if=!saved`).
 
 ## Where and how large
 
@@ -89,7 +91,8 @@ page leave
   column or grid `x=` and `y=` nudge one thing and leave the others alone.
   Both also take a value: `icon skull each=near at=center x={it.x} y={it.y}`
   puts marks on a map, `x={mark}` a line on a bar.
-- `w` and `h`: units, `50%` or `full`; `min_w max_w min_h`; `grow=1` takes
+- `w` and `h`: units, `50%` or `full`; `min_w max_w min_h`; each also takes a
+  value: `bar value=life max=max_life w={life_width}`, `h={it.share}%`. `grow=1` takes
   the room that is left; `pad=20` or `pad=ACROSS,DOWN` or four sides.
 
 ## Motion

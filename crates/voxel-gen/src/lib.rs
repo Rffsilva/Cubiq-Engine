@@ -16,6 +16,7 @@ mod asleep;
 pub mod blocks;
 pub mod builder;
 pub mod city;
+pub mod covered;
 pub mod edits;
 pub mod features;
 pub mod flat;

@@ -34,7 +34,7 @@ bar clashes with which). Write, read the verdict, fix, write again.
 
     meant footstep     // what it is for: the ears check it fits (below)
 
-Sounds are at most 20 s. `key` makes the checks exact (notes outside it
+Sounds are at most 60 s. `key` makes the checks exact (notes outside it
 are listed).
 
 ## Voices: how something sounds

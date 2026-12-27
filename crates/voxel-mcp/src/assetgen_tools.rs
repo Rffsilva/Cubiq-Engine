@@ -117,6 +117,9 @@ pub struct MusicArgs {
     /// previous call returned).
     #[serde(default)]
     pub spec: Option<MusicSpec>,
+    /// About how long the tune lasts, 4 to 60 s.
+    #[serde(default)]
+    pub seconds: Option<f32>,
     /// Another seed gives another tune with the same settings.
     #[serde(default)]
     pub seed: u32,
@@ -320,18 +323,21 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Compose a short looping piece of game music from words (\"calm village\", \"fast boss fight in E\", \"spooky cave, no drums\") or exact settings: chords, melody, bass, pad and drums, up to 20 s, the end running into the start. Saved as a project sound; the answer says what was written (key, tempo, chords per bar, melody notes) because you cannot hear it, plus a picture, a WAV for a person and the Luau that loops it for every player.",
+        description = "Compose a short looping piece of game music from words (\"calm village\", \"fast boss fight in E\", \"spooky cave, no drums\") or exact settings: chords, melody, bass, pad and drums, up to 60 s (seconds), the end running into the start. Saved as a project sound; the answer says what was written (key, tempo, chords per bar, melody notes) because you cannot hear it, plus a picture, a WAV for a person and the Luau that loops it for every player.",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<Composed>()
     )]
     async fn music_compose(&self, ct: CancellationToken, Parameters(a): Parameters<MusicArgs>) -> Result<CallToolResult, ToolError> {
         let Json((img, data)) = self
             .run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-                let (spec, used) = match (&a.spec, &a.words) {
+                let (mut spec, used) = match (&a.spec, &a.words) {
                     (Some(sp), _) => (sp.clone(), vec!["exact settings".to_string()]),
                     (None, Some(w)) => music::from_words(w),
                     (None, None) => (MusicSpec::default(), vec!["defaults (happy, C)".to_string()]),
                 };
+                if let Some(s) = a.seconds {
+                    spec.seconds = s;
+                }
                 let mut tune = music::compose(&spec, a.seed).map_err(|(f, m)| bad(&format!("spec.{f}"), m))?;
                 let words = a.words.clone().unwrap_or_else(|| used.join(", "));
                 let source = music::to_hum(&spec, &tune, &words);
@@ -350,9 +356,8 @@ impl VoxelServer {
                 ));
                 let (img, heard) = keep(s, &format!("music-{}", a.name), &stereo, notes)?;
                 let play_it = format!(
-                    "-- in scripts/main.luau: loop the tune for every player\nlocal function music()\n  for _, p in game.players() do game.sound_to(p, \"{n}\", 0.5) end\nend\nmusic()\ngame.every({len:.3}, music)",
-                    n = a.name,
-                    len = tune.seconds
+                    "-- in scripts/main.luau: the tune plays on for every player, also those who join later\ngame.loop(\"music\", \"{}\", {{volume = 0.5, fade = 1}})",
+                    a.name
                 );
                 Ok((
                     img,
