@@ -4,12 +4,13 @@
   if (os) for (const a of document.querySelectorAll(`[data-for=${os}]`)) a.classList.add('mine');
 
   // The links in the page are working releases. This moves each game to its newest one,
-  // tagged <game>-v<version> in the studio's repository.
-  const repo = 'Rffsilva/Cubiq-game-studio';
+  // tagged <game>-v<version> in its own repository (data-repo) or else the studio's.
+  const studio = 'Rffsilva/Cubiq-game-studio';
   const num = v => v.split('.').map(Number);
   const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
-  fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`).then(r => r.ok ? r.json() : []).then(rels => {
-    for (const game of document.querySelectorAll('[data-game]')) {
+  const games = [...document.querySelectorAll('[data-game]')], home = game => game.dataset.repo || studio;
+  for (const repo of new Set(games.map(home))) fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`).then(r => r.ok ? r.json() : []).then(rels => {
+    for (const game of games.filter(g => home(g) === repo)) {
       const shown = game.querySelector('.gver'), links = [...game.querySelectorAll('[data-for]')], versions = [];
       // A release can have files for one system only, so each link finds its own newest version.
       for (const a of links) {
