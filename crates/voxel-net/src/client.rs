@@ -39,6 +39,8 @@ pub struct Controls {
     pub pitch_deg: f64,
     pub jump: bool,
     pub run: bool,
+    /// Swim down.
+    pub dive: bool,
     /// The primary action button (left mouse) is held down.
     pub primary: bool,
     /// The secondary action button (right mouse) is held down.
@@ -699,16 +701,23 @@ impl ClientCore {
                 dir_xz: [0.0, 0.0],
                 jump: false,
                 run: false,
+                dive: false,
                 ..c
             }
         } else {
             c
         };
         let mut jump = c.jump;
+        // A swimmer goes where the player looks, unless the game holds the
+        // camera at an angle of its own.
+        let cam = &self.first_person.camera;
+        let look_swims = cam.pitch.is_none() && cam.look_at.is_none();
         // A small slack so frames of exactly one tick never round down to none.
         while self.acc >= DT - 1e-9 {
             self.acc = (self.acc - DT).max(0.0);
-            let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run).holding(c.primary, c.secondary);
+            let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run)
+                .holding(c.primary, c.secondary)
+                .diving(c.dive, look_swims);
             jump = false;
             self.next_seq += 1;
             // The tick the server will apply it on, if inputs keep

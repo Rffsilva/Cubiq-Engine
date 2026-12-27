@@ -188,6 +188,9 @@ pub struct Me {
     pub facing: String,
     pub on_ground: bool,
     pub in_water: bool,
+    /// Its eyes are under water too: it is diving.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub under_water: bool,
     /// Metres per second, flat.
     pub speed: f64,
     /// [current, full] from the game's health (kit/health), if it has one.
@@ -1265,6 +1268,7 @@ impl PlaySession {
                 facing: compass(facing),
                 on_ground: st.on_ground,
                 in_water: st.in_water,
+                under_water: st.under_water,
                 speed: r1(glam::DVec2::new(st.vel[0], st.vel[2]).length()),
                 health,
                 standing_on: if st.on_ground { self.standing_on(feet) } else { None },
@@ -1633,7 +1637,9 @@ impl Observation {
         }
         let m = &self.me;
         let mut me = format!("YOU at {} facing {}", fmt_p(m.pos), m.facing);
-        if m.in_water {
+        if m.under_water {
+            me.push_str(", under water");
+        } else if m.in_water {
             me.push_str(", swimming");
         } else if m.on_ground {
             match &m.standing_on {

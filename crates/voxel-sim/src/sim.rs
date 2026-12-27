@@ -326,6 +326,8 @@ pub struct Sim {
     pub(crate) platform_prev: BTreeMap<EntityId, Aabb>,
     /// Characters and bodies that were in liquid after the last tick.
     wet: BTreeSet<EntityId>,
+    /// Characters with their eyes under it.
+    under: BTreeSet<EntityId>,
     /// Path searches going on over several ticks (`walk_to_later`).
     searches: BTreeMap<EntityId, Pending>,
     /// Events for the next tick's list (from calls between ticks).
@@ -376,6 +378,7 @@ impl Sim {
             default_spawn,
             platform_prev: BTreeMap::new(),
             wet: BTreeSet::new(),
+            under: BTreeSet::new(),
             searches: BTreeMap::new(),
             later_events: Vec::new(),
             nav_budget: NAV_BUDGET,
@@ -403,12 +406,27 @@ impl Sim {
         self.wet.contains(&id)
     }
 
+    /// Are a character's eyes under water (or another liquid) after the
+    /// last tick?
+    pub fn under_water(&self, id: EntityId) -> bool {
+        self.under.contains(&id)
+    }
+
     /// Tell who went into or out of liquid this tick.
     fn water_events(&mut self, w: &mut dyn VoxelWorld, events: &mut Vec<SimEvent>) {
         let mut now = BTreeSet::new();
+        self.under.clear();
         for e in self.entities.values() {
             let wet = match (&e.character, &e.body) {
-                (Some(c), _) => controller::submerged(w, &self.params, c.pos()),
+                (Some(c), _) => {
+                    let own = own_params(e, &self.params);
+                    let p = own.as_ref().unwrap_or(&self.params);
+                    let wet = controller::submerged(w, p, c.pos());
+                    if controller::head_under(p, wet) {
+                        self.under.insert(e.id);
+                    }
+                    wet
+                }
                 (None, Some(b)) => b.wet,
                 _ => continue,
             };
@@ -1229,6 +1247,8 @@ pub fn slow_params(p: &mut CharacterParams, s: f64) {
     p.run_speed *= s;
     p.swim_speed *= s;
     p.swim_up_speed *= s;
+    p.dive_speed *= s;
+    p.rise_speed *= s;
     p.jump_speed *= s;
     p.max_fall_speed *= s;
     p.gravity *= s2;

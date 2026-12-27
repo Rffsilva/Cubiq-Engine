@@ -184,3 +184,121 @@ fn bodies_float_or_sink_by_density() {
     assert!(ev.contains(&SimEvent::EnterWater { entity: stone }) && ev.contains(&SimEvent::EnterWater { entity: wood }));
     assert!(sim.in_water(stone) && sim.in_water(wood));
 }
+
+/// A lake 12 m deep, its surface at y = 0.
+fn lake() -> TestWorld {
+    TestWorld {
+        vs: VS,
+        ground_below: Some(-192),
+        water: Some((IVec3::new(-800, -192, -800), IVec3::new(800, 0, 800))),
+        ..Default::default()
+    }
+}
+
+/// Forward along +x, looking `pitch` degrees up.
+fn swim(pitch: f64) -> Input {
+    Input::new(1, [1.0, 0.0], 0.0, pitch, false, false).diving(false, true)
+}
+
+fn afloat(w: &mut TestWorld) -> CharacterState {
+    let mut s = CharacterState::at(DVec3::new(0.0, -1.2, 0.0));
+    run(w, &mut s, 120, Input::default());
+    s
+}
+
+#[test]
+fn swimming_where_one_looks_dives_and_comes_back_up() {
+    let mut w = lake();
+    let p = CharacterParams::default();
+    let under = |w: &mut TestWorld, s: &CharacterState| {
+        let wet = controller::submerged(w, &p, s.pos());
+        controller::head_under(&p, wet)
+    };
+    let mut s = afloat(&mut w);
+    let rest = s.pos[1];
+    assert!(!under(&mut w, &s));
+    // Looking ahead or a little down keeps the head out.
+    for pitch in [0.0, -20.0] {
+        run(&mut w, &mut s, 60, swim(pitch));
+        assert!((s.pos[1] - rest).abs() < 0.1 && !under(&mut w, &s), "{pitch}: {s:?}");
+    }
+    // Looking down dives, no faster than swimming.
+    run(&mut w, &mut s, 90, swim(-50.0));
+    assert!(s.pos[1] < rest - 3.0 && under(&mut w, &s), "{s:?}");
+    assert!(DVec3::from_array(s.vel).length() <= p.swim_speed + 1e-9, "{s:?}");
+    // Down there, letting go drifts up slowly, and level strokes too.
+    for input in [Input::default(), swim(0.0)] {
+        let y = s.pos[1];
+        run(&mut w, &mut s, 30, input);
+        let up = s.pos[1] - y;
+        assert!(up > 0.0 && up < p.rise_speed + 0.05, "{input:?}: {up}");
+    }
+    // Looking up swims to the surface and floats there, head out.
+    run(&mut w, &mut s, 300, swim(50.0));
+    assert!((s.pos[1] - rest).abs() < 0.15 && !under(&mut w, &s), "{s:?}");
+}
+
+#[test]
+fn the_dive_button_goes_down_to_the_bed_and_jump_comes_up() {
+    let mut w = lake();
+    let mut s = afloat(&mut w);
+    let down = Input::default().diving(true, false);
+    run(&mut w, &mut s, 30, down);
+    assert!(s.pos[1] < -3.0, "{s:?}");
+    run(&mut w, &mut s, 200, down);
+    assert!((s.pos[1] + 12.0).abs() < 0.01 && s.on_ground, "{s:?}");
+    run(&mut w, &mut s, 60, Input::new(1, [0.0, 0.0], 0.0, 0.0, true, false));
+    assert!(s.pos[1] > -7.5, "{s:?}");
+}
+
+#[test]
+fn a_held_camera_or_no_diving_keeps_swimmers_up() {
+    let mut w = lake();
+    let mut s = afloat(&mut w);
+    let rest = s.pos[1];
+    // A game's own camera from above: the look does not steer.
+    run(&mut w, &mut s, 90, Input::new(1, [1.0, 0.0], 0.0, -70.0, false, false));
+    assert!((s.pos[1] - rest).abs() < 0.05, "{s:?}");
+    // A game without diving.
+    let p = voxel_sim::Moves {
+        dive: Some(0.0),
+        ..Default::default()
+    }
+    .apply(&CharacterParams::default());
+    for _ in 0..90 {
+        s = controller::step(&mut w, &p, &s, &swim(-70.0).diving(true, true));
+    }
+    assert!((s.pos[1] - rest).abs() < 0.05, "{s:?}");
+}
+
+#[test]
+fn a_fall_into_deep_water_is_braked_while_swimming_on() {
+    let mut w = lake();
+    let mut s = CharacterState::at(DVec3::new(0.0, 8.0, 0.0));
+    run(&mut w, &mut s, 90, swim(0.0));
+    assert!(s.pos[1] > -7.0, "{s:?}");
+    // And comes up again although it only swims ahead.
+    run(&mut w, &mut s, 400, swim(0.0));
+    assert!(s.pos[1] > -1.6, "{s:?}");
+}
+
+#[test]
+fn a_rock_under_water_is_not_jumped_up() {
+    let mut w = lake();
+    for y in -192..-168 {
+        for z in -20..20 {
+            for x in 20..40 {
+                w.solid.insert(IVec3::new(x, y, z));
+            }
+        }
+    }
+    // On the bed, swimming level against a rock 1.5 m high.
+    let mut s = CharacterState::at(DVec3::new(0.5, -12.0, 0.0));
+    let mut fastest: f64 = 0.0;
+    for _ in 0..60 {
+        let y = s.pos[1];
+        run(&mut w, &mut s, 1, swim(0.0));
+        fastest = fastest.max(s.pos[1] - y);
+    }
+    assert!(fastest < 0.6, "carried up {fastest} m in one tick");
+}

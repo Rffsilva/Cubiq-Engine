@@ -252,7 +252,7 @@ fn controls_hint(digging: bool, look: &str, esc: &str) -> String {
     } else {
         "click or F attack/use"
     };
-    format!("WASD walk, Shift run, Space jump, {look}, {click}, right click second action, E interact, I items and quests, {esc}")
+    format!("WASD walk, Shift run, Space jump, C dive, {look}, {click}, right click second action, E interact, I items and quests, {esc}")
 }
 
 /// The same for a controller, with the names on its buttons.
@@ -263,6 +263,7 @@ fn pad_hint(p: &super::play::PlayUi) -> String {
         ("forward", "walk"),
         ("run", "run"),
         ("jump", "jump"),
+        ("dive", "swim down"),
         ("primary", if p.digging { "attack/use (and dig)" } else { "attack/use" }),
         ("secondary", if p.digging { "second action (and build)" } else { "second action" }),
         ("interact", "interact"),
@@ -1014,6 +1015,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             }
             c.jump = !typing && control_down(i, &keys, "jump") || pad.held("jump");
             c.run = !typing && control_down(i, &keys, "run") || pad.held("run");
+            c.dive = !typing && control_down(i, &keys, "dive") || pad.held("dive");
             // Buttons held down (mining), not while the mouse points.
             if st.player.as_ref().is_none_or(|pl| pl.grabbed) {
                 c.primary = !typing && control_down(i, &keys, "primary");
@@ -1043,7 +1045,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // character stands still while one is open.
         let menu = st.player.as_ref().is_some_and(|pl| pl.holds && !pl.paused);
         if menu {
-            (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
+            (c.dir_xz, c.jump, c.run, c.dive) = ([0.0, 0.0], false, false, false);
             p.held_controls.clear();
         }
         // The inventory lies over the game's screen.
@@ -1077,7 +1079,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // The "Play together" screen: Esc closes it, and nothing it does
         // reaches the game.
         if st.together.open {
-            (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
+            (c.dir_xz, c.jump, c.run, c.dive) = ([0.0, 0.0], false, false, false);
             p.held_controls.clear();
             if stop || own_menu || pad.pressed("menu_back") {
                 st.together.open = false;

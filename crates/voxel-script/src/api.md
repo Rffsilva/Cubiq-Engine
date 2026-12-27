@@ -649,6 +649,14 @@ player's first active quest and its step) for a line on the HUD.
   steering changes the speed off the ground, m/s², default 14; 0 keeps a
   leap's speed), `drag` (slowing off the ground, per second, default 0)
   and `max_fall` (fastest fall, m/s, default 50).
+- In water: `swim` (m/s, default 2.6, run adds 40%; it follows `walk`
+  unless given), `swim_up` (jump held, default 3), `dive` (dive button
+  held, default 3; 0: no diving at all, also not by looking down),
+  `dive_angle` (how far down a swimmer at the surface must look to go
+  under, degrees, default 30), `rise` (how fast a body fully under drifts
+  up by itself, m/s, default 0.6; 0 stays at its depth) and `buoyancy`
+  (lift, times gravity, default 1.4: below 1 it sinks, so lead boots are
+  `game.set_movement({buoyancy = 0.7}, p)`).
 - `game.movement(id?)`: those values now (of one character), as a table.
 - `game.set_motion(id, settings)`: a steady push or another way to move
   that lasts, instead of `game.launch` every tick. The player's own
@@ -666,8 +674,8 @@ player's first active quest and its step) for a line on the HUD.
   `game.set_motion(p, {tether = {point = hit, length = 8}, drag = 0.1})`.
 - `game.motion(id)`: how it moves now: `velocity` ({x, y, z} m/s),
   `speed`, `ground_speed`, `on_ground`, `touching_wall` (moving into a
-  wall last tick), `in_water`, `walking` ({x, z}: the direction a
-  player's controls ask for, length up to 1), `running`, `jumping`,
+  wall last tick), `in_water`, `under_water` (the eyes too), `walking` ({x, z}: the direction a
+  player's controls ask for, length up to 1), `running`, `jumping`, `diving`,
   `mode`, `tether` (its point) and `seconds_left`. nil if it is gone.
 - `game.launch(id, velocity)`: throw a player or walking character with
   a velocity in m/s (up to 60): a charge, a leap, a knock back. It flies
@@ -676,7 +684,7 @@ player's first active quest and its step) for a line on the HUD.
   anything that could walk, also before it ever did; false for physics
   bodies, triggers and ids that are gone.
 - `game.held(player, button)`: true while the player holds `"primary"`
-  (left mouse), `"secondary"` (right mouse), `"jump"`, `"run"` or a
+  (left mouse), `"secondary"` (right mouse), `"jump"`, `"run"`, `"dive"` or a
   control the game made (`game.set_keys{controls = ...}`) down.
   For mining: count ticks in a `"tick"` handler while it is held, then
   break the block. The `"action"` event still fires once per press.
@@ -1251,7 +1259,8 @@ play`), and everything a block game needs:
   engine's inventory.
 - `game.set_keys(settings, player?)`: which keys do what. Every control
   has a default and any can change: `forward` (W), `back` (S), `left`
-  (A), `right` (D), `jump` (Space), `run` (Shift), `primary` (F and
+  (A), `right` (D), `jump` (Space), `run` (Shift), `dive` (C, unless
+  the game uses C for something else: swim down), `primary` (F and
   the left mouse button), `secondary` (right mouse button), `interact`
   (E), `drop` (Q), `inventory` (I), `menu` (Esc), `key1` to `key9` and
   `key0` (1 to 0). Give a key name, a list of them, or `false` for no
@@ -1274,7 +1283,8 @@ play`), and everything a block game needs:
 - `game.set_pad(settings, player?)`: controllers (gamepads). They work in
   every game without a line of script: the left stick walks, the right
   one looks, and each control has a button: `jump` (A), `run` (LS, a
-  click of the left stick), `primary` (RT), `secondary` (LT), `interact`
+  click of the left stick), `dive` (RS, unless the game uses it),
+  `primary` (RT), `secondary` (LT), `interact`
   (X), `drop` (B), `inventory` (Y), `menu` (Start), `scroll_up` and
   `scroll_down` (LB, RB), `key1` to `key4` (Up, Right, Down, Left on the
   D-pad); `key5` to `key0`, `forward`, `back`, `left` and `right` have
@@ -1630,7 +1640,7 @@ end)
 
 Water (and any project material made with `liquid = true`) is voxels
 that nothing collides with. Characters in it float and swim (Space swims
-up), debris sinks or floats by its density, and walking characters path
+up; swimming forward looking down, or holding `dive`, C, goes under), debris sinks or floats by its density, and walking characters path
 round water deeper than 0.7 m. `game.in_water(id)`, `game.set_density`
 and the `"enter_water"` / `"leave_water"` events are described above.
 Water does not flow. One sees into it (its material's `transparency`),
@@ -1643,6 +1653,20 @@ game.every(0.5, function()
         if game.in_water(p) and game.voxel({x = e.pos.x, y = e.pos.y + 0.1, z = e.pos.z}) == "lava" then
             game.damage(p, 10)
         end
+    end
+end)
+```
+
+Air for divers, 20 seconds of it:
+
+```lua
+local air = {}
+game.every(0.5, function()
+    for _, p in game.players() do
+        local m = game.motion(p)
+        local left = (air[p] or 20) + (m and m.under_water and -0.5 or 5)
+        air[p] = math.clamp(left, 0, 20)
+        if air[p] == 0 then game.damage(p, 5) end
     end
 end)
 ```

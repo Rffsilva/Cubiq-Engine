@@ -1739,10 +1739,24 @@ animals and loot as players come near.
   thin underwater wall. The terrain generators have no sea level option.
 - Swimming: in water at least 0.7 m deep a character floats with its
   head out, moves at 2.6 m/s (run: 3.6), and holding jump (Space) swims
-  up. Swimming into a bank up to about 0.2 m above the water climbs out;
+  up. **Diving**: swimming forward while looking down at least 30 degrees
+  goes under, and from then on the swimmer goes where the player looks,
+  up and down; holding `dive` (C, or a click of a controller's right
+  stick) goes straight down at 3 m/s. Letting go drifts slowly back up
+  (0.6 m/s), so there is time to look around. In games that hold the
+  camera at an angle of their own (`game.set_camera` with `pitch` or
+  `look_at`) only the dive button dives. Swimming into a bank up to about 0.2 m above the water climbs out;
   holding jump as well manages banks up to about 0.9 m. Shallower water
-  is waded through, slower the deeper it is. There is no diving and no
-  drowning (a script can add air with `game.in_water`). Walking
+  is waded through, slower the deeper it is. Every
+  number is the game's to change: `game.set_movement{swim = 4, swim_up =
+  4, dive = 5, rise = 0, dive_angle = 20, buoyancy = 1.4}`; `dive = 0`
+  turns diving off, and `game.set_keys{dive = "X"}` moves the key. There
+  is no drowning by itself: count the seconds `game.motion(p).under_water`
+  is true and use `game.damage` (example in the scripting guide).
+- Bots dive too: `play_step` `{"bot": "ana", "toward": [12, -6, 3]}` with
+  a point in water swims down to it, `"dive": true` holds the button, and
+  `move` with a `pitch` below -30 swims down at that angle. Answers say
+  `under_water` while its eyes are under. Walking
   characters (`game.walk_to`) keep out of water deeper than 0.7 m and
   path round it.
 - Scripts: `game.in_water(id)`, and the events `"enter_water"` and

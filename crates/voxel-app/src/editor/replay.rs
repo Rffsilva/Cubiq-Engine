@@ -25,6 +25,8 @@ pub struct Step {
     pub jump: bool,
     /// Hold jump down (true) or let go (false) until a later step changes it.
     pub hold_jump: Option<bool>,
+    /// Hold the dive button down (true) or let go (false).
+    pub dive: Option<bool>,
     /// Hold the primary (left) button down or let go.
     pub hold: Option<bool>,
     /// Hold the secondary (right) button down or let go.
@@ -111,6 +113,7 @@ pub struct Replay {
     time: f64,
     walk: [f64; 2],
     run: bool,
+    dive: bool,
     hold: bool,
     hold_secondary: bool,
     hold_jump: bool,
@@ -162,6 +165,7 @@ impl Replay {
         while let Some(s) = self.steps.get_mut(self.next).filter(|s| s.t <= self.time) {
             self.walk = s.walk.unwrap_or(self.walk);
             self.run = s.run.unwrap_or(self.run);
+            self.dive = s.dive.unwrap_or(self.dive);
             self.hold = s.hold.unwrap_or(self.hold);
             self.hold_secondary = s.hold_secondary.unwrap_or(self.hold_secondary);
             self.hold_jump = s.hold_jump.unwrap_or(self.hold_jump);
@@ -232,6 +236,7 @@ impl Replay {
         c.pitch_deg = pitch.to_degrees() as f64;
         c.jump = self.jump > 0.0 || self.hold_jump;
         c.run = self.run;
+        c.dive = self.dive;
         c.primary = self.hold;
         c.secondary = self.hold_secondary;
         ui.held_controls = self.controls.clone();
