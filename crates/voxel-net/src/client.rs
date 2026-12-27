@@ -346,11 +346,9 @@ impl ClientCore {
     /// The values the inventory screen shows now (see
     /// [`crate::quests::inventory_values`]).
     pub fn inventory_values(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
-        let mut v = crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values);
         let f = &self.first_person;
         let key = crate::pad::prompt("inventory", self.device, &f.keys, &f.pad);
-        v.insert("inventory_key".into(), key.into());
-        v
+        crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values, &key)
     }
 
     /// The values the player's screen shows: the game's and its own.
