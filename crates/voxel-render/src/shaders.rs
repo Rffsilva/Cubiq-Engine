@@ -533,12 +533,6 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
     with_world(&format!("{MEDIA}\n{MATERIAL_AT}\n{under}\n{body}"))
 }
 
-/// [`shade`] for ordinary frames: without the debug views and the drawn
-/// look.
-pub fn shade_lean(settings: &voxel_core::Settings) -> String {
-    swap_all(&shade(settings), "// EXTRA {", "// EXTRA }", "")
-}
-
 /// The surface library (surface.wgsl), light and shade.wgsl.
 fn shade_body(settings: &voxel_core::Settings) -> String {
     let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
@@ -768,9 +762,6 @@ pub fn all() -> Vec<(&'static str, String)> {
     for q in 0..3 {
         v.push((["shade water 0", "shade water 1", "shade water 2"][q as usize], shade(&solid(q, 1))));
     }
-    v.push(("shade lean", shade_lean(&solid(1, 1))));
-    v.push(("shade lean gi 0", shade_lean(&solid(1, 0))));
-    v.push(("shade lean see-through", shade_lean(&with(1, 1))));
     v.push(("shade gi 0", shade(&solid(1, 0))));
     v.push(("shade gi 2", shade(&solid(2, 2))));
     v.push((

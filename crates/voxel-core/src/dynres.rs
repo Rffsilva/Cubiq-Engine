@@ -35,7 +35,7 @@ pub struct DynResConfig {
 impl Default for DynResConfig {
     fn default() -> Self {
         Self {
-            target_ms: 14.0,
+            target_ms: 15.0,
             floor: 0.6,
             ceil: 1.0,
             latency: 3,
@@ -47,14 +47,14 @@ const STEP: u32 = 8;
 /// Decrease when the smoothed time exceeds this share of the target.
 const LOWER_ABOVE: f64 = 1.03;
 /// Aim a decrease at this share of the target.
-const LOWER_AIM: f64 = 0.92;
+const LOWER_AIM: f64 = 0.95;
 /// Count towards an increase below this share of the target.
-const RAISE_BELOW: f64 = 0.86;
+const RAISE_BELOW: f64 = 0.92;
 /// An increase must be predicted to land under this share.
-const UP_HEADROOM: f64 = 0.93;
+const UP_HEADROOM: f64 = 0.96;
 const UP_SAMPLES: u32 = 20;
 const UP_SAMPLES_MAX: u32 = 320;
-const MAX_UP_PX: u32 = 24;
+const MAX_UP_PX: u32 = 40;
 /// The fixed part of a frame before it is measured, as a share of the target.
 const FIXED_GUESS: f64 = 0.3;
 /// It never counts for more than this share of the target.
@@ -241,7 +241,8 @@ impl DynRes {
                 self.up_count = 0;
             }
         } else {
-            self.up_count = 0;
+            // A few slower frames only delay an increase.
+            self.up_count = self.up_count.saturating_sub(4);
             if ema <= target && self.since_up > OSC_WINDOW * 4 {
                 // Stable for a long time: forgive past oscillations.
                 self.up_need = UP_SAMPLES;
@@ -254,6 +255,8 @@ impl DynRes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TARGET: f64 = 15.0;
 
     /// GPU time model: fixed cost plus a part proportional to pixels.
     struct Gpu {
@@ -352,8 +355,8 @@ mod tests {
         let tail = &trace[300..];
         let changes = tail.windows(2).filter(|w| w[0] != w[1]).count();
         assert!(changes <= 4, "{changes} changes in steady state");
-        assert!(gpu.ms(&c) <= 14.0 * 1.04, "ms {}", gpu.ms(&c));
-        assert!(gpu.ms(&c) > 14.0 * 0.7, "too conservative: {}", gpu.ms(&c));
+        assert!(gpu.ms(&c) <= TARGET * 1.04, "ms {}", gpu.ms(&c));
+        assert!(gpu.ms(&c) > TARGET * 0.7, "too conservative: {}", gpu.ms(&c));
     }
 
     #[test]
@@ -421,11 +424,11 @@ mod tests {
         let mut trace = vec![];
         run(&mut c, &gpu, 900, 2, &mut trace);
         let ms = gpu.ms(&c);
-        assert!((14.0 * 0.86..=14.0 * 1.03).contains(&ms), "{ms} ms at {}", c.scale());
+        assert!((TARGET * 0.92..=TARGET * 1.03).contains(&ms), "{ms} ms at {}", c.scale());
         // Under the target within half a second.
         let slow = trace
             .iter()
-            .position(|s| gpu.fixed + (gpu.ms_at_base - gpu.fixed) * (s * s) as f64 <= 14.42);
+            .position(|s| gpu.fixed + (gpu.ms_at_base - gpu.fixed) * (s * s) as f64 <= TARGET * 1.03);
         assert!(slow.unwrap() < 30, "{slow:?}");
     }
 

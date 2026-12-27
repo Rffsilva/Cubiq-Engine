@@ -293,7 +293,6 @@ struct SeeThrough {
     submerged: wgpu::ComputePipeline,
     /// The passes for scenes without any (primary has one anyway).
     plain_shade: wgpu::ComputePipeline,
-    plain_shade_lean: wgpu::ComputePipeline,
     plain_shadow: wgpu::ComputePipeline,
     plain_shadow_people: wgpu::ComputePipeline,
     plain_smooth_probe: wgpu::ComputePipeline,
@@ -392,8 +391,6 @@ pub struct WorldPasses {
     /// Made when glass is first seen.
     smooth_glass: std::cell::OnceCell<SmoothGlass>,
     shade: Pass,
-    /// Shade without the debug views and the drawn look.
-    shade_lean: wgpu::ComputePipeline,
     /// Water and glass (Settings::see_through).
     see: Option<SeeThrough>,
     /// See [`Self::set_all_solid`].
@@ -594,16 +591,6 @@ impl WorldPasses {
             shade_slots.push(Slot::StorageRw);
         }
         let shade = mk_gi("shade", shaders::shade(settings), &shade_slots, gi_quality > 0);
-        let shade_as = |source: String| {
-            let gi = (gi_quality > 0).then_some(&gi.layout);
-            pipeline(ctx, "shade", source, &world_layout, &shade.layout1, gi)
-        };
-        let shade_lean = shade_as(shaders::shade_lean(settings));
-        let no_clear = voxel_core::Settings {
-            see_through: false,
-            water_quality: 0,
-            ..settings.clone()
-        };
         // With GI off these two never run; build them anyway (cheap) so the
         // struct stays simple.
         let gi_update = mk_gi(
@@ -629,8 +616,18 @@ impl WorldPasses {
                 &primary.layout1,
                 None,
             ),
-            plain_shade: shade_as(shaders::shade(&no_clear)),
-            plain_shade_lean: shade_as(shaders::shade_lean(&no_clear)),
+            plain_shade: pipeline(
+                ctx,
+                "shade",
+                shaders::shade(&voxel_core::Settings {
+                    see_through: false,
+                    water_quality: 0,
+                    ..settings.clone()
+                }),
+                &world_layout,
+                &shade.layout1,
+                (gi_quality > 0).then_some(&gi.layout),
+            ),
             plain_shadow: pipeline(ctx, "shadow", shaders::shadow(false, false), &world_layout, &shadow.layout1, None),
             plain_shadow_people: pipeline(
                 ctx,
@@ -703,7 +700,6 @@ impl WorldPasses {
             smooth_light,
             smooth_glass: Default::default(),
             shade,
-            shade_lean,
             see,
             all_solid: false,
             gi_update,
@@ -1298,21 +1294,8 @@ impl WorldPasses {
         self.run_layers(enc, (pass, pipeline), parity, groups, "shadow", tw);
     }
 
-    /// `lean`: neither a debug view nor the drawn look is on.
-    pub fn shade(
-        &self,
-        enc: &mut wgpu::CommandEncoder,
-        parity: usize,
-        size: (u32, u32),
-        lean: bool,
-        tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
-    ) {
-        let pipeline = match (self.plain(), lean) {
-            (Some(s), true) => &s.plain_shade_lean,
-            (Some(s), false) => &s.plain_shade,
-            (None, true) => &self.shade_lean,
-            (None, false) => &self.shade.pipeline,
-        };
+    pub fn shade(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+        let pipeline = self.plain().map_or(&self.shade.pipeline, |s| &s.plain_shade);
         let groups = (size.0.div_ceil(8), size.1.div_ceil(8), 1);
         self.run_layers(enc, (&self.shade, pipeline), parity, groups, "shade", tw);
     }
