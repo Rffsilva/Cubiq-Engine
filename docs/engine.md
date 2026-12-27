@@ -177,8 +177,7 @@ effects and screens. Elsewhere it follows the sum of the timed passes.
 
 Lifelike effects (smoke, fire, water with `look real`) have a cost limit per
 frame, `Settings::effects_work`: 4 on m1, 12 on m4, about a millisecond on an
-M1 for each 1. Beyond it they are drawn coarser, and
-coarser still while a frame takes too long even at the lowest sharpness; only when a third of the
+M1 for each 1. Beyond it they are drawn coarser; only when a third of the
 resolution is still too much are the farthest shapes left out. Drawn effects
 keep their sharp edges. `--effects-work N` sets it for any command
 (`cubiq speed --effects ... --effects-work 12` shows what it saves).

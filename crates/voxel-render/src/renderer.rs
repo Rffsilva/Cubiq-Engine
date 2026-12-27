@@ -464,11 +464,10 @@ impl Renderer {
         if self.fixed_scale.is_some() {
             return;
         }
-        if let Some(ctl) = &mut self.dynres {
-            if ctl.update(gpu_ms) {
-                self.scale = ctl.size().1 as f32 / self.passes.images.output.1.max(1) as f32;
-            }
-            self.flares.lifelike_work = self.settings.effects_work * ctl.relief();
+        if let Some(ctl) = &mut self.dynres
+            && ctl.update(gpu_ms)
+        {
+            self.scale = ctl.size().1 as f32 / self.passes.images.output.1.max(1) as f32;
         }
     }
 
