@@ -290,4 +290,6 @@ Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
   scripting (Luau).
 - [docs/engine.md](docs/engine.md): the renderer, the world format and the
   benchmark.
+- [docs/compatibility.md](docs/compatibility.md): from version 1.0, updates
+  keep games and players' saves working; what that covers.
 - [AGENTS.md](AGENTS.md): working on the engine's own code.
