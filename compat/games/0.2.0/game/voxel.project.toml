@@ -1,0 +1,6 @@
+format = 1
+name = "game"
+description = ""
+engine = "0.2.0"
+default_world = "main"
+created = "2026-12-26T23:40:31Z"

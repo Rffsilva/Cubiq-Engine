@@ -19,7 +19,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-pub use diagnose::{Known, check_with, suggest};
+pub use diagnose::{Arg, Known, check_with, function_args, suggest};
 pub use runtime::{ScriptRules, TICK_BUDGET_MS};
 
 /// The scripting reference: what scripts can do, with examples.

@@ -1,0 +1,50 @@
+format = 1
+model = "05f8722536d6d5b2d3742f4b736ba280"
+size = [
+    14,
+    16,
+    13,
+]
+solid = 2165
+description = "an iron safe"
+source = "written in Clay (assets/clay/safe.clay)"
+created = "2026-12-23T09:26:46Z"
+materials = [
+    [
+    390,
+    703,
+],
+    [
+    389,
+    671,
+],
+    [
+    391,
+    528,
+],
+    [
+    392,
+    242,
+],
+    [
+    387,
+    14,
+],
+    [
+    394,
+    6,
+],
+    [
+    393,
+    1,
+],
+]
+
+[fine]
+model = "7fc1e9383779ab259c62b287c8d7ef9a"
+size = [
+    53,
+    64,
+    52,
+]
+detail = 4

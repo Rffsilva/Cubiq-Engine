@@ -5125,6 +5125,7 @@ dependencies = [
  "voxel-flare",
  "voxel-fx",
  "voxel-gen",
+ "voxel-glass",
  "voxel-grain",
  "voxel-kata",
  "voxel-library",

@@ -1,0 +1,69 @@
+description = "village: health, score, a hint line, the current quest and messages"
+
+[[elements]]
+id = "health"
+kind = "bar"
+anchor = "bottom_left"
+offset = [40.0, -40.0]
+size = [420.0, 40.0]
+text = "{health} / {max_health}"
+font = 26.0
+color = "#D83A3A"
+background = "#000000A0"
+value = "health"
+max = "max_health"
+
+[[elements]]
+id = "score"
+kind = "text"
+anchor = "top_right"
+offset = [-40.0, 30.0]
+size = [500.0, 56.0]
+text = "Score: {score}"
+font = 40.0
+color = "#FFFFFF"
+max = "100"
+
+[[elements]]
+id = "info"
+kind = "text"
+anchor = "top_left"
+offset = [40.0, 30.0]
+size = [700.0, 50.0]
+text = "{info}"
+font = 32.0
+color = "#FFFFFF"
+max = "100"
+show_if = "info"
+
+[[elements]]
+id = "quest"
+kind = "text"
+anchor = "top_left"
+offset = [40.0, 84.0]
+size = [900.0, 44.0]
+text = "{quest}"
+font = 28.0
+color = "#FFE27A"
+max = "100"
+show_if = "quest"
+
+[[elements]]
+id = "message"
+kind = "text"
+anchor = "center"
+offset = [0.0, -250.0]
+size = [1400.0, 90.0]
+text = "{message}"
+font = 52.0
+color = "#FFE27A"
+max = "100"
+show_if = "message"
+
+[preview]
+health = 72
+info = "Wave 2 of 5"
+max_health = 100
+message = "Go!"
+quest = "Herbs for the healer: Pick 3 herbs (1/3)"
+score = 7

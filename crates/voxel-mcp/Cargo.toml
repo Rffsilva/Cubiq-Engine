@@ -19,6 +19,7 @@ voxel-clay.workspace = true
 voxel-grain.workspace = true
 voxel-kata.workspace = true
 voxel-flare.workspace = true
+voxel-glass.workspace = true
 bytemuck.workspace = true
 voxel-gen.workspace = true
 voxel-core.workspace = true

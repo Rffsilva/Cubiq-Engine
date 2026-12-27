@@ -43,7 +43,19 @@ rm -f "$tmp"
 # Refresh the workspace crates' versions in Cargo.lock.
 cargo metadata --format-version 1 >/dev/null
 
-git add Cargo.toml Cargo.lock
+# Nothing that games made with the last release rely on may be gone. What
+# is new since then is kept from now on (docs/compatibility.md).
+if ! cargo run --release -p voxel-app -- contract --against compat/contract.json \
+    --allowed compat/allowed.toml --out compat/contract.json; then
+    git checkout -- Cargo.toml Cargo.lock
+    echo "error: this release would break games; see above" >&2
+    exit 1
+fi
+# The breaks that were allowed are in the new list; start over.
+sed '/^\[\[allow\]\]/,$d' compat/allowed.toml > compat/allowed.tmp
+mv compat/allowed.tmp compat/allowed.toml
+
+git add Cargo.toml Cargo.lock compat
 git commit -m "Release $tag"
 git tag -a "$tag" -m "Release $tag"
 

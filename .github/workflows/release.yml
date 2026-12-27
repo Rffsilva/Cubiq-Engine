@@ -116,9 +116,39 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
+  old-games:
+    name: Older games still work
+    # Nothing is published that breaks a game made with an older release
+    # (scripts/old-games.sh, docs/compatibility.md).
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cubiq-linux-x86_64
+          path: new-engine
+      - name: Bots play the games of every older release and the studio's
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -xzf new-engine/*.tar.gz -C new-engine
+          code=0
+          scripts/old-games.sh new-engine/*/bin/cubiq old-games || code=$?
+          [ ! -f old-games/report.md ] || cat old-games/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: old-games
+          path: |
+            old-games/report.md
+            old-games/logs/
+
   release:
     name: Publish release
-    needs: build
+    needs: [build, old-games]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

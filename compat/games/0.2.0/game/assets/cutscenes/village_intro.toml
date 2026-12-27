@@ -1,0 +1,26 @@
+description = "intro of the village template"
+bars = true
+ease = true
+
+[[keys]]
+t = 0.0
+pos = [-20.2, 14.0, -15.399999999999999]
+look_at = [0.0, 1.0, 0.0]
+fov = 60.0
+
+[[keys]]
+t = 2.5
+pos = [-2.5999999999999996, 10.7, -17.6]
+look_at = [0.0, 1.0, 0.0]
+fov = 55.0
+
+[[keys]]
+t = 4.0
+pos = [-12.0, 3.5, 0.0]
+look_at = [0.0, 1.0, 0.0]
+fov = 60.0
+
+[[captions]]
+t = 0.4
+seconds = 3.2
+text = "Welcome to the village. Talk to the villagers: they need your help."

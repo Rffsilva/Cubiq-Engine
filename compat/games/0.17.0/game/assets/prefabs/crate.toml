@@ -1,0 +1,70 @@
+format = 1
+model = "46715743ab694e1f0a6db7ecf2ee7563"
+size = [
+    13,
+    13,
+    13,
+]
+solid = 1792
+description = "a wooden crate with corner boards"
+source = "written in Clay (assets/clay/crate.clay)"
+created = "2026-12-23T09:26:29Z"
+materials = [
+    [
+    272,
+    315,
+],
+    [
+    265,
+    305,
+],
+    [
+    269,
+    288,
+],
+    [
+    275,
+    239,
+],
+    [
+    267,
+    220,
+],
+    [
+    276,
+    183,
+],
+    [
+    262,
+    116,
+],
+    [
+    263,
+    86,
+],
+    [
+    277,
+    32,
+],
+    [
+    271,
+    5,
+],
+    [
+    264,
+    2,
+],
+    [
+    266,
+    1,
+],
+]
+
+[fine]
+model = "0098db623f77f6af5394b0cc47142e5c"
+size = [
+    50,
+    49,
+    50,
+]
+detail = 4

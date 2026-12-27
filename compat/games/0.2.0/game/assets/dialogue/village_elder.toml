@@ -1,0 +1,62 @@
+description = "the village elder: gives the herb quest and takes the herbs"
+start = "hello"
+
+[[nodes]]
+id = "hello"
+speaker = "Elder Mara"
+text = "Welcome to our village, {name}."
+
+[[nodes.choices]]
+text = "Can I help with anything?"
+goto = "ask"
+if = "!quest_village_herbs"
+
+[[nodes.choices]]
+text = "I have the herbs."
+goto = "thanks"
+if = "quest_village_herbs_return"
+
+[nodes.choices.set]
+village_herbs_given = true
+
+[[nodes.choices]]
+text = "Where do the herbs grow?"
+goto = "where"
+if = "quest_village_herbs_gather"
+
+[[nodes.choices]]
+text = "How is the healer?"
+goto = "after"
+if = "quest_village_herbs_done"
+
+[[nodes.choices]]
+text = "Goodbye."
+
+[[nodes]]
+id = "ask"
+speaker = "Elder Mara"
+text = "Our healer is out of herbs. 3 grow in the meadow west of the well. Would you fetch them for us?"
+
+[[nodes.choices]]
+text = "I will."
+
+[nodes.choices.set]
+quest_village_herbs = "active"
+
+[[nodes.choices]]
+text = "Not now."
+
+[[nodes]]
+id = "where"
+speaker = "Elder Mara"
+text = "In the meadow west of the well: look for green shoots, and walk into them to pick them."
+
+[[nodes]]
+id = "thanks"
+speaker = "Elder Mara"
+text = "Thank you, {name}! Take these coins for your trouble."
+
+[[nodes]]
+id = "after"
+speaker = "Elder Mara"
+text = "Busy again, thanks to you."

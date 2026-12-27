@@ -18,7 +18,9 @@ scripts/release.sh 0.1.0
 ```
 
 It sets `version` in `[workspace.package]` of `Cargo.toml`, refreshes
-`Cargo.lock`, commits "Release v0.1.0" and creates the tag `v0.1.0`. It
+`Cargo.lock`, checks that nothing games rely on is gone and writes
+`compat/contract.json` for this release (it builds the engine for that; see
+[compatibility.md](compatibility.md)), commits "Release v0.1.0" and creates the tag `v0.1.0`. It
 does not push. It prints the push command; run it:
 
 ```sh
@@ -47,13 +49,17 @@ Actions tab, or with `gh run watch`.
    holds `bin/cubiq` (`bin/cubiq.exe` on Windows), `README.md`, `VERSION`
    and `docs/` (START_HERE.md, the docs folder, the agent guide and the
    scripting reference).
-4. Writes `SHA256SUMS` and creates the GitHub release with generated
+4. Plays the games of every older release and the studio's games with the
+   new Linux build (`scripts/old-games.sh`). A game that worked with its
+   old engine and fails with this one stops the release; the run's summary
+   names it.
+5. Writes `SHA256SUMS` and creates the GitHub release with generated
    notes, attaching the three archives, `SHA256SUMS`, `install.sh` and
    `install.ps1` (the Windows installer). `cubiq package --platform
    windows` on a Mac downloads the Windows archive of its own version, so
    every release needs the Windows build.
 
-If a build fails, nothing is published. Fix it, then delete the tag and
+If a build fails or an older game breaks, nothing is published. Fix it, then delete the tag and
 tag again (see Rollback).
 
 ## Prerelease or latest

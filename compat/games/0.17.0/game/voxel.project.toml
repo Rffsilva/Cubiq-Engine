@@ -1,0 +1,6 @@
+format = 1
+name = "breakers-yard"
+description = ""
+engine = "0.7.0"
+default_world = "yard"
+created = "2026-12-23T09:26:24Z"

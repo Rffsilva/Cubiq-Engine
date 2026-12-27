@@ -889,6 +889,40 @@ enum Want {
 
 type Param = (&'static str, Want, bool);
 
+/// One argument of a `game.*` function, as [`function_args`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arg {
+    pub name: &'static str,
+    /// "number", "string", "function", "table", "position", "entity" or
+    /// "any".
+    pub takes: &'static str,
+    pub optional: bool,
+}
+
+/// The arguments of a `game.*` function, in order; `None` when they are
+/// not written down (functions that take any number of them).
+pub fn function_args(f: &str) -> Option<Vec<Arg>> {
+    let takes = |w: Want| match w {
+        Want::Num => "number",
+        Want::Str => "string",
+        Want::Fun => "function",
+        Want::Tab => "table",
+        Want::Pos => "position",
+        Want::Ent => "entity",
+        Want::Any => "any",
+    };
+    let args = signature(f)?;
+    Some(
+        args.iter()
+            .map(|&(name, want, optional)| Arg {
+                name,
+                takes: takes(want),
+                optional,
+            })
+            .collect(),
+    )
+}
+
 /// Parameters of each `game.*` function: (name, what it takes, optional).
 /// Functions not listed (or variadic like `log`) are not checked.
 fn signature(f: &str) -> Option<&'static [Param]> {

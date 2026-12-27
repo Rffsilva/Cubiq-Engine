@@ -1,0 +1,21 @@
+title = "Herbs for the healer"
+description = "Elder Mara asked for herbs from the meadow west of the well."
+
+[[steps]]
+id = "gather"
+text = "Pick 3 herbs in the west meadow"
+goal = "collect"
+target = "herb"
+count = 3
+
+[[steps]]
+id = "return"
+text = "Bring the herbs to Elder Mara"
+goal = "flag"
+target = "village_herbs_given"
+
+[rewards]
+score = 10.0
+
+[rewards.items]
+coin = 10

@@ -20,6 +20,7 @@ mod bench;
 mod camera;
 mod check_cli;
 mod collapse_bench;
+mod contract_cli;
 mod cpuframes;
 mod dist;
 mod editor;
@@ -377,6 +378,10 @@ enum Command {
     /// Bots play every world of a game to the end and every saved play
     /// test: PASS/FAIL table, exit code 1 when something fails.
     Check(check_cli::CheckArgs),
+    /// For work on the engine itself: list what games rely on (files,
+    /// scripts, built-in names, MCP tools), or check that nothing an older
+    /// engine had is gone.
+    Contract(contract_cli::ContractArgs),
     /// Make or refresh a sound library's index (cubiq-sounds.tsv) so Hum
     /// takes can play its recordings: ids, licences, lengths, tags and
     /// measures of every WAV, OGG and FLAC file under the folder.
@@ -502,6 +507,7 @@ fn main() {
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
+        Command::Contract(a) => contract_cli::run(&a),
         Command::SoundIndex(a) => sound_index(&a),
         Command::SoundInstall(a) => sound_install(&a),
         Command::Review(a) => review_cli::run(&a),

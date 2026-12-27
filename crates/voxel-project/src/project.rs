@@ -36,7 +36,7 @@ pub enum Look {
     Smooth,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub format: u32,
@@ -56,7 +56,7 @@ fn is_voxels(l: &Look) -> bool {
     *l == Look::Voxels
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorldConfig {
     pub format: u32,
@@ -65,6 +65,7 @@ pub struct WorldConfig {
     pub seed: u32,
     /// Generator settings. Checked by the engine, not here.
     #[serde(default)]
+    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
     pub params: toml::Table,
     #[serde(default)]
     pub description: String,
@@ -75,7 +76,7 @@ pub struct WorldConfig {
     pub save_world: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Bookmark {
     pub name: String,
@@ -88,7 +89,7 @@ pub struct Bookmark {
     pub fov: f32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Cameras {
     pub format: u32,

@@ -22,8 +22,9 @@ pub const ENTITIES_FILE: &str = "entities.toml";
 /// Most entities in one level.
 pub const MAX_LEVEL_ENTITIES: usize = 20_000;
 
-#[derive(Default, Serialize, Deserialize)]
-struct EntitiesFile {
+/// `worlds/<w>/entities.toml`.
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+pub struct EntitiesFile {
     #[serde(default)]
     entity: Vec<LevelEntity>,
 }
