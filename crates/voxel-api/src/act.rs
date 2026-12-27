@@ -366,6 +366,7 @@ impl Cast for SimCast<'_> {
             speed: DVec3::new(c.vel[0], 0.0, c.vel[2]).length(),
             on_ground: c.on_ground,
             rise: c.vel[1],
+            water: voxel_anim::Water::of(self.sim.swims(e.id), self.sim.under_water(e.id)),
         });
         let name = e.rig.as_deref().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG));
         let figure = name.and_then(|r| {

@@ -934,6 +934,7 @@ fn quad(name: &str, q: &Quad, action: Action) -> CharacterAsset {
     let rig = Rig {
         description: format!("{desc} Facing +x. From the engine's starter library."),
         smooth: None,
+        swims: None,
         layers: Vec::new(),
         grips: Vec::new(),
         parts: parts_list,
@@ -1066,6 +1067,7 @@ fn chicken(name: &str) -> CharacterAsset {
     let rig = Rig {
         description: "A chicken that bobs its head. Facing +x. From the engine's starter library.".into(),
         smooth: None,
+        swims: None,
         layers: Vec::new(),
         grips: Vec::new(),
         parts: parts_list,
@@ -1147,6 +1149,7 @@ fn slime(name: &str) -> CharacterAsset {
     let rig = Rig {
         description: "A bouncing green slime. Facing +x. From the engine's starter library.".into(),
         smooth: None,
+        swims: None,
         layers: Vec::new(),
         grips: Vec::new(),
         parts: parts_list,

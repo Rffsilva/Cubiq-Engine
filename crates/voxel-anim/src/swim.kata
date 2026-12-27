@@ -1,0 +1,18 @@
+// Front crawl at the surface: lying flat, one arm over and then the other,
+// the legs kicking. The back breaks the surface of a floating
+// character, about 1.3 m above its feet. The game moves the body.
+body human height=1.75
+loop
+length 1.6
+lag 0.03
+pose r: hips bend=84 up=0.34; spine bend=-4; chest bend=-6; neck bend=-26; head bend=-14; arm_r swing=168 spread=8; elbow_r bend=8; arm_l swing=-10 spread=12; elbow_l bend=16; feet point=40
+pose rm: hips bend=84 up=0.34; spine bend=-4 twist=-14; chest bend=-6; neck bend=-26; head bend=-14 twist=-30; arm_r swing=96 spread=12; elbow_r bend=52; arm_l swing=-20 spread=80; elbow_l bend=78; feet point=40
+pose l = mirror r
+pose lm = mirror rm
+at 0 r
+at 0.4 rm
+at 0.8 l
+at 1.2 lm
+at 1.6 r
+wave leg_l swing=13 every=0.4
+wave leg_r swing=13 every=0.4 phase=0.5

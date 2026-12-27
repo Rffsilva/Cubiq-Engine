@@ -61,6 +61,7 @@ fn cat() -> (Rig, Vec<DVec3>) {
     let rig = Rig {
         description: String::new(),
         smooth: None,
+        swims: None,
         layers: Vec::new(),
         grips: Vec::new(),
         parts,
@@ -152,6 +153,7 @@ fn many_legs_on_the_spot_are_not_called_sliding() {
         let rig = Rig {
             description: String::new(),
             smooth: None,
+            swims: None,
             layers: Vec::new(),
             grips: Vec::new(),
             parts,
@@ -206,6 +208,7 @@ fn a_swing_over_the_torso_leaves_the_legs_running() {
         speed: 5.0,
         on_ground: true,
         rise: 0.0,
+        water: Default::default(),
     };
     let start = 2.0;
     let cut = Playing {
@@ -291,6 +294,7 @@ fn a_clip_is_held_and_goes_on() {
         speed: 0.0,
         on_ground: true,
         rise: 0.0,
+        water: Default::default(),
     };
     for over in [None, Some("torso")] {
         let mut a = Animator::default();

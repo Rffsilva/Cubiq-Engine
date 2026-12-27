@@ -147,6 +147,7 @@ pub fn bare() -> Rig {
     Rig {
         description: "A person with elbows, knees, wrists, ankles and a bending back, 1.75 m, facing +x: for movements written in Kata. Built into the engine.".into(),
         smooth: None,
+        swims: None,
 layers: Vec::new(),
 grips: Vec::new(),
         parts,
@@ -189,6 +190,76 @@ pub fn everyday(rig: &mut Rig) {
         };
         rig.clips.insert(name.into(), clip);
     }
+    swimming(rig);
+}
+
+/// The clips a character swims with, by itself.
+pub const SWIM_CLIPS: [&str; 5] = ["swim", "tread_water", "swim_under", "swim_down", "swim_up"];
+
+/// How steeply swim_down and swim_up head down and up, degrees.
+const DIVE_TILT: f64 = 45.0;
+
+/// Swimming for a rig with a person's joints. The hips stay about where
+/// they are on one who stands: the game moves the body.
+fn swimming(rig: &mut Rig) {
+    for name in SWIM_CLIPS {
+        let (source, tilt) = match name {
+            "swim" => (include_str!("swim.kata"), 0.0),
+            "tread_water" => (include_str!("tread_water.kata"), 0.0),
+            "swim_down" => (include_str!("swim_under.kata"), -DIVE_TILT),
+            "swim_up" => (include_str!("swim_under.kata"), DIVE_TILT),
+            _ => (include_str!("swim_under.kata"), 0.0),
+        };
+        let Ok(kata) = voxel_kata::parse(source) else { continue };
+        let mut m = kata.motion(60.0);
+        voxel_kata::play::stay(&mut m);
+        let turn = glam::DQuat::from_rotation_z(f64::to_radians(tilt));
+        let bones = m.body.bones.len();
+        for t in m.turns.iter_mut().step_by(bones) {
+            *t = turn * *t;
+        }
+        let mut clip = crate::kata::motion_clip(rig, &m, Vec::new()).0;
+        if name != "tread_water" {
+            clip.speed = Some(SWIM_PACE);
+        }
+        rig.clips.insert(name.into(), clip);
+    }
+}
+
+/// The speed the strokes are made for, m/s: a swimmer's usual one.
+const SWIM_PACE: f64 = 2.6;
+
+/// Gives a rig that has a person's joints but no swimming of its own the
+/// built-in person's: characters made before there was any swim too. False
+/// if it swims already, was told not to ([`Rig::swims`]) or is no person.
+pub fn lend_swimming(to: &mut Rig) -> bool {
+    if to.swims == Some(false) || SWIM_CLIPS.iter().any(|c| to.clips.contains_key(*c)) {
+        return false;
+    }
+    let same = |from: &Rig| {
+        from.parts.iter().all(|p| {
+            let up = |r: &Rig, n: &str| r.part_index(n).and_then(|i| r.parts[i].parent.clone());
+            to.part_index(&p.name).is_some() && up(to, &p.name) == p.parent
+        })
+    };
+    // A back that bends, or one piece from hips to neck.
+    let Some(from) = [Some(rig()), crate::builtin_rig(crate::PLAYER_RIG)]
+        .into_iter()
+        .flatten()
+        .find(same)
+    else {
+        return false;
+    };
+    let hip = |r: &Rig| r.part_index("hips").map_or(1.0, |i| r.parts[i].pivot[1]);
+    let size = hip(to) / hip(&from).max(1e-6);
+    for name in SWIM_CLIPS {
+        let Some(mut clip) = from.clips.get(name).cloned() else { continue };
+        for k in clip.tracks.values_mut().flatten() {
+            k.pos = k.pos.map(|v| v * size);
+        }
+        to.clips.insert(name.into(), clip);
+    }
+    true
 }
 
 /// [`everyday`] clips made beforehand: making them takes a tenth of a

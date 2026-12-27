@@ -1,0 +1,14 @@
+// Staying in one place in the water: upright, the arms sculling out and
+// in, the legs treading in turn.
+body human height=1.75
+loop
+length 1.8
+lag 0.05
+pose a: hips bend=10; spine bend=2; neck bend=-4; head bend=-4; arms swing=48 spread=54; elbows bend=38; leg_l swing=46 spread=14; knee_l bend=78; leg_r swing=10 spread=10; knee_r bend=24; feet point=24
+pose b: hips bend=10; spine bend=2; neck bend=-4; head bend=-4; arms swing=62 spread=14; elbows bend=62; leg_l swing=28 spread=16; knee_l bend=48; leg_r swing=28 spread=16; knee_r bend=52; feet point=18
+pose c = mirror a
+at 0 a
+at 0.45 b
+at 0.9 c
+at 1.35 b
+at 1.8 a

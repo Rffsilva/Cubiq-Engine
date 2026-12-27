@@ -823,7 +823,11 @@ impl Play {
             let pos = DVec3::from_array(e.pos);
             let figure = self.rig(e).map(|rig| {
                 let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
-                let (local, events) = self.animators.pose(e.id, &rig, pos, t, scripted);
+                // Only bodies that walk swim: players and characters.
+                let walks = e.player.is_some() || e.size.is_some();
+                let water = walks.then(|| self.client.core.water_at(pos, e.size.map(|s| s[1])));
+                let water = water.map_or(Default::default(), |(wet, under, bed)| (voxel_anim::Water::of(wet, under), bed));
+                let (local, events) = self.animators.pose(e.id, &rig, pos, t, scripted, water);
                 let local = self.animators.hold(e.id, 0, held(e, t), local);
                 out.insert(e.id, events);
                 (rig, local)

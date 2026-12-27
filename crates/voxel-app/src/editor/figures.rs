@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::DVec3;
-use voxel_anim::{Animator, ClipEvent, LocalPose, Motion, Passed, Playing, Rig};
+use voxel_anim::{Animator, ClipEvent, LocalPose, Motion, Passed, Playing, Rig, Water};
 use voxel_api::session::act::{Actor, Cast, act};
 use voxel_render::ObjectInstance;
 
@@ -139,8 +139,17 @@ impl Animators {
     /// The pose of entity `id` at game time `t`: the clip a script started
     /// (`scripted`), else one picked from how
     /// it moves. Also the clip events passed since the last call
-    /// ("step"), with the time of each.
-    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<Playing>) -> (LocalPose, Vec<Passed>) {
+    /// ("step"), with the time of each. `water`: how deep it is in water,
+    /// and whether it stands on the bed.
+    pub fn pose(
+        &mut self,
+        id: u32,
+        rig: &Rig,
+        pos: DVec3,
+        t: f64,
+        scripted: Option<Playing>,
+        water: (Water, bool),
+    ) -> (LocalPose, Vec<Passed>) {
         let tr = self.tracks.entry(id).or_default();
         let since = tr.last.map(|l| l.0);
         if let Some((t0, p0)) = tr.last {
@@ -166,8 +175,9 @@ impl Animators {
             None => {
                 let m = Motion {
                     speed: tr.speed,
-                    on_ground: tr.rise.abs() < 1.0,
+                    on_ground: if water.0 == Water::Out { tr.rise.abs() < 1.0 } else { water.1 },
                     rise: tr.rise,
+                    water: water.0,
                 };
                 tr.animator.go(rig, m, t);
             }
@@ -264,12 +274,12 @@ mod tests {
         let mut shown = Vec::new();
         for n in 0..60 {
             let t = 1.0 + n as f64 / 60.0;
-            let (now, _) = a.pose(7, &rig, DVec3::X * t * 1.5, t, None);
+            let (now, _) = a.pose(7, &rig, DVec3::X * t * 1.5, t, None, Default::default());
             shown.push(a.hold(7, 0, Some(drawn.moment(t)), now));
         }
         let runs: Vec<usize> = shown.chunk_by(|a, b| a == b).map(<[_]>::len).collect();
         assert_eq!(runs, [5; 12]);
-        let (now, _) = a.pose(7, &rig, DVec3::X * 3.0, 2.0, None);
+        let (now, _) = a.pose(7, &rig, DVec3::X * 3.0, 2.0, None, Default::default());
         assert_eq!(a.hold(7, 0, None, now.clone()), now);
     }
 }

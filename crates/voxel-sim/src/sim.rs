@@ -328,6 +328,8 @@ pub struct Sim {
     wet: BTreeSet<EntityId>,
     /// Characters with their eyes under it.
     under: BTreeSet<EntityId>,
+    /// Characters deep enough in it to swim.
+    swim: BTreeSet<EntityId>,
     /// Path searches going on over several ticks (`walk_to_later`).
     searches: BTreeMap<EntityId, Pending>,
     /// Events for the next tick's list (from calls between ticks).
@@ -379,6 +381,7 @@ impl Sim {
             platform_prev: BTreeMap::new(),
             wet: BTreeSet::new(),
             under: BTreeSet::new(),
+            swim: BTreeSet::new(),
             searches: BTreeMap::new(),
             later_events: Vec::new(),
             nav_budget: NAV_BUDGET,
@@ -412,16 +415,26 @@ impl Sim {
         self.under.contains(&id)
     }
 
+    /// Is a character deep enough in water (or another liquid) to swim,
+    /// after the last tick?
+    pub fn swims(&self, id: EntityId) -> bool {
+        self.swim.contains(&id)
+    }
+
     /// Tell who went into or out of liquid this tick.
     fn water_events(&mut self, w: &mut dyn VoxelWorld, events: &mut Vec<SimEvent>) {
         let mut now = BTreeSet::new();
         self.under.clear();
+        self.swim.clear();
         for e in self.entities.values() {
             let wet = match (&e.character, &e.body) {
                 (Some(c), _) => {
                     let own = own_params(e, &self.params);
                     let p = own.as_ref().unwrap_or(&self.params);
                     let wet = controller::submerged(w, p, c.pos());
+                    if wet >= controller::SWIM_DEPTH {
+                        self.swim.insert(e.id);
+                    }
                     if controller::head_under(p, wet) {
                         self.under.insert(e.id);
                     }

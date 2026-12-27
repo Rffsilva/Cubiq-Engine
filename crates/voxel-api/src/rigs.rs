@@ -20,6 +20,9 @@ use crate::limits::VOXEL;
 use crate::models;
 use crate::session::Session;
 
+/// Rigs a game plays by name: the rig as saved and as it is played.
+pub(crate) type SwimCache = std::sync::Mutex<HashMap<String, (Arc<Rig>, Arc<Rig>)>>;
+
 /// By rig, body and parts: what it was made of, and the rig.
 pub(crate) type DressedCache = Mutex<HashMap<(String, Option<String>, BTreeMap<String, String>), (Vec<Arc<Rig>>, Arc<Rig>)>>;
 
@@ -183,10 +186,33 @@ impl Session {
         Ok(Some(body))
     }
 
+    /// A rig as a game plays it: a person saved without swimming has the
+    /// built-in person's.
+    fn rig_swimming(&self, name: &str) -> ApiResult<Arc<Rig>> {
+        let own = self.rig_shared(name)?;
+        let mut kept = self.swimmers.lock().expect("rig cache");
+        if let Some((from, rig)) = kept.get(name)
+            && Arc::ptr_eq(from, &own)
+        {
+            return Ok(rig.clone());
+        }
+        let mut lent = (*own).clone();
+        let rig = if voxel_anim::human::lend_swimming(&mut lent) {
+            Arc::new(lent)
+        } else {
+            own.clone()
+        };
+        if kept.len() > 256 {
+            kept.clear();
+        }
+        kept.insert(name.to_string(), (own, rig.clone()));
+        Ok(rig)
+    }
+
     /// A rig with the body and the face `drawn` gives it; its joints, clips
     /// and part numbers stay.
     pub fn rig_drawn(&self, name: &str, drawn: Option<&Drawn>) -> ApiResult<Arc<Rig>> {
-        let base = self.rig_shared(name)?;
+        let base = self.rig_swimming(name)?;
         let Some(d) = drawn.filter(|d| d.model.is_some() || !d.parts.is_empty()) else {
             return Ok(base);
         };
@@ -429,6 +455,26 @@ mod tests {
         let (out, _, _) = one_model(&[(m, vs, DVec3::new(0.0, 1.0, 0.0), DQuat::IDENTITY)]).unwrap();
         assert!(t.elapsed().as_secs_f64() < 20.0, "{:?}", t.elapsed());
         assert!(out.voxels().iter().filter(|v| **v == 3).count() > 100_000);
+    }
+
+    /// A character saved before there was swimming swims in a game, its
+    /// file stays as it is, and `swims = false` switches it off.
+    #[test]
+    fn a_saved_person_borrows_the_strokes() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Session::new(crate::session::SessionConfig {
+            projects_root: Some(d.path().to_path_buf()),
+        });
+        s.project_create("g", None, "").unwrap();
+        let mut rig = s.rig_get("player").unwrap();
+        rig.clips.retain(|n, _| !n.contains("swim") && n != "tread_water");
+        s.rig_save("hero", &rig).unwrap();
+        let played = s.rig_drawn("hero", None).unwrap();
+        assert!(played.clips.contains_key("swim") && played.clips.contains_key("tread_water"));
+        assert!(!s.rig_get("hero").unwrap().clips.contains_key("swim"));
+        rig.swims = Some(false);
+        s.rig_save("rock", &rig).unwrap();
+        assert!(!s.rig_drawn("rock", None).unwrap().clips.contains_key("swim"));
     }
 
     /// Dev team issue #143: a rig written a moment ago is read once for a

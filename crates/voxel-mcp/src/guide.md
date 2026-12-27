@@ -803,7 +803,8 @@ a dog's gaits, a bird, a snake, an insect...).
   A move made from a loop (`base run`) that should play one time only
   says `once`. A
   clip named idle, walk, run, sprint, jump or fall is played for
-  characters by itself. A looping walk or run written in Kata knows its
+  characters by itself, and in water swim, tread_water, swim_under,
+  swim_down and swim_up. A looping walk or run written in Kata knows its
   `speed` (m/s): the engine plays it faster or slower with the character
   so that the feet do not slide, and goes over to `run` at about twice
   the walk's speed. Set `speed` on a clip you make by hand to get the
@@ -1401,7 +1402,7 @@ its own copy.
   world" for mining and building games.
 - Animation: characters are rigs, rigid voxel parts (each a prefab) on
   pivots, with keyframed clips. Every player uses the built-in "player"
-  rig, which plays idle, walk, run, jump and fall by itself. Start a new
+  rig, which plays idle, walk, run, jump, fall and swimming by itself. Start a new
   character with `rig_get` on "player", change parts (make finer models in
   the model workshop), `rig_save` it, and add clips with `motion_write`
   (Kata, above; it says what the movement looks like) or key by key with
@@ -1753,6 +1754,14 @@ animals and loot as players come near.
   turns diving off, and `game.set_keys{dive = "X"}` moves the key. There
   is no drowning by itself: count the seconds `game.motion(p).under_water`
   is true and use `game.damage` (example in the scripting guide).
+- Characters swim by themselves to look at: front crawl at the surface
+  (clip `swim`), `tread_water` in one place, and breaststroke under water
+  (`swim_under`, heading down `swim_down`, up `swim_up`). A saved rig with
+  the joints of "human" or "player" and none of these clips borrows them.
+  Write your own with `motion_write` (rig, one of these names; the hips
+  stay about 1 m above the feet, the surface is about 1.3 m above them):
+  a rig with any of them uses only its own. `rig_save` with `"swims":
+  false` switches swimming off for a rig: it falls, as in the air.
 - Bots dive too: `play_step` `{"bot": "ana", "toward": [12, -6, 3]}` with
   a point in water swims down to it, `"dive": true` holds the button, and
   `move` with a `pitch` below -30 swims down at that angle. Answers say
