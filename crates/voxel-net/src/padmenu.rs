@@ -77,10 +77,8 @@ impl ClientCore {
         let Some(g) = &l.glass else {
             let placed = l.place(1920.0, 1080.0, &self.ui_values());
             self.pad_at.focus = voxel_ui::steer(&placed, self.pad_at.focus.as_deref(), f.way);
-            if back {
-                if placed.iter().any(|e| e.id == "close" && e.kind == voxel_ui::Kind::Button) {
-                    self.ui_click("close", false, false);
-                }
+            if back && placed.iter().any(|e| e.id == "close" && e.kind == voxel_ui::Kind::Button) {
+                self.ui_click("close", false, false);
             }
             if let Some(id) = self.pad_at.focus.clone().filter(|_| other || f.pressed("menu_select")) {
                 self.ui_click(&id, other, false);
