@@ -59,8 +59,9 @@ pub struct Press {
     pub button: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub text: String,
-    /// "answered", "nothing" (nothing the player could see or hear) or
-    /// "error".
+    /// "answered", "only a sound" (it clicked and nothing on the screen
+    /// changed: often a dead button), "nothing" (nothing the player could
+    /// see or hear) or "error".
     pub result: String,
     /// What happened: values, buttons and screen that changed, messages,
     /// sounds.
@@ -76,11 +77,22 @@ pub struct PlayPressed {
     /// Script errors while it read, before any press was made.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors_while_reading: Vec<String>,
-    /// Errors first, then the buttons that did nothing, then the rest.
+    /// Errors first, then the buttons that did nothing, then those that
+    /// only made a sound, then the rest.
     pub presses: Vec<Press>,
     /// Buttons seen and never pressed ("screen: button").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not_pressed: Vec<String>,
+}
+
+/// Whether a button reads like the way out: pressed last, so that the rest
+/// of the screen is tried before it goes away.
+fn leaves(id: &str, text: &str) -> bool {
+    const OUT: [&str; 10] = [
+        "close", "leave", "quit", "exit", "back", "cancel", "done", "resume", "continue", "x",
+    ];
+    let word = |s: &str| OUT.contains(&s.trim().to_lowercase().as_str());
+    word(id) || word(text)
 }
 
 /// What a player sees of the screens.
@@ -136,6 +148,11 @@ impl PlaySession {
         let mut presses: Vec<Press> = Vec::new();
         let mut reading = Vec::new();
         let mut why = "every button it was shown is pressed".to_string();
+        // Buttons pressed that may be tabs (they changed the buttons, or did
+        // nothing because their page was already open), and those tried since
+        // the last new button to get hidden buttons back.
+        let mut tabs: Vec<(String, String)> = Vec::new();
+        let mut retried: HashSet<(String, String)> = HashSet::new();
         // Screens opened again without a new button: enough is enough.
         let mut reopened = 0;
         loop {
@@ -163,7 +180,27 @@ impl PlaySession {
             let next = before
                 .buttons
                 .iter()
-                .find(|(id, _)| !a.skip.contains(id) && !done.contains(&(screen.clone(), id.clone())));
+                .filter(|(id, _)| !a.skip.contains(id) && !done.contains(&(screen.clone(), id.clone())))
+                .min_by_key(|(id, text)| leaves(id, text));
+            // Buttons of this screen on another of its pages: turn back to it
+            // before the way out is pressed.
+            let hidden = known
+                .iter()
+                .any(|k| k.0 == screen && !done.contains(k) && !a.skip.contains(&k.1) && !before.buttons.iter().any(|b| b.0 == k.1));
+            if hidden && next.is_none_or(|(id, text)| leaves(id, text)) {
+                let back = tabs
+                    .iter()
+                    .find(|t| t.0 == screen && !retried.contains(*t) && before.buttons.iter().any(|b| b.0 == t.1));
+                if let Some(t) = back.cloned() {
+                    let input = BotInput {
+                        click: Some(t.1.clone()),
+                        ..Default::default()
+                    };
+                    retried.insert(t);
+                    reading.extend(errors(step(self, ANSWER_TICKS, input)?.log));
+                    continue;
+                }
+            }
             let Some((id, text)) = next else {
                 let left = known.iter().any(|k| !done.contains(k) && !a.skip.contains(&k.1));
                 match &a.open {
@@ -191,6 +228,7 @@ impl PlaySession {
                 }
             };
             reopened = 0;
+            retried.clear();
             done.insert((screen.clone(), id.clone()));
             let r = step(
                 self,
@@ -233,21 +271,27 @@ impl PlaySession {
                     .take(3)
                     .map(|m| format!("message \"{}\"", m.text)),
             );
+            let seen_something = !happened.is_empty();
             let mut heard: Vec<&str> = r.sounds.iter().map(|s| s.name.as_str()).collect();
             heard.dedup();
             if !heard.is_empty() {
                 heard.truncate(3);
                 happened.push(format!("sound {}", heard.join(", ")));
             }
+            let turned = happened.iter().any(|h| h == "other buttons");
+            if after.screen == before.screen && (turned || !seen_something) {
+                tabs.push((screen.clone(), id.clone()));
+            }
             let errors = errors(r.log);
             presses.push(Press {
                 screen,
                 button: id.clone(),
                 text: text.clone(),
-                result: match (errors.is_empty(), happened.is_empty()) {
-                    (false, _) => "error",
-                    (true, true) => "nothing",
-                    (true, false) => "answered",
+                result: match (errors.is_empty(), happened.is_empty(), seen_something) {
+                    (false, ..) => "error",
+                    (true, true, _) => "nothing",
+                    (true, false, false) => "only a sound",
+                    (true, false, true) => "answered",
                 }
                 .into(),
                 happened,
@@ -255,16 +299,17 @@ impl PlaySession {
             });
         }
         let count = |what: &str| presses.iter().filter(|p| p.result == what).count();
-        let (bad, idle) = (count("error"), count("nothing"));
+        let (bad, idle, clicks) = (count("error"), count("nothing"), count("only a sound"));
         let summary = format!(
-            "{} buttons pressed, {} s of reading before each: {bad} with script errors, {idle} with no answer a player could see or hear; {why}",
+            "{} buttons pressed, {} s of reading before each: {bad} with script errors, {idle} with no answer a player could see or hear, {clicks} with only a sound; {why}",
             presses.len(),
             a.wait_s
         );
         presses.sort_by_key(|p| match p.result.as_str() {
             "error" => 0,
             "nothing" => 1,
-            _ => 2,
+            "only a sound" => 2,
+            _ => 3,
         });
         reading.dedup();
         reading.truncate(10);
@@ -284,7 +329,7 @@ impl PlaySession {
 #[tool_router(router = press_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Press every button of the screens a bot is shown in the running test game, one after the other at a person's pace (it reads `wait_s` seconds before each, 2 by default), following them from screen to screen, and say what each did: script errors, no answer at all, or what changed. Do this once for every screen of a game: a bot that clicks at once misses what breaks a second later (a clock that overwrites a variable, a button that goes dead), and a person never does. `open` brings the screen back when a press closes it; `skip` leaves buttons alone. It really buys, sells and starts things, so give the player money first (play_eval), and test the real way through separately. Examples: {} on the screen open now; {\"open\": {\"act\": \"interact\"}} at a shop; {\"open\": {\"act\": \"menu\"}, \"skip\": [\"quit\"]}."
+        description = "Press every button of the screens a bot is shown in the running test game, one after the other at a person's pace (it reads `wait_s` seconds before each, 2 by default), following them from screen to screen, and say what each did: script errors, no answer at all, only a sound (the screen looks the same: often a dead button), or what changed. The way out (close, leave, back) comes last, and pages behind tabs are visited. Do this once for every screen of a game: a bot that clicks at once misses what breaks a second later (a clock that overwrites a variable, a button that goes dead), and a person never does. `open` brings the screen back when a press closes it; `skip` leaves buttons alone. It really buys, sells and starts things, so give the player money first (play_eval), and test the real way through separately. Examples: {} on the screen open now; {\"open\": {\"act\": \"interact\"}} at a shop; {\"open\": {\"act\": \"menu\"}, \"skip\": [\"quit\"]}."
     )]
     async fn play_press(&self, ct: CancellationToken, Parameters(a): Parameters<PlayPressArgs>) -> Result<Json<PlayPressed>, ToolError> {
         self.with_play(ct, move |p, c| p.press_all(&a, c))

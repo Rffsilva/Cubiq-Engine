@@ -133,7 +133,7 @@ over between calls, so use a saved play test (`play_test_run`) or
   may change them (`gold = 500`) and may call the script's functions, so
   you can go straight to wave 9 or a nearly lost game to test it.
 - `play_press`: presses every button of the screens a bot is shown at a
-  person's pace and lists those that fail or do nothing.
+  person's pace and lists those that fail, do nothing or only click.
 - `play_profile`: where script time goes in the running test game, per
   script and handler.
 - Nothing is reserved: `game.set_keys` changes the key of every control
@@ -3274,8 +3274,9 @@ what breaks between the pieces. Then:
 
 - `play_press` on every screen (`{"open": {"act": "interact"}}` at a
   shop, `{"open": {"act": "menu"}}` for the menu): it reads two seconds
-  before each press, as people do, and lists buttons that fail or do
-  nothing. A bot that clicks in the same moment a screen opens does not
+  before each press, as people do, and lists buttons that fail, do
+  nothing or only make a sound. Look at each of those: many are fine (the
+  page is already open), one may be a shop that no longer sells. A bot that clicks in the same moment a screen opens does not
   notice a button that goes dead a second later.
 - No line starting with ERROR in `play_events` after all of it.
 - Use each field of a table for one thing. A game where `s.at` was the
