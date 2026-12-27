@@ -749,6 +749,25 @@ async fn goal_level(c: &RunningService<RoleClient, ()>, goal: [f64; 3]) {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn game_check_sends_one_bot_into_a_game_for_one() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [0.0, 0.0, 12.0]).await;
+    ok(
+        &c,
+        "script_write",
+        json!({"name": "alone", "source": "game.set_limits{players = 1}\n"}),
+    )
+    .await;
+    let r = ok(&c, "game_check", json!({"time_limit_s": 30})).await;
+    assert_eq!(r["passed"], true, "{r:#}");
+    assert_eq!(r["players"].as_array().unwrap().len(), 1, "{r}");
+    // Who asks for two is told why that does not work.
+    let r = ok(&c, "game_check", json!({"time_limit_s": 30, "players": 2})).await;
+    assert_eq!(r["passed"], false, "{r:#}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn game_check_passes_a_beatable_level() {
     let d = tempfile::tempdir().unwrap();

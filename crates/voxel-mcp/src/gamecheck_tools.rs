@@ -29,7 +29,8 @@ pub struct GameCheckArgs {
     /// World to check (default: the open world).
     #[serde(default)]
     pub world: Option<String>,
-    /// Bot players, 1 to 8 (default 2), named p1, p2, ...
+    /// Bot players, 1 to 8 (default 2, or as many as the game lets in),
+    /// named p1, p2, ...
     #[serde(default)]
     pub players: Option<usize>,
     /// Names of the triggers or entities players must reach. Default:
@@ -159,6 +160,12 @@ pub(crate) fn saved_check(root: &std::path::Path, world: &str) -> ApiResult<Opti
     }
 }
 
+/// How many players a game lets in, from the refusal of one too many.
+fn full_at(message: &str) -> Option<usize> {
+    let (_, rest) = message.split_once("the server is full (")?;
+    rest.split(' ').next()?.parse().ok()
+}
+
 fn plan_from(a: &GameCheckArgs) -> ApiResult<CheckPlan> {
     let n = a.players.unwrap_or(2);
     if !(1..=8).contains(&n) {
@@ -277,7 +284,7 @@ impl VoxelServer {
             a.run |= saved.run;
             used_saved = true;
         }
-        let plan = plan_from(&a)?;
+        let mut plan = plan_from(&a)?;
         let test_path = match &a.save_as {
             Some(n) => {
                 let root = self.session_call(|s| s.project_root()).await?;
@@ -294,7 +301,16 @@ impl VoxelServer {
             Some(w) => w.clone(),
             None => self.session_call(|s| s.world_name()).await?,
         };
-        let session = match self.start_play(Some(world_name.clone()), plan.bots.clone()).await {
+        let mut started = self.start_play(Some(world_name.clone()), plan.bots.clone()).await;
+        // Nobody asked for two players: a game made for one gets one.
+        if a.players.is_none()
+            && let Err(e) = &started
+            && let Some(room) = full_at(&e.message).filter(|n| (1..plan.bots.len()).contains(n))
+        {
+            plan.bots.truncate(room);
+            started = self.start_play(Some(world_name.clone()), plan.bots.clone()).await;
+        }
+        let session = match started {
             Ok(s) => s,
             Err(e) if e.code == ErrorCode::InvalidArgument || e.code == ErrorCode::NotFound => return Err(e),
             Err(e) => return Ok(gamecheck::not_started(&world_name, &e)),

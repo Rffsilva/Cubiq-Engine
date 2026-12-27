@@ -23,6 +23,7 @@ use crate::limits::VOXEL;
 use crate::materials::MaterialRef;
 use crate::ops::StoredOp;
 use crate::query::Sampler;
+use crate::sculpt::{AIR_ABOVE, air_above};
 use crate::session::Session;
 
 /// Most control points in one spline.
@@ -975,6 +976,8 @@ fn spline_tile(
             if c_hi < 0 {
                 return Ok(None);
             }
+            c_hi = (c_hi + AIR_ABOVE).min(sy - 1);
+            air_above(&mut out, IVec3::new(sx, sy, sz), |v| block[idx(v.x, v.y, v.z)] == 0);
             // Keep only the layers that changed.
             let ny = c_hi - c_lo + 1;
             let mut trimmed = Vec::with_capacity((sx * ny * sz) as usize);

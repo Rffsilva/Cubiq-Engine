@@ -244,6 +244,9 @@ pub struct PlacesSet {
     pub check: Option<PlacesCheck>,
 }
 
+/// Places of one name nearer than this are told, metres.
+const SAME_NAME_M: f64 = 1500.0;
+
 fn p2(at: [f64; 2]) -> [f32; 2] {
     at.map(|v| v as f32)
 }
@@ -592,6 +595,25 @@ impl Session {
                 }
             }
             out.sites.insert(rule.kind.clone(), k);
+        }
+        // Two places of one name near each other: nobody can tell which one
+        // a sign or a promise means.
+        let mut near = 0;
+        let mut twice: Option<(&Arc<Site>, &Arc<Site>)> = None;
+        for (i, s) in sites.iter().enumerate() {
+            let same = |o: &&Arc<Site>| !s.name.is_empty() && o.name == s.name && dist(o.at, s.at) < SAME_NAME_M;
+            if let Some(o) = sites[..i].iter().find(same) {
+                near += 1;
+                twice.get_or_insert((o, s));
+            }
+        }
+        if let Some((a, b)) = twice {
+            out.notes.push(format!(
+                "{near} sites share a name with another less than {SAME_NAME_M:.0} m away, e.g. {} and {}, both '{}': give `names` more words, or a list more, or add the biome or a number in the script",
+                p.id_text(a.id),
+                p.id_text(b.id),
+                a.name
+            ));
         }
         for ((kind, tag), n) in missing {
             let all = out.sites[&kind].count;

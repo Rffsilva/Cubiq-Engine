@@ -104,6 +104,8 @@ async fn a_trading_land_from_rules_costs_no_edits() {
 
     // Where players start and 15 km away: the rules hold.
     let near = ok(&mut c, "places_check", json!({})).await;
+    // Nine names for some hundred villages: it says that they repeat.
+    assert!(near["notes"].to_string().contains("share a name"), "{near:#}");
     let far = ok(&mut c, "places_check", json!({"at": [12000, -9000], "radius_m": 1000})).await;
     for k in [&near, &far] {
         assert_eq!(k["world_edits"], 0, "{k}");

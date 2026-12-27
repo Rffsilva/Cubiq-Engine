@@ -2668,7 +2668,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let mut r = Err(voxel_api::ApiError::internal("not run"));
             untimed(&mut || r = a.session.voxel_get(&[p.to_array()]));
             let s = r.map_err(|e| rt_err(format!("game.voxel: {}", e.message)))?;
-            Ok(s.into_iter().next().filter(|s| s.solid).map(|s| s.material_name))
+            Ok(s.into_iter().next().filter(|s| s.solid || s.liquid).map(|s| s.material_name))
         })?,
     )?;
     set(

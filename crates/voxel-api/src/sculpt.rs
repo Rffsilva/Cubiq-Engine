@@ -376,6 +376,39 @@ fn densify(path: &[Vec3m], step: f64) -> Vec<Vec3m> {
     out
 }
 
+/// Voxels of air a stamp of changed ground keeps above it.
+pub(crate) const AIR_ABOVE: i32 = 4;
+
+/// Write down the air just above what a stamp changes. A stamp holds only
+/// its changes, and far away ground is made of bigger voxels that round up:
+/// their centre lies up to a quarter voxel above the surface, where the
+/// stamp would say nothing and the ground from before would show through,
+/// as strips of grass across a road. `air` tells what was air, by the
+/// voxel's place in the stamp.
+pub(crate) fn air_above(out: &mut [u16], size: IVec3, air: impl Fn(IVec3) -> bool) {
+    let idx = |x: i32, y: i32, z: i32| (x + size.x * (y + size.y * z)) as usize;
+    for z in 0..size.z {
+        for x in 0..size.x {
+            // From the top, so that air written here is not taken for a
+            // change of the stamp's own.
+            for y in (0..size.y).rev() {
+                if out[idx(x, y, z)] == MODEL_KEEP {
+                    continue;
+                }
+                for up in y + 1..=(y + AIR_ABOVE).min(size.y - 1) {
+                    let i = idx(x, up, z);
+                    if out[i] == MODEL_KEEP {
+                        if !air(IVec3::new(x, up, z)) {
+                            break;
+                        }
+                        out[i] = 0;
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Session {
     /// Bake a stroke against the open world into a stamp of the changed
     /// voxels. `None` when the brush changes nothing.
@@ -459,6 +492,7 @@ impl Session {
         if cmax.x < 0 {
             return Ok(None);
         }
+        cmax.y = (cmax.y + AIR_ABOVE).min(size.y - 1);
         let csize = cmax - cmin + IVec3::ONE;
         let mut out = Vec::with_capacity((csize.x * csize.y * csize.z) as usize);
         for z in cmin.z..=cmax.z {
@@ -476,6 +510,9 @@ impl Session {
                 }
             }
         }
+        air_above(&mut out, csize, |v| {
+            before[block.idx(v.x + cmin.x, v.y + cmin.y, v.z + cmin.z)] == 0
+        });
         let model = VoxelModel::new(csize, out).ok_or_else(|| ApiError::internal("sculpt block out of model limits"))?;
         let (hash, _) = self.models.put(model)?;
         Ok(Some(StoredOp::Stamp {

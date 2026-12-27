@@ -296,3 +296,15 @@ fn widths_follow_values_and_squeezed_words_are_told() {
     );
     assert!(!said.iter().any(|s| s.contains("only a picture")), "{said:#?}");
 }
+
+#[test]
+fn a_colour_on_an_icon_beats_the_looks_colour_for_icons() {
+    // In this look icons are drawn in a colour of their own.
+    let drawn = |how: &str| {
+        let g = read(&format!("glass a \"a star\"\nlook blocks\npage main\n  icon star size=70 {how}\n"));
+        let mut s = Stage::new(fonts());
+        format!("{:?}", s.draw(&g, &g.preview, &View::still(1920.0, 1080.0)))
+    };
+    assert_eq!(drawn("color=#00ff00"), drawn("icon_color=#00ff00"));
+    assert_ne!(drawn("color=#00ff00"), drawn(""));
+}
