@@ -166,7 +166,9 @@ impl Screen {
 
     /// Wait until picture `i` is on the screen.
     fn wait_for(&mut self, i: usize, eng: &mut Engine) {
+        let asked = Instant::now();
         loop {
+            assert!(asked.elapsed().as_secs() < 30, "the GPU has not finished a frame for 30 seconds");
             self.collect(eng);
             let now = self.start.elapsed().as_secs_f64();
             let left = match self.shown.get(i) {

@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::gpu::GpuContext;
+
 /// A frame the GPU has finished.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Finished {
@@ -89,17 +91,20 @@ impl FrameClock {
     }
 
     /// Submit the last orders of this frame, and note when they are done.
-    pub fn close(&mut self, queue: &wgpu::Queue, mut enc: wgpu::CommandEncoder) -> Option<wgpu::SubmissionIndex> {
+    pub fn close(&mut self, ctx: &GpuContext, enc: wgpu::CommandEncoder) -> Option<wgpu::SubmissionIndex> {
         let frame = self.frame;
         self.frame += 1;
         let state = self.state.clone();
         let done = move || state.lock().unwrap().done(frame, Instant::now());
         if self.exact {
-            on_completed(&mut enc, done);
-            queue.submit([enc.finish()])
+            // Orders of its own behind the frame's: wgpu does not let one
+            // encoder be used through itself and through Metal.
+            let mut after = ctx.device.create_command_encoder(&Default::default());
+            on_completed(&mut after, done);
+            ctx.queue.submit([enc.finish(), after.finish()])
         } else {
-            let index = queue.submit([enc.finish()]);
-            queue.on_submitted_work_done(done);
+            let index = ctx.queue.submit([enc.finish()]);
+            ctx.queue.on_submitted_work_done(done);
             index
         }
     }

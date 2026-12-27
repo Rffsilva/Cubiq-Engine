@@ -896,7 +896,7 @@ impl Renderer {
         let index = if self.more_orders {
             self.ctx.queue.submit([enc.finish()])
         } else {
-            self.clock.close(&self.ctx.queue, enc)
+            self.clock.close(&self.ctx, enc)
         };
         self.timers.after_submit();
         if let Some(s) = &mut self.strands {
