@@ -54,7 +54,8 @@ pub struct BotInput {
     pub r#move: Option<[f64; 2]>,
     /// Walk to this point (metres); the bot stops when it gets there.
     /// Steering is straight-line: walls are not avoided (`go_to` of
-    /// play_turn and play_do walks round them).
+    /// play_turn and play_do walks round them). A point in water is swum
+    /// to, down to its depth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toward: Option<[f64; 3]>,
     /// Facing, degrees (0 = +x, 90 = +z). Default: the walking direction.
@@ -69,6 +70,11 @@ pub struct BotInput {
     /// Hold run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run: bool,
+    /// Hold the dive button: swim down. Swimming with `move` and a
+    /// `pitch` below -30 dives too, and `toward` a point in water swims to
+    /// its depth by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dive: bool,
     /// Hold the primary action button (left mouse) down for the whole
     /// step, as a player mining by holding the button; scripts see it with
     /// game.held(player, "primary"). Combine with `act: "primary"` for the
@@ -501,6 +507,9 @@ pub struct BotState {
     /// In water (at least knee deep): it swims, and holding jump swims up.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_water: bool,
+    /// Its eyes are under water too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub under_water: bool,
     /// Where the bot's own client predicted it.
     pub predicted: [f64; 3],
     /// Times the server corrected the bot's prediction.
@@ -962,7 +971,7 @@ impl Bot {
         let own = f.held.iter().filter(|n| self.client.first_person.made_control(n)).cloned();
         self.client.hold_controls(&own.collect());
         out.dir_xz = f.dir_xz(out.yaw_deg);
-        (out.jump, out.run) = (f.held("jump"), f.held("run"));
+        (out.jump, out.run, out.dive) = (f.held("jump"), f.held("run"), f.held("dive"));
         (out.primary, out.secondary) = (f.held("primary"), f.held("secondary"));
         out
     }
@@ -1642,8 +1651,9 @@ impl PlaySession {
             let aim = self.aim_dir(b, inp.aim, inp.aim_at, &f)?;
             if let Some(p) = &inp.pad {
                 p.check(&f, spec.ticks)?;
-                if inp.r#move.is_some() || inp.toward.is_some() || inp.jump || inp.run || inp.hold_primary || inp.hold_secondary {
-                    let what = "a bot with a controller moves by it alone: leave out move, toward, jump, run and hold_*";
+                if inp.r#move.is_some() || inp.toward.is_some() || inp.jump || inp.run || inp.dive || inp.hold_primary || inp.hold_secondary
+                {
+                    let what = "a bot with a controller moves by it alone: leave out move, toward, jump, run, dive and hold_*";
                     return Err(ApiError::invalid(format!("{f}.pad"), what)
                         .with_hint("{\"left\": [0, 1]} walks forward, {\"hold\": [\"A\"]} jumps"));
                 }
@@ -1818,6 +1828,11 @@ impl PlaySession {
                 }
             }
         }
+        // Bots sent to a point in water swim to its depth.
+        let wet_goal: Vec<bool> = plan
+            .iter()
+            .map(|p| p.as_ref().and_then(|p| p.toward).is_some_and(|t| self.liquid_at(t)))
+            .collect();
         let first_event = self.events.lock().unwrap().len();
         let first_message = self.messages.len();
         let first_sound = self.sounds.len();
@@ -1836,7 +1851,7 @@ impl PlaySession {
         while ran < spec.ticks {
             cancel.check()?;
             self.now += DT;
-            for (b, p) in self.bots.iter_mut().zip(&plan) {
+            for (i, (b, p)) in self.bots.iter_mut().zip(&plan).enumerate() {
                 let pad = p.as_ref().and_then(|p| p.pad.as_ref());
                 let c = if let Some(pad) = pad {
                     b.client.plays_with(pad.kind.unwrap_or(voxel_net::pad::Device::Xbox));
@@ -1846,7 +1861,8 @@ impl PlaySession {
                     if ran == 0 && b.pad.holds() {
                         b.play_pad(&Default::default(), None, false);
                     }
-                    controls(&b.client, p.as_ref(), &mut b.arrived)
+                    let swims = wet_goal[i] && self.core.sim.in_water(voxel_sim::EntityId(b.client.entity));
+                    controls(&b.client, p.as_ref(), &mut b.arrived, swims)
                 };
                 b.holds_primary = c.primary;
                 b.client.update(DT, c);
@@ -2256,6 +2272,15 @@ impl PlaySession {
         })
     }
 
+    /// Is this point in water or another liquid?
+    fn liquid_at(&self, p: [f64; 3]) -> bool {
+        use voxel_sim::VoxelWorld;
+        self.core.session.sim_world().is_ok_and(|mut w| {
+            let v = DVec3::from_array(p) / w.voxel_size();
+            w.liquid(v.floor().as_ivec3())
+        })
+    }
+
     pub fn bot_states(&self) -> Vec<BotState> {
         self.bots
             .iter()
@@ -2269,6 +2294,7 @@ impl PlaySession {
                     vel: ch.vel,
                     on_ground: ch.on_ground,
                     in_water: self.core.sim.in_water(voxel_sim::EntityId(b.client.entity)),
+                    under_water: self.core.sim.under_water(voxel_sim::EntityId(b.client.entity)),
                     predicted: b.client.predicted.pos,
                     corrections: b.client.stats.corrections,
                     hud: b.client.hud.clone(),
@@ -3017,13 +3043,14 @@ fn pedals(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool, yaw: f64, sp
     out.yaw_deg = p.yaw.unwrap_or(yaw);
     out.pitch_deg = p.pitch.unwrap_or(0.0);
     out.dir_xz = to.as_walk(out.yaw_deg);
-    (out.jump, out.run) = (p.jump, p.run);
+    (out.jump, out.run, out.dive) = (p.jump, p.run, p.dive);
     (out.primary, out.secondary) = (p.hold_primary, p.hold_secondary);
     out
 }
 
-/// The controls for one bot this tick.
-fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool) -> Controls {
+/// The controls for one bot this tick. `swims`: it is in water and so is
+/// the point it goes `toward`, which it then reaches in depth too.
+fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool, swims: bool) -> Controls {
     if let Some((yaw, speed)) = c.driving() {
         return pedals(c, p, arrived, yaw, speed);
     }
@@ -3036,6 +3063,7 @@ fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool) -> Control
         };
     };
     let mut dir = DVec2::ZERO;
+    let (mut up, mut down, mut slope) = (false, false, 0.0);
     if let Some(m) = p.r#move {
         dir = DVec2::from_array(m);
         if dir.length() > 1.0 {
@@ -3045,10 +3073,22 @@ fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool) -> Control
     if let Some(t) = p.toward {
         let here = c.feet();
         let d = DVec2::new(t[0] - here.x, t[2] - here.z);
-        if *arrived || d.length() <= ARRIVE_M {
+        // How far the point is above or below the body.
+        let depth = if swims && c.params.dive_speed > 0.0 {
+            t[1] - t[1].clamp(here.y, here.y + c.params.height)
+        } else {
+            0.0
+        };
+        let there = d.length() <= ARRIVE_M;
+        if *arrived || there && depth.abs() <= ARRIVE_M {
             *arrived = true;
+        } else if there {
+            (up, down) = (depth > 0.0, depth < 0.0);
         } else {
             dir = d.normalize();
+            if depth != 0.0 {
+                slope = depth.atan2(d.length()).to_degrees();
+            }
         }
     }
     let walk_yaw = if dir.length() > 1e-6 {
@@ -3059,9 +3099,10 @@ fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool) -> Control
     Controls {
         dir_xz: dir.to_array(),
         yaw_deg: p.yaw.unwrap_or(walk_yaw),
-        pitch_deg: p.pitch.unwrap_or(0.0),
-        jump: p.jump,
+        pitch_deg: p.pitch.unwrap_or(slope),
+        jump: p.jump || up,
         run: p.run,
+        dive: p.dive || down,
         primary: p.hold_primary,
         secondary: p.hold_secondary,
     }

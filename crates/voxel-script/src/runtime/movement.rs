@@ -24,7 +24,7 @@ pub const MAX_JUMP_M: f64 = 20.0;
 /// Fastest walking or running speed scripts may set, m/s.
 pub const MAX_SPEED: f64 = 60.0;
 /// Settings `game.set_movement` takes.
-const MOVEMENT_KEYS: [&str; 12] = [
+const MOVEMENT_KEYS: [&str; 18] = [
     "jump",
     "walk",
     "run",
@@ -36,6 +36,12 @@ const MOVEMENT_KEYS: [&str; 12] = [
     "air_accel",
     "drag",
     "max_fall",
+    "swim",
+    "swim_up",
+    "dive",
+    "dive_angle",
+    "rise",
+    "buoyancy",
     "scale",
 ];
 /// Settings `game.movement_effect` takes.
@@ -154,7 +160,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 let (k, _) = pair?;
                 if !MOVEMENT_KEYS.contains(&k.as_str()) {
                     return Err(rt_err(format!(
-                        "{W}: unknown setting '{k}'; settings are jump (metres), walk and run (m/s), gravity (m/s²), step, height, width and eye_height (metres), scale (times the usual size, one entity), air_accel (m/s²), drag (per second) and max_fall (m/s)"
+                        "{W}: unknown setting '{k}'; settings are jump (metres), walk and run (m/s), gravity (m/s²), step, height, width and eye_height (metres), scale (times the usual size, one entity), air_accel (m/s²), drag (per second), max_fall (m/s), and in water swim, swim_up, dive and rise (m/s; dive = 0: no diving), dive_angle (degrees) and buoyancy (times gravity)"
                     )));
                 }
             }
@@ -173,6 +179,12 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 air_accel: num("air_accel", 0.0, 500.0)?,
                 air_drag: num("drag", 0.0, 60.0)?,
                 max_fall: num("max_fall", 0.1, 200.0)?,
+                swim: num("swim", 0.0, MAX_SPEED)?,
+                swim_up: num("swim_up", 0.0, MAX_SPEED)?,
+                dive: num("dive", 0.0, MAX_SPEED)?,
+                rise: num("rise", 0.0, MAX_SPEED)?,
+                dive_angle: num("dive_angle", 0.0, 90.0)?,
+                buoyancy: num("buoyancy", 0.0, 10.0)?,
                 motion: None,
             };
             // A bigger or smaller body: its box and eyes grow with it
@@ -302,6 +314,12 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             t.raw_set("air_accel", p.air_accel)?;
             t.raw_set("drag", p.air_drag)?;
             t.raw_set("max_fall", p.max_fall_speed)?;
+            t.raw_set("swim", p.swim_speed)?;
+            t.raw_set("swim_up", p.swim_up_speed)?;
+            t.raw_set("dive", p.dive_speed)?;
+            t.raw_set("rise", p.rise_speed)?;
+            t.raw_set("dive_angle", p.dive_angle)?;
+            t.raw_set("buoyancy", p.buoyancy)?;
             if let Some(id) = id {
                 let e = a.sim.entities.get(&EntityId(id));
                 t.raw_set("scale", e.and_then(|e| e.scale).unwrap_or(1.0))?;
@@ -366,12 +384,15 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             t.raw_set("touching_wall", c.wall)?;
             let p = a.sim.params_of(EntityId(id));
             let feet = c.pos();
-            t.raw_set("in_water", voxel_sim::controller::submerged(&mut *a.world, &p, feet) > 0.0)?;
+            let wet = voxel_sim::controller::submerged(&mut *a.world, &p, feet);
+            t.raw_set("in_water", wet > 0.0)?;
+            t.raw_set("under_water", voxel_sim::controller::head_under(&p, wet))?;
             if let Some(i) = a.sim.input_of(EntityId(id)) {
                 let w = i.wish();
                 t.raw_set("walking", pos_table(lua, [w.x, 0.0, w.z])?)?;
                 t.raw_set("running", i.run())?;
                 t.raw_set("jumping", i.jump())?;
+                t.raw_set("diving", i.dive())?;
             }
             let m = p.motion;
             t.raw_set(
@@ -394,11 +415,19 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "held",
         scope.create_function(move |_, (player, which): (u32, String)| {
+            // A game may have a "dive" control of its own.
+            let own_dive = || {
+                let a = ac.borrow();
+                a.clients
+                    .values()
+                    .any(|c| c.entity == EntityId(player) && c.first_person.made_control("dive"))
+            };
             let bit = match which.as_str() {
                 "primary" => Input::PRIMARY,
                 "secondary" => Input::SECONDARY,
                 "jump" => Input::JUMP,
                 "run" => Input::RUN,
+                "dive" if !own_dive() => Input::DIVE,
                 _ => {
                     let a = ac.borrow();
                     let Some(slot) = a.clients.values().find(|c| c.entity == EntityId(player)) else {
@@ -406,7 +435,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     };
                     if !slot.first_person.made_control(&which) {
                         return Err(rt_err(format!(
-                            "game.held: '{which}' is not a button that can be held; use \"primary\" (left mouse), \"secondary\" (right mouse), \"jump\", \"run\" or a control the game made with game.set_keys{{controls = ...}}"
+                            "game.held: '{which}' is not a button that can be held; use \"primary\" (left mouse), \"secondary\" (right mouse), \"jump\", \"run\", \"dive\" or a control the game made with game.set_keys{{controls = ...}}"
                         )));
                     }
                     return Ok(slot.held.contains(&which));

@@ -54,6 +54,7 @@ pub const CONTROLS: &[(&str, &[&str], &str)] = &[
     ("right", &[], "walk right"),
     ("jump", &["A"], "jump (held)"),
     ("run", &["LS"], "run: one press runs until the stick is let go (run_toggle)"),
+    ("dive", &["RS"], "swim down (held; swimming forward looking down dives too)"),
     ("primary", &["RT"], "attack, use or mine (\"primary\" action, held for mining)"),
     ("secondary", &["LT"], "the \"secondary\" action, held too"),
     ("interact", &["X"], "talk, open, pick up (\"interact\" action)"),
@@ -255,7 +256,13 @@ impl PadMap {
             return Vec::new();
         }
         let c = CONTROLS.iter().find(|c| c.0 == control);
-        c.map(|c| c.1.iter().map(|b| b.to_string()).collect()).unwrap_or_default()
+        let mut out: Vec<String> = c.map(|c| c.1.iter().map(|b| b.to_string()).collect()).unwrap_or_default();
+        if control == "dive" {
+            // A button the game uses for something else is the game's.
+            let taken = |b: &String| self.own.values().chain(self.bind.values()).any(|u| u.contains(b));
+            out.retain(|b| !taken(b));
+        }
+        out
     }
 
     /// Set a control's buttons (names checked). An empty list: no button.
@@ -275,7 +282,7 @@ impl PadMap {
     /// Give a control of the game's own its buttons.
     pub fn set_own(&mut self, name: &str, buttons: &[String]) -> Result<(), String> {
         own_control_name(name)?;
-        if CONTROLS.iter().any(|c| c.0 == name) {
+        if name != "dive" && CONTROLS.iter().any(|c| c.0 == name) {
             return Err(format!("'{name}' is one of the engine's controls; set its buttons directly"));
         }
         if !self.own.contains_key(name) && self.own.len() >= MAX_OWN_CONTROLS {

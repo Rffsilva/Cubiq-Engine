@@ -2147,6 +2147,7 @@ impl EditorApp {
             ui.controls.dir_xz = [0.0, 0.0];
             ui.controls.jump = false;
             ui.controls.run = false;
+            ui.controls.dive = false;
         }
         let quits = ui.first_person.quits;
         let lines = game.update(dt, &mut ui);

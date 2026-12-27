@@ -1,4 +1,4 @@
-//! Character controller: walk, run, jump, fall, climb voxel steps, swim.
+//! Character controller: walk, run, jump, fall, climb voxel steps, swim, dive.
 //!
 //! One call to [`step`] is one tick for one character with one input. The
 //! server runs it for every player; a client runs it for its own player to
@@ -22,11 +22,12 @@ pub struct Input {
     pub move_x: i16,
     pub move_z: i16,
     /// Where the player looks, centidegrees (yaw 0..36000, pitch
-    /// -9000..9000); for others to see, not used by movement.
+    /// -9000..9000); for others to see, and where flying and swimming go.
     pub yaw: u16,
     pub pitch: i16,
     /// [`Input::JUMP`], [`Input::RUN`], and the action buttons held down
-    /// ([`Input::PRIMARY`], [`Input::SECONDARY`]) for scripts that ask.
+    /// ([`Input::PRIMARY`], [`Input::SECONDARY`]) for scripts that ask,
+    /// [`Input::DIVE`] and [`Input::LOOK_SWIMS`].
     pub buttons: u8,
 }
 
@@ -37,6 +38,12 @@ impl Input {
     pub const PRIMARY: u8 = 4;
     /// The secondary action button (right mouse) is held down.
     pub const SECONDARY: u8 = 8;
+    /// The dive button is held down: a swimmer goes down.
+    pub const DIVE: u8 = 16;
+    /// A swimmer goes where it looks, up and down too. Not set while the
+    /// game holds the camera at an angle of its own (a view from above):
+    /// the look is not the player's then.
+    pub const LOOK_SWIMS: u8 = 32;
 
     /// The same input with the action buttons held down marked.
     pub fn holding(mut self, primary: bool, secondary: bool) -> Self {
@@ -46,6 +53,19 @@ impl Input {
         }
         if secondary {
             self.buttons |= Self::SECONDARY;
+        }
+        self
+    }
+
+    /// The same input with the dive button held or not, and whether the
+    /// look steers a swimmer up and down.
+    pub fn diving(mut self, dive: bool, look_swims: bool) -> Self {
+        self.buttons &= !(Self::DIVE | Self::LOOK_SWIMS);
+        if dive {
+            self.buttons |= Self::DIVE;
+        }
+        if look_swims {
+            self.buttons |= Self::LOOK_SWIMS;
         }
         self
     }
@@ -76,6 +96,14 @@ impl Input {
 
     pub fn run(&self) -> bool {
         self.buttons & Self::RUN != 0
+    }
+
+    pub fn dive(&self) -> bool {
+        self.buttons & Self::DIVE != 0
+    }
+
+    pub fn look_swims(&self) -> bool {
+        self.buttons & Self::LOOK_SWIMS != 0
     }
 
     /// The wanted direction, length at most 1.
@@ -119,6 +147,14 @@ pub struct CharacterParams {
     pub swim_speed: f64,
     /// Speed of rising while the jump button is held in water, m/s.
     pub swim_up_speed: f64,
+    /// Speed of going down while the dive button is held in water, m/s.
+    /// 0: nobody can dive, neither with the button nor by looking down.
+    pub dive_speed: f64,
+    /// Swimming at the surface goes under when the way swum points at
+    /// least this far down, degrees; less keeps the head out.
+    pub dive_angle: f64,
+    /// Fastest rise by itself of a body that is fully under water, m/s.
+    pub rise_speed: f64,
     /// How fast the speed follows the controls in water, m/s per second.
     pub water_accel: f64,
     /// How strongly water slows movement, per second.
@@ -217,6 +253,9 @@ impl Default for CharacterParams {
             max_fall_speed: 50.0,
             swim_speed: 2.6,
             swim_up_speed: 3.0,
+            dive_speed: 3.0,
+            dive_angle: 30.0,
+            rise_speed: 0.6,
             water_accel: 12.0,
             water_drag: 4.0,
             buoyancy: 1.4,
@@ -251,6 +290,16 @@ pub struct Moves {
     pub air_drag: Option<f64>,
     /// Fastest fall, m/s.
     pub max_fall: Option<f64>,
+    /// Swimming, m/s: along (runs 40% faster), up with the jump button,
+    /// down with the dive button (0: no diving) and rising by itself.
+    pub swim: Option<f64>,
+    pub swim_up: Option<f64>,
+    pub dive: Option<f64>,
+    pub rise: Option<f64>,
+    /// How far down a swimmer at the surface must head to go under, degrees.
+    pub dive_angle: Option<f64>,
+    /// Lift in water as a multiple of gravity (below 1 it sinks).
+    pub buoyancy: Option<f64>,
     /// A steady push, flying, gliding or a rope.
     pub motion: Option<Motion>,
 }
@@ -266,7 +315,9 @@ impl Moves {
         }
         // Swimming slows down and speeds up with walking.
         if let Some(w) = self.walk {
-            p.swim_speed *= if p.walk_speed > 0.0 { (w / p.walk_speed).min(2.0) } else { 1.0 };
+            let k = if p.walk_speed > 0.0 { (w / p.walk_speed).min(2.0) } else { 1.0 };
+            p.swim_speed *= k;
+            p.dive_speed *= k;
             p.walk_speed = w;
         }
         p.run_speed = self.run.unwrap_or(p.run_speed);
@@ -281,6 +332,12 @@ impl Moves {
         p.air_accel = self.air_accel.unwrap_or(p.air_accel);
         p.air_drag = self.air_drag.unwrap_or(p.air_drag);
         p.max_fall_speed = self.max_fall.unwrap_or(p.max_fall_speed);
+        p.swim_speed = self.swim.unwrap_or(p.swim_speed);
+        p.swim_up_speed = self.swim_up.unwrap_or(p.swim_up_speed);
+        p.dive_speed = self.dive.unwrap_or(p.dive_speed);
+        p.rise_speed = self.rise.unwrap_or(p.rise_speed);
+        p.dive_angle = self.dive_angle.unwrap_or(p.dive_angle);
+        p.buoyancy = self.buoyancy.unwrap_or(p.buoyancy);
         if let Some(m) = self.motion {
             p.motion = m;
         }
@@ -306,6 +363,12 @@ impl Moves {
             air_accel: other.air_accel.or(self.air_accel),
             air_drag: other.air_drag.or(self.air_drag),
             max_fall: other.max_fall.or(self.max_fall),
+            swim: other.swim.or(self.swim),
+            swim_up: other.swim_up.or(self.swim_up),
+            dive: other.dive.or(self.dive),
+            rise: other.rise.or(self.rise),
+            dive_angle: other.dive_angle.or(self.dive_angle),
+            buoyancy: other.buoyancy.or(self.buoyancy),
             motion: other.motion.or(self.motion),
         }
     }
@@ -319,7 +382,7 @@ pub struct MoveEffect {
     /// Its name: adding one of the same name again replaces it (a slow
     /// that is refreshed), other names add up.
     pub name: String,
-    /// Times the walk, run and swim speeds.
+    /// Times the walk, run, swim and dive speeds.
     pub speed: f64,
     /// Times the jump height.
     pub jump: f64,
@@ -334,6 +397,7 @@ impl MoveEffect {
             p.walk_speed *= e.speed;
             p.run_speed *= e.speed;
             p.swim_speed *= e.speed;
+            p.dive_speed *= e.speed;
             // Jump height goes with the square of the jump speed.
             p.jump_speed *= e.jump.max(0.0).sqrt();
         }
@@ -383,6 +447,12 @@ fn approach(v: DVec3, target: DVec3, max: f64) -> DVec3 {
 /// footing needed, the jump button swims up).
 pub const SWIM_DEPTH: f64 = 0.4;
 
+/// Is a body with this share of it in liquid ([`submerged`]) under with its
+/// eyes?
+pub fn head_under(p: &CharacterParams, wet: f64) -> bool {
+    p.height > 0.0 && wet >= (p.eye_height / p.height).clamp(SWIM_DEPTH, 1.0) - 1e-9
+}
+
 /// How much of a character standing at `feet` is in liquid, 0 (dry) to 1
 /// (fully under): the share of its height, measured up the middle of the
 /// body. Only compares and `+ - * /`, so every machine agrees.
@@ -403,6 +473,16 @@ pub fn submerged(w: &mut dyn VoxelWorld, p: &CharacterParams, feet: DVec3) -> f6
     (wet / (hi - lo)).clamp(0.0, 1.0)
 }
 
+/// The wanted direction with its forward part tilted up or down to where
+/// the character looks.
+fn along_look(wish: DVec3, input: &Input) -> DVec3 {
+    let (yaw, pitch) = (input.yaw_deg().to_radians(), input.pitch_deg().to_radians());
+    let fwd = DVec3::new(yaw.cos(), 0.0, yaw.sin());
+    let along = wish.dot(fwd);
+    let side = wish - fwd * along;
+    side + DVec3::new(fwd.x * pitch.cos(), pitch.sin(), fwd.z * pitch.cos()) * along
+}
+
 /// One tick of movement.
 pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, input: &Input) -> CharacterState {
     if p.seat.is_some() {
@@ -415,6 +495,7 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
     let swimming = wet >= SWIM_DEPTH;
     let flying = m.mode == MotionMode::Fly;
     let gliding = m.mode == MotionMode::Glide && !s.on_ground && !swimming;
+    let under = swimming && head_under(p, wet);
     let own_speed = |walk: f64, run: f64| m.speed.unwrap_or(if input.run() { run } else { walk });
     let speed = if flying || gliding {
         own_speed(p.walk_speed, p.run_speed)
@@ -425,13 +506,26 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
         (if input.run() { p.run_speed } else { p.walk_speed }) * (1.0 - wet)
     };
     let wish = input.wish();
+    // Swimming along the look: always with the head under, and from the
+    // surface once it points down steeply enough.
+    let heading = (swimming && !flying && input.look_swims() && p.dive_speed > 0.0)
+        .then(|| along_look(wish, input))
+        .filter(|h| under || h.y <= -p.dive_angle.to_radians().sin() * wish.length() && h.y < 0.0);
+    // How fast the swimmer itself goes up or down; None: as the water
+    // lifts it.
+    let stroke = if !swimming || flying || input.jump() {
+        None // the jump button swims up below
+    } else if input.dive() && p.dive_speed > 0.0 {
+        Some(-p.dive_speed)
+    } else {
+        // Level swimming still drifts up a little.
+        heading
+            .filter(|_| wish != DVec3::ZERO)
+            .map(|h| h.y * speed + p.rise_speed * (1.0 - h.y.abs()) * f64::from(p.buoyancy > 1.0))
+    };
     if flying {
         // Where it looks, up and down too; jump rises.
-        let (yaw, pitch) = (input.yaw_deg().to_radians(), input.pitch_deg().to_radians());
-        let fwd = DVec3::new(yaw.cos(), 0.0, yaw.sin());
-        let along = wish.dot(fwd);
-        let side = wish - fwd * along;
-        let mut target = side + DVec3::new(fwd.x * pitch.cos(), pitch.sin(), fwd.z * pitch.cos()) * along;
+        let mut target = along_look(wish, input);
         if input.jump() {
             target.y += 1.0;
         }
@@ -441,7 +535,10 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
         }
         vel = approach(vel, target * speed, p.ground_accel * DT);
     } else {
-        let target = wish * speed;
+        let mut target = wish * speed;
+        if let Some(h) = heading {
+            target = DVec3::new(h.x, 0.0, h.z) * speed;
+        }
         let accel = if swimming {
             p.water_accel
         } else if s.on_ground {
@@ -457,9 +554,22 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
     if jumped {
         vel.y = p.jump_speed;
     }
-    // Gravity, less the water's lift on the part of the body in it.
-    vel.y -= p.gravity * m.gravity_scale() * (1.0 - p.buoyancy * wet) * DT;
-    if wet > 0.0 {
+    if let Some(up) = stroke {
+        // Strokes carry the body: neither gravity nor lift moves it.
+        // A fast fall into the water is braked by its drag as well.
+        let most = (p.water_accel + p.water_drag * (up - vel.y).abs()) * DT;
+        vel.y += (up - vel.y).clamp(-most, most);
+    } else {
+        // Gravity, less the water's lift on the part of the body in it.
+        let lift = -p.gravity * m.gravity_scale() * (1.0 - p.buoyancy * wet) * DT;
+        if under && lift > 0.0 {
+            // Fully under it only drifts up, so a diver can look around.
+            vel.y = vel.y.max((vel.y + lift).min(p.rise_speed));
+        } else {
+            vel.y += lift;
+        }
+    }
+    if wet > 0.0 && stroke.is_none() {
         vel.y -= vel.y * (p.water_drag * wet * DT).min(1.0);
         if swimming && input.jump() && vel.y < p.swim_up_speed {
             vel.y = (vel.y + p.water_accel * 2.0 * DT).min(p.swim_up_speed);
@@ -509,9 +619,11 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
     // Horizontal, climbing a step if a low ledge blocks the way.
     let flat = DVec3::new(d.x, 0.0, d.z);
     let (mut b2, mut hit) = move_box(w, &b1, flat);
-    // From water a higher bank can be climbed (pulling oneself out).
+    // From water a higher bank can be climbed (pulling oneself out), with
+    // the head out: rocks under water are swum over.
     if (hit[0] || hit[2]) && (s.on_ground || on_ground || swimming) {
-        let (up, _) = sweep_axis(w, &b1, 1, if swimming { p.water_exit.max(p.step_up) } else { p.step_up });
+        let climbs = swimming && !under;
+        let (up, _) = sweep_axis(w, &b1, 1, if climbs { p.water_exit.max(p.step_up) } else { p.step_up });
         let bu = b1.translate(DVec3::new(0.0, up, 0.0));
         let (bh, hit_h) = move_box(w, &bu, flat);
         let (down, landed) = sweep_axis(w, &bh, 1, -(up + 0.01));

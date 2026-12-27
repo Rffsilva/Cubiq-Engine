@@ -15,6 +15,7 @@ pub const CONTROLS: &[(&str, &[&str], &str)] = &[
     ("right", &["D"], "walk right"),
     ("jump", &["Space"], "jump (held)"),
     ("run", &["Shift"], "run (held)"),
+    ("dive", &["C"], "swim down (held; swimming forward looking down dives too)"),
     (
         "primary",
         &["F", "MouseLeft"],
@@ -143,7 +144,8 @@ pub fn own_control_name(name: &str) -> Result<(), String> {
             "'{name}' is not a good control name: use 1 to 32 lowercase letters, digits and _"
         ));
     }
-    if CONTROLS.iter().any(|c| c.0 == name) {
+    // Games made before the engine had one may have a "dive" of their own.
+    if name != "dive" && CONTROLS.iter().any(|c| c.0 == name) {
         return Err(format!("'{name}' is one of the engine's controls; set its keys directly"));
     }
     Ok(())
@@ -177,11 +179,16 @@ impl Keys {
         }
         match self.bind.get(control) {
             Some(k) => k.clone(),
-            None => CONTROLS
-                .iter()
-                .find(|c| c.0 == control)
-                .map(|c| c.1.iter().map(|k| k.to_string()).collect())
-                .unwrap_or_default(),
+            None => {
+                let defaults = CONTROLS.iter().find(|c| c.0 == control).map_or(&[][..], |c| c.1);
+                let mut keys: Vec<String> = defaults.iter().map(|k| k.to_string()).collect();
+                if control == "dive" {
+                    // A key the game uses for something else is the game's.
+                    let taken = |k: &String| self.own.values().chain(self.bind.values()).any(|u| u.contains(k));
+                    keys.retain(|k| !taken(k));
+                }
+                keys
+            }
         }
     }
 
@@ -251,5 +258,19 @@ mod tests {
         assert!(k.set("fly", &[]).is_err());
         assert!(k.set("jump", &["Hyper".into()]).is_err());
         assert_eq!(k.all().len(), CONTROLS.len());
+    }
+
+    #[test]
+    fn a_game_keeps_the_dive_key_it_uses_already() {
+        let mut k = Keys::default();
+        assert_eq!(k.keys("dive"), ["C"]);
+        k.set_own("crouch", &["C".into()]).unwrap();
+        assert!(k.keys("dive").is_empty());
+        k.set("dive", &["X".into()]).unwrap();
+        assert_eq!(k.keys("dive"), ["X"]);
+        // A control of the game's own by that name still works.
+        let mut k = Keys::default();
+        k.set_own("dive", &["Q".into()]).unwrap();
+        assert_eq!(k.keys("dive"), ["Q"]);
     }
 }
