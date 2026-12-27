@@ -348,6 +348,20 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+/// The thing that can be clicked a controller goes to from the one with the
+/// id `focus` (`way` None: stays, if it still shows). Without one: the
+/// first that is not the way out.
+pub fn steer(placed: &[Placed], focus: Option<&str>, way: Option<voxel_glass::Way>) -> Option<String> {
+    let all: Vec<&Placed> = placed.iter().filter(|p| p.click && !p.follow).collect();
+    let Some(here) = focus.and_then(|f| all.iter().find(|p| p.id == f)) else {
+        return all.iter().find(|p| p.id != "close").or(all.first()).map(|p| p.id.clone());
+    };
+    let others: Vec<_> = all.iter().filter(|p| p.id != here.id).collect();
+    let rects: Vec<_> = others.iter().map(|p| p.rect.map(|v| v as f32)).collect();
+    let next = way.and_then(|w| voxel_glass::scene::nearest(here.rect.map(|v| v as f32), &rects, w));
+    Some(next.map_or(here, |i| others[i]).id.clone())
+}
+
 /// The value name of "{name}" (a colour or picture taken from a value).
 pub fn value_ref(s: &str) -> Option<&str> {
     let n = s.strip_prefix('{')?.strip_suffix('}')?;

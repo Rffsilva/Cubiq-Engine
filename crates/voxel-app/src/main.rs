@@ -38,6 +38,7 @@ mod npc_brain;
 mod object_models;
 mod objects_bench;
 mod package;
+mod pads;
 mod people_draw;
 mod platform;
 mod player;
@@ -411,6 +412,13 @@ enum Command {
     /// Check this machine (GPU, projects folder, scripting) and print the
     /// MCP settings.
     Doctor(dist::DoctorArgs),
+    /// Which game controllers this computer sees, and what is pressed on
+    /// them, in words.
+    Pads {
+        /// How long to watch.
+        #[arg(long, default_value_t = 20.0)]
+        seconds: f64,
+    },
     /// The agent benchmark: game-making tasks with automatic scores
     /// (list, prompt, setup, score, replay).
     AgentBench(agent_bench_cli::AgentBenchArgs),
@@ -517,6 +525,7 @@ fn main() {
         Command::Package(a) => package::run(&a),
         Command::McpConfig(a) => dist::mcp_config(&a),
         Command::Doctor(a) => dist::doctor(&a),
+        Command::Pads { seconds } => pads::watch(seconds),
         Command::AgentBench(a) => agent_bench_cli::run(&a),
         Command::Gym(a) => gym_cli::run(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),

@@ -103,3 +103,47 @@ pub fn click(g: &Glass, fonts: &std::sync::Arc<Fonts>, values: &Values, own: &mu
     *own = s.own;
     out
 }
+
+/// Something a player does on a menu without a pointer (keys or a
+/// controller).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Steer {
+    /// Nothing: only find out what has the focus.
+    Look,
+    Go(Way),
+    Select,
+    Back,
+}
+
+/// Do that on a screen no window shows, as [`click`] does. `focus` is the
+/// id that has the focus, and is changed. None: going back is not for this
+/// screen.
+pub fn steer(
+    g: &Glass,
+    fonts: &std::sync::Arc<Fonts>,
+    values: &Values,
+    own: &mut Values,
+    focus: &mut Option<String>,
+    what: Steer,
+) -> Option<Vec<Deed>> {
+    let mut s = Stage::new(fonts.clone());
+    s.dry = true;
+    let view = View::still(1920.0, 1080.0);
+    s.draw(g, values, &view);
+    s.own = std::mem::take(own);
+    s.focus = focus.take();
+    s.draw(g, values, &view);
+    let out = match what {
+        Steer::Look => Some(vec![]),
+        Steer::Go(way) => Some(s.go(g, values, way)),
+        Steer::Select => {
+            let id = s.focus.clone();
+            Some(id.map_or(vec![], |f| s.click(g, values, &f, None)))
+        }
+        Steer::Back => s.escape(g, values),
+    };
+    // Another page has a first thing of its own.
+    s.draw(g, values, &view);
+    (*own, *focus) = (s.own, s.focus);
+    out
+}

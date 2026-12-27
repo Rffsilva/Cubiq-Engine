@@ -134,6 +134,14 @@ pub struct BotInput {
     /// game.held(player, name). Example: {"reload": true}.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub controls: BTreeMap<String, bool>,
+    /// Hold a game controller for this step, as a player without a
+    /// keyboard would: its buttons and sticks go through the game's own
+    /// settings (game.set_pad), in menus and conversations too. The bot
+    /// then walks, looks and acts by the controller alone (`yaw`, `pitch`,
+    /// `aim` and `aim_at` turn it first). play_pad tells what each button
+    /// does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<BotPad>,
     /// The bot's free mouse pointer, once at the start of the step, for
     /// games that hear it (game.set_pointer{events = true}: the "pointer"
     /// event and game.pointer). It points from the bot's camera at `at`.
@@ -141,6 +149,78 @@ pub struct BotInput {
     /// camera at `at`), as a click on the world.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<BotPointer>,
+}
+
+/// A controller in a bot's hands (see [`BotInput::pad`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BotPad {
+    /// Buttons held for the whole step: A, B, X, Y, LB, RB, LT, RT, LS,
+    /// RS (stick clicks), Back, Start, Up, Down, Left, Right (D-pad).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hold: Vec<String>,
+    /// Buttons pressed and let go one after the other, 4 ticks each, from
+    /// the start of the step: ["Down", "Down", "A"] picks the third button
+    /// of a menu.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub press: Vec<String>,
+    /// The left stick, [x to the right, y up], -1 to 1. Walking goes where
+    /// the bot looks: [0, 1] is forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<[f64; 2]>,
+    /// The right stick, the same way: [1, 0] turns right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<[f64; 2]>,
+    /// "xbox" (default), "playstation" or "switch": what game.device and
+    /// game.prompt say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<voxel_net::pad::Device>,
+}
+
+/// Ticks one of [`BotPad::press`] takes: half of them down.
+const PRESS_TICKS: u64 = 4;
+
+impl BotPad {
+    fn check(&self, f: &str, ticks: u64) -> ApiResult<()> {
+        for (field, list) in [("hold", &self.hold), ("press", &self.press)] {
+            for (i, b) in list.iter().enumerate() {
+                if voxel_net::pad::button_name(b).is_none() {
+                    let all: Vec<_> = voxel_net::pad::BUTTONS.iter().map(|b| b.0).collect();
+                    let what = format!("a controller has no button '{b}'");
+                    return Err(ApiError::invalid(format!("{f}.pad.{field}[{i}]"), what).with_hint(all.join(", ")));
+                }
+            }
+        }
+        let need = self.press.len() as u64 * PRESS_TICKS;
+        if need > ticks {
+            let what = format!("{} presses take {need} ticks, the step has {ticks}", self.press.len());
+            return Err(ApiError::invalid(format!("{f}.pad.press"), what));
+        }
+        for (field, v) in [("left", self.left), ("right", self.right)] {
+            if v.is_some_and(|v| v.iter().any(|x| !(-1.0..=1.0).contains(x))) {
+                return Err(ApiError::invalid(
+                    format!("{f}.pad.{field}"),
+                    "-1 to 1 each: [x to the right, y up]",
+                ));
+            }
+        }
+        if self.kind.is_some_and(|k| !k.is_pad()) {
+            return Err(ApiError::invalid(format!("{f}.pad.kind"), "xbox, playstation or switch"));
+        }
+        Ok(())
+    }
+
+    /// How it is held at a tick of the step (from 0).
+    fn at(&self, tick: u64) -> voxel_net::pad::PadState {
+        let now = self.press.get((tick / PRESS_TICKS) as usize);
+        let now = now.filter(|_| tick % PRESS_TICKS < PRESS_TICKS / 2);
+        voxel_net::pad::PadState {
+            down: self.hold.iter().chain(now).filter_map(|b| voxel_net::pad::button_name(b)).collect(),
+            left: self.left.unwrap_or_default(),
+            right: self.right.unwrap_or_default(),
+            triggers: [0.0; 2],
+        }
+    }
 }
 
 /// A bot's mouse pointer (see [`BotInput::pointer`]).
@@ -210,6 +290,31 @@ pub struct ButtonView {
     pub text: String,
 }
 
+/// What a controller does in a game (`play_pad`).
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PadView {
+    pub bot: String,
+    /// "keys" until the bot is given a controller.
+    pub device: voxel_net::pad::Device,
+    pub controls: Vec<PadLine>,
+    /// The sticks and other settings (game.set_pad).
+    pub settings: BTreeMap<String, serde_json::Value>,
+    pub problems: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PadLine {
+    pub control: String,
+    pub buttons: Vec<String>,
+    /// Its keys and mouse buttons; none for controls that only a
+    /// controller has.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+    /// What game.prompt says to a player with this controller.
+    pub prompt: String,
+    pub does: String,
+}
+
 /// Stop a step early when this happens.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -260,7 +365,9 @@ pub enum Expect {
         /// "ui_click" (a player clicked a screen button; `trigger` is the
         /// button's id), "ui_input" (a player typed into a screen input;
         /// `trigger` is its id), "dialogue_choice" (a player picked an answer in a
-        /// conversation) or "dialogue_end" (their conversation ended); for
+        /// conversation), "control" (a control the game made went down or up;
+        /// `trigger` is its name), "device" (a player took up a controller:
+        /// `trigger` is "xbox", "playstation", "switch" or "keys") or "dialogue_end" (their conversation ended); for
         /// both, `trigger` is the dialogue's name. "action" (a player
         /// pressed an action button; `trigger` is "primary", "secondary",
         /// "interact", "key1" to "key0", "scroll_up" or "scroll_down") or "projectile_hit" (a projectile hit something;
@@ -424,6 +531,10 @@ pub struct BotState {
     /// into one with play_step's `type_in`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<ButtonView>,
+    /// With a controller in its hands: where it stands on the menu or in
+    /// the conversation shown, `button <id>` or `answer <n>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad_focus: Option<String>,
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
@@ -785,6 +896,68 @@ struct Bot {
     route: Option<Route>,
     /// Its first-person arm, as the game window would move it.
     arm: ArmState,
+    /// How it holds a controller.
+    pad: voxel_net::pad::Reader,
+    /// The primary button was down last tick.
+    holds_primary: bool,
+}
+
+impl Bot {
+    fn pad_focus(&self) -> Option<String> {
+        let (c, at) = (&self.client, &self.client.pad_at);
+        if !c.device.is_pad() {
+            return None;
+        }
+        if c.dialogue.is_some() {
+            let n = if at.node == c.dialogue.as_ref().map(|d| d.node.clone()) {
+                at.answer
+            } else {
+                0
+            };
+            return Some(format!("answer {}", n + 1));
+        }
+        let shown = at.screen.is_some() && at.screen == c.ui.screen;
+        at.focus.as_ref().filter(|_| shown).map(|f| format!("button {f}"))
+    }
+
+    /// One tick with a controller: what it does on a screen is told to the
+    /// game, the rest is the answer. `first`: the step begins.
+    fn play_pad(&mut self, state: &voxel_net::pad::PadState, p: Option<&BotInput>, first: bool) -> Controls {
+        let (map, keys) = (self.client.first_person.pad.clone(), self.client.first_person.keys.clone());
+        let menu = self.client.in_menu();
+        let f = self.pad.read(state, &map, &keys, menu, DT);
+        let (mut yaw, mut pitch) = self.client.look();
+        if first && let Some(p) = p {
+            (yaw, pitch) = (p.yaw.unwrap_or(yaw), p.pitch.unwrap_or(pitch));
+        }
+        let mut out = Controls {
+            yaw_deg: yaw + f.turn[0],
+            pitch_deg: (pitch + f.turn[1]).clamp(-89.0, 89.0),
+            ..Default::default()
+        };
+        let aim = look_dir(out.yaw_deg, out.pitch_deg);
+        if f.pressed("menu") && keys.own_menu {
+            self.client.press(voxel_sim::ActionKind::Menu, Some(aim));
+        }
+        if menu {
+            self.client.pad_menu(&f);
+            self.client.hold_controls(&Default::default());
+            return out;
+        }
+        for which in f.actions() {
+            use voxel_sim::ActionKind as A;
+            // The engine's own inventory and pause screen are the window's.
+            if which != A::Menu && (which != A::Inventory || self.client.first_person.own_inventory) {
+                self.client.press(which, Some(aim));
+            }
+        }
+        let own = f.held.iter().filter(|n| self.client.first_person.made_control(n)).cloned();
+        self.client.hold_controls(&own.collect());
+        out.dir_xz = f.dir_xz(out.yaw_deg);
+        (out.jump, out.run) = (f.held("jump"), f.held("run"));
+        (out.primary, out.secondary) = (f.held("primary"), f.held("secondary"));
+        out
+    }
 }
 
 /// How a bot's own arm moves, followed tick by tick so a picture through
@@ -1085,6 +1258,8 @@ impl PlaySession {
                 heard_loops: Vec::new(),
                 route: None,
                 arm: ArmState::default(),
+                pad: Default::default(),
+                holds_primary: false,
             });
         }
         s.pump()?;
@@ -1457,6 +1632,14 @@ impl PlaySession {
                 }
             }
             let aim = self.aim_dir(b, inp.aim, inp.aim_at, &f)?;
+            if let Some(p) = &inp.pad {
+                p.check(&f, spec.ticks)?;
+                if inp.r#move.is_some() || inp.toward.is_some() || inp.jump || inp.run || inp.hold_primary || inp.hold_secondary {
+                    let what = "a bot with a controller moves by it alone: leave out move, toward, jump, run and hold_*";
+                    return Err(ApiError::invalid(format!("{f}.pad"), what)
+                        .with_hint("{\"left\": [0, 1]} walks forward, {\"hold\": [\"A\"]} jumps"));
+                }
+            }
             if let Some(c) = &inp.chat
                 && (c.is_empty() || c.chars().count() > 200)
             {
@@ -1646,7 +1829,18 @@ impl PlaySession {
             cancel.check()?;
             self.now += DT;
             for (b, p) in self.bots.iter_mut().zip(&plan) {
-                let c = controls(&b.client, p.as_ref(), &mut b.arrived);
+                let pad = p.as_ref().and_then(|p| p.pad.as_ref());
+                let c = if let Some(pad) = pad {
+                    b.client.plays_with(pad.kind.unwrap_or(voxel_net::pad::Device::Xbox));
+                    b.play_pad(&pad.at(ran), p.as_ref(), ran == 0)
+                } else {
+                    // It was put down: what it held is let go.
+                    if ran == 0 && b.pad.holds() {
+                        b.play_pad(&Default::default(), None, false);
+                    }
+                    controls(&b.client, p.as_ref(), &mut b.arrived)
+                };
+                b.holds_primary = c.primary;
                 b.client.update(DT, c);
             }
             self.pump()?;
@@ -1661,7 +1855,7 @@ impl PlaySession {
             let tick = self.core.sim.tick;
             for (b, p) in self.bots.iter_mut().zip(&plan) {
                 let pressed = ran == 1 && p.as_ref().is_some_and(|p| p.act == Some(voxel_sim::ActionKind::Primary));
-                let held = p.as_ref().is_some_and(|p| p.hold_primary);
+                let held = b.holds_primary;
                 b.arm.follow(&b.client.first_person, tick, pressed, held);
             }
             log.extend(self.collect_log());
@@ -1873,6 +2067,7 @@ impl PlaySession {
                     | SimEvent::DialogueChoice { entity, .. }
                     | SimEvent::Action { entity, .. }
                     | SimEvent::Control { entity, .. }
+                    | SimEvent::Device { entity, .. }
                     | SimEvent::Pointer { entity, .. }
                     | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
                     SimEvent::ProjectileHit { owner, .. } => owner.map(|o| self.entity_name(o.0)).unwrap_or_default(),
@@ -2011,6 +2206,38 @@ impl PlaySession {
         self.log[self.log.len().saturating_sub(n)..].to_vec()
     }
 
+    /// What a controller does for a bot (the first when none is named).
+    pub fn pad_view(&self, bot: Option<&str>) -> ApiResult<PadView> {
+        let b = &self.bots[bot.map_or(Ok(0), |n| self.bot_index(n, "bot"))?];
+        let (pad, keys) = (&b.client.first_person.pad, &b.client.first_person.keys);
+        let device = b.client.device;
+        let shown = if device.is_pad() { device } else { voxel_net::pad::Device::Xbox };
+        let controls = pad.all(keys).into_iter().map(|(control, buttons)| {
+            let known = voxel_net::pad::CONTROLS.iter().find(|c| c.0 == control);
+            PadLine {
+                buttons,
+                keys: keys.keys(&control),
+                prompt: voxel_net::pad::prompt(&control, shown, keys, pad),
+                does: known
+                    .map_or("made by the game: the \"control\" event and game.held", |c| c.2)
+                    .into(),
+                control,
+            }
+        });
+        let mut settings: BTreeMap<_, _> = match serde_json::to_value(pad) {
+            Ok(serde_json::Value::Object(m)) => m.into_iter().collect(),
+            _ => BTreeMap::new(),
+        };
+        settings.retain(|k, _| k != "bind" && k != "own");
+        Ok(PadView {
+            bot: b.name.clone(),
+            device,
+            controls: controls.collect(),
+            settings,
+            problems: pad.problems(keys),
+        })
+    }
+
     pub fn bot_states(&self) -> Vec<BotState> {
         self.bots
             .iter()
@@ -2034,6 +2261,7 @@ impl PlaySession {
                     screen_values: b.client.ui.values.clone(),
                     buttons: self.buttons(&b.client),
                     inputs: self.inputs(&b.client),
+                    pad_focus: b.pad_focus(),
                     arrived: b.arrived,
                     watching: b.client.cutscene.as_ref().map(|c| Watching {
                         name: c.name.clone(),
@@ -2441,6 +2669,7 @@ impl PlaySession {
         let (kind, tname, ent) = match e {
             SimEvent::Action { entity, which, .. } => ("action", Some(which.name()), *entity),
             SimEvent::Control { entity, name, .. } => ("control", Some(name.as_str()), *entity),
+            SimEvent::Device { entity, device } => ("device", Some(device.as_str()), *entity),
             SimEvent::Pointer { entity, pointer } => ("pointer", Some(pointer.phase.name()), *entity),
             SimEvent::ProjectileHit { owner, target, .. } => {
                 hit_name = target.map(|t| self.entity_name(t.0)).unwrap_or_default();
@@ -2487,7 +2716,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 24] = [
+        const EVENTS: [&str; 26] = [
             "action",
             "chat",
             "track",
@@ -2510,6 +2739,8 @@ impl PlaySession {
             "leave_water",
             "ui_click",
             "ui_input",
+            "control",
+            "device",
             "dialogue_choice",
             "dialogue_end",
         ];

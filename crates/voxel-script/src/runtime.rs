@@ -30,6 +30,7 @@ mod friends;
 mod light;
 mod marks;
 mod movement;
+mod pad;
 mod time;
 
 /// Script time allowed per tick, all scripts together.
@@ -1097,6 +1098,11 @@ impl ScriptRules {
                 SimEvent::Control { entity, name, down } => {
                     for (s, f) in self.handlers("control") {
                         self.call(ac, &s, &f, (entity.0, name.as_str(), *down), &format!("'control' {name}"));
+                    }
+                }
+                SimEvent::Device { entity, device } => {
+                    for (s, f) in self.handlers("device") {
+                        self.call(ac, &s, &f, (entity.0, device.as_str()), "'device'");
                     }
                 }
                 SimEvent::ProjectileHit {
@@ -3359,6 +3365,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     combat::bind(scope, this, ac)?;
     light::bind(scope, this, ac)?;
     movement::bind(scope, this, ac)?;
+    pad::bind(scope, this, ac)?;
     marks::bind(scope, this, ac)?;
     flares::bind(scope, this, ac)?;
     acting::bind(scope, this, ac)?;

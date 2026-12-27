@@ -92,6 +92,8 @@ pub struct ClientSlot {
     acted: [u64; voxel_sim::ActionKind::ALL.len()],
     /// The game-made controls this player holds down.
     pub held: std::collections::BTreeSet<String>,
+    /// What they play with: keyboard and mouse, or a controller.
+    pub device: crate::pad::Device,
     /// What their free mouse pointer last did (games that ask for it).
     pub pointer: Option<voxel_sim::Pointer>,
     /// The light change (see [`ServerCore::light`]) this client has.
@@ -1021,6 +1023,7 @@ impl ServerCore {
                 talk_dirty: false,
                 acted: [0; voxel_sim::ActionKind::ALL.len()],
                 held: Default::default(),
+                device: Default::default(),
                 pointer: None,
                 light_seen: 0,
                 own_light: None,
@@ -1086,6 +1089,16 @@ impl ServerCore {
             ClientMsg::Act { which, aim, from } => self.act(id, which, aim, from),
             ClientMsg::Pointer(p) => self.pointer(id, p),
             ClientMsg::Control { name, down } => self.control(id, name, down),
+            ClientMsg::Device { device } => {
+                let Some(slot) = self.clients.get_mut(&id) else { return };
+                if slot.device != device && self.pending_events.len() < 256 {
+                    slot.device = device;
+                    self.pending_events.push(SimEvent::Device {
+                        entity,
+                        device: device.name().into(),
+                    });
+                }
+            }
             ClientMsg::Action(a) => {
                 if let Err(e) = self.action(entity, &name, &a) {
                     self.out.push(msg(
@@ -1161,7 +1174,7 @@ impl ServerCore {
     /// this player count, and only changes.
     pub fn control(&mut self, id: ClientId, name: String, down: bool) {
         let Some(slot) = self.clients.get_mut(&id) else { return };
-        if !slot.first_person.keys.own.contains_key(&name) {
+        if !slot.first_person.made_control(&name) {
             return;
         }
         let changed = if down {

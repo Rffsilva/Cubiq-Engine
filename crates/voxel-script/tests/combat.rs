@@ -1065,3 +1065,38 @@ end)
     let s = core.clients.values().next().unwrap().first_person.shake.unwrap();
     assert_eq!((s.strength, s.rate), (2.0, 20.0));
 }
+
+/// Controllers: buttons a game changes, what a player plays with, and what
+/// to call a control when telling them.
+#[test]
+fn scripts_set_up_controllers() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.set_keys({controls = {reload = "R"}}, p)
+    game.set_pad({jump = "circle", drop = false, look_speed = 90, look = "left", walk = "right",
+        invert_y = true, controls = {reload = {"RS", "Back"}}}, p)
+    local b = game.pad(p)
+    game.log(b.jump[1], #b.drop, b.interact[1], b.controls.reload[2], b.look_speed, b.look, b.walk, b.invert_y)
+    game.log(pcall(game.set_pad, {jump = "Q"}, p))
+    game.log(pcall(game.set_pad, {fly = "A"}, p))
+    game.log(pcall(game.set_pad, {dead_zone = 3}, p))
+    game.log(pcall(game.prompt, p, "fly"))
+    game.log(game.device(p), game.prompt(p, "interact"), game.prompt(p, "reload"))
+end)
+game.on("device", function(p, device)
+    game.log(device, game.device(p), game.prompt(p, "interact"), game.prompt(p, "reload"), game.prompt(p, "forward"))
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 2);
+    assert_eq!(info[0], "B 0 X Back 90 left right true", "{info:?}");
+    for (i, part) in ["'Q'", "'fly'", "dead_zone", "'fly'"].iter().enumerate() {
+        assert!(info[i + 1].starts_with("false") && info[i + 1].contains(part), "{info:?}");
+    }
+    assert_eq!(info[5], "keys E R", "{info:?}");
+    let device = voxel_net::pad::Device::Playstation;
+    core.handle(1, voxel_net::proto::ClientMsg::Device { device });
+    let info = run(&mut core, 2);
+    assert_eq!(info, ["playstation playstation Square R3 right stick"]);
+}

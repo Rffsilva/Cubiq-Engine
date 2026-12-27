@@ -85,11 +85,13 @@ pub fn line(q: &QuestView) -> String {
 /// (title, then the step on a second line),
 /// `item_1`... and `quest_1`... (single lines), `item_count`,
 /// `quest_count` (active quests), `quests_done`, and `no_items` /
-/// `no_quests` (true when there are none).
+/// `no_quests` (true when there are none), and `inventory_key` (`key`: what
+/// closes the screen).
 pub fn inventory_values(
     items: &BTreeMap<String, u32>,
     quests: &[QuestView],
     game: &BTreeMap<String, serde_json::Value>,
+    key: &str,
 ) -> BTreeMap<String, serde_json::Value> {
     use serde_json::json;
     let mut v = game.clone();
@@ -125,6 +127,7 @@ pub fn inventory_values(
             None => v.remove(&format!("quest_{}", i + 1)),
         };
     }
+    v.insert("inventory_key".into(), json!(key));
     v.insert("item_count".into(), json!(items.len()));
     v.insert("quest_count".into(), json!(active.len()));
     v.insert("quests_done".into(), json!(quests.len() - active.len()));
@@ -153,7 +156,7 @@ mod tests {
         };
         let quests = [q("herbs", false, 3), q("talk", false, 1), q("old", true, 1)];
         let game = BTreeMap::from([("score".to_string(), serde_json::json!(7))]);
-        let v = inventory_values(&items, &quests, &game);
+        let v = inventory_values(&items, &quests, &game, "I");
         assert_eq!(v["items"], "coin  x3\nsword  x1");
         assert_eq!(v["quests"], "HERBS\n   Find herbs (1/3)\nTALK\n   Find herbs");
         assert_eq!(
@@ -169,7 +172,7 @@ mod tests {
             (&serde_json::json!(false), &serde_json::json!(false), &serde_json::json!(7))
         );
         assert!(!v.contains_key("item_3"));
-        let v = inventory_values(&BTreeMap::new(), &[], &BTreeMap::new());
+        let v = inventory_values(&BTreeMap::new(), &[], &BTreeMap::new(), "I");
         assert_eq!(
             (&v["no_items"], &v["no_quests"], &v["items"]),
             (&serde_json::json!(true), &serde_json::json!(true), &serde_json::json!(""))

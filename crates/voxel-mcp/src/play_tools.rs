@@ -58,6 +58,15 @@ pub struct PlayStarted {
     pub log: Vec<String>,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayPadArgs {
+    /// Whose controls (default: the first bot; a game may give each player
+    /// their own).
+    #[serde(default)]
+    pub bot: Option<String>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlayEventsArgs {
     /// Events and messages from this tick on (default 0: all kept).
@@ -442,10 +451,25 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival), plus yaw, pitch, jump, run, a one-time `action` (dig/build), `act` (press an action button once: \"primary\" attacks or uses, \"secondary\", \"interact\"; aim with `aim_at` a point or `aim` a direction, otherwise the bot aims where it looks), `chat` and `choose` (pick answer 1-9 of the conversation the bot is in; play_state shows it). `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins, actions, projectile hits), messages and log lines. Same inputs, same result. Examples: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}; an attack: {\"ticks\": 15, \"inputs\": [{\"bot\": \"ana\", \"act\": \"primary\", \"aim_at\": [14, 1, 4]}]}."
+        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival), plus yaw, pitch, jump, run, a one-time `action` (dig/build), `act` (press an action button once: \"primary\" attacks or uses, \"secondary\", \"interact\"; aim with `aim_at` a point or `aim` a direction, otherwise the bot aims where it looks), `chat` and `choose` (pick answer 1-9 of the conversation the bot is in; play_state shows it), or `pad` (a game controller in its hands: buttons and sticks; see play_pad). `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins, actions, projectile hits), messages and log lines. Same inputs, same result. Examples: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}; an attack: {\"ticks\": 15, \"inputs\": [{\"bot\": \"ana\", \"act\": \"primary\", \"aim_at\": [14, 1, 4]}]}."
     )]
     async fn play_step(&self, ct: CancellationToken, Parameters(a): Parameters<StepSpec>) -> Result<Json<StepReport>, ToolError> {
         self.with_play(ct, move |p, c| p.step(&a, c)).await.map(Json).map_err(ToolError)
+    }
+
+    #[tool(
+        description = "What a game controller (gamepad) does in the running game: every control with its buttons, keys and what a hint should call it, the stick settings, and `problems` a player with a controller would meet (a control of the game's own without a button, one button doing two things). Controllers work in every game by default; scripts change them with game.set_pad. To play with one, give a bot `pad` in play_step: {\"bot\": \"ana\", \"pad\": {\"left\": [0, 1], \"hold\": [\"A\"]}} walks forward and jumps, {\"pad\": {\"press\": [\"Down\", \"A\"]}} picks the second button of a menu.",
+        annotations(read_only_hint = true)
+    )]
+    async fn play_pad(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<PlayPadArgs>,
+    ) -> Result<Json<crate::play::PadView>, ToolError> {
+        self.with_play(ct, move |p, _| p.pad_view(a.bot.as_deref()))
+            .await
+            .map(Json)
+            .map_err(ToolError)
     }
 
     #[tool(

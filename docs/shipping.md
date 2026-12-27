@@ -21,7 +21,9 @@ When a player double-clicks it, the engine sees it is inside an app,
 copies the game to `~/Library/Application Support/<id>/game` (the app
 itself may be read-only) and starts straight into the game, full screen:
 no editor, no menus. WASD walks, the mouse looks, Space jumps, Shift
-runs, click digs, Shift+click builds, Esc pauses, Esc again quits. A new
+runs, click digs, Shift+click builds, Esc pauses, Esc again quits. An Xbox,
+PlayStation or Switch controller works too, plugged in or over Bluetooth,
+at any time (`cubiq pads` shows what the computer sees of it). A new
 version of the app replaces that copy on its first start.
 
 ## Make the app

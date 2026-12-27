@@ -379,6 +379,8 @@ pub struct Run {
     pub fight: Option<FightResult>,
     /// How a bot did with the project's quests.
     pub quests: Option<QuestRun>,
+    /// What a player with a controller would trip over.
+    pub pad_problems: Vec<String>,
 }
 
 // --------------------------------------------------------------- the check
@@ -1446,6 +1448,7 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
         perf,
         fight: fought,
         quests: quested,
+        pad_problems: s.pad_view(None).map(|v| v.problems).unwrap_or_default(),
     })
 }
 
@@ -1841,6 +1844,7 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
     checks.sort_by_key(rank);
     let passed = checks.iter().all(|c| c.passed || c.level != "error");
     let summary = summary(world, passed, &checks, &run, plan);
+    notes.extend(run.pad_problems.iter().map(|p| format!("With a game controller: {p}.")));
     notes.push(
         "Everything but the timings is the same on every run of the same world; timings are measured on this machine and vary a little."
             .into(),

@@ -62,6 +62,7 @@ names this server's edits in the journal (undo is per author),
   clip.
 - Playtesting: `play_start` (real game server plus bot players in
   memory), `play_step`, `play_state`, `play_events`, `play_expect`,
+  `play_pad` (what a game controller does),
   `play_view` (bot's eye or any camera, figures posed at the current
   tick, digging and building shown), `play_record`, saved play tests (`play_test_save`,
   `play_test_run`), `play_stop`.

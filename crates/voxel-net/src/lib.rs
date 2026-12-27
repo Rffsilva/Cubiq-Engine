@@ -34,6 +34,8 @@ pub mod keys;
 pub mod limp;
 pub mod loops;
 pub mod marks;
+pub mod pad;
+pub mod padmenu;
 pub mod platforms;
 pub mod players;
 pub mod proto;
@@ -45,7 +47,7 @@ pub mod wire;
 pub mod worldsave;
 
 /// Network protocol version; both sides must match.
-pub const VERSION: u32 = 29;
+pub const VERSION: u32 = 30;
 /// Default game port.
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.

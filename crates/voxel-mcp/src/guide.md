@@ -1476,6 +1476,40 @@ its own copy.
   health, time, message...) and each entity's props, so a bot walking
   into a pickup or a kill zone shows the behaviour working.
 
+## Game controllers (gamepads)
+
+Every game can be played with an Xbox, PlayStation or Switch controller,
+on Mac, Windows and Linux, with no script: the left stick walks, the right
+one looks, A jumps, RT attacks, X interacts, Start is the menu key, and in
+menus, conversations and the pause screen the D-pad or left stick moves,
+A clicks and B goes back. Four things are yours to do:
+
+1. **Give the game's own controls a button.** `game.set_keys{controls =
+   {reload = "R"}}` makes a control for the keyboard only; add
+   `game.set_pad{controls = {reload = "RS"}}`.
+2. **Write hints with `game.prompt(p, "interact")`**, never "Press E": it
+   says "E", "X" or "Square", whichever that player holds. Refresh them in
+   the `"device"` event (player, device).
+3. **Change what does not fit** with `game.set_pad` (any button, which
+   stick, `look_speed`, `invert_y`, `dead_zone`, `run_toggle`). Buttons go
+   by their Xbox names everywhere. A settings menu can call it per player.
+4. **Check it**: `play_pad` lists every control with its button and names
+   `problems` (a control without a button, a button with two jobs);
+   `game_check` repeats them in its `notes`. Then play with one: `play_step`
+   `{"bot": "ana", "pad": {"left": [0, 1], "hold": ["A"]}}` walks forward
+   and jumps, `{"pad": {"right": [1, 0]}}` turns right, `{"pad": {"press":
+   ["Down", "Down", "A"]}}` picks the third button of a menu. The bot's
+   `pad_focus` in every answer says where it stands on a menu or in a
+   conversation. Saved play tests take `pad` too, and so does
+   `cubiq play --replay` (in the real window).
+
+Menus: Glass screens start on the thing marked `first`; element screens on
+the first button that is not `close`. B clicks the button called `close`
+(or goes back a page), so give every menu one. Text inputs need a keyboard:
+offer a choice instead where you can. A mouse pointer game
+(`game.set_pointer{free = true}`) gets no pointer from a controller; its
+buttons act at the middle of the view.
+
 ## Combat and NPCs
 
 - Players have three action buttons: **primary** (attack or use: left
@@ -2212,7 +2246,7 @@ are free and repeatable. Write rules for anything a test depends on.
   game screen `inventory`; `screen_save` with the name `inventory`
   replaces it with your own layout. Its values: `items`, `quests` (text,
   one entry per line), `item_1`... `item_12`, `quest_1`... `quest_6`,
-  `item_count`, `quest_count`, `quests_done`, `no_items`, `no_quests`,
+  `item_count`, `quest_count`, `quests_done`, `no_items`, `no_quests`, `inventory_key`,
   plus everything the game set with `game.ui_set`. For a quest line on
   the HUD use the value `quest` (`"{quest}"` with `show_if: "quest"`).
 - Test with bots: `play_state` gives each bot's `items` and `quests`
@@ -2554,7 +2588,8 @@ after every larger change.
   action button: attack, use, interact), `chat` or `choose` (an answer
   in a conversation), `click` (a screen button), `hold_primary` /
   `hold_secondary` (keep a mouse button down for the whole step, as when
-  mining), and `aim` / `aim_at` without `act` to only look somewhere.
+  mining), `pad` (a game controller in its hands, see "Game controllers"),
+  and `aim` / `aim_at` without `act` to only look somewhere.
   End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes;
@@ -3067,7 +3102,10 @@ companion, or to let another AI play it.
   keeps it there; `click` "button_id" clicks that button or slot of the
   game screen; `click_at` [x, y] clicks there (the world, or a panel);
   `right` and `shift` change those clicks; `mouse_down` / `mouse_up`
-  "left" press and let go at the pointer, for drags) and quits at its
+  "left" press and let go at the pointer, for drags; `pad` holds a game
+  controller (`{"hold": ["RT"], "left": [0, 1], "right": [0, 0]}`) until a
+  later step changes it, instead of walking and pressing with the fields
+  above) and quits at its
   end, once every `--shots` picture is taken. A `click` on an element
   the screen does not show is printed and makes the exit code 1. A replay file that cannot be read stops with an
   error (exit code 2) before the window opens. `--shots 2,5,8` saves
