@@ -913,7 +913,8 @@ impl ScriptRules {
                 variables: seen,
             });
         }
-        let env = crate::peek::environment(&self.lua, vars, me.map(|m| m.1), env).map_err(|e| describe(&e))?;
+        let source = self.sources.get(&script).cloned().unwrap_or_default();
+        let env = crate::peek::environment(&self.lua, vars, me.map(|m| m.1), env, source).map_err(|e| describe(&e))?;
         let load = |src: String| {
             self.lua
                 .load(src)

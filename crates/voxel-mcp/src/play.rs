@@ -53,7 +53,8 @@ pub struct BotInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#move: Option<[f64; 2]>,
     /// Walk to this point (metres); the bot stops when it gets there.
-    /// Steering is straight-line: walls are not avoided.
+    /// Steering is straight-line: walls are not avoided (`go_to` of
+    /// play_turn and play_do walks round them).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toward: Option<[f64; 3]>,
     /// Facing, degrees (0 = +x, 90 = +z). Default: the walking direction.
