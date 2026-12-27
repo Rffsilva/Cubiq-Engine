@@ -31,6 +31,7 @@ const KEEP_JOBS: usize = 20;
 pub enum JobKind {
     Bench,
     Selftest,
+    Steady,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -435,6 +436,76 @@ pub struct BenchArgs {
     pub no_calibration: bool,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SteadyArgs {
+    /// "m1" (minimum-spec settings, default) or "m4" (high settings).
+    #[serde(default = "m1")]
+    pub preset: String,
+    /// Any of "terrain", "forest", "city", "lattice". Default: the first
+    /// three.
+    #[serde(default)]
+    pub scenes: Option<Vec<String>>,
+    /// Any of "walk", "look", "ride", "dig", "people", "effects". Default:
+    /// all.
+    #[serde(default)]
+    pub parts: Option<Vec<String>>,
+    /// Seconds each part lasts, 1 to 60 (default 8).
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    /// Picture size [width, height] (default 2560 x 1600).
+    #[serde(default)]
+    pub size: Option<[u32; 2]>,
+    /// Refreshes of the screen a second, 20 to 240 (default 60).
+    #[serde(default)]
+    pub hz: Option<f64>,
+    /// Always trace at full sharpness instead of lowering it to keep up.
+    #[serde(default)]
+    pub full_sharpness: bool,
+    /// GPU pool size factor (default from the preset). Lower it on small
+    /// or software GPUs.
+    #[serde(default)]
+    pub pool_scale: Option<f64>,
+}
+
+impl SteadyArgs {
+    /// The command line that does it.
+    fn command(&self) -> ApiResult<Vec<String>> {
+        if self.preset != "m1" && self.preset != "m4" {
+            return Err(ApiError::invalid("preset", "must be \"m1\" or \"m4\""));
+        }
+        let mut args = vec!["--preset".to_string(), self.preset.clone()];
+        let number = |name: &str, v: Option<f64>, lo: f64, hi: f64| match v {
+            Some(v) if !(lo..=hi).contains(&v) => Err(ApiError::invalid(name, format!("{lo} to {hi}"))),
+            Some(v) => Ok(vec![format!("--{}", name.replace('_', "-")), v.to_string()]),
+            None => Ok(Vec::new()),
+        };
+        args.extend(number("pool_scale", self.pool_scale, 0.05, 4.0)?);
+        let own = [number("seconds", self.seconds, 1.0, 60.0)?, number("hz", self.hz, 20.0, 240.0)?];
+        if self.full_sharpness {
+            args.push("--no-dynres".into());
+        }
+        args.extend(["steady".into(), "--late".into()]);
+        args.extend(own.into_iter().flatten());
+        if let Some([w, h]) = self.size {
+            if !(64..=8192).contains(&w) || !(64..=8192).contains(&h) {
+                return Err(ApiError::invalid("size", "64 to 8192 pixels per side"));
+            }
+            args.extend(["--width".into(), w.to_string(), "--height".into(), h.to_string()]);
+        }
+        for (name, given, known) in [("scenes", &self.scenes, &SCENES[..]), ("parts", &self.parts, &PARTS[..])] {
+            let Some(given) = given else { continue };
+            if given.is_empty() {
+                return Err(ApiError::invalid(name, "give at least one, or omit it"));
+            }
+            if let Some(bad) = given.iter().find(|x| !known.contains(&x.as_str())) {
+                return Err(ApiError::invalid(name, format!("unknown '{bad}'")).with_hint(known.join(", ")));
+            }
+            args.extend([format!("--{name}"), given.join(",")]);
+        }
+        Ok(args)
+    }
+}
+
 fn m1() -> String {
     "m1".into()
 }
@@ -519,6 +590,7 @@ pub struct BenchComparison {
 }
 
 const SCENES: [&str; 4] = ["terrain", "forest", "city", "lattice"];
+const PARTS: [&str; 6] = ["walk", "look", "ride", "dig", "people", "effects"];
 
 #[tool_router(router = job_router, vis = "pub(crate)")]
 impl VoxelServer {
@@ -585,6 +657,16 @@ impl VoxelServer {
     async fn selftest_run(&self) -> Result<Json<JobInfo>, ToolError> {
         self.jobs()
             .start(JobKind::Selftest, vec!["selftest".into()])
+            .map(Json)
+            .map_err(ToolError)
+    }
+
+    #[tool(
+        description = "Measure whether this computer holds a steady 60 frames a second, as a background job (no window, about 4 minutes; less with fewer scenes or parts). Walks, looks round, rides, digs, meets people and plays effects in the engine's scenes and counts the pictures that came on time; says for each late one what it waited for. Poll job_status, at the end with lines 400: the table is in them."
+    )]
+    async fn steady_run(&self, Parameters(a): Parameters<SteadyArgs>) -> Result<Json<JobInfo>, ToolError> {
+        a.command()
+            .and_then(|args| self.jobs().start(JobKind::Steady, args))
             .map(Json)
             .map_err(ToolError)
     }
@@ -748,5 +830,36 @@ impl VoxelServer {
             })
         };
         go().map(Json).map_err(ToolError)
+    }
+}
+
+#[cfg(test)]
+mod steady_tests {
+    use super::*;
+
+    fn command(a: serde_json::Value) -> ApiResult<String> {
+        Ok(serde_json::from_value::<SteadyArgs>(a).unwrap().command()?.join(" "))
+    }
+
+    #[test]
+    fn steady_runs_become_a_command_line() {
+        assert_eq!(command(serde_json::json!({})).unwrap(), "--preset m1 steady --late");
+        let all = serde_json::json!({
+            "preset": "m4", "scenes": ["city", "forest"], "parts": ["dig"], "seconds": 3.5,
+            "size": [640, 400], "hz": 120, "full_sharpness": true, "pool_scale": 0.5
+        });
+        assert_eq!(
+            command(all).unwrap(),
+            "--preset m4 --pool-scale 0.5 --no-dynres steady --late --seconds 3.5 --hz 120 \
+             --width 640 --height 400 --scenes city,forest --parts dig"
+        );
+        for bad in [
+            serde_json::json!({"parts": ["swim"]}),
+            serde_json::json!({"scenes": []}),
+            serde_json::json!({"seconds": 0}),
+            serde_json::json!({"size": [1, 1]}),
+        ] {
+            assert!(command(bad.clone()).is_err(), "{bad}");
+        }
     }
 }

@@ -48,6 +48,7 @@ mod ruins;
 mod sign;
 mod speed;
 mod stats;
+mod steady;
 
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
@@ -371,6 +372,11 @@ enum Command {
     /// How fast this machine draws a town whose houses all fall within a
     /// few seconds (`game.collapse`). No window.
     BenchCollapse(collapse_bench::CollapseBenchArgs),
+    /// Does the game run without a stumble here? Walks, looks round, rides,
+    /// digs, meets people and sees explosions in each scene with automatic
+    /// sharpness, and counts the pictures too late for a 60 Hz screen. No
+    /// window.
+    Steady(steady::SteadyArgs),
     /// Dedicated game server: players join with `cubiq play --join`, or
     /// from the game's own menu. Serves a project or a packaged game.
     Serve(game_cli::ServeArgs),
@@ -511,6 +517,7 @@ fn main() {
         Command::Run => app::run(cli.common, None),
         Command::Edit(a) => editor::run(cli.common, a),
         Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
+        Command::Steady(a) => steady::run(&cli.common, &a),
         Command::BenchCollapse(a) => collapse_bench::run(&cli.common, &a),
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),

@@ -9,10 +9,12 @@ use std::time::Instant;
 
 use clap::Args;
 use serde::{Deserialize, Serialize};
+use voxel_api::people::ScenePerson;
 use voxel_gen::Scene;
 use voxel_render::{GpuContext, Toggles};
 
 use crate::Common;
+use crate::camera::FlyCamera;
 use crate::engine::Engine;
 use crate::headless::{FORMAT, run_calibration_quick};
 use crate::machine::{self, MachineInfo};
@@ -181,6 +183,88 @@ const CROWD: [&str; 3] = [
     r##"{"body":"woman african=1 height=1.72","hair":"long","skin":"#7a4f38"}"##,
 ];
 
+/// The crowd's three people, made.
+pub fn crowd_made() -> Result<Vec<voxel_api::people::Made>, String> {
+    CROWD
+        .iter()
+        .map(|p| voxel_api::people::make(&serde_json::from_str(p).expect("the crowd's words")))
+        .collect()
+}
+
+/// `many` people walking on the spot in rows, 2.5 m and more ahead of `cam`.
+/// `stride`: how far into their steps they are, radians.
+pub fn crowd(made: &[voxel_api::people::Made], many: u32, stride: f32, cam: &FlyCamera) -> Vec<ScenePerson> {
+    use glam::{DAffine3, DQuat, DVec3, Quat, Vec3};
+    let yaw = cam.yaw as f64;
+    let (flat, side) = ahead(cam);
+    let eye = cam.pos.to_metres();
+    let across = (many as f64).sqrt().ceil().max(1.0) as u32;
+    let pose = |i: u32| {
+        let (row, col) = ((i / across) as f64, (i % across) as f64 - (across as f64 - 1.0) * 0.5);
+        let at = eye + flat * (2.5 + 1.3 * row) + side * (col * 1.1) - DVec3::Y * 1.5;
+        let place = DAffine3::from_rotation_translation(DQuat::from_rotation_y(yaw + i as f64), at);
+        let swing = (i as f32 * 1.7 + stride).sin() * 0.5;
+        let turn = move |n: &str| match n {
+            "leg_l" | "arm_r" => Some(Quat::from_rotation_z(swing)),
+            "leg_r" | "arm_l" => Some(Quat::from_rotation_z(-swing)),
+            _ => None,
+        };
+        made[i as usize % made.len()].posed(turn, Vec3::ZERO, place, [false; 2])
+    };
+    (0..many).map(pose).collect()
+}
+
+/// Level directions ahead of the camera and to its right.
+fn ahead(cam: &FlyCamera) -> (glam::DVec3, glam::DVec3) {
+    let forward = voxel_render::renderer::camera_basis(cam.yaw, 0.0).0.as_dvec3();
+    let flat = glam::DVec3::new(forward.x, 0.0, forward.z).normalize_or(glam::DVec3::X);
+    (flat, flat.cross(glam::DVec3::Y))
+}
+
+/// Effects asked for as `campfire` or `campfire:4` (four at once).
+pub fn ready_effect(ask: &str) -> Result<(voxel_flare::Flare, u32), String> {
+    let (name, many) = ask.split_once(':').unwrap_or((ask, "1"));
+    let ready = |n: &str| voxel_flare::BUILTIN.iter().find(|(m, _)| *m == n).map(|(_, t)| (*t).to_string());
+    let flare = ready(name).and_then(|t| voxel_flare::parse_with(&t, &ready).ok());
+    match (flare, many.parse()) {
+        (Some(f), Ok(n)) => Ok((f, n)),
+        _ => Err(format!(
+            "--effects takes names of ready effects, as campfire or campfire:4, not '{ask}'"
+        )),
+    }
+}
+
+/// `many` of an effect side by side five metres ahead, `now` seconds in.
+pub fn play_ahead(flare: &voxel_flare::Flare, many: u32, now: f64, cam: &FlyCamera, aspect: f32, out: &mut voxel_flare::Frame) {
+    use glam::DVec3;
+    use voxel_flare::{Play, Spot, Stage, View};
+    struct At(DVec3);
+    impl Stage for At {
+        fn spot(&self, _: &str, _: f64) -> Option<Spot> {
+            Some(Spot::at(self.0))
+        }
+    }
+    let (forward, right, up) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+    let eye = cam.pos.to_metres();
+    let view = View {
+        eye,
+        forward,
+        right,
+        up,
+        hfov: cam.hfov,
+        aspect,
+    };
+    let (flat, side) = ahead(cam);
+    for k in 0..many {
+        let x = (k as f64 - (many as f64 - 1.0) * 0.5) * 1.5;
+        let play = Play {
+            seed: k + 1,
+            ..Play::default()
+        };
+        voxel_flare::play(flare, &play, now, &view, &At(eye + flat * 5.0 + side * x - DVec3::Y * 1.5), out);
+    }
+}
+
 /// Times per pass, collected over camera directions.
 #[derive(Default)]
 struct PassTimes(Vec<(&'static str, Vec<Vec<f64>>)>);
@@ -287,7 +371,6 @@ impl Bench<'_> {
         (many, drawn, scale): (u32, bool, f32),
         mut passes: Option<&mut PassTimes>,
     ) -> Time {
-        use glam::{DAffine3, DQuat, DVec3, Quat, Vec3};
         let (frames, mut ms, mut meshes) = (self.args.frames, Vec::new(), Vec::new());
         // The drawn look as a game gets it, with the soft shadows under feet.
         let look = voxel_api::lighting::Lighting {
@@ -301,30 +384,10 @@ impl Bench<'_> {
         self.eng.renderer.split_passes = passes.is_some();
         let mut view = 0;
         self.views(scale, Toggles::default(), |b| {
-            let yaw = b.eng.camera.yaw as f64;
-            let forward = voxel_render::renderer::camera_basis(b.eng.camera.yaw, 0.0).0.as_dvec3();
-            let eye = b.eng.camera.pos.to_metres();
-            let flat = DVec3::new(forward.x, 0.0, forward.z).normalize_or(DVec3::X);
-            let side = flat.cross(DVec3::Y);
-            let across = (many as f64).sqrt().ceil().max(1.0) as u32;
-            let crowd = |frame: u32| -> Vec<_> {
-                let pose = |i: u32| {
-                    let (row, col) = ((i / across) as f64, (i % across) as f64 - (across as f64 - 1.0) * 0.5);
-                    let at = eye + flat * (2.5 + 1.3 * row) + side * (col * 1.1) - DVec3::Y * 1.5;
-                    let place = DAffine3::from_rotation_translation(DQuat::from_rotation_y(yaw + i as f64), at);
-                    let swing = (i as f32 * 1.7 + frame as f32 * 0.12).sin() * 0.5;
-                    let turn = move |n: &str| match n {
-                        "leg_l" | "arm_r" => Some(Quat::from_rotation_z(swing)),
-                        "leg_r" | "arm_l" => Some(Quat::from_rotation_z(-swing)),
-                        _ => None,
-                    };
-                    made[i as usize % made.len()].posed(turn, Vec3::ZERO, place, [false; 2])
-                };
-                (0..many).map(pose).collect()
-            };
             let frame = |i| {
                 let t = Instant::now();
-                crate::people_draw::show(&mut b.eng.renderer, &crowd(i), &mut meshes);
+                let people = crowd(made, many, i as f32 * 0.12, &b.eng.camera);
+                crate::people_draw::show(&mut b.eng.renderer, &people, &mut meshes);
                 b.draw(i);
                 b.eng.renderer.wait();
                 let ms = t.elapsed().as_secs_f64() * 1e3;
@@ -346,30 +409,10 @@ impl Bench<'_> {
 
     /// Frames with `many` of one effect playing side by side.
     fn effects(&mut self, flare: &voxel_flare::Flare, many: u32) -> Time {
-        use glam::DVec3;
-        use voxel_flare::{Frame, Play, Spot, Stage, View};
-        struct At(DVec3);
-        impl Stage for At {
-            fn spot(&self, _: &str, _: f64) -> Option<Spot> {
-                Some(Spot::at(self.0))
-            }
-        }
+        use voxel_flare::Frame;
         let (frames, mut ms) = (self.args.frames, Vec::new());
         let aspect = self.size.0 as f32 / self.size.1 as f32;
         self.views(1.0, Toggles::default(), |b| {
-            let cam = &b.eng.camera;
-            let (forward, right, up) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
-            let eye = cam.pos.to_metres();
-            let view = View {
-                eye,
-                forward,
-                right,
-                up,
-                hfov: cam.hfov,
-                aspect,
-            };
-            let flat = DVec3::new(forward.x as f64, 0.0, forward.z as f64).normalize_or(DVec3::X);
-            let side = flat.cross(DVec3::Y);
             // A loop in full swing, what ends at its fullest.
             let start = if flare.loops {
                 flare.tail().min(8.0)
@@ -378,15 +421,7 @@ impl Bench<'_> {
             };
             let frame = |i: u32| {
                 let mut f = Frame::default();
-                for k in 0..many {
-                    let x = (k as f64 - (many as f64 - 1.0) * 0.5) * 1.5;
-                    let play = Play {
-                        seed: k + 1,
-                        ..Play::default()
-                    };
-                    let now = start + i as f64 / 120.0;
-                    voxel_flare::play(flare, &play, now, &view, &At(eye + flat * 5.0 + side * x - DVec3::Y * 1.5), &mut f);
-                }
+                play_ahead(flare, many, start + i as f64 / 120.0, &b.eng.camera, aspect, &mut f);
                 f.finish();
                 b.eng.set_flares(&f, aspect);
                 let t = Instant::now();
@@ -482,11 +517,7 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
             Vec::new()
         };
         let people = if i == 0 && !args.people.is_empty() {
-            let made: Result<Vec<_>, String> = CROWD
-                .iter()
-                .map(|p| voxel_api::people::make(&serde_json::from_str(p).expect("the crowd's words")))
-                .collect();
-            match made {
+            match crowd_made() {
                 Ok(made) => {
                     let mut out = Vec::new();
                     for &scale in &args.scales {
@@ -518,13 +549,14 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
         };
         let mut effects = Vec::new();
         for ask in args.effects.iter().filter(|_| i == 0) {
-            let (name, many) = ask.split_once(':').unwrap_or((ask, "1"));
-            let ready = |n: &str| voxel_flare::BUILTIN.iter().find(|(m, _)| *m == n).map(|(_, t)| (*t).to_string());
-            let flare = ready(name).and_then(|t| voxel_flare::parse_with(&t, &ready).ok());
-            let (Some(flare), Ok(many)) = (flare, many.parse()) else {
-                eprintln!("speed: --effects takes names of ready effects, as campfire or campfire:4, not '{ask}'");
-                return 1;
+            let (flare, many) = match ready_effect(ask) {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("speed: {e}");
+                    return 1;
+                }
             };
+            let name = ask.split(':').next().unwrap_or(ask);
             effects.push(Named {
                 name: format!("{many} {name}"),
                 time: b.effects(&flare, many),

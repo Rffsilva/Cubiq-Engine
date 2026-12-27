@@ -157,6 +157,24 @@ pass (each pass submitted alone, less the cost of a submission). Times are
 the fast end of the samples (10th percentile), because other work on a
 shared machine can only make a frame slower.
 
+`cubiq steady` answers the other question: does play hold 60 fps, without
+hitches? It walks, looks round, rides, digs, meets people and plays effects
+in every scene against an imagined 60 Hz screen, with automatic sharpness as
+in play, and counts the pictures that came on time:
+
+```sh
+cubiq steady                               # all scenes and parts, about 4 minutes
+cubiq steady --scenes terrain --parts ride,dig --late   # where each late picture lost its time
+cubiq steady --no-dynres                   # at full sharpness, to see what automatic sharpness hides
+cubiq steady --at-least 0.98               # fails when any part has fewer on time
+```
+
+Automatic sharpness (`Settings::dynamic_res`, on in play) traces fewer
+pixels when the GPU needs more than `dynamic_target_ms` (15) for a frame. On
+a Mac it follows the whole frame, from the moment Metal reports it done
+(`frame_clock.rs`), because Apple's GPUs cannot time the drawing of figures,
+effects and screens. Elsewhere it follows the sum of the timed passes.
+
 Lifelike effects (smoke, fire, water with `look real`) have a cost limit per
 frame, `Settings::effects_work`: 4 on m1, 12 on m4, about a millisecond on an
 M1 for each 1. Beyond it they are drawn coarser; only when a third of the
@@ -167,7 +185,8 @@ keep their sharp edges. `--effects-work N` sets it for any command
 The workflow "Speed on an M1" (`.github/workflows/speed.yml`) runs it on
 every pull request that touches the renderer, against the commit the branch
 started from, in turns on the same machine, and puts the table in the run's
-summary. "Run workflow" on the Actions tab does the same for any branch.
+summary, then `cubiq steady` on the branch. "Run workflow" on the Actions tab
+does the same for any branch, or only the `cubiq` commands given in `only`.
 Differences under about 5% are noise. The machine is virtual and shared, and
 has a fan: a fanless M1 Air also slows down when it gets hot.
 

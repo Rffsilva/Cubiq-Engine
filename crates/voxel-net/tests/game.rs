@@ -152,16 +152,20 @@ fn two_players_over_tcp() {
     let mut bad = GameClient::connect(&addr, "eve", "wrong", &d.path().join("ce")).unwrap();
     let t0 = std::time::Instant::now();
     let mut errs = Vec::new();
+    let mut last = 0.0;
     while t0.elapsed().as_secs_f64() < 2.0 {
         let now = t0.elapsed().as_secs_f64();
+        // As a game does: a busy machine sleeps longer than asked.
+        let dt = now - last;
+        last = now;
         a.core.update(
-            1.0 / 60.0,
+            dt,
             Controls {
                 dir_xz: [0.0, 1.0],
                 ..Default::default()
             },
         );
-        b.core.update(1.0 / 60.0, Controls::default());
+        b.core.update(dt, Controls::default());
         a.poll(now);
         b.poll(now);
         errs.extend(bad.poll(now));

@@ -11,6 +11,7 @@ use voxel_stream::gpu_layout::{LevelGpu, MAX_LEVELS};
 
 use crate::bloom::BloomPass;
 use crate::frame::*;
+use crate::frame_clock::FrameClock;
 use crate::gpu::GpuContext;
 use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
@@ -191,6 +192,11 @@ pub struct Renderer {
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
     pub timers: GpuTimers,
+    /// The GPU's time for whole frames, where the passes cannot all be timed.
+    pub clock: FrameClock,
+    /// The caller submits more for each frame after [`Renderer::render`]
+    /// (screens over the world) and closes [`Renderer::clock`] itself.
+    pub more_orders: bool,
     smooth_bound: bool,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
@@ -309,6 +315,9 @@ fn scaled(output: (u32, u32), s: f32) -> (u32, u32) {
     )
 }
 
+/// The copy to the screen and the uploads, which the timers do not see.
+const UNTIMED_MS: f64 = 1.0;
+
 /// Submits and waits for each pass by itself (`Renderer::split_passes`).
 struct SplitClock<'a> {
     on: bool,
@@ -356,6 +365,7 @@ impl Renderer {
         }
         let mut flares = crate::flare::FlarePass::new(&ctx, output_format);
         flares.lifelike_work = settings.effects_work;
+        let clock = FrameClock::new(&ctx.adapter);
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
         let pick_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pick readback"),
@@ -379,6 +389,8 @@ impl Renderer {
             alone: false,
             grade: Grade::default(),
             timers,
+            clock,
+            more_orders: false,
             smooth_bound: false,
             output_format,
             frame_index: 0,
@@ -459,6 +471,21 @@ impl Renderer {
         }
     }
 
+    /// Dynamic resolution from what the GPU has finished: call once a frame
+    /// after [`Renderer::poll`], with what it returned. Follows the whole
+    /// frame's time where that is known, else the sum of the timed passes.
+    pub fn steer(&mut self, new_timings: bool) {
+        let finished = self.clock.take();
+        if self.clock.exact() {
+            for f in finished {
+                self.update_scale(f.ms);
+            }
+        } else if new_timings {
+            let total: f64 = self.timers.latest().iter().map(|p| p.ms).sum();
+            self.update_scale(total + UNTIMED_MS);
+        }
+    }
+
     /// Controller scale relative to the preset's internal size (1.0 = the
     /// preset), `None` when dynamic resolution is off.
     pub fn dynres_scale(&self) -> Option<f32> {
@@ -504,7 +531,8 @@ impl Renderer {
     /// Encode and submit one frame into `target`.
     pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
         self.ensure_output(output);
-        self.world.flush(&self.ctx.queue);
+        // Timed pass by pass, uploads are a step of their own.
+        let uploads = self.world.uploads();
         let alloc = self.passes.images.alloc;
         let size = match (&self.dynres, self.fixed_scale) {
             // Controller sizes are already multiples of 8 and inside alloc.
@@ -721,6 +749,10 @@ impl Renderer {
         };
         // This frame's uploads, then nothing at all: what one submission
         // costs by itself, to take off every pass.
+        let mut uploads = uploads;
+        if split.on {
+            self.ctx.queue.submit(uploads.take());
+        }
         split.cut(&mut enc, "upload");
         split.cut(&mut enc, "submit");
         let p = &self.passes;
@@ -867,7 +899,12 @@ impl Renderer {
             self.pick_ray = (input.camera, pixel_dir((f, r, u), px, size));
         }
         self.timers.resolve(&mut enc);
-        let index = self.ctx.queue.submit([enc.finish()]);
+        self.clock.sent();
+        let index = if self.more_orders {
+            self.ctx.queue.submit(uploads.into_iter().chain([enc.finish()]))
+        } else {
+            self.clock.close(&self.ctx, uploads, enc)
+        };
         self.timers.after_submit();
         if let Some(s) = &mut self.strands {
             s.after_submit();

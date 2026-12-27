@@ -5363,10 +5363,12 @@ dependencies = [
 name = "voxel-render"
 version = "0.17.0"
 dependencies = [
+ "block2 0.6.2",
  "bytemuck",
  "glam",
  "log",
  "naga",
+ "objc2-metal 0.3.2",
  "png",
  "serde",
  "serde_json",

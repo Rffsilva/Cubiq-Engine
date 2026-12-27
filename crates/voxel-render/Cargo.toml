@@ -29,3 +29,8 @@ voxel-kata.workspace = true
 # game. wgpu's default compiler setting (Auto) picks the static one.
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true, features = ["static-dxc"] }
+
+# When each frame is done (frame_clock.rs): the versions wgpu itself uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "block2", "MTLCommandBuffer"] }

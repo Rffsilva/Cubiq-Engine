@@ -147,7 +147,7 @@ impl Engine {
     /// kept where it is.
     pub fn set_source(&mut self, source: Arc<dyn ChunkSource>, edits: Arc<EditList>) {
         {
-            let mut sink = self.renderer.world.sink(&self.renderer.ctx.queue);
+            let mut sink = self.renderer.world.sink();
             self.streamer.reset(&mut sink);
         }
         self.renderer.world.clear_clip();
@@ -160,7 +160,7 @@ impl Engine {
     /// Regenerate everything inside a box (metres) after the world changed
     /// underneath the engine, e.g. a session `WorldChanged` event.
     pub fn invalidate(&mut self, lo: DVec3, hi: DVec3) {
-        let mut s = self.renderer.world.sink(&self.renderer.ctx.queue);
+        let mut s = self.renderer.world.sink();
         self.streamer.invalidate(lo, hi, &mut s);
     }
 
@@ -207,7 +207,7 @@ impl Engine {
         match sink {
             Some(s) => self.streamer.invalidate(lo, hi, s),
             None => {
-                let mut s = self.renderer.world.sink(&self.renderer.ctx.queue);
+                let mut s = self.renderer.world.sink();
                 self.streamer.invalidate(lo, hi, &mut s);
             }
         }
@@ -236,7 +236,7 @@ impl Engine {
         }
         let (forward, _, _) = camera_basis(self.camera.yaw, self.camera.pitch);
         let renderer = &mut self.renderer;
-        let mut sink = renderer.world.sink(&renderer.ctx.queue);
+        let mut sink = renderer.world.sink();
         match mirror {
             Some(m) => {
                 let mut tee = voxel_stream::TeeSink { a: &mut sink, b: m };

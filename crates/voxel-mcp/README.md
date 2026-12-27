@@ -66,7 +66,7 @@ names this server's edits in the journal (undo is per author),
   `play_view` (bot's eye or any camera, figures posed at the current
   tick, digging and building shown), `play_record`, saved play tests (`play_test_save`,
   `play_test_run`), `play_stop`.
-- Engine runs as background jobs: `selftest_run`, `bench_run`,
+- Engine runs as background jobs: `selftest_run`, `steady_run`, `bench_run`,
   `job_status` (waits up to a minute), `job_cancel`, `bench_results`,
   `bench_compare` (flags regressions). Results go to
   `<projects folder>/bench-results/`.

@@ -31,6 +31,10 @@ on:
         description: "Instead, try renderer switches: `all`, or a list as in scripts/speed-switches.sh"
         required: false
         default: ""
+      only:
+        description: "Instead, only build this version and run these `cubiq` command lines, one after the other, separated by `;` (steady --late; speed --scenes forest)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -59,17 +63,46 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
           SWITCHES: ${{ inputs.switches }}
+          ONLY: ${{ inputs.only }}
         run: |
           sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu
           cargo build --release -p voxel-app
           cp target/release/cubiq "$RUNNER_TEMP/after"
           cp scripts/speed-switches.sh "$RUNNER_TEMP/"
-          if [ -n "$SWITCHES" ]; then exit 0; fi
+          if [ -n "$SWITCHES$ONLY" ]; then exit 0; fi
           git fetch -q origin "$BASE" && base=FETCH_HEAD || base="$BASE"
           git checkout -q "$(git merge-base HEAD "$base")"
           cargo build --release -p voxel-app
           cp target/release/cubiq "$RUNNER_TEMP/before"
+      - name: Only these
+        if: inputs.only != ''
+        shell: bash
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          cd "$RUNNER_TEMP"
+          # NAME=value before a command sets it for that command.
+          IFS=';' read -r -a lines <<< "$ONLY"
+          for l in "${lines[@]}"; do
+            vars=(); read -r -a words <<< "$l"
+            while [[ ${#words[@]} -gt 0 && "${words[0]}" =~ ^[A-Z_]+= ]]; do
+              vars+=("${words[0]}"); words=("${words[@]:1}")
+            done
+            { echo "\$ $l"; env ${vars[@]+"${vars[@]}"} ./after "${words[@]}" || echo "exit $?"; echo; } | tee -a only.txt
+          done
+          { echo '```'; cat only.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Steady play
+        if: ${{ !inputs.only && !inputs.switches }}
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          for v in before after; do
+            [ -x "$v" ] && "./$v" steady --help > /dev/null 2>&1 || continue
+            { echo "$v"; "./$v" steady --out "steady-$v.json"; } | tee -a steady.txt
+          done
+          { echo '```'; cat steady.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Measure
+        if: ${{ !inputs.only }}
         shell: bash
         env:
           ARGS: ${{ inputs.args }}
@@ -97,6 +130,7 @@ jobs:
             { echo '```'; cat after1.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Smooth people
+        if: ${{ !inputs.only && !inputs.switches }}
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
@@ -104,6 +138,7 @@ jobs:
             --out people.json | tee people.txt
           { echo '```'; cat people.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Effects
+        if: ${{ !inputs.only && !inputs.switches }}
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
@@ -115,6 +150,7 @@ jobs:
           done
           { echo '```'; cat effects.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Crowds of voxel bodies
+        if: ${{ !inputs.only && !inputs.switches }}
         shell: bash
         run: |
           cp crates/voxel-clay/src/examples/samurai.clay "$RUNNER_TEMP/"
@@ -126,6 +162,7 @@ jobs:
           done
           { echo '```'; cat crowd.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Fifty houses falling
+        if: ${{ !inputs.only && !inputs.switches }}
         shell: bash
         run: |
           cd "$RUNNER_TEMP"

@@ -1,9 +1,13 @@
 //! GPU copies of the streaming pools and the clip table.
 //!
-//! The streamer writes through [`WorldSink`]. Pool writes go straight into
-//! the queue; clip entries go to a CPU mirror whose changed ranges are uploaded once per
-//! frame ([`WorldGpu::flush`]), after that frame's pool writes, so a chunk is
-//! never visible before its data.
+//! The streamer writes through [`WorldSink`]. A chunk is a dozen pieces, and
+//! one edit changes up to a dozen chunks: they are gathered in one buffer
+//! that is used again and again, because a buffer for each piece (what the
+//! queue does) costs both the main thread and an M1's GPU milliseconds.
+//! Clip entries go to a CPU mirror whose changed ranges follow that frame's
+//! pool writes, so a chunk is never visible before its data. The whole
+//! goes out with the frame ([`WorldGpu::uploads`]) or without one
+//! ([`WorldGpu::flush`]).
 
 use voxel_core::Settings;
 use voxel_core::format::MatKind;
@@ -13,6 +17,9 @@ use voxel_core::strands::StrandsGpu;
 use voxel_stream::{GpuSink, PoolId, PoolLayout};
 
 use crate::gpu::GpuContext;
+
+/// Size of the buffers uploads are gathered in: an ordinary frame's fit one.
+const STAGING_BYTES: u64 = 2 << 20;
 
 pub struct WorldGpu {
     pub layout: PoolLayout,
@@ -43,6 +50,10 @@ pub struct WorldGpu {
     clip_mirror: Vec<u32>,
     /// Dirty word range of the mirror, per level (lo >= hi: clean).
     clip_dirty: Vec<(usize, usize)>,
+    device: wgpu::Device,
+    belt: wgpu::util::StagingBelt,
+    /// Copies gathered since the last upload.
+    copies: Option<wgpu::CommandEncoder>,
     /// Bytes written this frame and in total.
     pub frame_bytes: u64,
     pub total_bytes: u64,
@@ -145,6 +156,9 @@ impl WorldGpu {
             table,
             clip_mirror: vec![0; clip_words],
             clip_dirty: vec![(0, table as usize * table as usize * table as usize); levels as usize],
+            device: device.clone(),
+            belt: wgpu::util::StagingBelt::new(device.clone(), STAGING_BYTES),
+            copies: None,
             frame_bytes: 0,
             total_bytes: 0,
         };
@@ -168,23 +182,53 @@ impl WorldGpu {
         MatKind::ALL.map(|k| self.layout.mat_region_base(k) as u32)
     }
 
-    pub fn sink<'a>(&'a mut self, queue: &'a wgpu::Queue) -> WorldSink<'a> {
-        WorldSink { world: self, queue }
+    pub fn sink(&mut self) -> WorldSink<'_> {
+        WorldSink { world: self }
     }
 
-    /// Upload the changed range of each level's clip table. Call once per frame after the
-    /// streamer's writes and before submitting the frame.
-    pub fn flush(&mut self, queue: &wgpu::Queue) {
+    fn copy(&mut self, to: &wgpu::Buffer, offset_words: u64, data: &[u32]) {
+        let bytes: &[u8] = bytemuck::cast_slice(data);
+        let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) else {
+            return;
+        };
+        let enc = self.copies.get_or_insert_with(|| {
+            self.device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("world") })
+        });
+        self.belt.write_buffer(enc, to, offset_words * 4, size).copy_from_slice(bytes);
+        self.frame_bytes += size.get();
+    }
+
+    /// The copies of everything written since the last call, and of the
+    /// changed range of each level's clip table: submit them before (or
+    /// with) the frame that is to see them.
+    pub fn uploads(&mut self) -> Option<wgpu::CommandBuffer> {
         let t3 = (self.table as usize).pow(3);
-        for (level, d) in self.clip_dirty.iter_mut().enumerate() {
+        let clip = self.clip.clone();
+        for level in 0..self.clip_dirty.len() {
+            let d = std::mem::replace(&mut self.clip_dirty[level], (usize::MAX, 0));
             if d.0 < d.1 {
                 let (lo, hi) = (level * t3 + d.0, level * t3 + d.1);
-                queue.write_buffer(&self.clip, lo as u64 * 4, bytemuck::cast_slice(&self.clip_mirror[lo..hi]));
-                self.frame_bytes += (hi - lo) as u64 * 4;
-                *d = (usize::MAX, 0);
+                let mirror = std::mem::take(&mut self.clip_mirror);
+                self.copy(&clip, lo as u64, &mirror[lo..hi]);
+                self.clip_mirror = mirror;
             }
         }
         self.total_bytes += self.frame_bytes;
+        // After a load the many buffers it took are given back.
+        self.belt.discard_free_chunks();
+        let enc = self.copies.take()?;
+        self.belt.finish_and_recall_on_submit(&enc);
+        Some(enc.finish())
+    }
+
+    /// Upload without a frame.
+    pub fn flush(&mut self, queue: &wgpu::Queue) {
+        if let Some(copies) = self.uploads() {
+            queue.submit([copies]);
+            // Gives the gathering buffers back.
+            let _ = self.device.poll(wgpu::PollType::Poll);
+        }
     }
 
     pub fn begin_frame(&mut self) {
@@ -206,21 +250,20 @@ impl WorldGpu {
 
 pub struct WorldSink<'a> {
     world: &'a mut WorldGpu,
-    queue: &'a wgpu::Queue,
 }
 
 impl GpuSink for WorldSink<'_> {
     fn write(&mut self, pool: PoolId, offset_words: u64, data: &[u32]) {
-        let w = &*self.world;
+        let w = &mut *self.world;
         let buf = match pool {
             PoolId::Chunk => &w.chunks,
             PoolId::Sector => &w.sectors,
             PoolId::Brick => &w.bricks,
             PoolId::BrickMat => &w.brick_mats,
             PoolId::Materials => &w.materials,
-        };
-        self.queue.write_buffer(buf, offset_words * 4, bytemuck::cast_slice(data));
-        self.world.frame_bytes += data.len() as u64 * 4;
+        }
+        .clone();
+        w.copy(&buf, offset_words, data);
     }
 
     fn note_materials(&mut self, seen: &MaterialSet) {

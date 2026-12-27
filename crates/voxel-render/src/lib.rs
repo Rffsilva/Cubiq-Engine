@@ -7,6 +7,7 @@ pub mod flare;
 pub mod flare_stage;
 pub mod font_data;
 pub mod frame;
+pub mod frame_clock;
 pub mod gpu;
 pub mod objects;
 pub mod passes;

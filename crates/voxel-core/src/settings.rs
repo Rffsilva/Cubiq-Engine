@@ -55,8 +55,8 @@ pub struct Settings {
     /// above 1.0 lets fast GPUs render sharper (never past native).
     pub dynamic_floor: f32,
     pub dynamic_ceil: f32,
-    /// GPU time (ms) the controller holds: 60 fps minus a margin for the
-    /// untimed present pass and the display.
+    /// GPU time (ms) of a whole frame the controller holds: 60 fps minus a
+    /// margin for uneven frames and the display.
     pub dynamic_target_ms: f32,
     pub vsync: bool,
 
@@ -133,7 +133,7 @@ impl Settings {
             dynamic_res: false,
             dynamic_floor: 0.6,
             dynamic_ceil: 1.0,
-            dynamic_target_ms: 14.0,
+            dynamic_target_ms: 15.0,
             vsync: true,
             levels: 7,
             level_box_chunks: 6,
