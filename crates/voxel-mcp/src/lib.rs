@@ -51,6 +51,7 @@ pub mod play;
 mod play_tools;
 mod playtest_tools;
 mod prefab_tools;
+mod press_tools;
 mod quest_tools;
 mod record_tools;
 mod render_tools;
