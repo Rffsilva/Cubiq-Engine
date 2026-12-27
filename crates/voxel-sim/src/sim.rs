@@ -270,6 +270,12 @@ pub enum SimEvent {
         name: String,
         down: bool,
     },
+    /// A player took up a controller ("xbox", "playstation", "switch"), or
+    /// went back to the keyboard and mouse ("keys").
+    Device {
+        entity: EntityId,
+        device: String,
+    },
     /// A projectile hit the voxels or an entity (or, for explosive ones,
     /// ran out of time) and is gone.
     ProjectileHit {

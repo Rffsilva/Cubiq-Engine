@@ -255,6 +255,28 @@ fn controls_hint(digging: bool, look: &str, esc: &str) -> String {
     format!("WASD walk, Shift run, Space jump, {look}, {click}, right click second action, E interact, I items and quests, {esc}")
 }
 
+/// The same for a controller, with the names on its buttons.
+fn pad_hint(p: &super::play::PlayUi) -> String {
+    let (keys, pad) = (&p.first_person.keys, &p.first_person.pad);
+    let mut parts = Vec::new();
+    for (control, does) in [
+        ("forward", "walk"),
+        ("run", "run"),
+        ("jump", "jump"),
+        ("primary", if p.digging { "attack/use (and dig)" } else { "attack/use" }),
+        ("secondary", if p.digging { "second action (and build)" } else { "second action" }),
+        ("interact", "interact"),
+        ("inventory", "items and quests"),
+        ("menu", "pause"),
+    ] {
+        let name = voxel_net::pad::prompt(control, p.device, keys, pad);
+        if !name.is_empty() {
+            parts.push(format!("{name}: {does}"));
+        }
+    }
+    parts.join(", ")
+}
+
 fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Option<(&super::PlayerUi, f64)>) {
     let painter = ui.painter_at(rect);
     let c = rect.center();
@@ -284,11 +306,16 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Op
             shadowed(top, egui::Align2::LEFT_TOP, "Loading...", 15.0, white);
         } else if pl.ready_at.is_some_and(|t| now - t < HINT_SECS)
             && !pl.paused
+            && !p.menu
             && !p.first_person.own_inventory
             && p.first_person.keys.is_default()
         {
             // (A game with its own inventory key or keys explains them.)
-            let hint = controls_hint(p.digging, "mouse look", "Esc pause");
+            let hint = if p.device.is_pad() {
+                pad_hint(p)
+            } else {
+                controls_hint(p.digging, "mouse look", "Esc pause")
+            };
             if own_screen {
                 // Above the bottom of the view, clear of a top HUD and of
                 // a bottom-left health bar.
@@ -386,13 +413,13 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Op
         && pl.paused
     {
         painter.rect_filled(rect, 0.0, Color32::from_black_alpha(110));
-        shadowed(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Paused: click to resume, Esc again to quit",
-            26.0,
-            white,
-        );
+        let name = |c: &str| voxel_net::pad::prompt(c, p.device, &p.first_person.keys, &p.first_person.pad);
+        let text = if p.device.is_pad() {
+            format!("Paused: {} to go on, {} to quit", name("menu_select"), name("menu_quit"))
+        } else {
+            "Paused: click to resume, Esc again to quit".into()
+        };
+        shadowed(rect.center(), egui::Align2::CENTER_CENTER, &text, 26.0, white);
     }
 }
 
@@ -921,7 +948,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         Some(pl) => pl.grabbed,
         None => resp.dragged_by(egui::PointerButton::Secondary),
     };
-    ui.ctx().set_cursor_icon(if st.tools.looking {
+    let with_pad = st.play.as_ref().is_some_and(|p| p.device.is_pad());
+    ui.ctx().set_cursor_icon(if st.tools.looking || with_pad {
         egui::CursorIcon::None
     } else if st.player.is_some() {
         egui::CursorIcon::Default
@@ -947,6 +975,18 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         return;
     }
     if let Some(p) = &mut st.play {
+        let paused = st.player.as_ref().is_some_and(|pl| pl.paused);
+        p.read_pad(ui, p.menu || paused || st.together.open, dt);
+        let pad = p.pad.clone();
+        eng.camera.turn(pad.turn);
+        // On the pause screen the menu button goes on, and never quits.
+        if paused && let Some(pl) = &mut st.player {
+            pl.paused = !["menu_select", "menu_back", "menu"].iter().any(|b| pad.pressed(b));
+            pl.quit |= pad.pressed("menu_quit");
+            // Nothing under the pause screen hears of it.
+            p.pad = Default::default();
+        }
+        let menu_button = pad.pressed("menu") && !paused;
         // Play: WASD walks relative to where the camera looks.
         let typing = ui.ctx().egui_wants_keyboard_input();
         let keys = p.first_person.keys.clone();
@@ -965,19 +1005,30 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 )
             };
             c.dir_xz = [f[0] * fw + r[0] * rt, f[1] * fw + r[1] * rt];
-            c.jump = !typing && control_down(i, &keys, "jump");
-            c.run = !typing && control_down(i, &keys, "run");
+            // A controller adds to the keys.
+            let w = pad.dir_xz(yaw.to_degrees());
+            c.dir_xz = [c.dir_xz[0] + w[0], c.dir_xz[1] + w[1]];
+            let long = c.dir_xz[0].hypot(c.dir_xz[1]);
+            if w != [0.0; 2] && long > 1.0 {
+                c.dir_xz = c.dir_xz.map(|v| v / long);
+            }
+            c.jump = !typing && control_down(i, &keys, "jump") || pad.held("jump");
+            c.run = !typing && control_down(i, &keys, "run") || pad.held("run");
             // Buttons held down (mining), not while the mouse points.
             if st.player.as_ref().is_none_or(|pl| pl.grabbed) {
                 c.primary = !typing && control_down(i, &keys, "primary");
                 c.secondary = !typing && control_down(i, &keys, "secondary") && st.player.is_some();
             }
-            stop = !typing && control_pressed(i, &keys, "menu");
+            c.primary |= pad.held("primary");
+            c.secondary |= pad.held("secondary");
+            stop = !typing && control_pressed(i, &keys, "menu") || menu_button;
             p.held_controls = if typing {
                 Default::default()
             } else {
                 keys.own.keys().filter(|n| control_down(i, &keys, n)).cloned().collect()
             };
+            let made = pad.held.iter().filter(|n| p.first_person.made_control(n));
+            p.held_controls.extend(made.cloned());
             // A game with its own menu gets the key as an action; in the
             // editor Shift+Esc still stops the test (the editor's key, not
             // the game's).
@@ -994,21 +1045,27 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if menu {
             (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
             p.held_controls.clear();
+        }
+        // The inventory lies over the game's screen.
+        let mut back = pad.pressed("menu_back") && p.menu && !paused && !st.together.open;
+        if back && p.inventory_open {
+            (p.inventory_open, back) = (false, false);
+        }
+        if ((stop && menu) || back)
+            && let Some((l, v)) = p.screen.clone()
+        {
             // A Glass screen has its own way back.
-            if stop
-                && let Some((l, v)) = &p.screen
-                && let Some(s) = &l.glass
-            {
+            if let Some(s) = &l.glass {
                 let mut done = super::glass::Done::default();
-                stop = !p.glass.borrow_mut()[0].escape(s, v, &mut done);
+                if p.glass.borrow_mut()[0].escape(s, &v, &mut done) {
+                    stop = false;
+                }
                 p.did(done, false);
-            }
-            let closes = p.screen.as_ref().filter(|s| s.0.glass.is_none()).is_some_and(|(l, v)| {
-                l.place(1920.0, 1080.0, v)
-                    .iter()
-                    .any(|e| e.id == "close" && e.kind == voxel_ui::Kind::Button)
-            });
-            if stop && closes {
+            } else if l
+                .place(1920.0, 1080.0, &v)
+                .iter()
+                .any(|e| e.id == "close" && e.kind == voxel_ui::Kind::Button)
+            {
                 stop = false;
                 p.ui_click = Some(super::play::UiClick {
                     id: "close".into(),
@@ -1022,7 +1079,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if st.together.open {
             (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
             p.held_controls.clear();
-            if stop || own_menu {
+            if stop || own_menu || pad.pressed("menu_back") {
                 st.together.open = false;
             }
             (stop, own_menu) = (false, false);
@@ -1066,6 +1123,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     // it is exact at full detail and works for far-away terrain too.
     // With the mouse captured, the crosshair (the viewport centre) picks.
     let hover_px = match &st.player {
+        _ if with_pad => Some((rect.center().x * ppp, rect.center().y * ppp)),
         Some(pl) if pl.grabbed => Some((rect.center().x * ppp, rect.center().y * ppp)),
         _ => resp.hover_pos().map(|p| (p.x * ppp, p.y * ppp)),
     };
@@ -1087,7 +1145,9 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     }
     if let Some(p) = &mut st.play {
         // The game screen: a click on one of its buttons goes to the game.
-        let hover = resp.hover_pos();
+        // A controller has no pointer: it stands on a button.
+        let hover = if with_pad { p.pad_point(rect) } else { resp.hover_pos() };
+        let pad = p.pad.clone();
         let pointer = st.player.as_ref().is_none_or(|pl| !pl.grabbed);
         let paused = st.player.as_ref().is_some_and(|pl| pl.paused) || st.together.open;
         p.glass_frame(ui, rect, ppp, hover.filter(|_| pointer), paused, st.started.elapsed().as_secs_f64());
@@ -1123,7 +1183,9 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // I opens and closes the inventory and quest log, drawn over the
         // game's own screen.
         let keys = p.first_person.keys.clone();
-        if !ui.ctx().egui_wants_keyboard_input() && p.dialogue.is_none() && ui.ctx().input(|i| control_pressed(i, &keys, "inventory")) {
+        if !ui.ctx().egui_wants_keyboard_input() && p.dialogue.is_none() && ui.ctx().input(|i| control_pressed(i, &keys, "inventory"))
+            || pad.pressed("inventory")
+        {
             if p.first_person.own_inventory {
                 let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
                 p.press.push((voxel_sim::ActionKind::Inventory, aim));
@@ -1136,18 +1198,19 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         }
         // Player mode: the mouse points (instead of looking) while the game
         // screen has buttons, a conversation is open or the inventory shows.
+        let buttons = p.screen.as_ref().is_some_and(|(l, v)| {
+            if l.glass.is_some() {
+                return p.glass.borrow()[0].menu();
+            }
+            l.place(rect.width() as f64, rect.height() as f64, v)
+                .iter()
+                .any(|e| e.click || e.kind == voxel_ui::Kind::Input)
+        });
+        let talking = p.dialogue.is_some() || p.inventory.is_some();
+        p.menu = talking || (buttons && !p.first_person.pointer.world_clicks);
         if let Some(pl) = &mut st.player {
-            let buttons = p.screen.as_ref().is_some_and(|(l, v)| {
-                if l.glass.is_some() {
-                    return p.glass.borrow()[0].menu();
-                }
-                l.place(rect.width() as f64, rect.height() as f64, v)
-                    .iter()
-                    .any(|e| e.click || e.kind == voxel_ui::Kind::Input)
-            });
-            let talking = p.dialogue.is_some() || p.inventory.is_some();
             pl.pointer = talking || p.first_person.pointer.free || buttons || st.together.open;
-            pl.holds = talking || st.together.open || (buttons && !p.first_person.pointer.world_clicks);
+            pl.holds = p.menu || st.together.open;
         }
         // With the mouse captured the cursor is hidden and still, so a
         // press acts at the crosshair; otherwise a click on the view does.
@@ -1162,12 +1225,12 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             pressed
         } else {
             resp.clicked_by(egui::PointerButton::Primary)
-        };
+        } || pad.pressed("menu_select");
         let click2 = if grabbed {
             pressed2
         } else {
             resp.clicked_by(egui::PointerButton::Secondary)
-        };
+        } || pad.pressed("menu_other");
         if let Some(pl) = &mut st.player
             && pl.paused
         {
@@ -1202,8 +1265,9 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         }
         // A conversation takes the clicks (and keys 1 to 9) while it is open.
         let talking = p.dialogue.is_some();
+        let answer = p.pad_answer();
         if let Some(d) = &p.dialogue
-            && let Some(i) = super::dialogue::play_box(ui, rect, d, hover, click)
+            && let Some(i) = super::dialogue::play_box(ui, rect, d, hover, click, answer)
         {
             p.dialogue_choose = Some(i);
         }
@@ -1251,6 +1315,25 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         };
         let left_is_primary = keys.keys("primary").iter().any(|k| k == "MouseLeft");
         let right_is_secondary = keys.keys("secondary").iter().any(|k| k == "MouseRight");
+        // A controller's action buttons (none while a menu shows).
+        for which in pad.actions() {
+            use voxel_sim::ActionKind as A;
+            if matches!(which, A::Menu | A::Inventory) {
+                continue;
+            }
+            p.press.push((which, aim));
+            if matches!(which, A::Primary | A::Secondary) {
+                p.hand.borrow_mut().click();
+                // Where the game lets players dig and build: one trigger
+                // each.
+                let hit = st.tools.hover.clone().filter(|_| p.digging);
+                if which == A::Primary {
+                    p.dig = hit;
+                } else {
+                    p.build = hit;
+                }
+            }
+        }
         if key_attack {
             p.press.push((voxel_sim::ActionKind::Primary, aim));
         }

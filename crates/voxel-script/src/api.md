@@ -148,6 +148,7 @@ end)
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
 | `"control"` | player, name, down | a control the game made with `game.set_keys{controls = {reload = "R"}}` went down (`down` true) or up (false) |
+| `"device"` | player, device | a player took up a controller (`"xbox"`, `"playstation"` or `"switch"`: the names on its buttons) or went back to the keyboard and mouse (`"keys"`); refresh hints made with `game.prompt` here |
 | `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), `"drop"` (Q), `"menu"` (Esc, only with `game.set_keys{own_menu = true}`), `"inventory"` (I, only after `game.set_inventory(player, false)`), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` where the aim starts: their eyes, or the camera for a click through a free pointer (`game.set_pointer`). At most 10 presses per button and player each second get through |
 | `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
 | `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
@@ -610,7 +611,7 @@ these values, on top of the values your game set with `game.ui_set`:
 `items` (one item per line), `quests` (each active quest: its title,
 then its step), `item_1`... `item_12` and `quest_1`... `quest_6` (single
 lines), `item_count`, `quest_count`, `quests_done`, `no_items` and
-`no_quests`. Items come from `game.give` (and `kit/pickup` with an
+`no_quests`, `inventory_key` (the key or button that closes it). Items come from `game.give` (and `kit/pickup` with an
 `item` prop). `kit/quests` also sets the screen value `quest` (the
 player's first active quest and its step) for a line on the HUD.
 
@@ -1267,6 +1268,43 @@ play`), and everything a block game needs:
   gives back the defaults. Set it in `"join"`.
 - `game.keys(player)`: the keys now, a table control -> list of names
   (the game's own under `controls`).
+- `game.set_pad(settings, player?)`: controllers (gamepads). They work in
+  every game without a line of script: the left stick walks, the right
+  one looks, and each control has a button: `jump` (A), `run` (LS, a
+  click of the left stick), `primary` (RT), `secondary` (LT), `interact`
+  (X), `drop` (B), `inventory` (Y), `menu` (Start), `scroll_up` and
+  `scroll_down` (LB, RB), `key1` to `key4` (Up, Right, Down, Left on the
+  D-pad); `key5` to `key0`, `forward`, `back`, `left` and `right` have
+  none. A control switched off in `game.set_keys` has no button either.
+  In menus and conversations: `menu_up`, `menu_down`, `menu_left`,
+  `menu_right` (D-pad and left stick), `menu_select` (A), `menu_other`
+  (X: a right click, for slots), `menu_back` (B: the button called
+  `close`, or back a page), and `menu_quit` (Y, on the engine's own pause
+  screen). Change any: a button, a list or `false`:
+  `game.set_pad({jump = "B", drop = false, key5 = {"RS", "Back"}}, p)`.
+  Buttons go by their Xbox names whatever the controller: A, B, X, Y, LB,
+  RB, LT, RT, LS, RS, Back, Start, Up, Down, Left, Right, and the sticks
+  used as buttons LeftStickUp, LeftStickDown, LeftStickLeft,
+  LeftStickRight, RightStickUp... ("cross", "square", "l1", "options" are
+  understood too). **Controls of the game's own need a button from you**:
+  `controls = {reload = "RS", dash = "B"}` beside the keys they have in
+  `game.set_keys`; `play_pad` and `game_check` tell which have none. Settings:
+  `walk` and `look` (`"left"`, `"right"` or `"off"`: which stick),
+  `look_speed` and `look_speed_y` (degrees a second, 200 and 130),
+  `look_curve` (2; 1 is even, more is finer near the middle),
+  `invert_y` (false), `dead_zone` (0.15), `press_at` (how far a trigger
+  goes to count, 0.4), `run_toggle` (true: one press runs until the stick
+  is let go) and `on` (false: no controllers in this game). Each call
+  replaces that player's earlier settings; `game.set_pad(nil, p)` gives
+  back the defaults. Set it in `"join"`.
+- `game.pad(player)`: all of it now, a table control -> list of buttons
+  (the game's own under `controls`) with the settings.
+- `game.device(player)`: what they play with: `"keys"`, `"xbox"`,
+  `"playstation"` or `"switch"` (event `"device"` when it changes).
+- `game.prompt(player, control)`: what to call it when telling this player:
+  `"E"` or `"left mouse button"` with a keyboard, `"X"` or `"Square"` with
+  a controller. Use it in every hint instead of writing the key:
+  `game.ui_set(p, "hint", game.prompt(p, "interact") .. ": open")`.
 - `game.set_camera(settings, player?)`: where the player's camera is.
   `view = "third"` puts it behind the character so the player sees
   their own figure (`distance` metres behind, default 4, pulled in

@@ -168,6 +168,7 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-real` | Real things from words: 2,140 free (CC0) models with small pictures (`data/things.bin`, sources in `data/README.md`, packed by `tools/pack.py`), found by name or words. Clay's `real` line uses it |
 | `voxel-animal` | Real animals from words: 25 bodies made from CC0 models (sources in `data/README.md`, packed by `tools/pack.py`), joints, skin weights, proportions, poses as text (`data/poses.txt`). Clay's `animal` line uses it; its kinds and coats are Clay text (`voxel-clay/src/kit/animals.clay`) |
 | `voxel-library` | The starter library: props, characters, sounds and effects made from code (no outside art) |
+| `voxel-net/src/pad.rs` | Game controllers: buttons, defaults, `game.set_pad`, and the reader that turns a held controller into play; the window (`voxel-app/src/pads.rs` reads real ones) and bots (`play_step` `pad`) both use it |
 | `voxel-egui` | egui painter for the pinned wgpu, winit input glue |
 
 Docs: `docs/editor.md` (the editor, for people), `docs/engine.md`

@@ -63,6 +63,18 @@ pub struct PlayUi {
     pub pointer_start: Option<[f64; 2]>,
     /// Game-made controls (`game.set_keys{controls = ...}`) held down now.
     pub held_controls: std::collections::BTreeSet<String>,
+    /// The controller in the player's hands, as it is held now.
+    pub pad_now: Option<(voxel_net::pad::Device, voxel_net::pad::PadState)>,
+    pub pad_reader: voxel_net::pad::Reader,
+    /// What it does this frame.
+    pub pad: voxel_net::pad::PadFrame,
+    /// What the player plays with: what they touched last.
+    pub device: voxel_net::pad::Device,
+    /// Where the controller stands: the button of a menu, the answer of a
+    /// conversation.
+    pub pad_at: voxel_net::padmenu::PadAt,
+    /// A menu, a conversation or the inventory shows (last frame).
+    pub menu: bool,
     /// Mouse wheel turned but not yet a whole step (in steps).
     pub wheel: f32,
     /// The game lets players dig and build with their clicks.
@@ -117,6 +129,55 @@ impl PlayUi {
         self.ui_inputs.extend(done.changes);
     }
 
+    /// Read the controller for this frame. `menu`: something on the screen
+    /// has the controls.
+    pub fn read_pad(&mut self, ui: &egui::Ui, menu: bool, dt: f64) {
+        let f = &self.first_person;
+        if f.pad.on
+            && let Some((device, s)) = &self.pad_now
+            && !s.idle()
+        {
+            self.device = *device;
+        } else if ui.input(|i| i.pointer.delta().length() > 4.0 || i.events.iter().any(touched)) {
+            self.device = Default::default();
+        }
+        // None in reach: all is let go.
+        let none = Default::default();
+        let s = self.pad_now.as_ref().map_or(&none, |p| &p.1);
+        self.pad = self.pad_reader.read(s, &f.pad, &f.keys, menu, dt);
+    }
+
+    /// Where a controller points on a screen that is not written in Glass:
+    /// the middle of the button it stands on.
+    pub fn pad_point(&mut self, rect: egui::Rect) -> Option<egui::Pos2> {
+        let (l, v) = self.inventory.as_ref().or(self.screen.as_ref())?;
+        if !self.menu || self.dialogue.is_some() || l.glass.is_some() {
+            self.pad_at.focus = None;
+            return None;
+        }
+        let placed = l.place(rect.width() as f64, rect.height() as f64, v);
+        let way = self.pad.way;
+        self.pad_at.focus = voxel_ui::steer(&placed, self.pad_at.focus.as_deref(), way);
+        let at = placed.iter().find(|p| Some(&p.id) == self.pad_at.focus.as_ref())?;
+        let r = at.rect.map(|x| x as f32);
+        Some(rect.min + egui::vec2(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5))
+    }
+
+    /// The answer a controller stands on in the conversation; picks it when
+    /// its button went down.
+    pub fn pad_answer(&mut self) -> Option<u32> {
+        let d = self.dialogue.as_ref().filter(|_| self.device.is_pad())?;
+        if self.pad_at.node.as_ref() != Some(&d.node) {
+            (self.pad_at.node, self.pad_at.answer) = (Some(d.node.clone()), 0);
+        }
+        let (at, picked) = voxel_net::padmenu::answer(self.pad_at.answer, d.choices.len(), &self.pad);
+        self.pad_at.answer = at;
+        if picked {
+            self.dialogue_choose = Some(at);
+        }
+        Some(at)
+    }
+
     /// Lay out the Glass screens for this frame, and take the keys, typing
     /// and slider drags on them.
     pub fn glass_frame(&mut self, ui: &mut egui::Ui, rect: egui::Rect, ppp: f32, pointer: Option<egui::Pos2>, paused: bool, now: f64) {
@@ -141,6 +202,7 @@ impl PlayUi {
             if !ui.ctx().egui_wants_keyboard_input() {
                 ui.input(|k| l.keys(s, v, k, &super::ui::key_pressed, &mut done));
             }
+            l.pad(s, v, &self.pad, &mut done);
             let inputs = l.inputs(ppp);
             if let Some(stage) = &mut l.stage {
                 self.ui_inputs
@@ -149,6 +211,14 @@ impl PlayUi {
         }
         self.did(done, ui.input(|i| i.modifiers.shift));
     }
+}
+
+/// The player used the keyboard or a mouse button.
+fn touched(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::Key { pressed: true, .. } | egui::Event::PointerButton { pressed: true, .. } | egui::Event::MouseWheel { .. }
+    )
 }
 
 pub struct Play {
@@ -372,6 +442,7 @@ impl Play {
         for p in ui.pointer_out.drain(..) {
             c.core.pointer(p);
         }
+        c.core.plays_with(ui.device);
         c.core.hold_controls(&ui.held_controls);
         if let Some(k) = ui.ui_click.take() {
             c.core.ui_click(&k.id, k.right, k.shift);

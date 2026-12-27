@@ -208,18 +208,27 @@ impl Layer {
     /// Esc: the thing with that key, a button called `close`, or back a
     /// page. False: it is not for this screen.
     pub fn escape(&mut self, s: &Screen, values: &Values, done: &mut Done) -> bool {
-        let Some(stage) = &mut self.stage else { return false };
-        let id = stage
-            .hits
-            .iter()
-            .find(|h| h.click && !h.off && (is_escape(&h.key) || h.id == "close"))
-            .map(|h| h.id.clone());
-        match id {
-            Some(id) => done.take(stage.click(&s.glass, values, &id, None)),
-            None if stage.deep() => stage.back(),
-            None => return false,
-        }
+        let Some(deeds) = self.stage.as_mut().and_then(|t| t.escape(&s.glass, values)) else {
+            return false;
+        };
+        done.take(deeds);
         true
+    }
+
+    /// What a controller does on it: go to the next thing, or click the
+    /// one with the focus.
+    pub fn pad(&mut self, s: &Screen, values: &Values, f: &voxel_net::pad::PadFrame, done: &mut Done) {
+        let Some(stage) = self.stage.as_mut().filter(|_| self.menu) else {
+            return;
+        };
+        if let Some(way) = f.way {
+            done.take(stage.go(&s.glass, values, way));
+        }
+        if f.pressed("menu_select")
+            && let Some(id) = stage.focus.clone()
+        {
+            done.take(stage.click(&s.glass, values, &id, None));
+        }
     }
 
     /// Its inputs, in points from the corner of the view.

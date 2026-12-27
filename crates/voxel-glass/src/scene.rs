@@ -606,6 +606,23 @@ impl Stage {
         }
     }
 
+    /// Esc, or the back button of a controller: clicks the thing with the
+    /// key Esc or a button called `close`, else goes back a page. None: it
+    /// is not for this screen.
+    pub fn escape(&mut self, g: &Glass, values: &Values) -> Option<Vec<Deed>> {
+        let esc = |k: &str| k.eq_ignore_ascii_case("esc") || k.eq_ignore_ascii_case("escape");
+        let mut hits = self.hits.iter().filter(|h| h.click && !h.off);
+        let id = hits.find(|h| esc(&h.key) || h.id == "close").map(|h| h.id.clone());
+        match id {
+            Some(id) => Some(self.click(g, values, &id, None)),
+            None if self.deep() => {
+                self.back();
+                Some(vec![])
+            }
+            None => None,
+        }
+    }
+
     /// Is there a page to go back to?
     pub fn deep(&self) -> bool {
         !self.before().is_empty()
@@ -683,17 +700,23 @@ pub fn next<'a>(hits: &'a [Hit], h: &Hit, way: Way) -> Option<&'a Hit> {
     {
         return Some(t);
     }
+    let others: Vec<&Hit> = hits.iter().filter(|t| t.click && !t.off && t.id != h.id).collect();
+    let rects: Vec<_> = others.iter().map(|t| t.rect).collect();
+    nearest(h.rect, &rects, way).map(|i| others[i])
+}
+
+/// Which of the boxes (left, top, width, height) is next from `here`.
+pub fn nearest(here: [f32; 4], others: &[[f32; 4]], way: Way) -> Option<usize> {
     let mid = |r: &[f32; 4]| (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
-    let (cx, cy) = mid(&h.rect);
-    let others = || hits.iter().filter(|t| t.click && !t.off && t.id != h.id);
-    let far = |t: &Hit, wrap: bool| {
-        let (x, y) = mid(&t.rect);
+    let (cx, cy) = mid(&here);
+    let far = |t: &[f32; 4], wrap: bool| {
+        let (x, y) = mid(t);
         // Ahead, and how far to the side of what it lines up with.
         let (ahead, side) = match way {
-            Way::Up => (cy - y, gap(h.rect[0], h.rect[2], t.rect[0], t.rect[2])),
-            Way::Down => (y - cy, gap(h.rect[0], h.rect[2], t.rect[0], t.rect[2])),
-            Way::Left => (cx - x, gap(h.rect[1], h.rect[3], t.rect[1], t.rect[3])),
-            Way::Right => (x - cx, gap(h.rect[1], h.rect[3], t.rect[1], t.rect[3])),
+            Way::Up => (cy - y, gap(here[0], here[2], t[0], t[2])),
+            Way::Down => (y - cy, gap(here[0], here[2], t[0], t[2])),
+            Way::Left => (cx - x, gap(here[1], here[3], t[1], t[3])),
+            Way::Right => (x - cx, gap(here[1], here[3], t[1], t[3])),
         };
         let off = match way {
             Way::Up | Way::Down => (x - cx).abs(),
@@ -705,8 +728,8 @@ pub fn next<'a>(hits: &'a [Hit], h: &Hit, way: Way) -> Option<&'a Hit> {
         (ahead > 1.0).then_some(ahead + side.max(0.0) * 3.0 + off * 0.05)
     };
     let best = |wrap: bool| {
-        others()
-            .filter_map(|t| Some((far(t, wrap)?, t)))
+        let all = others.iter().enumerate();
+        all.filter_map(|(i, t)| Some((far(t, wrap)?, i)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|x| x.1)
     };
