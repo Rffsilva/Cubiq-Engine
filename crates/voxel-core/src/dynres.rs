@@ -88,7 +88,11 @@ pub struct DynRes {
     /// Size and time just before the last change, and samples since.
     before: Option<(f64, f64)>,
     settled: u32,
+    relief: f32,
 }
+
+/// The least [`DynRes::relief`] asks for.
+const RELIEF_MIN: f32 = 0.3;
 
 impl DynRes {
     /// `base` is the preset's internal size, `output` the window size (the
@@ -120,7 +124,14 @@ impl DynRes {
             prev_ms: 0.0,
             before: None,
             settled: 0,
+            relief: 1.0,
         }
+    }
+
+    /// Share of their usual work that effects should be held to: under 1
+    /// while a frame takes too long even at the smallest size.
+    pub fn relief(&self) -> f32 {
+        self.relief
     }
 
     fn size_for(base: (u32, u32), h: u32) -> (u32, u32) {
@@ -212,6 +223,13 @@ impl DynRes {
         let target = self.cfg.target_ms as f64;
         let ema = self.ema;
         let h = self.h as f64;
+
+        // Quickly down, slowly up: an effect must not flicker.
+        if self.h == self.min_h && ema > target * LOWER_ABOVE {
+            self.relief = (self.relief * 0.85).max(RELIEF_MIN);
+        } else if ema < target * RAISE_BELOW {
+            self.relief = (self.relief + 0.01).min(1.0);
+        }
 
         if ema > target * LOWER_ABOVE && self.h > self.min_h {
             let factor = self.pixels_for(ema, target * LOWER_AIM).sqrt().clamp(0.5, 1.0);
@@ -430,6 +448,20 @@ mod tests {
             .iter()
             .position(|s| gpu.fixed + (gpu.ms_at_base - gpu.fixed) * (s * s) as f64 <= TARGET * 1.03);
         assert!(slow.unwrap() < 30, "{slow:?}");
+    }
+
+    #[test]
+    fn effects_give_way_only_at_the_smallest_size() {
+        let mut c = ctl();
+        for _ in 0..60 {
+            c.update(19.0);
+            assert!(c.relief() == 1.0 || c.scale() <= 0.6, "{} at {}", c.relief(), c.scale());
+        }
+        assert_eq!(c.relief(), RELIEF_MIN);
+        for _ in 0..400 {
+            c.update(9.0);
+        }
+        assert_eq!(c.relief(), 1.0);
     }
 
     #[test]
