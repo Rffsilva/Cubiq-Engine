@@ -155,8 +155,15 @@ pub struct Node {
     pub classes: Vec<String>,
     pub style: Style,
     pub set: BTreeMap<&'static str, String>,
+    /// Widths and heights that come from values: `w={life}`.
+    pub sizes: Vec<(&'static str, String)>,
+    /// Another thing has the same id; only one of them shows at a time.
+    pub twin: bool,
     pub kids: Vec<Node>,
 }
+
+/// Settings that may hold a value: `w={life}`, `h={it.tall}%`.
+const SIZES: &[&str] = &["w", "h", "min_w", "max_w", "min_h"];
 
 impl Node {
     pub fn get(&self, k: &str) -> Option<&str> {
@@ -606,11 +613,32 @@ pub fn look_with(name: &str, colours: &[(usize, Vec<(String, String)>)], find: F
 struct Reader {
     look: Look,
     count: usize,
-    ids: BTreeMap<String, usize>,
+    ids: Ids,
+    /// The page being read.
+    page: Option<String>,
+}
+
+type Ids = BTreeMap<String, Vec<Place>>;
+
+/// Where an id is used.
+struct Place {
+    line: usize,
+    page: Option<String>,
+    /// The conditions it shows under, its own and those of what holds it.
+    ifs: Vec<String>,
+}
+
+impl Place {
+    /// Written so that the two are not on the screen together.
+    fn never_with(&self, o: &Place) -> bool {
+        let pages = matches!((&self.page, &o.page), (Some(a), Some(b)) if a != b);
+        pages || !self.ifs.is_empty() && !o.ifs.is_empty() && self.ifs != o.ifs
+    }
 }
 
 impl Reader {
-    fn node(&mut self, n: usize, t: &[Token]) -> Result<Node, Fault> {
+    /// The thing on line `n`, inside the things `around` it.
+    fn node(&mut self, n: usize, t: &[Token], around: &[&Node]) -> Result<Node, Fault> {
         let Token::Word(name) = &t[0] else {
             return Err(fault(n, "a line starts with a kind: text, button, bar, panel ..."));
         };
@@ -628,6 +656,8 @@ impl Reader {
             classes: vec![],
             style: Style::default(),
             set: BTreeMap::new(),
+            sizes: vec![],
+            twin: false,
             kids: vec![],
         };
         let pictured = matches!(kind.what, What::Icon | What::Picture | What::Key);
@@ -678,6 +708,11 @@ impl Reader {
                     if let Some((p, how)) = PROPS.iter().find(|p| p.0 == k) {
                         check(p, v).map_err(|m| fault(n, format!("{m} ({k}: {how})")))?;
                         node.set.insert(p, v.clone());
+                    } else if let Some(size) = SIZES.iter().find(|s| *s == k && v.contains('{')) {
+                        if crate::data::names(v).is_empty() {
+                            return Err(fault(n, format!("'{k}={v}': write {k}={{NAME}}, or {k}={{NAME}}%")));
+                        }
+                        node.sizes.push((size, v.clone()));
                     } else if !node.style.set(k, v, &self.look.colours).map_err(|m| fault(n, m))? {
                         let all = PROPS.iter().map(|p| p.0).chain(style::KEYS.iter().copied());
                         return Err(fault(n, format!("no setting '{k}'{}", near(k, all))));
@@ -687,8 +722,32 @@ impl Reader {
         }
         if !node.named {
             node.id = format!("{}{}", kind.name, n);
-        } else if let Some(at) = self.ids.insert(node.id.clone(), n) {
-            return Err(fault(n, format!("the id '{}' is already used on line {at}", node.id)));
+        } else {
+            // One id twice is fine when the two never show together: on
+            // different pages, or each under an `if` of its own.
+            let place = Place {
+                line: n,
+                page: self.page.clone(),
+                ifs: around
+                    .iter()
+                    .copied()
+                    .chain([&node])
+                    .filter_map(|x| x.get("if"))
+                    .map(str::to_string)
+                    .collect(),
+            };
+            let same = self.ids.entry(node.id.clone()).or_default();
+            if let Some(at) = same.iter().find(|p| !p.never_with(&place)) {
+                return Err(fault(
+                    n,
+                    format!(
+                        "the id '{}' is already used on line {}; two may share one when each has its own if= (or stands on its own page), so that only one shows",
+                        node.id, at.line
+                    ),
+                ));
+            }
+            node.twin = !same.is_empty();
+            same.push(place);
         }
         let need = |k: &str, how: &str| {
             if node.has(k) {
@@ -726,7 +785,7 @@ impl Reader {
 
 /// What is used without an id of its own goes by its words: "New game" is
 /// `new_game`, a second one `new_game_2`.
-fn name_by_text(n: &mut Node, ids: &mut BTreeMap<String, usize>) {
+fn name_by_text(n: &mut Node, ids: &mut Ids) {
     let used = matches!(
         n.kind.what,
         What::Button | What::Toggle | What::Slider | What::Choice | What::Input | What::Slot
@@ -741,7 +800,7 @@ fn name_by_text(n: &mut Node, ids: &mut BTreeMap<String, usize>) {
                 id = format!("{slug}_{k}");
                 k += 1;
             }
-            ids.insert(id.clone(), n.line);
+            ids.insert(id.clone(), vec![]);
             n.id = id;
         }
     }
@@ -834,7 +893,8 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
     let mut r = Reader {
         look,
         count: 0,
-        ids: BTreeMap::new(),
+        ids: Ids::new(),
+        page: None,
     };
     let mut out = Glass {
         name: name.clone(),
@@ -904,6 +964,7 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
                 if out.pages.iter().any(|x| x.name == *p) {
                     return Err(fault(*n, format!("two pages called '{p}'")));
                 }
+                r.page = Some(p.clone());
                 out.pages.push(Page {
                     name: p.clone(),
                     nodes: vec![],
@@ -915,7 +976,8 @@ pub fn parse(text: &str, find: Find) -> Result<Glass, Fault> {
         while open.last().is_some_and(|o| o.0 >= *indent) {
             close(&mut open, &mut out);
         }
-        let node = r.node(*n, t)?;
+        let around: Vec<&Node> = open.iter().map(|o| &o.1).collect();
+        let node = r.node(*n, t, &around)?;
         if let Some((_, p)) = open.last()
             && !matches!(p.kind.what, What::Box | What::Button)
         {
@@ -1035,6 +1097,9 @@ impl Glass {
                     .flatten()
                 {
                     crate::data::names(t).iter().for_each(|n| add(n, inside, all));
+                }
+                for (_, v) in &x.sizes {
+                    crate::data::names(v).iter().for_each(|n| add(n, inside, all));
                 }
                 for k in ["value", "max", "min"] {
                     if let Some(v) = x.get(k) {

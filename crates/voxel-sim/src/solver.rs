@@ -17,6 +17,7 @@ use crate::collide::VoxelWorld;
 use crate::entity::EntityId;
 use crate::exact;
 use crate::joint::{Joint, JointKind, ROWS};
+use crate::limp::limb_of;
 use crate::vehicle::VehicleKind;
 
 /// How bodies of a game move; a script can change it
@@ -650,9 +651,14 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
             }
             let k = t.k;
             if t.jn > 0.0 {
-                hits[i] = hits[i].max(t.hit);
+                // A van does not feel the cone it knocks over: a body much
+                // heavier than what it hits takes a small part of the blow.
+                let easy = |i: usize| g.bodies.get(i).filter(|b| !b.fixed).map_or(0.0, |b| b.inv_mass);
+                let (a, b) = (easy(i), easy(k));
+                let felt = |own: f64, other: f64| t.hit * (2.0 * own / (own + other).max(1e-12)).min(1.0);
+                hits[i] = hits[i].max(felt(a, b));
                 if k < n {
-                    hits[k] = hits[k].max(t.hit);
+                    hits[k] = hits[k].max(felt(b, a));
                 }
                 let bounce = if k == n {
                     g.bodies[i].bounce
@@ -678,6 +684,27 @@ pub(crate) fn tick(g: &mut Group, w: &mut dyn VoxelWorld, set: &Physics, dt: f64
         if !touches[i].is_empty() || hits[i] > 0.0 {
             hits[i] = hits[i].max(m[i].vel.distance(before[i]));
         }
+    }
+    // An arm that whips round is not a blow of its own: a limp figure is
+    // hit no harder than it and what touches it were moving.
+    for i in 0..n {
+        let Some((figure, _)) = limb_of(g.ids[i]).filter(|_| hits[i] > 0.0) else {
+            continue;
+        };
+        let (mut sum, mut mass) = (DVec3::ZERO, 0.0);
+        for (k, id) in g.ids.iter().enumerate() {
+            if m[k].im > 0.0 && limb_of(*id).is_some_and(|l| l.0 == figure) {
+                sum += before[k] / m[k].im;
+                mass += 1.0 / m[k].im;
+            }
+        }
+        let own = sum.length() / mass.max(1e-9);
+        let others = (0..n)
+            .filter(|k| limb_of(g.ids[*k]).is_none_or(|l| l.0 != figure))
+            .filter(|k| touches[i].iter().any(|t| t.k == *k) || touches[*k].iter().any(|t| t.k == i))
+            .map(|k| before[k].length())
+            .fold(0.0, f64::max);
+        hits[i] = hits[i].min((own + others) * 1.5 + 1.0);
     }
     for (a, b, j) in &mut g.joints {
         read(j, &m[*a], &m[*b], dt);

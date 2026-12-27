@@ -11,6 +11,7 @@ pub mod brain;
 mod diagnose;
 pub mod kit;
 pub mod loadtest;
+mod peek;
 mod runtime;
 mod trace;
 

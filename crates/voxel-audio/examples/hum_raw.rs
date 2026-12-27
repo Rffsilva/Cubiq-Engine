@@ -10,7 +10,7 @@ fn main() {
     std::fs::write(&args[2], raw).expect("write");
     if let Some(p) = args.get(3) {
         let x = voxel_audio::decode_audio(&std::fs::read(p).expect("read")).expect("decode");
-        let max = (voxel_audio::hum::MAX_SECONDS * voxel_audio::RATE as f32) as usize;
+        let max = (20.0_f32 * voxel_audio::RATE as f32) as usize;
         let x = &x[..x.len().min(max)];
         let c = voxel_audio::hum::compare::compare(x, &r.samples);
         println!("{:.2} peak_before {:.3} {}", c.similarity, r.peak_before, c.summary);

@@ -8,7 +8,7 @@ veil
 row at=center gap=22 across=fill
   panel w=820
     row along=apart
-      heading "{keeper}"
+      heading "{keeper}" grow=1
       row gap=8
         icon coins .gold
         number "{gold:,}" count react=gold,punch

@@ -11,7 +11,7 @@ col at=top y=34 w=94% gap=8 across=fill
         heading "{p1}"
         row gap=6
           icon each=wins1 "star" as=w on=w .accent icon_size=34 opacity=0.4
-    number "{clock:00}" size=104 w=150 text=center
+    number "{clock:00}" size=104 min_w=150 text=center
     col grow=1 gap=8 across=fill
       bar hp2 value=hp2 .health h=46 react=hp2,shake
       row along=apart

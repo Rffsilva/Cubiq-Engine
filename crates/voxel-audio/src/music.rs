@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::RATE;
 use crate::sfx::Rng;
 
-/// Longest tune, seconds (a project sound is at most 20 s).
-pub const MAX_SECONDS: f32 = 20.0;
+/// Longest tune, seconds (as long as a Hum sound may be).
+pub const MAX_SECONDS: f32 = crate::hum::MAX_SECONDS;
+/// Most bars of a tune.
+pub const MAX_BARS: u32 = 32;
 
 /// The feeling of a tune: picks the scale, chords, tempo and sounds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -128,8 +130,12 @@ pub struct MusicSpec {
     pub tempo: u32,
     /// Key note: C, C#, D, Eb, E, F, F#, G, Ab, A, Bb, B.
     pub key: String,
-    /// Bars of four beats, 2 to 16, cut down so the tune fits 20 s.
+    /// Bars of four beats, 2 to 32, cut down so the tune fits 60 s. From
+    /// bar 17 on the melody goes to a second idea.
     pub bars: u32,
+    /// About how long the tune lasts, 4 to 60 s, instead of `bars` (0: as
+    /// long as the bars take).
+    pub seconds: f32,
     /// Which parts play.
     pub melody: bool,
     pub bass: bool,
@@ -158,6 +164,7 @@ impl Default for MusicSpec {
             tempo: 0,
             key: "C".into(),
             bars: 8,
+            seconds: 0.0,
             melody: true,
             bass: true,
             pad: true,
@@ -360,8 +367,11 @@ impl MusicSpec {
         if key_semitone(&self.key).is_none() {
             return Err(("key", format!("'{}' is not a key; use one of {}", self.key, NAMES.join(", "))));
         }
-        if !(2..=16).contains(&self.bars) {
-            return Err(("bars", "2 to 16 bars".into()));
+        if !(2..=MAX_BARS).contains(&self.bars) {
+            return Err(("bars", format!("2 to {MAX_BARS} bars")));
+        }
+        if self.seconds != 0.0 && !(4.0..=MAX_SECONDS).contains(&self.seconds) {
+            return Err(("seconds", format!("4 to {MAX_SECONDS} (0: as long as the bars take)")));
         }
         if !(self.volume.is_finite() && (0.0..=1.0).contains(&self.volume)) {
             return Err(("volume", "0 to 1".into()));
@@ -377,7 +387,11 @@ impl MusicSpec {
         let bar_s = 4.0 * 60.0 / self.bpm() as f32;
         let fit = (MAX_SECONDS / bar_s).floor() as u32;
         // Whole progressions (4 bars) loop best; keep at least 2.
-        let b = self.bars.min(fit).max(2);
+        let want = match self.seconds {
+            s if s > 0.0 => ((s / bar_s / 4.0).round() as u32 * 4).clamp(2, MAX_BARS),
+            _ => self.bars,
+        };
+        let b = want.min(fit).max(2);
         if b >= 4 { b / 4 * 4 } else { b }
     }
 }
@@ -419,6 +433,10 @@ pub fn compose(spec: &MusicSpec, seed: u32) -> Result<Composition, (&'static str
             }
         })
         .collect();
+
+    // Long tunes get a second idea, so a minute is not one bar over and
+    // over: the first one turned round and a little higher.
+    let second: Vec<Option<i32>> = (0..8).map(|i| motif[(i + 4) % 8].map(|s| s + 2)).collect();
 
     let lead_wave = spec.lead;
     let vol = spec.volume;
@@ -466,6 +484,7 @@ pub fn compose(spec: &MusicSpec, seed: u32) -> Result<Composition, (&'static str
         }
         if spec.melody {
             let vary = bar % 4 == 3;
+            let motif = if (16..24).contains(&bar) { &second } else { &motif };
             let last = bar + 1 == bars;
             let mut i = 0;
             while i < 8 {
@@ -1030,17 +1049,32 @@ mod tests {
         assert!(!s.drums);
         let (s, _) = from_words("drums only");
         assert!(s.drums && !s.melody && !s.pad && !s.bass);
-        // Slow and long gets cut to fit 20 s.
+        // Slow and long gets cut to fit.
         let c = compose(
             &MusicSpec {
                 tempo: 60,
-                bars: 16,
+                bars: 32,
                 ..MusicSpec::default()
             },
             0,
         )
         .unwrap();
-        assert_eq!(c.bars, 4);
+        assert_eq!(c.bars, 12);
+        // Asked for by length: whole phrases, near it.
+        let c = compose(
+            &MusicSpec {
+                seconds: 45.0,
+                ..MusicSpec::default()
+            },
+            0,
+        )
+        .unwrap();
+        assert!(
+            (c.seconds - 45.0).abs() < 6.0 && c.bars.is_multiple_of(4),
+            "{} s, {} bars",
+            c.seconds,
+            c.bars
+        );
         assert!(
             compose(
                 &MusicSpec {

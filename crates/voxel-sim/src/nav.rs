@@ -485,13 +485,27 @@ impl Grid<'_> {
                     ok
                 }
             };
-            if ok {
+            if ok && self.falls_free(x, z, from, f) {
                 found = Some(f);
                 break;
             }
         }
         self.reach.insert((ix, iz, from), found);
         found
+    }
+
+    /// Whether a character that walks off row `from` falls to floor `to`
+    /// at (x, z) with nothing between: a lower floor under a slab, or on
+    /// the far side of a wall's foot, cannot be reached that way.
+    fn falls_free(&mut self, x: f64, z: f64, from: i32, to: i32) -> bool {
+        let drop = (from - to) as f64 * self.vs;
+        if drop <= self.p.step_up + 1e-9 {
+            return true;
+        }
+        let knee = KNEE.min(self.p.step_up * 0.5);
+        let feet = DVec3::new(x, to as f64 * self.vs + knee + SKIN, z);
+        let b = Aabb::standing(feet, self.p.half_width, drop + self.p.height - knee - 2.0 * SKIN);
+        !overlaps_solid(self.w, &b)
     }
 
     /// Whether a character fits on square (ix, iz) with its feet at row
@@ -555,6 +569,20 @@ impl Grid<'_> {
             return Some((ix, iz, f));
         }
         None
+    }
+
+    /// Walking off a ledge whose rim lies in the next square (nobody can
+    /// stand there): the square beyond it that the character falls to.
+    fn over_the_rim(&mut self, k: Key, dx: i32, dz: i32) -> Option<Key> {
+        let rim = (k.0 + dx, k.1 + dz);
+        let f = self.floor(rim.0, rim.1, k.2)?;
+        if (f - k.2).abs() > 1 || !self.on_edge((rim.0, rim.1, f)) || !self.fits_at(rim.0, rim.1, k.2) {
+            return None;
+        }
+        let to = (rim.0 + dx, rim.1 + dz);
+        let f = self.floor(to.0, to.1, k.2)?;
+        let falls = (k.2 - f) as f64 * self.vs > self.p.step_up;
+        (falls && !self.on_edge((to.0, to.1, f))).then_some((to.0, to.1, f))
     }
 
     /// True if the middle of square `k` is not over solid ground: the
@@ -804,12 +832,19 @@ impl Search {
                     // Between two rims there may be a gap: walk only if there is
                     // ground under the middle of the way.
                     let ok = ok && (!rims || g.ground_between(k, nk));
+                    // Going up lifts the head before the feet are across.
+                    let ok = ok && (f <= k.2 || g.fits_at(k.0, k.1, f));
                     if ok && ((nk.0, nk.1) == (gk.0, gk.1) || up_straight || !g.on_edge(nk)) {
                         moves.push((nk, false));
                     }
                 }
                 if let Some(nk) = g.leap(k, dx, dz) {
                     moves.push((nk, true));
+                }
+                if (dx == 0 || dz == 0)
+                    && let Some(nk) = g.over_the_rim(k, dx, dz)
+                {
+                    moves.push((nk, false));
                 }
             }
             for (nk, leap) in moves {
@@ -1181,6 +1216,82 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn does_not_go_through_a_floor_or_a_low_ceiling() {
+        // A room above a room, the slab 25 cm thick at 2.5 m, with a pillar
+        // on it; the way down is a hole at the far end.
+        let mut w = flat();
+        let hole = |x: f64| (12.0..14.0).contains(&x);
+        let vs = w.vs;
+        let n = |m: f64| (m / vs).round() as i32;
+        let (r, thick, up) = (n(16.0), (n(2.25), n(2.5)), n(4.5));
+        for x in -n(4.0)..r {
+            for z in -n(2.5)..n(2.5) {
+                if !hole(x as f64 * vs) {
+                    for y in thick.0..thick.1 {
+                        w.solid.insert(IVec3::new(x, y, z));
+                    }
+                }
+                let pillar = (n(2.0)..n(3.0)).contains(&x) && (-n(0.5)..n(0.5)).contains(&z);
+                let side = z == -n(2.5) || z == n(2.5) - 1 || x == -n(4.0) || x == r - 1;
+                if side || pillar {
+                    for y in (if side { 0 } else { thick.1 })..up {
+                        w.solid.insert(IVec3::new(x, y, z));
+                    }
+                }
+            }
+        }
+        let p = NavParams::default();
+        let path = find_path(&mut w, &p, DVec3::new(0.0, 2.5, 0.0), DVec3::new(4.0, 0.0, 0.0)).unwrap();
+        assert!(path.complete, "{path:?}");
+        assert!(path.points.iter().any(|q| q.pos[0] > 11.9), "down through the hole: {path:?}");
+        // Without the hole there is no way.
+        for x in n(12.0)..n(14.0) {
+            for z in -n(2.5)..n(2.5) {
+                w.solid.insert(IVec3::new(x, thick.0, z));
+            }
+        }
+        let path = find_path(&mut w, &p, DVec3::new(0.0, 2.5, 0.0), DVec3::new(4.0, 0.0, 0.0)).unwrap();
+        assert!(!path.complete, "{path:?}");
+
+        // Stairs up, under a ceiling that leaves no room for the head at
+        // the third step.
+        for (ceiling, open) in [(3.6, true), (2.3, false)] {
+            let mut w = flat();
+            for x in 0..n2(&w, 12.0) {
+                for z in -n2(&w, 1.0)..n2(&w, 1.0) {
+                    let at = x as f64 * w.vs;
+                    let top = if at < 2.0 {
+                        0.0
+                    } else {
+                        (((at - 2.0) / 0.5).floor() + 1.0).min(6.0) * 0.25
+                    };
+                    for y in 0..n2(&w, top) {
+                        w.solid.insert(IVec3::new(x, y, z));
+                    }
+                    if (2.6..5.0).contains(&at) {
+                        w.solid.insert(IVec3::new(x, n2(&w, ceiling), z));
+                    }
+                }
+            }
+            for y in 0..n2(&w, 5.0) {
+                for x in 0..n2(&w, 12.0) {
+                    for z in [-n2(&w, 1.0) - 1, n2(&w, 1.0)] {
+                        w.solid.insert(IVec3::new(x, y, z));
+                    }
+                }
+            }
+            let to = DVec3::new(8.0, 1.5, 0.0);
+            let path = find_path(&mut w, &p, DVec3::new(0.7, 0.0, 0.0), to).unwrap();
+            // Round the outside is no way up: 1.5 m is too high to jump.
+            assert_eq!(path.complete, open, "ceiling {ceiling}: {path:?}");
+        }
+    }
+
+    fn n2(w: &TestWorld, m: f64) -> i32 {
+        (m / w.vs).round() as i32
     }
 
     #[test]

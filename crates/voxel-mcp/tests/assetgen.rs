@@ -53,8 +53,8 @@ async fn sounds_music_and_models_from_words() {
     assert_eq!(m["tune"]["key"], json!("E"));
     assert_eq!(m["tune"]["chords"][0], json!("Em"));
     assert!(!m["tune"]["parts"].as_array().unwrap().iter().any(|p| p == "drums"), "{m}");
-    assert!(m["tune"]["seconds"].as_f64().unwrap() <= 20.0);
-    assert!(m["play_it"].as_str().unwrap().contains("game.every("));
+    assert!(m["tune"]["seconds"].as_f64().unwrap() <= 60.0);
+    assert!(m["play_it"].as_str().unwrap().contains("game.loop(\"music\", \"theme\""));
     assert!(tmp.path().join("game/assets/sounds/theme.wav").exists());
     let bad = c.call("music_compose", json!({"name": "y", "spec": {"key": "H"}})).await.unwrap();
     assert_eq!(bad.structured["field"], json!("spec.key"), "{}", bad.text);

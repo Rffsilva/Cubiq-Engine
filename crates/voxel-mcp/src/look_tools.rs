@@ -28,6 +28,9 @@ pub struct LightingState {
     pub lighting: Lighting,
     /// What they mean for the renderer: sun direction and linear colours.
     pub light: LightParams,
+    /// Settings that do nothing as they are, and why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -121,6 +124,7 @@ impl VoxelServer {
         self.run(ct, DEFAULT_TIMEOUT, |s, _, _| {
             let l = s.lighting()?;
             Ok(LightingState {
+                notes: l.idle(),
                 light: l.params()?,
                 lighting: l,
             })
@@ -135,7 +139,8 @@ impl VoxelServer {
     async fn lighting_set(&self, ct: CancellationToken, Parameters(a): Parameters<Lighting>) -> Result<Json<LightingState>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             let light = s.lighting_set(&a)?;
-            Ok(LightingState { lighting: a, light })
+            let notes = a.idle();
+            Ok(LightingState { lighting: a, light, notes })
         })
         .await
     }

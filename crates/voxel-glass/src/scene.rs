@@ -75,6 +75,10 @@ pub struct Hit {
     /// Size of its letters, pixels, and their colour.
     pub font: f32,
     pub color: Rgba,
+    /// How much smaller its letters were made to fit (1: not at all), and
+    /// over how many lines they run.
+    pub squeezed: f32,
+    pub lines: usize,
     /// Names of ids the focus goes to instead of the nearest: up, down, left, right.
     pub ways: [Option<String>; 4],
     pub hint: String,
@@ -840,7 +844,11 @@ impl<'a> Expand<'_, 'a> {
         // Copies inside copies carry every number.
         let outer: String = path.rsplit('/').next().unwrap_or("").to_string();
         let key = format!("{}{outer}{tail}", n.id);
-        let memo_key = format!("{path}{key}");
+        let memo_key = if n.twin {
+            format!("{path}{key}@{}", n.line)
+        } else {
+            format!("{path}{key}")
+        };
         let holds = |k: &str| n.get(k).and_then(|c| Cond::parse(c).ok()).map(|c| c.holds(scope));
         let shown = holds("if").unwrap_or(true);
         let still = self.view.still;
@@ -1008,6 +1016,17 @@ impl<'a> Expand<'_, 'a> {
             }
         }
         style.resolve(&|n| hex(get(n)?.as_str()?.strip_prefix('#')?));
+        for (k, v) in &n.sizes {
+            // A value that is not there yet, or no number, sets nothing.
+            let v = data::fill(v, &get);
+            let v = match v.split_once('%') {
+                Some((v, _)) => v.trim().parse().map(|v: f32| format!("{}%", v.clamp(0.0, 400.0))),
+                None => v.trim().parse().map(|v: f32| v.clamp(0.0, 8000.0).to_string()),
+            };
+            if let Ok(v) = v {
+                let _ = style.set(k, &v, &look.colours);
+            }
+        }
         if style.color.is_none()
             && let Some(p) = parent
         {
@@ -1519,6 +1538,8 @@ impl Out<'_> {
             first: i.node.has("first"),
             font: st.size.unwrap_or(28.0) * s,
             color,
+            squeezed: 1.0,
+            lines: 1,
             ways: ["up", "down", "left", "right"].map(|w| i.node.get(w).map(|s| s.to_string())),
             hint: i.node.get("hint").unwrap_or("").to_string(),
             letters: i.node.num("letters").unwrap_or(100.0).clamp(1.0, 1000.0) as usize,
@@ -1536,6 +1557,10 @@ impl Out<'_> {
             self.boxed(i, px, &st);
         }
         self.content(i, r, &st);
+        if let Some((_, w)) = &i.words {
+            self.hits[hit_from].squeezed = w.size / st.size.unwrap_or(28.0);
+            self.hits[hit_from].lines = w.lines.len();
+        }
         if matches!(what, What::Box | What::Button) && !i.kids.is_empty() {
             let outer = self.within.replace(hit_from);
             self.lay(i, r);

@@ -25,6 +25,9 @@ pub struct LoopView {
     pub name: String,
     /// 0 to 1.
     pub volume: f32,
+    /// How high and fast it plays: 1 as made, 2 an octave up, 0.5 one down.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub pitch: f32,
     /// Seconds a change to this slot takes (crossfade, fade in or out).
     pub fade: f32,
     /// Played at this place (heard nearby only).
@@ -39,6 +42,14 @@ pub struct LoopView {
     pub player: Option<u32>,
 }
 
+fn one() -> f32 {
+    1.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+
 impl LoopView {
     /// "place: cave_drip (volume 0.3, at [1.0, 2.0, 3.0])", "weather: silent".
     pub fn describe(&self) -> String {
@@ -46,6 +57,9 @@ impl LoopView {
             return format!("{}: silent", self.slot);
         }
         let mut t = format!("{}: {} (volume {:.2}", self.slot, self.name, self.volume);
+        if self.pitch != 1.0 {
+            t.push_str(&format!(", pitch {:.2}", self.pitch));
+        }
         if let Some(p) = self.pos {
             t.push_str(&format!(", at [{:.1}, {:.1}, {:.1}]", p[0], p[1], p[2]));
         }
@@ -146,6 +160,7 @@ mod tests {
             slot: slot.into(),
             name: name.into(),
             volume: 0.5,
+            pitch: 1.0,
             fade: 1.0,
             pos: None,
             entity: None,

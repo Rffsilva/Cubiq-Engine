@@ -69,7 +69,7 @@ fn nav_nodes(a: DVec3, b: DVec3) -> usize {
     ((d * d) as usize).clamp(NAV_NODES_MIN, NAV_NODES_MAX)
 }
 /// Most goals driven in one check (nearest first).
-pub const MAX_GOALS: usize = 32;
+pub const MAX_GOALS: usize = 100;
 /// Most game time a whole check may run, ticks (20 minutes).
 const MAX_TOTAL_TICKS: u64 = 20 * 60 * TICK_HZ as u64;
 /// One 30 Hz server tick.

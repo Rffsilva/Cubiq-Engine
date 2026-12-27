@@ -243,3 +243,56 @@ fn growing_boxes_leave_room_for_what_follows() {
     let b = s.hits.iter().find(|x| x.id == "go").expect("the button");
     assert!(b.rect[1] + b.rect[3] <= 540.0 + 200.5, "the button is pushed out: {:?}", b.rect);
 }
+
+#[test]
+fn an_id_may_stand_twice_when_only_one_shows() {
+    let t =
+        "glass a \"\"\npreview saved=true\nmenu\ncol at=center\n  button play \"Continue\" if=saved\n  button play \"Play\" if=!saved\n";
+    let g = read(t);
+    let s = stage(&g);
+    assert_eq!(
+        s.hits
+            .iter()
+            .filter(|h| h.id == "play")
+            .map(|h| h.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Continue"]
+    );
+    // Both shown is found by the check; no `if` is refused at once.
+    let both = read(&t.replace("if=!saved", "if=saved|!saved"));
+    assert!(check(&both, &fonts(), &both.preview).iter().any(|n| n.what.contains("same id")));
+    let e = parse(&t.replace(" if=!saved", ""), &builtin_look).unwrap_err().to_string();
+    assert!(e.contains("already used on line 5") && e.contains("if="), "{e}");
+    // Each page may have its own.
+    read("glass a \"\"\nmenu\npage one\n  button close \"Back\" go=two\npage two\n  button close \"Back\"\n");
+}
+
+#[test]
+fn widths_follow_values_and_squeezed_words_are_told() {
+    let g = read(
+        "glass a \"\"\npreview wide=300 life=5 share=50\ncol at=center w=400\n  bar value=life max=10 w={wide}\n  panel mine w={share}%\n    text \"x\"\n",
+    );
+    let mut s = stage(&g);
+    let wide = |s: &Stage| {
+        s.hits
+            .iter()
+            .filter(|h| h.what == What::Bar || h.id == "mine")
+            .map(|h| h.rect[2].round())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(wide(&s), [300.0, 200.0]);
+    let mut v = g.preview.clone();
+    v.insert("wide".into(), json!(120));
+    v.remove("share");
+    s.draw(&g, &v, &View::still(1920.0, 1080.0));
+    assert_eq!(wide(&s)[0], 120.0);
+    assert!(g.values().contains(&"wide".to_string()));
+
+    let g = read("glass a \"\"\nmenu\nrow at=center w=300 gap=8\n  button one \"Travel onwards\" w=60\n  button two \"{label}\" grow=1\n");
+    let said: Vec<String> = check(&g, &fonts(), &g.preview).into_iter().map(|n| n.what).collect();
+    assert!(
+        said.iter().any(|s| s.contains("Travel onwards") && s.contains("smaller to fit")),
+        "{said:#?}"
+    );
+    assert!(!said.iter().any(|s| s.contains("only a picture")), "{said:#?}");
+}

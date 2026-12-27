@@ -358,6 +358,13 @@ impl GameRules for Watched {
             r.profile_reset();
         }
     }
+
+    fn eval(&mut self, core: &mut CoreAccess<'_>, ask: &crate::core::EvalAsk) -> Result<crate::core::Eval, String> {
+        match self.inner.as_mut() {
+            Some(r) => r.eval(core, ask),
+            None => Err("this game has no scripts".into()),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- reading

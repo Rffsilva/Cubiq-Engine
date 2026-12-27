@@ -485,6 +485,16 @@ impl Lighting {
         Ok(())
     }
 
+    /// Settings that do nothing with the others as they are, and why.
+    pub fn idle(&self) -> Vec<String> {
+        let plain = Self::default();
+        let mut v = Vec::new();
+        if self.time.is_none() && (self.sun_heading, self.sun_height) != (plain.sun_heading, plain.sun_height) {
+            v.push("sun_heading and sun_height do nothing without time: the classic fixed sun is used (give time, for example 15)".into());
+        }
+        v
+    }
+
     /// Unit vector to the sun at `hours` (it may be below the horizon).
     pub fn sun_at(&self, hours: f64) -> C3 {
         let h = self.sun_heading.to_radians();

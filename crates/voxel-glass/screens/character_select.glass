@@ -38,4 +38,4 @@ row at=center y=40 w=92% gap=36 across=middle
           text "{it.name}" text=center color=ink w=full if=!it.dim
     row gap=16
       quote "{says}" grow=1 color=white
-      button ready "Ready!" .primary first icon=check-fat key="Enter" w=360
+      button ready "Ready!" .primary first icon=check-fat key="Enter" min_w=360

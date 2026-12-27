@@ -216,7 +216,10 @@ end)
   named slot ("weather", "place", "music"): rain, birds by day, crickets
   by night, a cave's drip, boss music. Putting another sound in the slot
   crossfades to it; `name = nil` fades it out. `opts`: `volume` (0 to 4,
-  default 1), `fade` (seconds a change takes, 0 to 60, default 1), `at`
+  default 1), `pitch` (0.1 to 4, default 1; 2 is an octave up and twice as
+  fast: an engine that follows the speed is
+  `game.loop("engine", "motor", {at = van, pitch = 0.6 + speed / 15})` every
+  few ticks), `fade` (seconds a change takes, 0 to 60, default 1), `at`
   (a position: heard near it, within 80 m; or an entity id: it follows
   the entity, a waterfall or a boss's hum) and `player` (only that player
   hears it). Write the sound as a seamless loop (Hum's `loop`). At most 32
@@ -232,7 +235,7 @@ end)
 - `game.end_loop(slot, player?)`: forget a slot (one player's own: they
   hear everyone's slot again). True if it was there.
 - `game.loops(player?)`: the slots (what that player hears, or all of
-  them): `{slot, name, volume, fade, pos?, entity?, player?}`.
+  them): `{slot, name, volume, pitch, fade, pos?, entity?, player?}`.
   Bots see the slots in `play_state` (`loops`) and `play_observe`
   (`hearing weather: rain ...`), and each change in `play_step`'s
   `sounds` with its `slot`.

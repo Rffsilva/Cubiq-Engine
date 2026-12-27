@@ -102,3 +102,46 @@ fn a_sunken_sandy_road_through_posts() {
     assert_eq!(v.len(), nx * nz);
     assert!(lo < 1.0 && hi > 7.0, "{lo} {hi}");
 }
+
+/// A large area in one call: hills over 200 m, and a cliff that makes a
+/// block of the ground too tall for one model.
+#[test]
+fn a_large_area_in_one_go() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(tmp.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    s.world_create("main", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    let r = s.edit(
+        "me",
+        &[op(json!({"op": "graph", "min": [-100, 0], "max": [100, 6], "graph": {
+            "nodes": {"x": {"type": "x"}, "hill": {"type": "remap", "in": "x", "from": [-100, 100], "to": [0, 30]}},
+            "outputs": [{"type": "raise", "amount": "hill"}, {"type": "paint", "mask": 1, "materials": [{"material": "sand"}], "depth": 0.3}]
+        }}))],
+        None,
+    );
+    r.unwrap();
+    for (x, h) in [(-80.0, 3.0), (0.0, 15.0), (29.0, 19.35), (90.0, 28.5)] {
+        assert_eq!(mat(&s, [x, h - 0.2, 3.0]), "sand", "at {x}");
+        assert_eq!(mat(&s, [x, h + 0.2, 3.0]), "air", "at {x}");
+    }
+    // A tall wall across the area, then raised again.
+    s.edit(
+        "me",
+        &[op(
+            json!({"op": "fill", "shape": {"kind": "box", "min": [40, 0, 0], "max": [60, 200, 6]}, "material": "rock"}),
+        )],
+        None,
+    )
+    .unwrap();
+    s.edit(
+        "me",
+        &[op(
+            json!({"op": "graph", "min": [38, 0], "max": [46, 6], "graph": {"nodes": {}, "outputs": [{"type": "raise", "amount": 1}]}}),
+        )],
+        None,
+    )
+    .unwrap();
+    assert_eq!(mat(&s, [45.0, 200.5, 5.0]), "rock");
+}

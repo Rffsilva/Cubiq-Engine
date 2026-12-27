@@ -345,7 +345,7 @@ impl GameSound {
                         m.fade_to(*id, l.volume, l.fade);
                     }
                     m.set_pos(*id, pos);
-                    m.set_pitch(*id, k.max(SILENT_PACE));
+                    m.set_pitch(*id, (k * l.pitch).max(SILENT_PACE));
                     *old = l.clone();
                 }
                 _ => {
@@ -360,7 +360,7 @@ impl GameSound {
                         samples,
                         pos,
                         volume: 1.0,
-                        pitch: k.max(SILENT_PACE),
+                        pitch: (k * l.pitch).max(SILENT_PACE),
                     };
                     if let Some(id) = m.play_loop(play, l.fade) {
                         m.fade_to(id, l.volume, l.fade);

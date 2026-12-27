@@ -15,7 +15,7 @@ use std::time::Instant;
 use glam::DVec3;
 use mlua::{Function, Lua, LuaSerdeExt, MultiValue, Table, Value, VmState};
 use voxel_api::{Cancel, EditOp, MaterialRef, ShapeSpec};
-use voxel_net::core::{CoreAccess, LogLine, Outgoing};
+use voxel_net::core::{CoreAccess, Eval, EvalAsk, LogLine, Outgoing};
 use voxel_net::proto::ServerMsg;
 use voxel_sim::{DT, Entity, EntityId, SimEvent, TICK_HZ};
 
@@ -274,6 +274,8 @@ struct Rt {
     timers: BTreeMap<u64, Timer>,
     next_timer: u64,
     modules: HashMap<String, Module>,
+    /// Each script's globals.
+    envs: HashMap<String, Table>,
     instances: BTreeMap<u32, Instance>,
     rng: u64,
     errors: HashMap<String, u32>,
@@ -836,6 +838,104 @@ impl ScriptRules {
         out
     }
 
+    /// A script's own table of globals: what it can name.
+    fn names_for(&self) -> mlua::Result<Table> {
+        let env = self.lua.create_table()?;
+        env.raw_set("game", self.game.clone())?;
+        env.raw_set("math", self.math.clone())?;
+        env.raw_set("print", self.print.clone())?;
+        env.raw_set("require", self.require.clone())?;
+        let mt = self.lua.create_table()?;
+        mt.raw_set("__index", self.lua.globals())?;
+        env.set_metatable(Some(mt))?;
+        Ok(env)
+    }
+
+    /// Run code beside a script, seeing its variables (see [`crate::peek`]).
+    fn eval_in(&self, q: &EvalAsk) -> Result<Eval, String> {
+        let me = match q.entity {
+            None => None,
+            Some(id) => {
+                let rt = self.rt.borrow();
+                let i = rt.instances.get(&id).ok_or(format!("entity {id} has no script running"))?;
+                Some((i.script.clone(), i.me.clone()))
+            }
+        };
+        let running: Vec<String> = {
+            let rt = self.rt.borrow();
+            let mut v: Vec<String> = rt.envs.keys().cloned().collect();
+            v.sort();
+            v
+        };
+        let script = match (&q.script, &me) {
+            (Some(s), _) => s.clone(),
+            (None, Some((s, _))) => s.clone(),
+            (None, None) if running.iter().any(|s| s == "main") => "main".into(),
+            (None, None) => running
+                .iter()
+                .find(|s| !s.starts_with(crate::kit::PREFIX))
+                .cloned()
+                .ok_or("no script is running")?,
+        };
+        let Some(env) = self.rt.borrow().envs.get(&script).cloned() else {
+            return Err(format!("no script '{script}' is running (running: {})", running.join(", ")));
+        };
+        let roots: Vec<Function> = {
+            let rt = self.rt.borrow();
+            let mut v: Vec<Function> = rt.handlers.iter().filter(|h| h.0 == script).map(|h| h.2.clone()).collect();
+            v.extend(rt.timers.values().filter(|t| t.script == script).map(|t| t.f.clone()));
+            match rt.modules.get(&script) {
+                Some(Module::Done(Value::Table(t))) => v.extend(crate::peek::functions(t)),
+                Some(Module::Done(Value::Function(f))) => v.push(f.clone()),
+                _ => {}
+            }
+            v.extend(crate::peek::functions(&env));
+            v
+        };
+        let vars = crate::peek::variables(&self.lua, &chunk_name(&script), roots);
+        let code = q.code.trim();
+        if code.is_empty() {
+            let seen = vars
+                .iter()
+                .map(|v| (v.name.clone(), v.get(&self.lua)))
+                .filter(|(_, v)| !matches!(v, Value::Function(_)))
+                .map(|(n, v)| {
+                    let mut text = crate::peek::write_out(&v);
+                    if text.chars().count() > 200 {
+                        text = text.chars().take(200).collect::<String>() + "...";
+                    }
+                    (n, text)
+                })
+                .collect();
+            return Ok(Eval {
+                script,
+                values: Vec::new(),
+                variables: seen,
+            });
+        }
+        let env = crate::peek::environment(&self.lua, vars, me.map(|m| m.1), env).map_err(|e| describe(&e))?;
+        let load = |src: String| {
+            self.lua
+                .load(src)
+                .set_name("=your code")
+                .set_environment(env.clone())
+                .into_function()
+        };
+        // An expression gives its value; anything else runs as it is.
+        let f = load(format!("return {code}"))
+            .or_else(|_| load(code.to_string()))
+            .map_err(|e| describe(&e))?;
+        let before = std::mem::replace(&mut self.rt.borrow_mut().current, script.clone());
+        let r = f.call::<mlua::MultiValue>(());
+        self.rt.borrow_mut().current = before;
+        let r = r.map_err(|e| describe(&e))?;
+        Ok(Eval {
+            script,
+            values: r.iter().map(crate::peek::write_out).collect(),
+            variables: Default::default(),
+        })
+    }
+
     /// Run a script file once and keep what it returned.
     fn load_module(&self, name: &str) -> mlua::Result<Value> {
         match self.rt.borrow().modules.get(name) {
@@ -859,17 +959,13 @@ impl ScriptRules {
                     }
                 })?,
         };
-        let env = self.lua.create_table()?;
-        env.raw_set("game", self.game.clone())?;
-        env.raw_set("math", self.math.clone())?;
-        env.raw_set("print", self.print.clone())?;
-        env.raw_set("require", self.require.clone())?;
-        let mt = self.lua.create_table()?;
-        mt.raw_set("__index", self.lua.globals())?;
-        env.set_metatable(Some(mt))?;
+        let env = self.names_for()?;
+        self.rt.borrow_mut().envs.insert(name.to_string(), env.clone());
         let f = self
             .lua
             .load(src)
+            // Keeps the names of locals, for `eval`.
+            .set_compiler(mlua::chunk::Compiler::new().set_debug_level(2))
             .set_name(format!("={}", chunk_name(name)))
             .set_environment(env)
             .into_function()?;
@@ -1302,8 +1398,11 @@ impl ScriptRules {
                     self.failed(ac, name, &e);
                 }
             }
-            // Say what was left out (not the ones entities here use).
-            skipped.retain(|n| !ac.borrow().sim.entities.values().any(|e| e.script.as_deref() == Some(*n)));
+            // Say what was left out (not the ones entities here use
+            // or other scripts require).
+            skipped.retain(|n| {
+                !self.rt.borrow().modules.contains_key(*n) && !ac.borrow().sim.entities.values().any(|e| e.script.as_deref() == Some(*n))
+            });
             if let (Some(w), false) = (&world, skipped.is_empty()) {
                 ac.borrow_mut().log.push(LogLine::Info(format!(
                     "not started in world '{w}' (their `-- world:` line names other worlds, and no entity here uses them): {}",
@@ -1480,6 +1579,28 @@ impl voxel_net::core::GameRules for ScriptRules {
         let mut rt = self.rt.borrow_mut();
         rt.profile.clear();
         rt.profile_ticks = (0, 0, 0);
+    }
+
+    fn eval(&mut self, core: &mut CoreAccess<'_>, q: &EvalAsk) -> Result<Eval, String> {
+        {
+            let mut rt = self.rt.borrow_mut();
+            rt.edits = 0;
+            rt.paths = 0;
+        }
+        let ac = RefCell::new(core);
+        self.start_clock(self.budget);
+        let this = &*self;
+        let r = this.lua.scope(|scope| {
+            bind(scope, this, &ac)?;
+            let r = this.eval_in(q);
+            this.settle(&ac);
+            Ok(r)
+        });
+        self.deadline.store(u64::MAX, Ordering::Relaxed);
+        if self.timeout_at.lock().unwrap().take().is_some() {
+            return Err(format!("the code ran longer than a tick's {TICK_BUDGET_MS} ms and was stopped"));
+        }
+        r.map_err(|e| describe(&e))?
     }
 }
 
@@ -1892,6 +2013,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             slot,
             name,
             volume: 1.0,
+            pitch: 1.0,
             fade: 1.0,
             pos: None,
             entity: None,
@@ -1909,6 +2031,16 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     "volume" => match num(&v) {
                         Some(x) if (0.0..=4.0).contains(&x) => view.volume = x as f32,
                         _ => return Err(rt_err(format!("{call}: volume is a number from 0 to 4"))),
+                    },
+                    "pitch" => match num(&v) {
+                        // In steps a player cannot hear, so that a pitch
+                        // that follows a speed is not news every tick.
+                        Some(x) if (0.1..=4.0).contains(&x) => view.pitch = ((x * 200.0).round() / 200.0) as f32,
+                        _ => {
+                            return Err(rt_err(format!(
+                                "{call}: pitch is a number from 0.1 to 4 (1 as made, 2 an octave up)"
+                            )));
+                        }
                     },
                     "fade" => match num(&v) {
                         Some(x) if (0.0..=voxel_net::loops::MAX_FADE as f64).contains(&x) => view.fade = x as f32,
@@ -1929,7 +2061,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                         _ => view.pos = Some(vec3(&v, &format!("{call}: at"))?.to_array()),
                     },
                     _ => {
-                        return Err(rt_err(format!("{call}: unknown option '{k}' (options: volume, fade, at, player)")));
+                        return Err(rt_err(format!(
+                            "{call}: unknown option '{k}' (options: volume, pitch, fade, at, player)"
+                        )));
                     }
                 }
             }
@@ -1968,6 +2102,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 t.set("slot", l.slot.as_str())?;
                 t.set("name", l.name.as_str())?;
                 t.set("volume", l.volume)?;
+                t.set("pitch", l.pitch)?;
                 t.set("fade", l.fade)?;
                 if let Some(p) = l.player {
                     t.set("player", p)?;

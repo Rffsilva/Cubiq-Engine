@@ -257,9 +257,10 @@ fn same_results_describe_and_nav() {
     let (path, _, _) = nav(&g, [0.0, 0.0], [14.0, 9.0]);
     check("nav gentle", &hash_json(&path), "64fe113376f56442");
     // (Updated when paths stopped walking along the rims of drops: the
-    // mountain path is longer and safer.)
+    // mountain path is longer and safer; and when ways down off ledges were
+    // found: the same path, 8 more squares looked at.)
     let (path, _, _) = nav(&s, [0.0, 0.0], [9.0, 14.0]);
-    check("nav mountains", &hash_json(&path), "8f18427c3b8ba318");
+    check("nav mountains", &hash_json(&path), "e490b1244a21b9af");
 }
 
 #[test]

@@ -578,6 +578,10 @@ struct Inner {
     bounds: Vec<(DVec3, DVec3)>,
     grid: IntMap<IVec3, Vec<u32>>,
     large: Vec<u32>,
+    /// The number of each edit, counted from the list's start: it stays
+    /// when edits before it are dropped ([`EditList::keep`]).
+    serial: Vec<u64>,
+    next_serial: u64,
     /// Goes up when the whole list is replaced (see [`EditMark`]).
     epoch: u64,
 }
@@ -586,7 +590,7 @@ struct Inner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditMark {
     epoch: u64,
-    len: usize,
+    serial: u64,
 }
 
 fn cell_range(lo: DVec3, hi: DVec3) -> (IVec3, IVec3, i64) {
@@ -606,6 +610,8 @@ impl Inner {
         let b = e.shape.bounds();
         self.edits.push(e);
         self.bounds.push(b);
+        self.serial.push(self.next_serial);
+        self.next_serial += 1;
         // Pad by the coarsest voxel the quarter-voxel rule could reach at the
         // finest levels; coarse levels query with their own padding.
         let (a, c, n) = cell_range(b.0 - DVec3::splat(1.0), b.1 + DVec3::splat(1.0));
@@ -692,6 +698,26 @@ impl EditList {
         self.version.fetch_add(1, Ordering::Release);
     }
 
+    /// Drop the edits marked false, which must be ones that nothing shows
+    /// of ([`crate::covered::needed`]): the world counts as unchanged.
+    pub fn keep(&self, keep: &[bool]) {
+        let mut held = self.inner.write().unwrap();
+        debug_assert_eq!(held.edits.len(), keep.len());
+        let mut inner = Inner {
+            epoch: held.epoch,
+            ..Default::default()
+        };
+        let old = std::mem::take(&mut held.edits);
+        for ((e, serial), k) in old.into_iter().zip(&held.serial).zip(keep) {
+            if *k {
+                inner.next_serial = *serial;
+                inner.insert(e);
+            }
+        }
+        inner.next_serial = held.next_serial;
+        *held = inner;
+    }
+
     pub fn clear(&self) {
         self.set_all([]);
     }
@@ -701,7 +727,7 @@ impl EditList {
         let inner = self.inner.read().unwrap();
         EditMark {
             epoch: inner.epoch,
-            len: inner.edits.len(),
+            serial: inner.next_serial,
         }
     }
 
@@ -709,7 +735,8 @@ impl EditList {
     /// list was replaced since, so anything may have changed.
     pub fn since(&self, mark: EditMark) -> Option<Vec<(DVec3, DVec3)>> {
         let inner = self.inner.read().unwrap();
-        (inner.epoch == mark.epoch).then(|| inner.bounds[mark.len..].to_vec())
+        let first = inner.serial.partition_point(|s| *s < mark.serial);
+        (inner.epoch == mark.epoch).then(|| inner.bounds[first..].to_vec())
     }
 
     pub fn len(&self) -> usize {

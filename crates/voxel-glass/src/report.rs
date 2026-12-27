@@ -299,6 +299,30 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
                     format!("{}: touches the edge of its {}; give that pad=16 or more", name(x), p.kind),
                 );
             }
+            if x.squeezed < 0.9 && !x.text.trim().is_empty() {
+                say(
+                    x.squeezed < 0.75,
+                    page,
+                    x.line,
+                    format!(
+                        "{}: its letters are made {:.0}% smaller to fit on a window of {size}; give it more room (w, less pad, fewer things beside it) or a shorter text",
+                        name(x),
+                        (1.0 - x.squeezed) * 100.0
+                    ),
+                );
+            }
+            if matches!(x.kind, "button" | "tab") && x.lines > 1 + x.text.matches('\n').count() + (x.text.len() > 40) as usize {
+                say(
+                    x.lines > 2,
+                    page,
+                    x.line,
+                    format!(
+                        "{}: its text breaks over {} lines on a window of {size}; give it w or put fewer things beside it",
+                        name(x),
+                        x.lines
+                    ),
+                );
+            }
             if w == 1920.0 && matches!(x.kind, "button" | "tab") && !x.text.is_empty() && r[3] < x.font * 1.35 {
                 say(
                     false,
@@ -370,7 +394,10 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
                 format!("{}: {:.0} x {:.0} is small to hit; 44 at least", name(h), h.rect[2], h.rect[3]),
             );
         }
-        if matches!(h.what, What::Button) && h.text.is_empty() {
+        // Its text is a value the preview does not give: said above.
+        let mut from_value = false;
+        g.each(&mut |n| from_value |= n.line == h.line && n.text.contains('{'));
+        if matches!(h.what, What::Button) && h.text.is_empty() && !from_value {
             say(
                 true,
                 page,
@@ -380,6 +407,16 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
         }
     }
     let loud = hits.iter().filter(|h| h.classes.iter().any(|c| c == ".primary")).count();
+    for (i, h) in hits.iter().enumerate().filter(|(_, h)| h.click) {
+        if let Some(o) = hits[..i].iter().find(|o| o.click && o.id == h.id && o.line != h.line) {
+            say(
+                true,
+                page,
+                h.line,
+                format!("{}: shows together with line {}, which has the same id '{}'", name(h), o.line, h.id),
+            );
+        }
+    }
     if loud > 1 {
         say(
             false,
