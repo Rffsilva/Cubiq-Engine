@@ -1277,9 +1277,9 @@ one already. The world, stamped models and moving characters all show them.
   `prefab_from_region` with a box around it. Start the box at the ground
   surface (use `ground_height`) so the ground under it is not copied.
 - Small things (a coin, a heart, a crate, a lamp, a simple tree) are
-  quicker with `prefab_from_shapes`: a list of shapes (box, sphere,
-  cylinder, capsule; `"kind"` as in the edit tool) each with a
-  `material`, or `carve: true` to cut a hole; later shapes win. No world
+  quicker with `prefab_from_shapes`: its `parts` are a list, each a
+  `shape` (box, sphere, cylinder, capsule; `"kind"` as in the edit tool)
+  with a `material`, or `carve: true` to cut a hole; later shapes win. No world
   needed. A tree: a bark cylinder 0.25 m wide and 2 m tall, then a
   leaves sphere of radius 1.2 m centred at y 2.5. Up to 64 shapes and
   16 m a side. `detail: 2` (3.1 cm voxels, up to 4 m), `4` (1.6 cm, 2 m), `8`
@@ -2596,7 +2596,8 @@ after every larger change.
   Its `log` holds what the scripts wrote while loading and in the first
   tick, errors included ("ERROR ..."): read it before stepping.
 - `play_step` runs ticks (30 per second). Steer bots with `move` [x, z]
-  or `toward` a point (straight line; walls are not avoided), plus
+  or `toward` a point (a straight line that stops at walls; `go_to` of
+  `play_turn` and `play_do` walks a path round them), plus
   `jump`, `run`, a one-time `action` (dig/build), `act` (press an
   action button: attack, use, interact), `chat` or `choose` (an answer
   in a conversation), `click` (a screen button), `hold_primary` /

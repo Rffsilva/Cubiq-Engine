@@ -322,6 +322,33 @@ pub fn preset(kind: &str, seed: u32) -> Option<SfxParams> {
     Some(p)
 }
 
+/// The words that name each kind.
+const KINDS: &[(&str, &[&str])] = &[
+    ("coin", &["coin", "pickup", "collect", "point", "gem", "ding"]),
+    ("powerup", &["powerup", "power", "levelup", "upgrade", "bonus"]),
+    ("jump", &["jump", "hop", "bounce", "spring"]),
+    ("land", &["land", "thud", "drop", "fall"]),
+    ("hit", &["hit", "hurt", "damage", "punch", "ouch", "impact"]),
+    ("explosion", &["explosion", "explode", "boom", "blast", "bomb"]),
+    ("laser", &["laser", "shoot", "shot", "zap", "gun", "blaster", "pew"]),
+    ("blip", &["blip", "menu", "select", "click", "beep", "ui"]),
+    ("door", &["door", "switch", "lever", "machine", "gate"]),
+    ("magic", &["magic", "spell", "sparkle", "heal", "teleport", "shimmer"]),
+    ("alarm", &["alarm", "siren", "warning", "alert"]),
+    ("step", &["step", "footstep", "walk", "tick"]),
+    ("splash", &["splash", "water", "swim", "drip"]),
+    ("win", &["win", "victory", "fanfare", "success"]),
+    ("lose", &["lose", "fail", "death", "die", "gameover", "sad"]),
+];
+
+/// Do the words name a sound that synthesis can make (rather than only
+/// describe one)?
+pub fn names_a_kind(text: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| PRESETS.iter().any(|p| p.0 == w) || KINDS.iter().any(|(_, ws)| ws.contains(&w)))
+}
+
 /// Read plain words into settings: a kind ("coin", "laser", "explosion",
 /// and close words like "pickup", "shoot", "boom"), then changes ("high",
 /// "low", "short", "long", "soft", "loud", "bright", "dark", "metallic",
@@ -332,23 +359,6 @@ pub fn from_words(text: &str, seed: u32) -> (SfxParams, Vec<String>) {
     let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |w: &[&str]| w.iter().any(|x| words.contains(x));
     let mut used = Vec::new();
-    const KINDS: &[(&str, &[&str])] = &[
-        ("coin", &["coin", "pickup", "collect", "point", "gem", "ding"]),
-        ("powerup", &["powerup", "power", "levelup", "upgrade", "bonus"]),
-        ("jump", &["jump", "hop", "bounce", "spring"]),
-        ("land", &["land", "thud", "drop", "fall"]),
-        ("hit", &["hit", "hurt", "damage", "punch", "ouch", "impact"]),
-        ("explosion", &["explosion", "explode", "boom", "blast", "bomb"]),
-        ("laser", &["laser", "shoot", "shot", "zap", "gun", "blaster", "pew"]),
-        ("blip", &["blip", "menu", "select", "click", "beep", "ui"]),
-        ("door", &["door", "switch", "lever", "machine", "gate"]),
-        ("magic", &["magic", "spell", "sparkle", "heal", "teleport", "shimmer"]),
-        ("alarm", &["alarm", "siren", "warning", "alert"]),
-        ("step", &["step", "footstep", "walk", "tick"]),
-        ("splash", &["splash", "water", "swim", "drip"]),
-        ("win", &["win", "victory", "fanfare", "success"]),
-        ("lose", &["lose", "fail", "death", "die", "gameover", "sad"]),
-    ];
     let kind = KINDS.iter().find(|(_, ws)| has(ws)).map(|(k, _)| *k).unwrap_or("blip");
     used.push(format!("kind: {kind}"));
     let mut p = preset(kind, seed).expect("preset");

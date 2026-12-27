@@ -107,3 +107,64 @@ async fn sees_and_changes_a_running_script() {
     let r = ok(&mut c, "play_step", json!({"ticks": 5})).await;
     assert!(!r.to_string().contains("ERROR"), "{r}");
 }
+
+/// Tables put in place of a script's own while the game makes garbage: the
+/// game goes on with them (they were once freed under it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_tables_stay_alive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+    ok(
+        &mut c,
+        "world_create",
+        json!({"name": "main", "generator": "flat", "params": {"height": 0}, "make_default": true}),
+    )
+    .await;
+    ok(&mut c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]})).await;
+    let src = r##"
+local foes = {}
+local keep = {}
+local big = {}
+for i = 1, 40000 do big[i] = {i, {i}} end
+local AUTO = false
+for k = 1, 60 do
+    game.on("tick", function() if k < 0 then foes = {} end end)
+end
+local function count() local n = 0 for _, f in foes do n += f.hp end return n end
+game.on("tick", function()
+    for i = 1, 300 do keep[i] = {i, tostring(i), {}} end
+    if #big == 0 then foes = {} end
+    if AUTO then foes = {} end
+    if count() < 0 then foes = {} end
+end)
+"##;
+    ok(&mut c, "script_write", json!({"name": "main", "source": src})).await;
+    ok(&mut c, "play_start", json!({"bots": ["ana"]})).await;
+    for n in 1..150 {
+        ok(
+            &mut c,
+            "play_eval",
+            json!({"code": format!("foes = {{{{hp = {n}, more = {{'a', 'b'}}}}}}")}),
+        )
+        .await;
+        let s = ok(&mut c, "play_step", json!({"ticks": 1 + n % 4})).await;
+        assert!(!s.to_string().contains("ERROR"), "{s}");
+        let r = ok(&mut c, "play_eval", json!({"code": "count(), foes[1].more[2]"})).await;
+        assert_eq!(r["values"], json!([n.to_string(), "\"b\""]));
+    }
+    // A name the code makes up is kept for the next call.
+    ok(&mut c, "play_eval", json!({"code": "plan = {step = 3}"})).await;
+    let r = ok(&mut c, "play_eval", json!({"code": "plan.step"})).await;
+    assert_eq!(r["values"], json!(["3"]));
+    // A local that never changes is built into the script: said, not lost.
+    for code in ["AUTO = true", "AUTO"] {
+        let e = c.call("play_eval", json!({"code": code})).await.unwrap();
+        assert!(!e.ok && e.text.contains("AUTO"), "{code}: {}", e.text);
+    }
+}

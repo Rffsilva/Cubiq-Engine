@@ -277,7 +277,24 @@ impl VoxelServer {
                         })?;
                         (p, vec![format!("kind: {k}")])
                     }
-                    (None, None, Some(w)) => sfx::from_words(w, a.seed),
+                    (None, None, Some(w)) => {
+                        // Without a kind it would be a menu blip, whatever
+                        // was asked for.
+                        let known = sfx::names_a_kind(w) || voxel_audio::foley::is_abstract(w) || voxel_audio::hum::real::kind_for(w).is_some();
+                        if !known && !a.synth {
+                            return Err(bad(
+                                "words",
+                                format!(
+                                    "'{w}' names no sound that synthesis can make (kinds: {}), and no library of recordings is installed",
+                                    sfx::PRESETS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+                                ),
+                            )
+                            .with_hint(
+                                "install the recordings once (`cubiq sound-install`) and ask again, name the nearest kind, or write it in Hum with sound_write",
+                            ));
+                        }
+                        sfx::from_words(w, a.seed)
+                    }
                     (None, None, None) => {
                         return Err(bad("words", "give words, a preset or params".into())
                             .with_hint("for example {\"name\": \"pickup\", \"words\": \"short high coin\"}"));

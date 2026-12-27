@@ -112,30 +112,51 @@ impl Var {
         // Another local of the same name in an inner block holds something
         // else: only what holds the same value changes.
         let old = self.get(lua);
-        for (f, n) in &self.at {
-            if held(lua, f, *n).is_some_and(|x| x.1 == old) {
-                hold(lua, f, *n, v)?;
+        let put = || {
+            for (f, n) in &self.at {
+                if held(lua, f, *n).is_some_and(|x| x.1 == old) {
+                    hold(lua, f, *n, v)?;
+                }
             }
+            Ok(())
+        };
+        if matches!(
+            v,
+            Value::Nil | Value::Boolean(_) | Value::Integer(_) | Value::Number(_) | Value::Vector(_)
+        ) {
+            return put();
         }
-        Ok(())
+        // lua_setupvalue tells the collector about the function, not about
+        // the variable functions share. If that was already looked through
+        // in a collection under way, the new table would be freed while in
+        // use: so finish the collection first and start none until it is in.
+        lua.gc_collect()?;
+        lua.gc_stop();
+        let r = put();
+        lua.gc_restart();
+        r
     }
 }
 
 /// A table of names for code: the script's variables first, then what the
-/// script itself sees (`game`, `require`, its globals).
-pub(crate) fn environment(lua: &Lua, vars: Vec<Var>, me: Option<Table>, script: Table) -> mlua::Result<Table> {
+/// script itself sees (`game`, `require`, its globals). `source`: the
+/// script's text, to tell a local that is built in from a new name.
+pub(crate) fn environment(lua: &Lua, vars: Vec<Var>, me: Option<Table>, script: Table, source: String) -> mlua::Result<Table> {
     let env = lua.create_table()?;
     if let Some(me) = me {
         env.raw_set("self", me)?;
     }
     let vars = std::sync::Arc::new(vars);
     let mt = lua.create_table()?;
-    let (v, s) = (vars.clone(), script.clone());
+    let (v, s, src) = (vars.clone(), script.clone(), source.clone());
     mt.raw_set(
         "__index",
         lua.create_function(move |lua, (_, k): (Table, String)| match v.iter().find(|x| x.name == k) {
             Some(x) => Ok(x.get(lua)),
-            None => s.get::<Value>(k),
+            None => match s.get::<Value>(k.as_str())? {
+                Value::Nil if built_in(&src, &k) => Err(not_held(&k)),
+                v => Ok(v),
+            },
         })?,
     )?;
     mt.raw_set(
@@ -143,12 +164,32 @@ pub(crate) fn environment(lua: &Lua, vars: Vec<Var>, me: Option<Table>, script: 
         lua.create_function(
             move |lua, (_, k, new): (Table, String, Value)| match vars.iter().find(|x| x.name == k) {
                 Some(x) => x.set(lua, &new),
+                None if built_in(&source, &k) => Err(not_held(&k)),
                 None => script.set(k, new),
             },
         )?,
     )?;
     env.set_metatable(Some(mt))?;
     Ok(env)
+}
+
+/// Is `name` a local at the top of the script (its lines start with
+/// `local`)?
+fn built_in(source: &str, name: &str) -> bool {
+    source.lines().filter_map(|l| l.strip_prefix("local ")).any(|l| {
+        l.split('=')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches("function ")
+            .split([',', '('])
+            .any(|w| w.split(':').next().unwrap_or("").trim() == name)
+    })
+}
+
+fn not_held(name: &str) -> mlua::Error {
+    mlua::Error::RuntimeError(format!(
+        "'{name}' is a local of the script that can't be reached in the running game: it never changes there (its value is built into the code), or nothing that runs now uses it. Change it in the script (script_write), or keep it in a table"
+    ))
 }
 
 /// Longest text of a value.

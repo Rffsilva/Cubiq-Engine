@@ -47,6 +47,14 @@ async fn sounds_music_and_models_from_words() {
     let list = ok(&mut c, "sound_list", json!({})).await;
     assert!(list["sounds"].as_array().unwrap().iter().any(|x| x["name"] == "pickup"));
 
+    // Words that name no sound it can make are refused, not turned into a
+    // menu blip that is said to sound good.
+    let no = c
+        .call("sound_design", json!({"name": "creak", "words": "slow wooden creak soft"}))
+        .await
+        .unwrap();
+    assert!(!no.ok && no.text.contains("creak"), "{}", no.text);
+
     // A tune: what was written comes back as text.
     let m = ok(&mut c, "music_compose", json!({"name": "theme", "words": "spooky cave music in E"})).await;
     assert_eq!(m["tune"]["mood"], json!("spooky"));

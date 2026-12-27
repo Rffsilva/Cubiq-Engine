@@ -159,7 +159,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Look into the scripts of the running test game (play_start) and change them there: runs Luau beside a script, which sees that script's own local variables and functions by name, and gives back what the code returns, tables written out. No code lists the variables and what they hold. Use it to find out why a game does what it does, instead of adding game.log lines, and to set up a moment to test (gold = 500; start_wave(9)). Nothing is saved to the script files. Examples: {} or {\"code\": \"wave, #enemies, towers[1]\"} or {\"code\": \"gold = 500\"} or {\"entity\": 12, \"code\": \"self.health\"} or {\"script\": \"shop\", \"code\": \"prices.sword\"}."
+        description = "Look into the scripts of the running test game (play_start) and change them there: runs Luau beside a script, which sees that script's own local variables and functions by name, and gives back what the code returns, tables written out. No code lists the variables and what they hold. Use it to find out why a game does what it does, instead of adding game.log lines, and to set up a moment to test (gold = 500; start_wave(9)). A new name is kept for later calls (plan = {...}, or a helper function). A local that never changes is built into the script's code and cannot be set. Nothing is saved to the script files. Examples: {} or {\"code\": \"wave, #enemies, towers[1]\"} or {\"code\": \"gold = 500\"} or {\"entity\": 12, \"code\": \"self.health\"} or {\"script\": \"shop\", \"code\": \"prices.sword\"}."
     )]
     async fn play_eval(&self, Parameters(a): Parameters<PlayEvalArgs>) -> Result<Json<PlayEval>, ToolError> {
         let slot = self.play_slot().clone();
