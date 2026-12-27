@@ -2518,6 +2518,10 @@ move or a showcase for the person, `render_path`.
 - `perf_probe`: frame time of a view as the game draws it, against a
   budget (default 16.7 ms = 60 fps) and optionally a saved baseline.
   Numbers from a software GPU are not meaningful; say so if you report them.
+  It measures at full sharpness. In play the engine traces fewer pixels
+  (down to 0.6 of the height) whenever the GPU would miss 60 fps, so a view
+  up to about 1.4 times the budget still plays smoothly, a little
+  softer.
 - How many voxel bodies fit: on an M1 at 1280 x 800, detailed bodies two
   metres tall (6 to 7 cm voxels) add about 2 ms to a frame for 256 of them,
   2.5 ms for 1,700 and 3 ms for 3,400, plus 0.3, 2 and 3 ms on the CPU. So
@@ -2534,6 +2538,10 @@ after every larger change.
 ## Engine benchmarks and self test
 
 - `selftest_run` checks the GPU renders correctly on this machine (seconds).
+- `steady_run` shows whether this computer holds 60 fps in the engine's
+  scenes while walking, looking round, riding, digging, among people and
+  with effects: the share of pictures on time, how sharp they were, and what
+  each late one waited for. About 4 minutes, no window.
 - `bench_run` runs the engine benchmark as a background job (a window
   opens; about 5 minutes, `quick` about 1). Ask the person first: it needs
   the machine plugged in and left alone while it runs.

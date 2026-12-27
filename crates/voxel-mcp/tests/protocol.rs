@@ -68,6 +68,7 @@ async fn tools_are_listed_with_schemas() {
         "world_compact",
         "bench_run",
         "selftest_run",
+        "steady_run",
         "job_status",
         "bench_compare",
         "pin_list",
