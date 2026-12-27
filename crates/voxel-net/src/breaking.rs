@@ -286,6 +286,7 @@ impl CoreAccess<'_> {
         }
         if !cue.sound.is_empty() {
             let sound = SoundCue {
+                group: None,
                 name: cue.sound.clone(),
                 pos: Some(at.to_array()),
                 volume,

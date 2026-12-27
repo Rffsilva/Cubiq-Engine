@@ -41,6 +41,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "hud",
     "sound",
     "sound_to",
+    "set_volume",
+    "volume",
     "loop",
     "loop_to",
     "end_loop",

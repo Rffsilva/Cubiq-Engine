@@ -1170,7 +1170,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         p.icons.upload(ui.ctx());
         if let Some(c) = &p.first_person.cursor
             && let Some(hit) = &st.tools.hover
-            && hit.distance <= c.reach
+            && DVec3::from_array(hit.point).distance(DVec3::from_array(p.eye)) <= c.reach
             && !(pointer && st.player.is_some())
         {
             let b = super::hands::cursor_box(c, DVec3::from_array(hit.voxel_center));

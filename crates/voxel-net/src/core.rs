@@ -521,7 +521,46 @@ impl Light {
     }
 }
 
+/// The line through the middle of a player's screen ([`CoreAccess::screen_aim`]).
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenAim {
+    /// Where the player's eyes are.
+    pub eye: DVec3,
+    /// Where their camera is: the eyes in first person, behind and above
+    /// them in third person (pulled in before walls).
+    pub camera: DVec3,
+    /// Which way the camera looks (length 1): through the crosshair.
+    pub dir: DVec3,
+    /// Which way the player looks (length 1), the eyes' own direction.
+    pub look: DVec3,
+}
+
 impl CoreAccess<'_> {
+    /// Where a player's eyes and camera are and which way the camera
+    /// looks, as their window works it out (`game.set_camera`: third
+    /// person, a fixed place or look, walls that pull the camera in). None:
+    /// not a player's entity, or no input from them yet.
+    pub fn screen_aim(&mut self, id: EntityId) -> Option<ScreenAim> {
+        let e = self.sim.entities.get(&id)?;
+        let i = self.sim.input_of(id)?;
+        let look = (i.yaw as f64 / 100.0, i.pitch as f64 / 100.0);
+        let eye = e.pos() + DVec3::Y * self.sim.eye_height_of(id);
+        let cam = self
+            .clients
+            .values()
+            .find(|c| c.entity == id)
+            .map(|c| c.first_person.camera.clone())
+            .unwrap_or_default();
+        let camera = crate::client::camera_place(&cam, eye, look, Some(&mut *self.world as &mut dyn voxel_sim::VoxelWorld));
+        let dir = crate::client::look_dir(cam.fixed_look(look, camera).unwrap_or(look));
+        Some(ScreenAim {
+            eye,
+            camera,
+            dir,
+            look: crate::client::look_dir(look),
+        })
+    }
+
     /// Show a message to everyone.
     pub fn broadcast(&mut self, from: &str, text: &str) {
         for id in self.clients.keys() {
@@ -1348,6 +1387,7 @@ impl ServerCore {
             }
             if !sound.is_empty() {
                 let cue = SoundCue {
+                    group: None,
                     name: sound.clone(),
                     pos: Some(*pos),
                     volume: 1.0,
@@ -1514,6 +1554,7 @@ impl ServerCore {
         };
         queue_effect(&mut self.clients, &self.sim, &fx, None);
         let cue = SoundCue {
+            group: None,
             name: sound.into(),
             pos: Some(at.to_array()),
             volume: 1.0,
@@ -1538,6 +1579,7 @@ impl ServerCore {
                 };
                 queue_effect(&mut self.clients, &self.sim, &fx, None);
                 let cue = SoundCue {
+                    group: None,
                     name: "impact".into(),
                     pos: Some(e.pos),
                     volume: 0.6,
@@ -1562,6 +1604,7 @@ impl ServerCore {
             };
             queue_effect(&mut self.clients, &self.sim, &fx, None);
             let cue = SoundCue {
+                group: None,
                 name: name.into(),
                 pos: Some(e.pos),
                 volume,

@@ -210,6 +210,11 @@ impl GameSound {
         // where time stands still, they are not heard.
         let game_now = game.now();
         let slow = |game: &Play, by: Option<u32>, at: DVec3| game.client.core.time_scale_for(game_now, by, at) as f32;
+        // How loud this player hears each group (`game.set_volume`); master
+        // goes on the whole mix below.
+        let levels = game.client.core.first_person.volume.clone();
+        let level = |group: Option<&str>| levels.group(group.unwrap_or(voxel_net::proto::Volumes::EFFECTS));
+        let steps_level = level(None) * levels.group(voxel_net::proto::Volumes::STEPS);
         for c in cues {
             let surface = c.material.as_deref().map(Surface::of_material).unwrap_or_default();
             let k = c.pos.map_or(1.0, |p| slow(game, c.by, DVec3::from_array(p)));
@@ -220,7 +225,7 @@ impl GameSound {
                 plays.push(Sound {
                     samples,
                     pos: c.pos.map(DVec3::from_array),
-                    volume: c.volume,
+                    volume: c.volume * level(c.group.as_deref()),
                     // Interface sounds and tunes stay in tune.
                     pitch: if c.pos.is_some() { pitch * k } else { 1.0 },
                 });
@@ -239,7 +244,7 @@ impl GameSound {
             {
                 plays.push(Sound {
                     pitch: pitch * k,
-                    ..voxel_audio::at(s, feet, 0.6)
+                    ..voxel_audio::at(s, feet, 0.6 * steps_level)
                 });
             }
         }
@@ -275,7 +280,7 @@ impl GameSound {
             if let Some((s, pitch)) = self.samples(game, name, surface) {
                 plays.push(Sound {
                     pitch: pitch * own_k,
-                    ..voxel_audio::at(s, feet + DVec3::Y * 0.05, vol)
+                    ..voxel_audio::at(s, feet + DVec3::Y * 0.05, vol * steps_level)
                 });
             }
         }
@@ -285,7 +290,7 @@ impl GameSound {
         });
         {
             let Ok(mut m) = mixer.lock() else { return };
-            m.volume = if self.muted { 0.0 } else { self.volume };
+            m.volume = if self.muted { 0.0 } else { self.volume * levels.master };
         }
         // Without speakers the mix moves on with the frames.
         if let Some(o) = &mut self.out {
@@ -336,6 +341,12 @@ impl GameSound {
             }
         }
         for l in want.iter().filter(|l| !l.name.is_empty()) {
+            // At this player's level for its group: a change of level fades
+            // like a change of the slot's volume.
+            let l = &voxel_net::loops::LoopView {
+                volume: l.volume * level(l.group.as_deref()),
+                ..l.clone()
+            };
             let pos = place(l);
             // A loop at a place or on an entity goes with slow motion.
             let k = pos.map_or(1.0, |p| slow(game, l.entity, p));

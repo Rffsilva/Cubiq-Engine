@@ -426,6 +426,55 @@ kit.on("npc_attack", function(id, player) game.log("strike") end)
     assert_eq!(prop(&core, p, "hp").as_f64(), Some(hp), "no more strikes after the player left");
 }
 
+/// Attacks are seen coming (dev team issue #254): kit/npc and kit/enemy
+/// stop, play their attack clip and say so, and the blow lands after the
+/// wind-up, only if the player is still within reach.
+#[test]
+fn kit_attacks_wind_up_and_can_be_dodged() {
+    let dir = tempfile::tempdir().unwrap();
+    let entities = [
+        json!({"kind": "guard", "name": "guard", "pos": [1.5, 0, 0], "rig": "player", "script": "kit/npc",
+               "props": {"damage": 5, "cooldown": 2, "windup": 0.5}}),
+        json!({"kind": "grunt", "name": "grunt", "pos": [-1.2, 0, 0], "rig": "player", "script": "kit/enemy",
+               "props": {"damage": 7, "hit_every": 3, "windup": 0.6, "stomp": false}}),
+    ];
+    let main = r#"
+local kit = require("kit/core")
+local t0 = {}
+kit.on("npc_windup", function(id) t0[id] = game.time() game.log("npc winds up") end)
+kit.on("npc_attack", function(id) game.log(string.format("npc lands %.1f", game.time() - t0[id])) end)
+kit.on("enemy_windup", function(id) t0[id] = game.time() game.log("enemy winds up") end)
+kit.on("enemy_hit", function(id) game.log(string.format("enemy lands %.1f", game.time() - t0[id])) end)
+"#;
+    let mut core = server(dir.path(), &[], &entities, &[("main", main)]);
+    let p = player(&core);
+    let info = run(&mut core, 45);
+    assert!(
+        info.contains(&"npc winds up".to_string()) && info.contains(&"enemy winds up".to_string()),
+        "{info:?}"
+    );
+    assert!(info.contains(&"npc lands 0.5".to_string()), "{info:?}");
+    assert!(info.contains(&"enemy lands 0.6".to_string()), "{info:?}");
+    assert_eq!(prop(&core, p, "hp"), json!(88), "both blows landed once");
+    // The next wind-up: the player steps away before the blow.
+    let mut info = Vec::new();
+    for _ in 0..120 {
+        let more = run(&mut core, 1);
+        let stepped = more.iter().any(|l| l.ends_with("winds up"));
+        info.extend(more);
+        if stepped {
+            let me = core.sim.entities.get_mut(&p).unwrap();
+            me.pos = [0.0, 0.0, 30.0];
+            me.character.as_mut().unwrap().pos = me.pos;
+            break;
+        }
+    }
+    info.extend(run(&mut core, 30));
+    assert!(info.iter().any(|l| l.ends_with("winds up")), "{info:?}");
+    assert!(!info.iter().any(|l| l.contains("lands")), "a dodged blow misses: {info:?}");
+    assert_eq!(prop(&core, p, "hp"), json!(88));
+}
+
 #[test]
 fn npc_flees_when_badly_hurt_and_ranged_ones_shoot() {
     let dir = tempfile::tempdir().unwrap();
@@ -582,6 +631,113 @@ end)
     assert!(seen.own_inventory && seen.hand.is_some_and(|h| h.model.is_none()));
     assert_eq!((seen.swings, seen.progress), (1, 0.5));
     assert_eq!(seen.cursor.unwrap().size, 1.0);
+}
+
+/// Third person over the shoulder (dev team issue #262): `game.aim` gives
+/// the point under the middle of the screen, from the real camera, and
+/// with `screen` the camera's own line, which walls behind pull in.
+#[test]
+fn third_person_aims_through_the_middle_of_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.set_camera({view = "third", distance = 4, height = 0.5, side = 0.7}, p)
+    game.box({x = -3, y = 0, z = 3}, {x = 3, y = 5, z = 4}, "rock")
+end)
+local function show(v) return string.format("%.2f %.2f %.2f", v.x, v.y, v.z) end
+game.after(0.3, function()
+    local p = game.players()[1]
+    local dir, eye, at = game.aim(p)
+    local sdir, cam, sat = game.aim(p, {screen = true})
+    game.log("eye", show(dir), show(at), show(sat), string.format("%.2f", at.y - eye.y))
+    game.log("screen", show(sdir), string.format("%.2f %.2f", cam.x, cam.z))
+    local hit = game.hit_scan(cam, sdir, 20, {p})
+    game.log("hits", show(hit.point))
+    game.log(pcall(game.aim, p, {sreen = true}))
+    game.log("near", game.aim(p, {reach = 2}) ~= nil, select(3, game.aim(p, {reach = 2})) == nil)
+    game.box({x = -3, y = 0, z = -3}, {x = 3, y = 5, z = -2}, "rock")
+end)
+game.after(1.0, function()
+    local p = game.players()[1]
+    local _, cam = game.aim(p, {screen = true})
+    game.log("pulled in", cam.z > -2, cam.z < 0)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    run(&mut core, 2);
+    let i = voxel_sim::Input::new(1, [0.0, 0.0], 90.0, 0.0, false, false);
+    core.handle(1, ClientMsg::Input(i));
+    let info = run(&mut core, 20);
+    // Over the right shoulder of a player looking along +z: the camera is
+    // 0.7 m to their right (-x) and 0.5 m above the eyes, and the point
+    // under the crosshair is on the wall there, not straight ahead of the eyes.
+    assert_eq!(info[0], "eye 0.00 0.00 1.00 -0.70 2.12 3.00 -0.70 2.12 3.00 0.50", "{info:?}");
+    assert_eq!(info[1], "screen 0.00 0.00 1.00 -0.70 -4.00", "{info:?}");
+    assert_eq!(info[2], "hits -0.70 2.12 3.00", "{info:?}");
+    assert!(
+        info[3].starts_with("false") && info[3].contains("unknown or wrong option 'sreen'"),
+        "{info:?}"
+    );
+    assert_eq!(info[4], "near true true", "{info:?}");
+    let info = run(&mut core, 30);
+    assert_eq!(info, ["pulled in true true"]);
+}
+
+/// A volume setting for each player (dev team issue #261): master and
+/// group levels reach that player's machine, sounds and loops name their
+/// group, and wrong levels or names are errors that say what is wanted.
+#[test]
+fn scripts_set_each_players_volume() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.set_volume(p, {master = 0.8, music = 0.5, steps = 0})
+    game.set_volume(p, {effects = 0.9})
+    local v = game.volume(p)
+    game.log(v.master, v.music, v.effects, v.steps, v.voices)
+    game.log(pcall(game.set_volume, p, {music = 5}))
+    game.log(pcall(game.set_volume, p, {["bad name"] = 1}))
+    game.sound("coin", nil, 1, nil, "music")
+    game.sound_to(p, "beep", 1, "voices")
+    game.log(pcall(game.sound, "coin", nil, 1, nil, "master"))
+    game.loop("music", "coin", {group = "music"})
+    game.log(game.loops()[1].group)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 3);
+    assert_eq!(info[0], "0.8 0.5 0.9 0 nil", "{info:?}");
+    assert!(
+        info[1].starts_with("false") && info[1].contains("music is a level from 0"),
+        "{info:?}"
+    );
+    assert!(info[2].starts_with("false") && info[2].contains("a volume group is"), "{info:?}");
+    assert!(info[3].starts_with("false") && info[3].contains("not \"master\""), "{info:?}");
+    assert_eq!(info[4], "music");
+    let states: Vec<_> = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let fp = states.iter().filter_map(|s| s.first_person.clone()).next_back().unwrap();
+    assert_eq!(fp.volume.master, 0.8);
+    assert_eq!(
+        (fp.volume.group("music"), fp.volume.group("effects"), fp.volume.group("steps")),
+        (0.5, 0.9, 0.0)
+    );
+    assert!((fp.volume.steps() - 0.0).abs() < 1e-6 && (fp.volume.of(None) - 0.72).abs() < 1e-6);
+    let groups: Vec<_> = states
+        .iter()
+        .flat_map(|s| s.sounds.iter())
+        .map(|c| (c.name.as_str(), c.group.as_deref()))
+        .collect();
+    assert!(
+        groups.contains(&("coin", Some("music"))) && groups.contains(&("beep", Some("voices"))),
+        "{groups:?}"
+    );
 }
 
 /// Nothing is reserved: scripts change any control's keys, take the menu

@@ -47,7 +47,7 @@ pub mod wire;
 pub mod worldsave;
 
 /// Network protocol version; both sides must match.
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
 /// Default game port.
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.

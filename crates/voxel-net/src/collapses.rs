@@ -308,6 +308,7 @@ impl ServerCore {
         }
         let s = b.ask.spec.clone();
         let cue = SoundCue {
+            group: None,
             name: name.into(),
             pos: Some([(s.min[0] + s.max[0]) * 0.5, s.min[1] + 1.0, (s.min[2] + s.max[2]) * 0.5]),
             volume: 1.0,
