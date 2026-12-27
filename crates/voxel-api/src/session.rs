@@ -222,6 +222,8 @@ pub struct Session {
     pub(crate) rigs: rigs::RigCache,
     /// Rigs with the bodies and faces of others.
     pub(crate) dressed: rigs::DressedCache,
+    /// Rigs as games play them, with swimming lent to those without.
+    pub(crate) swimmers: rigs::SwimCache,
     /// Effects written in Flare already read, so a game can start one at once.
     pub(crate) flares: flares::FlareCache,
     materials: crate::materials::Materials,
@@ -478,6 +480,7 @@ impl Session {
             people: Default::default(),
             rigs: Default::default(),
             dressed: Default::default(),
+            swimmers: Default::default(),
             flares: Default::default(),
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::Palette::new(voxel_core::materials::table())),

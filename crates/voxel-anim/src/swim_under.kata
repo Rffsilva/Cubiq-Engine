@@ -1,0 +1,18 @@
+// Breaststroke under water: a glide, a wide pull of both arms and a frog
+// kick. Also turned to head down and up (swim_down, swim_up).
+body human height=1.75
+loop
+length 1.9
+lag 0.03
+pose glide: hips bend=82 up=0.1; spine bend=-4; chest bend=-4; neck bend=-24; head bend=-16; arms swing=162 spread=5; elbows bend=10; legs swing=2 spread=4; knees bend=10; feet point=42
+pose catch: hips bend=82 up=0.1; spine bend=-5; chest bend=-5; neck bend=-24; head bend=-16; arms swing=134 spread=38; elbows bend=24; legs swing=6 spread=5; knees bend=24; feet point=38
+pose pull: hips bend=81 up=0.1; spine bend=-6; chest bend=-6; neck bend=-26; head bend=-16; arms swing=92 spread=46; elbows bend=82; legs swing=24 spread=14; knees bend=80; feet point=24
+pose cock: hips bend=80 up=0.1; spine bend=-5; chest bend=-4; neck bend=-26; head bend=-16; arms swing=84 spread=12; elbows bend=122; legs swing=46 spread=26; knees bend=128; feet point=-10
+pose whip: hips bend=82 up=0.1; spine bend=-4; chest bend=-3; neck bend=-24; head bend=-16; arms swing=128 spread=6; elbows bend=70; legs swing=20 spread=36; knees bend=60; feet point=0
+at 0 glide
+at 0.4 glide
+at 0.75 catch
+at 1.0 pull
+at 1.25 cock
+at 1.5 whip
+at 1.9 glide

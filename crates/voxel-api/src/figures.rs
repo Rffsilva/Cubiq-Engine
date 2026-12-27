@@ -80,6 +80,7 @@ pub const STILL: Motion = Motion {
     speed: 0.0,
     on_ground: true,
     rise: 0.0,
+    water: voxel_anim::Water::Out,
 };
 
 type Loaded = Option<(String, Arc<VoxelModel>, f64)>;

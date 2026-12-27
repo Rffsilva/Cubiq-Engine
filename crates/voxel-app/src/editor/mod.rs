@@ -1881,7 +1881,7 @@ impl EditorApp {
                     continue;
                 };
                 seen.insert(id);
-                let (local, _) = self.edit_animators.pose(id, &rig, at, t, None);
+                let (local, _) = self.edit_animators.pose(id, &rig, at, t, None, Default::default());
                 figures.push((rig, local, at, yaw));
             }
             if let Some((rig, local, at, yaw)) = self.st.anim.stage_pose(t) {

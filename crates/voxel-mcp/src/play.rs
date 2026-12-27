@@ -2478,6 +2478,7 @@ impl PlaySession {
                 speed: DVec3::new(c.vel[0], 0.0, c.vel[2]).length(),
                 on_ground: c.on_ground,
                 rise: c.vel[1],
+                water: voxel_anim::Water::of(self.core.sim.swims(e.id), self.core.sim.under_water(e.id)),
             },
             (None, Some(w)) if !w.arrived => voxel_anim::Motion {
                 speed: if w.run { 6.0 } else { 2.0 },
@@ -2489,6 +2490,7 @@ impl PlaySession {
                     speed,
                     on_ground: rise.abs() < 1.0,
                     rise,
+                    ..STILL
                 },
                 None => STILL,
             },

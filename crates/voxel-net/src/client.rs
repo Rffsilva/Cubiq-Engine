@@ -747,6 +747,26 @@ impl ClientCore {
         }
     }
 
+    /// A character standing at `feet` (`height` metres tall, else the
+    /// player's): is it deep enough in water to swim, are its eyes under,
+    /// and is there ground right under its feet?
+    pub fn water_at(&mut self, feet: DVec3, height: Option<f64>) -> (bool, bool, bool) {
+        let mut p = self.params.clone();
+        if let Some(h) = height.filter(|h| *h > 0.0) {
+            p.eye_height *= h / p.height.max(1e-6);
+            p.height = h;
+        }
+        let Some(w) = self.world.as_mut() else {
+            return Default::default();
+        };
+        let wet = controller::submerged(w, &p, feet);
+        if wet < controller::SWIM_DEPTH {
+            return Default::default();
+        }
+        let below = (feet - DVec3::Y * 0.05) / w.voxel_size();
+        (true, controller::head_under(&p, wet), w.solid(below.floor().as_ivec3()))
+    }
+
     /// Where the player's feet are (prediction plus blended error), at the
     /// last predicted tick.
     pub fn feet(&self) -> DVec3 {

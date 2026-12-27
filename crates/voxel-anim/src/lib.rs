@@ -34,6 +34,12 @@ pub struct Rig {
     /// carry things and move it, joint by joint, by name ("arm_l", "knee_r").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<String>,
+    /// False: it does not swim by itself (it falls in water, as in the
+    /// air). Left out: in water its clips swim, tread_water, swim_under,
+    /// swim_down and swim_up play, and a rig with the joints of "human"
+    /// that has none of them borrows the built-in ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swims: Option<bool>,
     /// Parts drawn from other smooth models ([`Rig::drawn_as`]).
     #[serde(skip)]
     #[schemars(skip)]
@@ -640,6 +646,30 @@ pub struct Motion {
     pub on_ground: bool,
     /// Vertical speed, m/s.
     pub rise: f64,
+    pub water: Water,
+}
+
+/// How deep in water a character is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Water {
+    /// Dry, or wading.
+    #[default]
+    Out,
+    /// Swimming with the head out.
+    Afloat,
+    /// The eyes are under.
+    Under,
+}
+
+impl Water {
+    /// From how the game sees it: deep enough to swim, eyes under.
+    pub fn of(swims: bool, under: bool) -> Self {
+        match (swims, under) {
+            (_, true) => Self::Under,
+            (true, _) => Self::Afloat,
+            _ => Self::Out,
+        }
+    }
 }
 
 /// A clip a script plays on an entity.
@@ -870,6 +900,30 @@ pub fn pick_clip(rig: &Rig, m: Motion) -> Option<&'static str> {
     // From which speed a clip is better than the one below it: people
     // break into a run at about twice an easy walk.
     let from = |below: &str, usual: f64| pace(below).map_or(usual, |s| s * 2.0);
+    // Swimming; one that wades with the feet on the ground walks.
+    let swims = m.water == Water::Under || m.water == Water::Afloat && !m.on_ground;
+    if swims && rig.swims != Some(false) {
+        let (way, under) = (m.speed.hypot(m.rise), m.water == Water::Under);
+        let steep = m.rise.atan2(m.speed).to_degrees();
+        let want: &[&'static str] = if under && way > 1.0 {
+            if steep < -25.0 {
+                &["swim_down", "swim_under", "swim"]
+            } else if steep > 25.0 {
+                &["swim_up", "swim_under", "swim"]
+            } else {
+                &["swim_under", "swim"]
+            }
+        } else if under && m.on_ground {
+            &["idle"]
+        } else if !under && m.speed > 0.6 {
+            &["swim"]
+        } else {
+            &["tread_water", "swim"]
+        };
+        if let Some(c) = want.iter().copied().find(|n| has(n)) {
+            return Some(c);
+        }
+    }
     let want: &[&'static str] = if !m.on_ground {
         if m.rise > 0.5 {
             &["jump", "fall", "idle"]
@@ -1001,7 +1055,9 @@ impl Animator {
         self.moved = Some(now);
         let Some(run) = &mut self.current else { return };
         let Some(c) = rig.clips.get(run.clip.as_str()) else { return };
-        self.rate = clip_rate(c, m.speed);
+        // Swimming goes up and down too.
+        let speed = if m.water == Water::Out { m.speed } else { m.speed.hypot(m.rise) };
+        self.rate = clip_rate(c, speed);
         match before {
             // The same clip: it has gone on by `rate` for this frame.
             Some(b) if b.clip == run.clip => run.pace.since += since * (1.0 - self.rate),
@@ -1246,7 +1302,8 @@ mod tests {
                 Motion {
                     speed: 5.0,
                     on_ground: true,
-                    rise: 0.0
+                    rise: 0.0,
+                    water: Water::Out,
                 }
             ),
             Some("run")
@@ -1257,7 +1314,8 @@ mod tests {
                 Motion {
                     speed: 0.0,
                     on_ground: false,
-                    rise: -3.0
+                    rise: -3.0,
+                    water: Water::Out,
                 }
             ),
             Some("fall")

@@ -106,6 +106,7 @@ fn steps_keep_pace_with_the_character() {
         speed,
         on_ground: true,
         rise: 0.0,
+        water: Default::default(),
     };
     for (speed, want) in [(0.0, "idle"), (1.0, "walk"), (4.5, "run"), (7.5, "sprint")] {
         assert_eq!(pick_clip(&rig, going(speed)), Some(want), "{speed}");
@@ -200,4 +201,58 @@ fn stepped_movement_holds_each_drawing() {
     let hand = |t: f64| rig.pose(&rig.sample(&clip, t))[i].centre;
     assert!(hand(0.51).distance(hand(0.59)) < 1e-6);
     assert!(hand(0.55).distance(hand(0.65)) > 0.02);
+}
+
+#[test]
+fn a_person_swims_by_itself_and_a_rig_can_say_no() {
+    use voxel_anim::{Motion, Water, human::lend_swimming, pick_clip};
+    let mut rig = builtin_rig("player").unwrap();
+    let go = |speed: f64, rise: f64, water: Water| Motion {
+        speed,
+        on_ground: false,
+        rise,
+        water,
+    };
+    use Water::{Afloat, Under};
+    for (m, want) in [
+        (go(2.6, 0.0, Afloat), "swim"),
+        (go(0.1, 0.0, Afloat), "tread_water"),
+        (go(2.4, 0.4, Under), "swim_under"),
+        (go(1.6, -1.8, Under), "swim_down"),
+        (go(0.0, 3.0, Under), "swim_up"),
+        (go(0.0, 0.6, Under), "tread_water"),
+    ] {
+        assert_eq!(pick_clip(&rig, m), Some(want), "{m:?}");
+    }
+    let wades = Motion {
+        on_ground: true,
+        ..go(1.2, 0.0, Afloat)
+    };
+    assert_eq!(pick_clip(&rig, wades), Some("walk"));
+
+    // Flat in the water, the head in front and near the surface (1.3 m).
+    let at = |rig: &voxel_anim::Rig, clip: &str, t: f64, part: &str| {
+        let i = rig.part_index(part).unwrap();
+        rig.pose(&rig.sample(&rig.clips[clip], t))[i].centre
+    };
+    for i in 0..16 {
+        let t = i as f64 * 0.1;
+        let (head, hips) = (at(&rig, "swim", t, "head"), at(&rig, "swim", t, "hips"));
+        assert!(head.x > hips.x + 0.4 && (1.25..1.65).contains(&head.y), "{t}: {head} {hips}");
+        assert!(at(&rig, "swim_down", t, "head").y < 0.9 && at(&rig, "swim_up", t, "head").y > 1.3);
+        assert!(at(&rig, "tread_water", t, "head").y > 1.45);
+    }
+
+    // One saved before there was swimming borrows it.
+    let own = rig.clips.clone();
+    rig.clips.retain(|n, _| !voxel_anim::human::SWIM_CLIPS.contains(&n.as_str()));
+    assert_eq!(pick_clip(&rig, go(2.6, 0.0, Afloat)), Some("fall"));
+    assert!(lend_swimming(&mut rig) && rig.clips.keys().eq(own.keys()));
+    rig.swims = Some(false);
+    assert_eq!(pick_clip(&rig, go(2.6, 0.0, Afloat)), Some("fall"));
+    // One with a stroke of its own keeps it, and nothing is added.
+    rig.swims = None;
+    rig.clips.retain(|n, _| n == "swim");
+    assert!(!lend_swimming(&mut rig));
+    assert_eq!(pick_clip(&rig, go(2.4, 0.0, Under)), Some("swim"));
 }

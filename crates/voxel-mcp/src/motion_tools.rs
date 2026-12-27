@@ -536,7 +536,9 @@ fn fight(s: &Session, a: &MotionTogetherArgs) -> ApiResult<MotionTogether> {
 fn play_it(c: &MotionClip) -> String {
     let rig = if c.rig == "human" { "game.rig(id, \"human\")\n" } else { "" };
     let mut out = format!("{rig}game.play(id, \"{}\")", c.clip);
-    if matches!(c.clip.as_str(), "idle" | "walk" | "run" | "sprint" | "jump" | "fall") {
+    if matches!(c.clip.as_str(), "idle" | "walk" | "run" | "sprint" | "jump" | "fall")
+        || voxel_anim::human::SWIM_CLIPS.contains(&c.clip.as_str())
+    {
         out += "  -- characters with this rig play it by themselves";
     } else if !c.looping {
         out = format!(
