@@ -1,0 +1,5 @@
+model sledge
+color wood #8a5a32
+color iron #555c63 metal rough=0.45
+cyl base at=0,0,0 r=0.02 height=0.62 color=wood
+box base at=0,0.56,0 size=0.1,0.1,0.26 round=0.012 color=iron

@@ -1,0 +1,30 @@
+format = 1
+model = "14b41d91a7fd562c2e0f3f46e77cdfa5"
+size = [
+    2,
+    11,
+    4,
+]
+solid = 12
+description = ""
+source = "written in Clay (assets/clay/sledge.clay)"
+created = "2026-12-23T09:26:49Z"
+materials = [
+    [
+    406,
+    7,
+],
+    [
+    405,
+    5,
+],
+]
+
+[fine]
+model = "bbb290dc41d452ee90d144d5c02148a7"
+size = [
+    6,
+    42,
+    16,
+]
+detail = 4

@@ -1,0 +1,29 @@
+format = 1
+model = "cd3b40a2191f9766d54ede45b96f935a"
+size = [
+    72,
+    56,
+    64,
+]
+solid = 64768
+description = "a small brick house with a door, a window and a gabled roof, 4.5 x 4 m"
+source = "game template"
+created = "2026-12-26T23:40:31Z"
+materials = [
+    [
+    13,
+    38304,
+],
+    [
+    14,
+    16128,
+],
+    [
+    10,
+    9216,
+],
+    [
+    12,
+    1120,
+],
+]

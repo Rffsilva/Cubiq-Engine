@@ -1,0 +1,70 @@
+format = 1
+model = "1a5f2065b9c927f827bda8143825e448"
+size = [
+    9,
+    20,
+    10,
+]
+solid = 258
+description = "a stone garden lantern"
+source = "written in Clay (assets/clay/lantern.clay)"
+created = "2026-12-23T09:26:39Z"
+materials = [
+    [
+    343,
+    87,
+],
+    [
+    347,
+    38,
+],
+    [
+    348,
+    36,
+],
+    [
+    342,
+    29,
+],
+    [
+    349,
+    20,
+],
+    [
+    344,
+    14,
+],
+    [
+    346,
+    10,
+],
+    [
+    341,
+    9,
+],
+    [
+    345,
+    7,
+],
+    [
+    353,
+    4,
+],
+    [
+    350,
+    2,
+],
+    [
+    352,
+    2,
+],
+]
+
+[fine]
+model = "e2213befcd6ff0655da67f3ad1e375e9"
+size = [
+    34,
+    79,
+    40,
+]
+detail = 4

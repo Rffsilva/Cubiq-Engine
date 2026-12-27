@@ -15,8 +15,9 @@ use voxel_api::session::playsave::PlayEdits;
 /// The save file's format number.
 pub const FORMAT: u32 = 1;
 
-#[derive(Serialize, Deserialize)]
-struct File {
+/// `saves/worlds/<world>.json`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub struct File {
     format: u32,
     world: String,
     ops: Vec<StoredOp>,

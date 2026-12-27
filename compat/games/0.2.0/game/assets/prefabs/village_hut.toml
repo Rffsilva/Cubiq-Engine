@@ -1,0 +1,29 @@
+format = 1
+model = "bd259fd41c5d7aaeb0666f1b2d7d743b"
+size = [
+    72,
+    56,
+    64,
+]
+solid = 64768
+description = "a small wooden hut with a door, a window and a gabled roof, 4.5 x 4 m"
+source = "game template"
+created = "2026-12-26T23:40:31Z"
+materials = [
+    [
+    6,
+    38304,
+],
+    [
+    14,
+    16128,
+],
+    [
+    10,
+    9216,
+],
+    [
+    12,
+    1120,
+],
+]

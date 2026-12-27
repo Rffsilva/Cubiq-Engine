@@ -93,6 +93,14 @@ The agent benchmark scores how well an AI makes games with the engine:
 `scripts/agent-bench.sh` runs a live agent on every task. When you change
 a tool's answer, a template or the guide, run the replay; when you add a
 feature an agent should use, consider a task for it.
+Games made with older releases have to keep working
+(`docs/compatibility.md`). `cargo test -p voxel-mcp --test contract` fails
+when a file field, script function, built-in name or tool argument that
+the last release had is gone or stricter; `cargo test -p voxel-script
+--test kept_games` opens real old projects and saves; `scripts/old-games.sh`
+plays the starter games of every older release and the studio's games
+(every night, and before a release is published). Never make these pass by
+editing `compat/`: keep the old way working beside the new one.
 `examples/games` holds three small games built only through MCP tools
 (coin hunt, arena, quest village); keep them passing.
 `examples/demos/breakers-yard` shows what blows break and what never

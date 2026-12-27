@@ -1,0 +1,8 @@
+model boulder "a mossy boulder"
+style realistic
+color stone #83817a
+color moss #5b6b38
+hull -0.5,0,-0.3 0.45,0,-0.42 0.52,0,0.3 -0.35,0,0.5 -0.55,0.35,0.05 0.1,0.72,-0.1 0.42,0.45,0.2 -0.1,0.6,0.35 0.3,0.5,-0.32 round=0.08 color=stone
+raise ball at=0.3,0.4,0.1 size=0.3 by=0.04 color=stone
+dent tube -0.4,0.3,0.4 0.1,0.45,0.3 0.5,0.2,0.1 r=0.03 by=0.04 color=stone
+paint ball at=-0.05,0.68,0.05 size=0.8,0.3,0.7 blend=0.1 color=moss

@@ -1,0 +1,185 @@
+[[entity]]
+id = 1
+kind = "spawn"
+pos = [-7.0, 0.0, -1.7999999999999998]
+yaw = 0.0
+
+[[entity]]
+id = 2
+kind = "spawn"
+pos = [-7.0, 0.0, -0.6]
+yaw = 0.0
+
+[[entity]]
+id = 3
+kind = "spawn"
+pos = [-7.0, 0.0, 0.6]
+yaw = 0.0
+
+[[entity]]
+id = 4
+kind = "spawn"
+pos = [-7.0, 0.0, 1.7999999999999998]
+yaw = 0.0
+
+[[entity]]
+id = 5
+kind = "villager"
+name = "elder"
+pos = [2.5, 0.0, -2.5]
+yaw = 135.0
+script = "kit/talker"
+rig = "person_green"
+
+[entity.props]
+dialogue = "village_elder"
+hint = "E: talk to Elder Mara"
+
+[[entity]]
+id = 6
+kind = "villager"
+name = "smith"
+pos = [7.0, 0.0, 7.5]
+yaw = -133.0
+script = "kit/talker"
+rig = "person_dark"
+
+[entity.props]
+dialogue = "village_smith"
+hint = "E: talk to Smith Bram"
+
+[[entity]]
+id = 7
+kind = "villager"
+name = "traveller"
+pos = [-3.0, 0.0, -4.0]
+yaw = 53.0
+script = "kit/talker"
+rig = "person_orange"
+
+[entity.props]
+dialogue = "village_traveller"
+hint = "E: talk to Traveller Pip"
+
+[[entity]]
+id = 8
+kind = "herb"
+pos = [-16.69932997652895, 0.3, -12.605224658480443]
+yaw = 295.0
+model = "village_herb"
+script = "kit/pickup"
+
+[entity.props]
+item = "herb"
+message = "You picked a herb."
+spin = 45
+value = 0
+
+[[entity]]
+id = 9
+kind = "herb"
+pos = [-15.056175636166456, 0.3, 4.502943642643335]
+yaw = 200.0
+model = "village_herb"
+script = "kit/pickup"
+
+[entity.props]
+item = "herb"
+message = "You picked a herb."
+spin = 45
+value = 0
+
+[[entity]]
+id = 10
+kind = "herb"
+pos = [-18.300061753967263, 0.3, 10.53561772299941]
+yaw = 21.0
+model = "village_herb"
+script = "kit/pickup"
+
+[entity.props]
+item = "herb"
+message = "You picked a herb."
+spin = 45
+value = 0
+
+[[entity]]
+id = 11
+kind = "wolf"
+pos = [42.0, 0.0, -5.0]
+yaw = 180.0
+script = "kit/npc"
+rig = "beast_grey"
+
+[entity.props]
+cooldown = 1.2
+damage = 8
+flee_below = 0
+hostile = true
+leash = 24
+max_hp = 30
+points = 5
+sight = 10
+
+[[entity]]
+id = 12
+kind = "wolf"
+pos = [42.0, 0.0, 5.0]
+yaw = 180.0
+script = "kit/npc"
+rig = "beast_grey"
+
+[entity.props]
+cooldown = 1.2
+damage = 8
+flee_below = 0
+hostile = true
+leash = 24
+max_hp = 30
+points = 5
+sight = 10
+
+[[entity]]
+id = 13
+kind = "wolf"
+pos = [46.0, 0.0, -5.0]
+yaw = 180.0
+script = "kit/npc"
+rig = "beast_grey"
+
+[entity.props]
+cooldown = 1.2
+damage = 8
+flee_below = 0
+hostile = true
+leash = 24
+max_hp = 30
+points = 5
+sight = 10
+
+[[entity]]
+id = 14
+kind = "rules"
+name = "village_health"
+pos = [0.0, 0.0, 0.0]
+yaw = 0.0
+script = "kit/health"
+
+[entity.props]
+max_hp = 100
+regen = 1
+respawn_time = 3
+
+[[entity]]
+id = 15
+kind = "rules"
+name = "village"
+pos = [0.0, 0.0, 0.0]
+yaw = 0.0
+script = "village"
+
+[entity.props]
+herbs = 3
+intro = true
+sword_damage = 15
+sword_range = 2.4

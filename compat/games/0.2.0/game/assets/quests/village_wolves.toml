@@ -1,0 +1,24 @@
+title = "Wolves on the road"
+description = "Smith Bram gave you a sword to drive off the wolves east of the village."
+
+[[steps]]
+id = "hunt"
+text = "Drive off the wolves east of the village"
+goal = "defeat"
+target = "wolf"
+count = 3
+
+[[steps]]
+id = "report"
+text = "Tell Smith Bram"
+goal = "talk_to"
+target = "village_smith"
+
+[rewards]
+score = 20.0
+
+[rewards.items]
+coin = 20
+
+[rewards.data]
+village_hero = true

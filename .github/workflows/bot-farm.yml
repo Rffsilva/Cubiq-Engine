@@ -1,7 +1,8 @@
 name: Bot farm
 
 # Every night bots play every starter template (fresh from `cubiq new`) and
-# every game in examples/games to the end, on Linux and on a Mac. A broken
+# every game in examples/games to the end, on Linux and on a Mac, and then
+# the games of every older release (scripts/old-games.sh). A broken
 # game opens a GitHub issue (or comments on the open one) with the report.
 #
 # GitHub runs scheduled workflows only from the repository's default branch,
@@ -48,6 +49,17 @@ jobs:
           scripts/bot-farm.sh target/release/cubiq bot-farm
           echo "code=$?" >> "$GITHUB_OUTPUT"
           cat bot-farm/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Bots play the games of older releases
+        id: old
+        if: always() && steps.farm.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          scripts/old-games.sh target/release/cubiq old-games
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          [ ! -f old-games/report.md ] || cat old-games/report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -56,15 +68,17 @@ jobs:
             bot-farm/*.md
             bot-farm/*.json
             bot-farm/*.log
+            old-games/report.md
+            old-games/logs/
       - name: Report a broken game as an issue
-        if: steps.farm.outputs.code != '0' && github.event_name == 'schedule'
+        if: (steps.farm.outputs.code != '0' || steps.old.outputs.code != '0') && github.event_name == 'schedule'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Bot farm: a game broke on ${{ matrix.name }}"
-          body="$(printf 'The nightly bot farm found a broken game. Logs and full results: %s\n\n%s' "$RUN_URL" "$(cat bot-farm/report.md)")"
+          body="$(printf 'The nightly bot farm found a broken game. Logs and full results: %s\n\n%s' "$RUN_URL" "$(cat bot-farm/report.md old-games/report.md 2>/dev/null)")"
           number="$(gh api "repos/${{ github.repository }}/issues?state=open&labels=bot-farm&per_page=100" \
             --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
           if [ -n "$number" ]; then
@@ -73,5 +87,5 @@ jobs:
             gh api "repos/${{ github.repository }}/issues" -f title="$title" -f body="$body" -f "labels[]=bot-farm" > /dev/null
           fi
       - name: Fail the run when a game broke
-        if: steps.farm.outputs.code != '0'
+        if: steps.farm.outputs.code != '0' || steps.old.outputs.code != '0'
         run: exit 1

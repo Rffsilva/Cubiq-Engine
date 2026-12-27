@@ -206,7 +206,7 @@ pub fn resolve(field: &str, m: &MaterialRef) -> ApiResult<u16> {
 /// Most materials one project can define.
 pub const MAX_PROJECT_MATERIALS: usize = TABLE_SIZE - PROJECT_BASE as usize;
 /// 2: textures. Files without any are still written as 1, for older engines.
-const FILE_FORMAT: u32 = 2;
+pub const FILE_FORMAT: u32 = 2;
 
 /// A game's own material, saved in the project's `materials.toml`. An id
 /// stays with its material while anything in the project uses it (see
@@ -308,9 +308,10 @@ fn rough_default() -> f32 {
     0.8
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+/// `materials.toml`.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct MaterialsFile {
+pub struct MaterialsFile {
     format: u32,
     /// Built-in materials that look different in this game.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -323,9 +324,9 @@ struct MaterialsFile {
 }
 
 /// A built-in material's strands as a project wants them.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct BuiltinStrands {
+pub struct BuiltinStrands {
     material: String,
     strands: StrandSpec,
 }

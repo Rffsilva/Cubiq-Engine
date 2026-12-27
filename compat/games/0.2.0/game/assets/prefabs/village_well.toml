@@ -1,0 +1,29 @@
+format = 1
+model = "88984ad44751e7d3138294f0b76c7f18"
+size = [
+    24,
+    30,
+    24,
+]
+solid = 5600
+description = "a round stone well with a little roof, 1.5 m across"
+source = "game template"
+created = "2026-12-26T23:40:31Z"
+materials = [
+    [
+    3,
+    2880,
+],
+    [
+    12,
+    1456,
+],
+    [
+    14,
+    1152,
+],
+    [
+    6,
+    112,
+],
+]

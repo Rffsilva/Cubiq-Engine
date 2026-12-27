@@ -23,7 +23,7 @@ pub const MAX_ITEM_COUNT: u32 = 1_000_000_000;
 pub const SAVE_EVERY: u64 = 300;
 
 /// One player's saved values and items.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PlayerData {
     #[serde(default)]
     pub data: BTreeMap<String, serde_json::Value>,
