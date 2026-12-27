@@ -315,6 +315,9 @@ fn scaled(output: (u32, u32), s: f32) -> (u32, u32) {
     )
 }
 
+/// The copy to the screen and the uploads, which the timers do not see.
+const UNTIMED_MS: f64 = 1.0;
+
 /// Submits and waits for each pass by itself (`Renderer::split_passes`).
 struct SplitClock<'a> {
     on: bool,
@@ -478,8 +481,8 @@ impl Renderer {
                 self.update_scale(f.ms);
             }
         } else if new_timings {
-            let total = self.timers.latest().iter().map(|p| p.ms).sum();
-            self.update_scale(total);
+            let total: f64 = self.timers.latest().iter().map(|p| p.ms).sum();
+            self.update_scale(total + UNTIMED_MS);
         }
     }
 
@@ -528,7 +531,8 @@ impl Renderer {
     /// Encode and submit one frame into `target`.
     pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
         self.ensure_output(output);
-        self.world.flush(&self.ctx.queue);
+        // Timed pass by pass, uploads are a step of their own.
+        let uploads = self.world.uploads();
         let alloc = self.passes.images.alloc;
         let size = match (&self.dynres, self.fixed_scale) {
             // Controller sizes are already multiples of 8 and inside alloc.
@@ -745,6 +749,10 @@ impl Renderer {
         };
         // This frame's uploads, then nothing at all: what one submission
         // costs by itself, to take off every pass.
+        let mut uploads = uploads;
+        if split.on {
+            self.ctx.queue.submit(uploads.take());
+        }
         split.cut(&mut enc, "upload");
         split.cut(&mut enc, "submit");
         let p = &self.passes;
@@ -781,8 +789,7 @@ impl Renderer {
             split.cut(&mut enc, "gi resolve");
         }
         let t = self.timers.pass("shade");
-        let lean = input.debug_view == 0 && self.light.toon <= 0.5;
-        p.shade(&mut enc, parity, size, lean, self.timers.compute_writes(t));
+        p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         split.cut(&mut enc, "shade");
         if people {
             let t = self.timers.pass("smooth probe");
@@ -894,9 +901,9 @@ impl Renderer {
         self.timers.resolve(&mut enc);
         self.clock.sent();
         let index = if self.more_orders {
-            self.ctx.queue.submit([enc.finish()])
+            self.ctx.queue.submit(uploads.into_iter().chain([enc.finish()]))
         } else {
-            self.clock.close(&self.ctx, enc)
+            self.clock.close(&self.ctx, uploads, enc)
         };
         self.timers.after_submit();
         if let Some(s) = &mut self.strands {

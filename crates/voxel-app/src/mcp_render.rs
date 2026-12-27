@@ -477,7 +477,7 @@ impl State {
         let eng = self.engine.as_mut().unwrap();
         if self.current.as_ref() != Some(&want) {
             {
-                let mut sink = eng.renderer.world.sink(&eng.renderer.ctx.queue);
+                let mut sink = eng.renderer.world.sink();
                 eng.streamer.reset(&mut sink);
             }
             eng.streamer = streamer_for(&self.settings, &eng.renderer, world.source.clone(), self.workers);

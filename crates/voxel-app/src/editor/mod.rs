@@ -2988,7 +2988,7 @@ impl EditorApp {
                 pixels_per_point: ppp,
             },
         );
-        eng.renderer.clock.close(&eng.renderer.ctx, enc);
+        eng.renderer.clock.close(&eng.renderer.ctx, None, enc);
         g.painter.free_textures(&g.textures);
         g.textures.clear();
         if !captures.is_empty() {

@@ -90,8 +90,14 @@ impl FrameClock {
         s.waiting.push_back((self.frame, Instant::now()));
     }
 
-    /// Submit the last orders of this frame, and note when they are done.
-    pub fn close(&mut self, ctx: &GpuContext, enc: wgpu::CommandEncoder) -> Option<wgpu::SubmissionIndex> {
+    /// Submit the last orders of this frame, `enc` behind those `before`,
+    /// and note when they are done.
+    pub fn close(
+        &mut self,
+        ctx: &GpuContext,
+        before: Option<wgpu::CommandBuffer>,
+        enc: wgpu::CommandEncoder,
+    ) -> Option<wgpu::SubmissionIndex> {
         let frame = self.frame;
         self.frame += 1;
         let state = self.state.clone();
@@ -101,9 +107,9 @@ impl FrameClock {
             // encoder be used through itself and through Metal.
             let mut after = ctx.device.create_command_encoder(&Default::default());
             on_completed(&mut after, done);
-            ctx.queue.submit([enc.finish(), after.finish()])
+            ctx.queue.submit(before.into_iter().chain([enc.finish(), after.finish()]))
         } else {
-            let index = ctx.queue.submit([enc.finish()]);
+            let index = ctx.queue.submit(before.into_iter().chain([enc.finish()]));
             ctx.queue.on_submitted_work_done(done);
             index
         }
