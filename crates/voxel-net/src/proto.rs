@@ -70,6 +70,10 @@ pub enum ClientMsg {
         name: String,
         down: bool,
     },
+    /// The player took up a controller, or went back to the keyboard.
+    Device {
+        device: crate::pad::Device,
+    },
     /// The player picked an answer in the conversation they are shown.
     DialogueChoose {
         /// The node the answer belongs to (a late click on an earlier
@@ -402,6 +406,9 @@ pub struct FirstPerson {
     /// Which keys do what (`game.set_keys`): only what the game changed.
     #[serde(default, skip_serializing_if = "crate::keys::Keys::is_default")]
     pub keys: crate::keys::Keys,
+    /// What a controller does (`game.set_pad`): only what the game changed.
+    #[serde(default, skip_serializing_if = "crate::pad::PadMap::is_default")]
+    pub pad: crate::pad::PadMap,
     /// Counts the times a script closed the game for this player
     /// (`game.quit`).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -428,6 +435,14 @@ pub struct FirstPerson {
     /// until it goes on; menus and clicks still work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+}
+
+impl FirstPerson {
+    /// Did the game make a control with this name, for keys or for a
+    /// controller?
+    pub fn made_control(&self, name: &str) -> bool {
+        self.keys.own.contains_key(name) || self.pad.own.contains_key(name)
+    }
 }
 
 /// A shake of the player's view (`game.shake`), drawn by the window at its

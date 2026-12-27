@@ -273,8 +273,16 @@ ui.vertical(|ui| {
 
 /// The conversation box at the bottom of the play view: who speaks, what
 /// they say and the numbered answers. Returns the answer picked (from 0)
-/// by a click or keys 1 to 9 (Enter when there is only one).
-pub fn play_box(ui: &egui::Ui, rect: egui::Rect, d: &DialogueView, hover: Option<egui::Pos2>, clicked: bool) -> Option<u32> {
+/// by a click or keys 1 to 9 (Enter when there is only one). `at`: the
+/// answer a controller stands on.
+pub fn play_box(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    d: &DialogueView,
+    hover: Option<egui::Pos2>,
+    clicked: bool,
+    at: Option<u32>,
+) -> Option<u32> {
     let painter = ui.painter_at(rect);
     let width = (rect.width() - 40.0).clamp(120.0, 760.0);
     let pad = 14.0;
@@ -313,7 +321,7 @@ pub fn play_box(ui: &egui::Ui, rect: egui::Rect, d: &DialogueView, hover: Option
         let h = g.size().y + 8.0;
         let row = egui::Rect::from_min_size(egui::pos2(min.x + pad, y), egui::vec2(inner, h));
         let over = hover.is_some_and(|p| row.contains(p));
-        let fill = if over {
+        let fill = if over || at == Some(i as u32) {
             egui::Color32::from_rgb(58, 96, 150)
         } else {
             egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22)

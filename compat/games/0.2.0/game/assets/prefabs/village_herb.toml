@@ -1,0 +1,21 @@
+format = 1
+model = "da50681e258175ca42f3e04d7d3ed8eb"
+size = [
+    6,
+    7,
+    6,
+]
+solid = 60
+description = "a herb, 40 cm tall (quest pickups)"
+source = "game template"
+created = "2026-12-26T23:40:31Z"
+materials = [
+    [
+    7,
+    32,
+],
+    [
+    9,
+    28,
+],
+]

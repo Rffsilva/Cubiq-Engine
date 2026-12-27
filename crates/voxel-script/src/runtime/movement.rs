@@ -404,7 +404,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     let Some(slot) = a.clients.values().find(|c| c.entity == EntityId(player)) else {
                         return Ok(false);
                     };
-                    if !slot.first_person.keys.own.contains_key(&which) {
+                    if !slot.first_person.made_control(&which) {
                         return Err(rt_err(format!(
                             "game.held: '{which}' is not a button that can be held; use \"primary\" (left mouse), \"secondary\" (right mouse), \"jump\", \"run\" or a control the game made with game.set_keys{{controls = ...}}"
                         )));

@@ -40,6 +40,14 @@ impl FlyCamera {
         self.pitch = (self.pitch - dy * 0.0025).clamp(-1.55, 1.55);
     }
 
+    /// Turn right and up, degrees.
+    pub fn turn(&mut self, [right, up]: [f64; 2]) {
+        if right != 0.0 || up != 0.0 {
+            self.yaw += right.to_radians() as f32;
+            self.pitch = (self.pitch + up.to_radians() as f32).clamp(-1.55, 1.55);
+        }
+    }
+
     pub fn update(&mut self, input: MoveInput, dt: f32) {
         let (forward, right, _) = voxel_render::renderer::camera_basis(self.yaw, self.pitch);
         let mut v = forward * input.forward + right * input.right + Vec3::Y * input.up;

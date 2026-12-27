@@ -190,6 +190,7 @@ the game.
 | `cubiq review <project> [name]` | Judge the sounds and animations an agent put up: play, rate, tag and comment in the browser (`--phone` for a phone on the same Wi-Fi) |
 | `cubiq check <project>` | Bots play every level to its win; PASS/FAIL table |
 | `cubiq doctor` | Check GPU, folders, scripting; print MCP settings |
+| `cubiq pads` | Which game controllers this computer sees, and what is pressed on them |
 | `cubiq selftest`, `cubiq bench`, `cubiq screenshot` | Renderer checks and the benchmark ([docs/engine.md](docs/engine.md)) |
 
 Every command explains itself with `--help`.

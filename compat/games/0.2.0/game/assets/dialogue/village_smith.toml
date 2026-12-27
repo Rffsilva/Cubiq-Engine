@@ -1,0 +1,47 @@
+description = "the smith: hands out a sword and the wolf quest"
+start = "hello"
+
+[[nodes]]
+id = "hello"
+speaker = "Smith Bram"
+text = "Mind the sparks, {name}."
+
+[[nodes.choices]]
+text = "Do you have a weapon for me?"
+goto = "sword"
+if = "!village_sword"
+
+[[nodes.choices]]
+text = "The wolves are gone."
+goto = "proud"
+if = "quest_village_wolves_report"
+
+[[nodes.choices]]
+text = "Any advice?"
+goto = "advice"
+if = "quest_village_wolves_hunt"
+
+[[nodes.choices]]
+text = "Goodbye."
+
+[[nodes]]
+id = "sword"
+speaker = "Smith Bram"
+text = "Take this sword. Wolves prowl the hills east of the village: drive them off, then come back to me."
+
+[[nodes.choices]]
+text = "Thank you."
+
+[nodes.choices.set]
+quest_village_wolves = "active"
+village_sword = true
+
+[[nodes]]
+id = "advice"
+speaker = "Smith Bram"
+text = "Swing with the left mouse button or F, and keep close: a sword does not reach far."
+
+[[nodes]]
+id = "proud"
+speaker = "Smith Bram"
+text = "Then the road is safe again. You have earned this."

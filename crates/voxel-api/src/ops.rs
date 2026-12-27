@@ -122,7 +122,7 @@ pub enum Anchor {
 }
 
 /// An op as stored in the journal: shape plus numeric materials.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum StoredOp {
     Carve {
@@ -404,7 +404,7 @@ impl StoredOp {
 }
 
 /// One line of a world's journal.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Record {
     /// A batch of ops, applied and undone as one step.

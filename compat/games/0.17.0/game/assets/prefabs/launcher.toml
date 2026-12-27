@@ -1,0 +1,38 @@
+format = 1
+model = "2889a34b6e4afc364026774a97703b38"
+size = [
+    18,
+    5,
+    3,
+]
+solid = 61
+description = ""
+source = "written in Clay (assets/clay/launcher.clay)"
+created = "2026-12-23T09:26:50Z"
+materials = [
+    [
+    413,
+    28,
+],
+    [
+    415,
+    23,
+],
+    [
+    411,
+    8,
+],
+    [
+    412,
+    2,
+],
+]
+
+[fine]
+model = "2683b7bf8a28d5a9e8b6a87161ca36d7"
+size = [
+    70,
+    19,
+    10,
+]
+detail = 4

@@ -93,6 +93,14 @@ The agent benchmark scores how well an AI makes games with the engine:
 `scripts/agent-bench.sh` runs a live agent on every task. When you change
 a tool's answer, a template or the guide, run the replay; when you add a
 feature an agent should use, consider a task for it.
+Games made with older releases have to keep working
+(`docs/compatibility.md`). `cargo test -p voxel-mcp --test contract` fails
+when a file field, script function, built-in name or tool argument that
+the last release had is gone or stricter; `cargo test -p voxel-script
+--test kept_games` opens real old projects and saves; `scripts/old-games.sh`
+plays the starter games of every older release and the studio's games
+(every night, and before a release is published). Never make these pass by
+editing `compat/`: keep the old way working beside the new one.
 `examples/games` holds three small games built only through MCP tools
 (coin hunt, arena, quest village); keep them passing.
 `examples/demos/breakers-yard` shows what blows break and what never
@@ -168,6 +176,7 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-real` | Real things from words: 2,140 free (CC0) models with small pictures (`data/things.bin`, sources in `data/README.md`, packed by `tools/pack.py`), found by name or words. Clay's `real` line uses it |
 | `voxel-animal` | Real animals from words: 25 bodies made from CC0 models (sources in `data/README.md`, packed by `tools/pack.py`), joints, skin weights, proportions, poses as text (`data/poses.txt`). Clay's `animal` line uses it; its kinds and coats are Clay text (`voxel-clay/src/kit/animals.clay`) |
 | `voxel-library` | The starter library: props, characters, sounds and effects made from code (no outside art) |
+| `voxel-net/src/pad.rs` | Game controllers: buttons, defaults, `game.set_pad`, and the reader that turns a held controller into play; the window (`voxel-app/src/pads.rs` reads real ones) and bots (`play_step` `pad`) both use it |
 | `voxel-egui` | egui painter for the pinned wgpu, winit input glue |
 
 Docs: `docs/editor.md` (the editor, for people), `docs/engine.md`

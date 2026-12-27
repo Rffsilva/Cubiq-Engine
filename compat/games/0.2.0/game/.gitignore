@@ -1,0 +1,5 @@
+# Local engine state: locks, play copies, renders, caches. Never commit.
+.voxel/
+# Packaged builds made by `cubiq package`.
+dist/
+.DS_Store

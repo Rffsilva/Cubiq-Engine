@@ -50,7 +50,27 @@ sha2 = "0.11"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Game controllers (src/pads.rs): Apple's framework, gilrs, the kernel.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSDate", "NSRunLoop", "NSString"] }
+objc2-game-controller = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "GCController",
+    "GCControllerAxisInput",
+    "GCControllerButtonInput",
+    "GCControllerDirectionPad",
+    "GCControllerElement",
+    "GCDevice",
+    "GCExtendedGamepad",
+    "GCPhysicalInputProfile",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13.2"
+
 [target.'cfg(windows)'.dependencies]
+gilrs = "0.11.2"
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]

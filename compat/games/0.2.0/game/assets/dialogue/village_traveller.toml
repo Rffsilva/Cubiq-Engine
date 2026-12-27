@@ -1,0 +1,64 @@
+description = "a traveller who gives hints"
+start = "hello"
+
+[[nodes]]
+id = "hello"
+speaker = "Traveller Pip"
+text = "New here? I know my way around."
+
+[[nodes.choices]]
+text = "What can I do here?"
+goto = "what"
+
+[[nodes.choices]]
+text = "Where are the herbs?"
+goto = "herbs"
+if = "quest_village_herbs_gather"
+
+[[nodes.choices]]
+text = "Where are the wolves?"
+goto = "wolves"
+if = "quest_village_wolves_hunt"
+
+[[nodes.choices]]
+text = "How do I see what I carry?"
+goto = "inventory"
+
+[[nodes.choices]]
+text = "Goodbye."
+
+[[nodes]]
+id = "what"
+speaker = "Traveller Pip"
+text = "Elder Mara by the well needs help, and Smith Bram has a sword to spare. Walk up to them and press E."
+
+[[nodes.choices]]
+text = "Thanks."
+goto = "hello"
+
+[[nodes]]
+id = "herbs"
+speaker = "Traveller Pip"
+text = "In the meadow west of the well, the way you came in. Walk into one to pick it."
+
+[[nodes.choices]]
+text = "Thanks."
+goto = "hello"
+
+[[nodes]]
+id = "wolves"
+speaker = "Traveller Pip"
+text = "Follow the sandy path east out of the village. Do not go without a sword."
+
+[[nodes.choices]]
+text = "Thanks."
+goto = "hello"
+
+[[nodes]]
+id = "inventory"
+speaker = "Traveller Pip"
+text = "Press I: your items are on the left, your quests on the right."
+
+[[nodes.choices]]
+text = "Thanks."
+goto = "hello"

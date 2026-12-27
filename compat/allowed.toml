@@ -1,0 +1,8 @@
+# Things games could rely on that the next release takes away on purpose
+# (docs/compatibility.md). `change` is the line the check prints, word for
+# word; `why` says what games should do instead. scripts/release.sh empties
+# the list. Prefer keeping the old way working: this list should be empty.
+#
+#     [[allow]]
+#     change = "script function game.example: gone"
+#     why = "use game.better, which does the same for several players"

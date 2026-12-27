@@ -76,6 +76,8 @@ mod workshop_tools;
 mod world_tools;
 mod worldsave_tools;
 
+pub mod contract;
+
 pub use gamecheck_tools::{CheckRow, GameCheckAll};
 pub use onboard_tools::STARTER_SETS;
 pub use review_server::open_browser;

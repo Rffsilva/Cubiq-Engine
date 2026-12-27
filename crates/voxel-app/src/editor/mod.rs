@@ -532,6 +532,7 @@ struct EditorApp {
     mcp_port: Option<u16>,
     capture: Option<(PathBuf, f64)>,
     replay: Option<replay::Replay>,
+    pads: crate::pads::Pads,
     /// Pictures, muting, recording and a background window.
     test: crate::player::TestRun,
     shots_taken: usize,
@@ -783,6 +784,7 @@ impl EditorApp {
                     .map_err(|e| eprintln!("--record {}: {e}", dir.display()))
                     .ok()
             }),
+            pads: Default::default(),
             replay: args.replay.as_ref().and_then(|p| {
                 let r = std::fs::read_to_string(p)
                     .map_err(|e| e.to_string())
@@ -2893,6 +2895,15 @@ impl EditorApp {
             let (events, at) = r.mouse(rect, screen, &find);
             raw.events.extend(events);
             self.st.replay_pointer = at;
+        }
+        // The controller: the replay's, or a real one while the window is in
+        // front.
+        if let Some(p) = &mut self.st.play {
+            p.pad_now = match self.replay.as_ref() {
+                Some(r) => r.pad(),
+                None if raw.focused => self.pads.used().map(|p| (p.device, p.state)),
+                None => None,
+            };
         }
         let ctx = g.egui_ctx.clone();
         // A game's screens use its own fonts (assets/fonts) while it runs.

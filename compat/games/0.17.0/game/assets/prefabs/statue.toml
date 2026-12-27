@@ -1,0 +1,82 @@
+format = 1
+model = "af56f7c0220cbf1fa5ca815a66e30d76"
+size = [
+    12,
+    40,
+    15,
+]
+solid = 1807
+description = "a stone knight with a sword on a plinth"
+source = "written in Clay (assets/clay/statue.clay)"
+created = "2026-12-23T09:26:41Z"
+materials = [
+    [
+    362,
+    273,
+],
+    [
+    365,
+    261,
+],
+    [
+    359,
+    259,
+],
+    [
+    357,
+    232,
+],
+    [
+    360,
+    208,
+],
+    [
+    367,
+    156,
+],
+    [
+    363,
+    155,
+],
+    [
+    356,
+    62,
+],
+    [
+    358,
+    61,
+],
+    [
+    368,
+    53,
+],
+    [
+    370,
+    50,
+],
+    [
+    366,
+    17,
+],
+    [
+    355,
+    16,
+],
+    [
+    369,
+    3,
+],
+    [
+    361,
+    1,
+],
+]
+
+[fine]
+model = "92eae3489a77f6da2a2ac5bfbffaaeed"
+size = [
+    45,
+    159,
+    58,
+]
+detail = 4

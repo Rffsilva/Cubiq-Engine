@@ -140,6 +140,10 @@ pub struct ClientCore {
     /// What this player's screen set itself (its page, tabs, switches), for
     /// clients without a window. Empty again when another screen shows.
     pub ui_own: (Option<String>, std::collections::BTreeMap<String, serde_json::Value>),
+    /// What the player plays with.
+    pub device: crate::pad::Device,
+    /// Where a controller stands on such a screen, or in a conversation.
+    pub pad_at: crate::padmenu::PadAt,
     /// The conversation the server has this player in.
     pub dialogue: Option<crate::proto::DialogueView>,
     /// The items this player holds (name: count).
@@ -249,6 +253,8 @@ impl ClientCore {
             cutscene: None,
             ui: Default::default(),
             ui_own: Default::default(),
+            device: Default::default(),
+            pad_at: Default::default(),
             dialogue: None,
             items: Default::default(),
             quests: Vec::new(),
@@ -340,7 +346,9 @@ impl ClientCore {
     /// The values the inventory screen shows now (see
     /// [`crate::quests::inventory_values`]).
     pub fn inventory_values(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
-        crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values)
+        let f = &self.first_person;
+        let key = crate::pad::prompt("inventory", self.device, &f.keys, &f.pad);
+        crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values, &key)
     }
 
     /// The values the player's screen shows: the game's and its own.
@@ -905,6 +913,14 @@ impl ClientCore {
             });
         }
         self.held_sent = held.clone();
+    }
+
+    /// Tell the game what the player plays with, when that changed.
+    pub fn plays_with(&mut self, device: crate::pad::Device) {
+        if self.device != device {
+            self.device = device;
+            self.out.push(ClientMsg::Device { device });
+        }
     }
 
     /// Press (true) or let go of (false) one game-made control.

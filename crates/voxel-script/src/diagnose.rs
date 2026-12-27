@@ -889,6 +889,40 @@ enum Want {
 
 type Param = (&'static str, Want, bool);
 
+/// One argument of a `game.*` function, as [`function_args`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arg {
+    pub name: &'static str,
+    /// "number", "string", "function", "table", "position", "entity" or
+    /// "any".
+    pub takes: &'static str,
+    pub optional: bool,
+}
+
+/// The arguments of a `game.*` function, in order; `None` when they are
+/// not written down (functions that take any number of them).
+pub fn function_args(f: &str) -> Option<Vec<Arg>> {
+    let takes = |w: Want| match w {
+        Want::Num => "number",
+        Want::Str => "string",
+        Want::Fun => "function",
+        Want::Tab => "table",
+        Want::Pos => "position",
+        Want::Ent => "entity",
+        Want::Any => "any",
+    };
+    let args = signature(f)?;
+    Some(
+        args.iter()
+            .map(|&(name, want, optional)| Arg {
+                name,
+                takes: takes(want),
+                optional,
+            })
+            .collect(),
+    )
+}
+
 /// Parameters of each `game.*` function: (name, what it takes, optional).
 /// Functions not listed (or variadic like `log`) are not checked.
 fn signature(f: &str) -> Option<&'static [Param]> {
@@ -996,7 +1030,10 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "set_pointer" => &[("settings", Tab, true), ("player", Ent, true)],
         "pointer" => &[("player", Ent, false)],
         "set_inventory" => &[("player", Ent, true), ("on", Any, false)],
-        "set_keys" => &[("settings", Tab, true), ("player", Ent, true)],
+        "set_keys" | "set_pad" => &[("settings", Tab, true), ("player", Ent, true)],
+        "pad" => &[("player", Ent, true)],
+        "device" => &[("player", Ent, false)],
+        "prompt" => &[("player", Ent, false), ("control", Str, false)],
         "label" => &[("id", Ent, false), ("text", Str, true), ("opts", Tab, true)],
         "float_text" => &[("at", Any, false), ("text", Any, false), ("opts", Tab, true)],
         "beam" => &[("from", Any, false), ("to", Any, false), ("opts", Tab, true)],

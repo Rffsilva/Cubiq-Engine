@@ -1,0 +1,13 @@
+model lantern "a stone garden lantern"
+style realistic
+color stone #8e9088 to=#a3a498 along=up
+color fire #ffc773 glow=0.9
+cyl base at=0,0,0 r=0.24,0.2 height=0.12 sides=6 color=stone
+cyl base at=0,0.12,0 r=0.09 height=0.5 round=0.02 color=stone
+cyl base at=0,0.6,0 r=0.13,0.24 height=0.1 sides=6 color=stone
+box base at=0,0.7,0 size=0.28,0.26,0.28 round=0.01 color=stone
+cut box at=0,0.83,0 size=0.4,0.17,0.17 color=stone
+cut box at=0,0.83,0 size=0.17,0.17,0.4 color=stone
+ball at=0,0.82,0 size=0.12,0.15,0.12 color=fire
+cyl base at=0,0.95,0 r=0.33,0.06 height=0.17 sides=6 color=stone
+ball at=0,1.16,0 size=0.12,0.15,0.12 color=stone

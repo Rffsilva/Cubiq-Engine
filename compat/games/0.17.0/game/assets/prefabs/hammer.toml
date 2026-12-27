@@ -1,0 +1,24 @@
+format = 1
+model = "e382990efe3cd4a96fb553b666f5546c"
+size = [
+    1,
+    5,
+    3,
+]
+solid = 2
+description = ""
+source = "written in Clay (assets/clay/hammer.clay)"
+created = "2026-12-23T09:26:48Z"
+materials = [[
+    398,
+    2,
+]]
+
+[fine]
+model = "69caa99a718e9ae6573e366c5724ce6c"
+size = [
+    4,
+    20,
+    10,
+]
+detail = 4

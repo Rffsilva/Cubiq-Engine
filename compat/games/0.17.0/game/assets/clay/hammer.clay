@@ -1,0 +1,5 @@
+model hammer
+color wood #9a6b3c
+color iron #6d747b metal rough=0.4
+cyl base at=0,0,0 r=0.016 height=0.3 color=wood
+box base at=0,0.27,0 size=0.05,0.05,0.15 round=0.008 color=iron

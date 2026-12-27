@@ -1,0 +1,78 @@
+format = 1
+model = "e58f2419214ee71359e4911b8ac12296"
+size = [
+    7,
+    13,
+    7,
+]
+solid = 114
+description = "a tall blue and white porcelain vase"
+source = "written in Clay (assets/clay/vase.clay)"
+created = "2026-12-23T09:26:35Z"
+materials = [
+    [
+    305,
+    20,
+],
+    [
+    300,
+    17,
+],
+    [
+    309,
+    13,
+],
+    [
+    294,
+    12,
+],
+    [
+    301,
+    11,
+],
+    [
+    307,
+    9,
+],
+    [
+    302,
+    8,
+],
+    [
+    304,
+    7,
+],
+    [
+    306,
+    7,
+],
+    [
+    296,
+    4,
+],
+    [
+    295,
+    2,
+],
+    [
+    299,
+    2,
+],
+    [
+    297,
+    1,
+],
+    [
+    303,
+    1,
+],
+]
+
+[fine]
+model = "b91a49ee84284461d42c9a942e089508"
+size = [
+    26,
+    50,
+    26,
+]
+detail = 4

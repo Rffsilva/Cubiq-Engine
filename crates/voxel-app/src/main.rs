@@ -20,6 +20,7 @@ mod bench;
 mod camera;
 mod check_cli;
 mod collapse_bench;
+mod contract_cli;
 mod cpuframes;
 mod dist;
 mod editor;
@@ -37,6 +38,7 @@ mod npc_brain;
 mod object_models;
 mod objects_bench;
 mod package;
+mod pads;
 mod people_draw;
 mod platform;
 mod player;
@@ -383,6 +385,10 @@ enum Command {
     /// Bots play every world of a game to the end and every saved play
     /// test: PASS/FAIL table, exit code 1 when something fails.
     Check(check_cli::CheckArgs),
+    /// For work on the engine itself: list what games rely on (files,
+    /// scripts, built-in names, MCP tools), or check that nothing an older
+    /// engine had is gone.
+    Contract(contract_cli::ContractArgs),
     /// Make or refresh a sound library's index (cubiq-sounds.tsv) so Hum
     /// takes can play its recordings: ids, licences, lengths, tags and
     /// measures of every WAV, OGG and FLAC file under the folder.
@@ -412,6 +418,13 @@ enum Command {
     /// Check this machine (GPU, projects folder, scripting) and print the
     /// MCP settings.
     Doctor(dist::DoctorArgs),
+    /// Which game controllers this computer sees, and what is pressed on
+    /// them, in words.
+    Pads {
+        /// How long to watch.
+        #[arg(long, default_value_t = 20.0)]
+        seconds: f64,
+    },
     /// The agent benchmark: game-making tasks with automatic scores
     /// (list, prompt, setup, score, replay).
     AgentBench(agent_bench_cli::AgentBenchArgs),
@@ -509,6 +522,7 @@ fn main() {
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
+        Command::Contract(a) => contract_cli::run(&a),
         Command::SoundIndex(a) => sound_index(&a),
         Command::SoundInstall(a) => sound_install(&a),
         Command::Review(a) => review_cli::run(&a),
@@ -518,6 +532,7 @@ fn main() {
         Command::Package(a) => package::run(&a),
         Command::McpConfig(a) => dist::mcp_config(&a),
         Command::Doctor(a) => dist::doctor(&a),
+        Command::Pads { seconds } => pads::watch(seconds),
         Command::AgentBench(a) => agent_bench_cli::run(&a),
         Command::Gym(a) => gym_cli::run(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),

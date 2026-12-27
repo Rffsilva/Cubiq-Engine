@@ -66,6 +66,22 @@ pub struct Step {
     pub mouse_down: Option<voxel_sim::PointerButton>,
     /// Let a mouse button go at the pointer.
     pub mouse_up: Option<voxel_sim::PointerButton>,
+    /// Hold a game controller like this until a later step changes it.
+    /// From then on it alone walks and presses, not the fields above.
+    pub pad: Option<PadHeld>,
+}
+
+/// A controller in a replay's hands.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PadHeld {
+    /// Buttons down: "A", "RT", "Down"...
+    pub hold: Vec<String>,
+    /// Sticks: [x to the right, y up], -1 to 1.
+    pub left: [f64; 2],
+    pub right: [f64; 2],
+    /// "xbox" (default), "playstation" or "switch".
+    pub kind: Option<voxel_net::pad::Device>,
 }
 
 /// A mouse change a replay makes, in the frame it is due.
@@ -106,6 +122,7 @@ pub struct Replay {
     mouse: std::collections::VecDeque<Vec<Mouse>>,
     /// Where the pointer is now (0 to 1 of the view).
     pointer: Option<[f64; 2]>,
+    pad: Option<PadHeld>,
     /// Clicks that found no such screen element.
     pub problems: Vec<String>,
 }
@@ -123,6 +140,11 @@ impl Replay {
         if let Some(w) = steps.windows(2).find(|w| w[1].t < w[0].t) {
             return Err(format!("step at {} s comes after the one at {} s", w[1].t, w[0].t));
         }
+        for (i, b) in steps.iter().enumerate().flat_map(|(i, s)| s.pad.iter().map(move |p| (i, p))) {
+            if let Some(b) = b.hold.iter().find(|b| voxel_net::pad::button_name(b).is_none()) {
+                return Err(format!("step {i}: a controller has no button '{b}'"));
+            }
+        }
         Ok(Self {
             steps,
             ..Default::default()
@@ -133,7 +155,7 @@ impl Replay {
     /// True when the list has ended.
     pub fn drive(&mut self, dt: f64, game: &mut Play, ui: &mut PlayUi, view: (&mut f32, &mut f32)) -> bool {
         // Keys someone types meanwhile do nothing (Esc still quits).
-        ui.inventory_open = false;
+        ui.inventory_open &= self.pad.is_some();
         self.time += dt;
         self.jump -= dt;
         let mut presses = Vec::new();
@@ -150,6 +172,7 @@ impl Replay {
                     self.controls.remove(name);
                 }
             }
+            self.pad = s.pad.take().or(self.pad.take());
             if s.jump {
                 self.jump = 0.15;
             }
@@ -197,6 +220,10 @@ impl Replay {
             *yaw += (off * k).to_radians() as f32;
             *pitch += ((p - pitch.to_degrees() as f64) * k).to_radians() as f32;
         }
+        if self.pad.is_some() {
+            // What it does was worked out with the last picture.
+            return self.next == self.steps.len() && self.mouse.is_empty();
+        }
         let (sin, cos) = (*yaw as f64).sin_cos();
         let [f, r] = self.walk;
         let c = &mut ui.controls;
@@ -213,6 +240,20 @@ impl Replay {
         ui.press = presses.into_iter().map(|k| (k, dir)).collect();
         // Done once the last step is in and its clicks are made.
         self.next == self.steps.len() && self.mouse.is_empty()
+    }
+}
+
+impl Replay {
+    /// How the controller is held now, if the replay plays with one.
+    pub fn pad(&self) -> Option<(voxel_net::pad::Device, voxel_net::pad::PadState)> {
+        let p = self.pad.as_ref()?;
+        let state = voxel_net::pad::PadState {
+            down: p.hold.iter().filter_map(|b| voxel_net::pad::button_name(b)).collect(),
+            left: p.left,
+            right: p.right,
+            triggers: [0.0; 2],
+        };
+        Some((p.kind.unwrap_or(voxel_net::pad::Device::Xbox), state))
     }
 }
 
