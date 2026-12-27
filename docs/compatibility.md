@@ -5,6 +5,30 @@ opens, its scripts run, players' saves are still there. This page says how
 that is checked and what to do when you want to change something games use.
 It is for whoever changes the engine.
 
+## The promise
+
+**From version 1.0, every 1.x version keeps working games working**:
+projects open, scripts run and players' saves are still there, without
+changing anything in the game.
+
+It covers project and save files, the `game.*` functions, events and kit
+that scripts use, and the built-in things games name (materials, sounds,
+effects, library items, movements, looks, textures, generators).
+
+It does not cover:
+
+- the MCP tools agents build games with: agents read their list fresh each
+  time. A tool still only changes for a reason, written in
+  `compat/allowed.toml`;
+- exactly how a game looks, sounds and moves, which may get better;
+- players of different versions in one game, and opening a game with an
+  engine older than the one that last changed it.
+
+Before 1.0 there is no promise yet, but the same checks run, and a break
+needs a written reason. Use the time to clean up what 1.x would have to
+keep. A game that players already have carries its own copy of the engine:
+an update reaches it only when its maker packages it again.
+
 ## What is checked, and when
 
 | Check | What it catches | Runs |
