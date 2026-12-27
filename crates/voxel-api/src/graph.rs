@@ -601,7 +601,21 @@ fn raise_tile(
     let y0 = (gl / VOXEL).floor() as i32 - most - 16;
     let y1 = (gh / VOXEL).ceil() as i32 + most + 16;
     let sy = y1 - y0;
-    if (sx * sy * sz) as usize > voxel_gen::MAX_MODEL_VOXELS {
+    if sx as usize * sy as usize * sz as usize > voxel_gen::MAX_MODEL_VOXELS {
+        // A cliff makes the block tall: in quarters until it fits.
+        let (hx, hz) = (sx / 2, sz / 2);
+        if hx >= 8 && hz >= 8 {
+            let mut parts = Vec::new();
+            for t in [
+                (tx, tz, hx, hz),
+                (tx + hx, tz, sx - hx, hz),
+                (tx, tz + hz, hx, sz - hz),
+                (tx + hx, tz + hz, sx - hx, sz - hz),
+            ] {
+                parts.extend(raise_tile(source, grid, material, amount, liquids, t)?);
+            }
+            return Ok(parts);
+        }
         return Err(ApiError::new(
             ErrorCode::LimitExceeded,
             "the ground here is too steep to raise in one go; use a smaller area",
@@ -662,6 +676,10 @@ fn raise_tile(
     }
     if !changed {
         return Ok(Vec::new());
+    }
+    if sy <= voxel_gen::MAX_MODEL_EDGE {
+        let model = VoxelModel::new(IVec3::new(sx, sy, sz), out).ok_or_else(|| ApiError::internal("raise block out of model limits"))?;
+        return Ok(vec![(crate::models::Prepared::new(model), [tx, y0, tz])]);
     }
     let row = |y: i32| (0..sz).flat_map(move |z| (0..sx).map(move |x| (x, y, z)));
     let used = |y: i32| row(y).any(|(x, y, z)| out[idx(x, y, z)] != MODEL_KEEP);
@@ -1037,32 +1055,6 @@ impl Session {
         for tz in (a[1]..b[1]).step_by(TILE as usize) {
             for tx in (a[0]..b[0]).step_by(TILE as usize) {
                 tiles.push((tx, tz, (b[0] - tx).min(TILE), (b[1] - tz).min(TILE)));
-            }
-        }
-        // On a cliff a tile is very tall: cut it smaller until its block
-        // is one a model can hold.
-        let mut k = 0;
-        while k < tiles.len() {
-            let (tx, tz, sx, sz) = tiles[k];
-            let (gl, gh) = grid.range(
-                [tx as f64 * VOXEL, tz as f64 * VOXEL],
-                [(tx + sx) as f64 * VOXEL, (tz + sz) as f64 * VOXEL],
-            );
-            let rows = ((gh - gl + 2.0 * MAX_RAISE_M) / VOXEL) as usize + 34;
-            if (sx * sz) as usize * rows > voxel_gen::MAX_MODEL_VOXELS && sx.max(sz) > 16 {
-                let (hx, hz) = ((sx / 2).max(8).min(sx), (sz / 2).max(8).min(sz));
-                tiles[k] = (tx, tz, hx, hz);
-                for (x, z, w, d) in [
-                    (tx + hx, tz, sx - hx, hz),
-                    (tx, tz + hz, hx, sz - hz),
-                    (tx + hx, tz + hz, sx - hx, sz - hz),
-                ] {
-                    if w > 0 && d > 0 {
-                        tiles.push((x, z, w, d));
-                    }
-                }
-            } else {
-                k += 1;
             }
         }
         let (_, source, edits) = self.world_source()?;
