@@ -2528,8 +2528,11 @@ impl EditorApp {
                 self.st.log(false, format!("joining {address} as {name}"));
                 self.trips += 1;
                 let dir = play::Play::joined_dir(&root, self.trips);
-                match together::Trip::start(address, key, name, dir) {
+                // The installed game, and the copy of the last visit.
+                let others = vec![root.clone(), play::Play::joined_dir(&root, self.trips + 1)];
+                match together::Trip::start(address, key, name, dir, others) {
                     Ok(t) => {
+                        self.st.together.progress = t.progress.clone();
                         self.trip = Some(t);
                         self.st.together.joining = true;
                         self.st.together.problem = None;

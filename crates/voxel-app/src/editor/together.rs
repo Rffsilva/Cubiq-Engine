@@ -7,14 +7,16 @@
 //! costs nothing.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use voxel_egui::egui::{self, Color32};
 use voxel_net::client::GameClient;
+use voxel_net::fetch::Progress;
 use voxel_net::host::{Invite, Together, read_address};
 
-/// Longest wait for a friend's world to arrive.
+/// Longest wait for a friend's world while nothing of it arrives.
 pub const PATIENCE: Duration = Duration::from_secs(120);
 /// Seconds a problem stays on screen when the "Play together" screen is
 /// closed.
@@ -48,6 +50,8 @@ pub struct TogetherUi {
     pub invite: Option<Invite>,
     /// On the way to another game.
     pub joining: bool,
+    /// How much of its files is here, when there are any to fetch.
+    pub progress: Arc<Progress>,
     /// In someone else's game.
     pub away: bool,
     /// What went wrong last, and when (seconds since start).
@@ -58,6 +62,15 @@ impl TogetherUi {
     pub fn failed(&mut self, why: String, now: f64) {
         self.joining = false;
         self.problem = Some((why, now));
+    }
+
+    /// "Joining...", with how far it is.
+    fn on_the_way(&self) -> String {
+        let word = self.setup.word("joining");
+        match self.progress.bytes() {
+            (_, 0) => word.to_string(),
+            (got, total) => format!("{word} {}%", got * 100 / total),
+        }
     }
 
     /// The screen in the middle of the view; what the player asked for.
@@ -144,7 +157,7 @@ impl TogetherUi {
             self.key = key;
         }
         if self.joining {
-            ui.label(w.word("joining"));
+            ui.label(self.on_the_way());
             return;
         }
         let ready = !self.address.trim().is_empty() && !self.name.trim().is_empty();
@@ -164,7 +177,7 @@ impl TogetherUi {
             return None;
         }
         if self.joining {
-            return Some((self.setup.word("joining").to_string(), Color32::WHITE));
+            return Some((self.on_the_way(), Color32::WHITE));
         }
         let (text, at) = self.problem.as_ref()?;
         (now - at < NOTICE_SECS).then(|| (text.clone(), Color32::from_rgb(255, 130, 110)))
@@ -175,34 +188,56 @@ impl TogetherUi {
 pub struct Trip {
     pub address: String,
     pub started: Instant,
+    pub progress: Arc<Progress>,
     pub arrived: Receiver<Result<GameClient, String>>,
 }
 
 impl Trip {
-    /// Set out. The other game's copy goes into `dir`.
-    pub fn start(address: String, key: String, name: String, dir: PathBuf) -> Result<Self, String> {
+    /// Set out. The other game's copy goes into `dir`; files that one of
+    /// `others` holds already are not fetched.
+    pub fn start(address: String, key: String, name: String, dir: PathBuf, others: Vec<PathBuf>) -> Result<Self, String> {
         let (tx, arrived) = crossbeam_channel::bounded(1);
         let started = Instant::now();
         let to = address.clone();
+        let progress = Arc::new(Progress::default());
+        let seen = progress.clone();
         std::thread::Builder::new()
             .name("join-game".into())
             .spawn(move || {
-                let _ = tx.send(fetch(&to, &key, &name, &dir, started));
+                let _ = tx.send(fetch(&to, &key, &name, &dir, others, &seen, started));
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { address, started, arrived })
+        Ok(Self {
+            address,
+            started,
+            progress,
+            arrived,
+        })
     }
 }
 
-fn fetch(address: &str, key: &str, name: &str, dir: &Path, started: Instant) -> Result<GameClient, String> {
-    let mut c = GameClient::connect(address, name, key, dir)?;
+fn fetch(
+    address: &str,
+    key: &str,
+    name: &str,
+    dir: &Path,
+    others: Vec<PathBuf>,
+    progress: &Arc<Progress>,
+    started: Instant,
+) -> Result<GameClient, String> {
+    let mut c = GameClient::connect_with(address, name, key, dir, others, progress.clone())?;
+    let mut news = (0, Instant::now());
     while !c.core.ready {
         let problems = c.poll(started.elapsed().as_secs_f64());
         if c.lost() {
             let why = problems.into_iter().next();
             return Err(why.unwrap_or_else(|| "the connection to the game was lost".into()));
         }
-        if started.elapsed() > PATIENCE {
+        let got = c.core.stats.bytes_in;
+        if got != news.0 {
+            news = (got, Instant::now());
+        }
+        if news.1.elapsed() > PATIENCE {
             return Err(format!("{address}: the world did not arrive"));
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -270,6 +305,7 @@ mod tests {
         t.joining = true;
         assert_eq!(t.notice(0.0).unwrap().0, "Joining...");
         t.failed("wrong key".into(), 5.0);
+        assert!(!t.joining);
         assert_eq!(t.notice(6.0).unwrap().0, "wrong key");
         assert_eq!(t.notice(5.0 + NOTICE_SECS), None);
         t.open = true;

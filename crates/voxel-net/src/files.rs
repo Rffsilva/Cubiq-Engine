@@ -1,7 +1,8 @@
 //! Project copies: the server plays on a copy of the project, and each
 //! client keeps a replica written from the server's snapshot.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// Marks a folder as a copy made by the game (safe to overwrite).
 pub const MARKER: &str = ".voxel/game-copy.txt";
@@ -34,6 +35,31 @@ pub fn allowed_path(p: &str) -> bool {
     ok_prefix && !p.contains('\\') && !p.contains(':') && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
+/// Files a game does not change while it runs: a player who has them needs
+/// them only once (see [`crate::fetch`]).
+pub fn is_asset(p: &str) -> bool {
+    p.starts_with("assets/")
+}
+
+/// The first half of a file's BLAKE3 hash.
+pub type Hash = [u8; 16];
+
+pub fn hash(b: &[u8]) -> Hash {
+    let mut h = [0u8; 16];
+    h.copy_from_slice(&blake3::hash(b).as_bytes()[..16]);
+    h
+}
+
+pub fn hex(h: &Hash) -> String {
+    h.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn unhex(s: &str) -> Option<Hash> {
+    let mut h = [0u8; 16];
+    let ok = s.len() == 32 && s.is_ascii() && (0..16).all(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map(|b| h[i] = b).is_ok());
+    ok.then_some(h)
+}
+
 /// Flatten files into a list of (path, length) and one blob.
 pub fn pack(files: Vec<(String, Vec<u8>)>) -> (Vec<(String, u64)>, Vec<u8>) {
     let mut list = Vec::with_capacity(files.len());
@@ -58,11 +84,11 @@ const KEEP: &[&str] = &["saves", ".voxel"];
 struct Known {
     len: u64,
     modified: u128,
-    hash: [u8; 16],
+    hash: Hash,
 }
 
-fn read_manifest(dir: &Path) -> std::collections::HashMap<String, Known> {
-    let mut out = std::collections::HashMap::new();
+fn read_manifest(dir: &Path) -> HashMap<String, Known> {
+    let mut out = HashMap::new();
     let Ok(text) = std::fs::read_to_string(dir.join(MANIFEST)) else {
         return out;
     };
@@ -74,10 +100,7 @@ fn read_manifest(dir: &Path) -> std::collections::HashMap<String, Known> {
         let (Ok(len), Ok(modified)) = (len.parse(), modified.parse()) else {
             continue;
         };
-        let mut h = [0u8; 16];
-        if hash.len() != 32 || (0..16).any(|i| u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16).map(|b| h[i] = b).is_err()) {
-            continue;
-        }
+        let Some(h) = unhex(hash) else { continue };
         out.insert(path.to_string(), Known { len, modified, hash: h });
     }
     out
@@ -89,10 +112,57 @@ fn modified(p: &Path) -> Option<(u64, u128)> {
     Some((m.len(), t))
 }
 
-fn hash(b: &[u8]) -> [u8; 16] {
-    let mut h = [0u8; 16];
-    h.copy_from_slice(&blake3::hash(b).as_bytes()[..16]);
-    h
+/// Files fetched for a copy that is not written yet, each named by its hash.
+pub fn got_dir(dir: &Path) -> PathBuf {
+    dir.join(".voxel").join("got")
+}
+
+/// Where a player may have a game's files already.
+pub struct Held {
+    dir: PathBuf,
+    known: HashMap<String, Known>,
+    /// Other copies of the game: the installed one, an earlier visit's.
+    others: Vec<PathBuf>,
+}
+
+impl Held {
+    pub fn new(dir: &Path, others: &[PathBuf]) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            known: read_manifest(dir),
+            others: others.to_vec(),
+        }
+    }
+
+    /// The copy itself has it, unchanged since it was written.
+    fn in_place(&self, path: &str, len: u64, h: &Hash) -> Option<Known> {
+        let k = self.known.get(path).filter(|k| k.len == len && k.hash == *h)?;
+        (modified(&self.dir.join(path)) == Some((k.len, k.modified))).then_some(*k)
+    }
+
+    /// Its bytes from anywhere else, checked.
+    fn read(&self, path: &str, len: u64, h: &Hash) -> Option<Vec<u8>> {
+        let got = got_dir(&self.dir).join(hex(h));
+        std::iter::once(got)
+            .chain(std::iter::once(&self.dir).chain(&self.others).map(|o| o.join(path)))
+            .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == len))
+            .find_map(|p| std::fs::read(p).ok().filter(|b| hash(b) == *h))
+    }
+
+    pub fn has(&self, path: &str, len: u64, h: &Hash) -> bool {
+        self.in_place(path, len, h).is_some() || self.read(path, len, h).is_some()
+    }
+}
+
+/// Refuse a folder that holds a real project.
+pub fn check_copy(dir: &Path) -> Result<(), String> {
+    if dir.join("voxel.project.toml").exists() && !dir.join(MARKER).exists() {
+        return Err(format!(
+            "{} holds a project that is not a game copy; use a new or empty folder",
+            dir.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Every file under `dir` but the folders in [`KEEP`], relative, with `/`.
@@ -116,38 +186,57 @@ fn files_under(root: &Path, dir: &Path, top: bool, out: &mut Vec<String>) {
     }
 }
 
+/// A file of a snapshot: path, length, and its bytes or the hash of one
+/// this computer has.
+type Part<'a> = (&'a str, u64, Result<&'a [u8], Hash>);
+
 /// Make a game copy hold exactly a snapshot (besides what the game saves,
 /// in `saves/`). Files the copy already holds unchanged are not written
 /// again, so a large project starts quickly after its first start; the
 /// rest is written on several threads. Refuses folders that hold a real
 /// project.
 pub fn write_copy(dir: &Path, from: &str, files: &[(String, u64)], blob: &[u8]) -> Result<(), String> {
-    let total: u64 = files.iter().map(|f| f.1).sum();
+    write_copy_held(dir, from, files, blob, &HashMap::new(), &[])
+}
+
+/// What [`write_copy_held`] says when a file it should have is not there.
+pub const NOT_HELD: &str = "a file of the game is no longer here: ";
+
+/// [`write_copy`] where the blob leaves out the files in `held` (path and
+/// hash): they are in this copy already, were fetched for it, or are in one
+/// of the `others`.
+pub fn write_copy_held(
+    dir: &Path,
+    from: &str,
+    files: &[(String, u64)],
+    blob: &[u8],
+    held: &HashMap<String, Hash>,
+    others: &[PathBuf],
+) -> Result<(), String> {
+    let total: u64 = files.iter().filter(|f| !held.contains_key(&f.0)).map(|f| f.1).sum();
     if total != blob.len() as u64 {
         return Err("snapshot size mismatch".into());
     }
     if let Some((bad, _)) = files.iter().find(|f| !allowed_path(&f.0)) {
         return Err(format!("the snapshot holds a file outside the project layout: {bad}"));
     }
-    if dir.join("voxel.project.toml").exists() && !dir.join(MARKER).exists() {
-        return Err(format!(
-            "{} holds a project that is not a game copy; use a new or empty folder",
-            dir.display()
-        ));
-    }
+    check_copy(dir)?;
     let _ = std::fs::remove_dir_all(dir.join(".voxel/lock"));
     let _ = std::fs::remove_file(dir.join(".voxel/lock"));
-    let known = read_manifest(dir);
+    let here = Held::new(dir, others);
     // Gone while it is being written: a copy stopped half-way is
     // checked in full next time.
     let _ = std::fs::remove_file(dir.join(MANIFEST));
     let mut at = 0usize;
-    let parts: Vec<(&str, &[u8])> = files
+    let parts: Vec<Part> = files
         .iter()
         .map(|(p, len)| {
+            if let Some(h) = held.get(p) {
+                return (p.as_str(), *len, Err(*h));
+            }
             let b = &blob[at..at + *len as usize];
             at += *len as usize;
-            (p.as_str(), b)
+            (p.as_str(), *len, Ok(b))
         })
         .collect();
     // Whatever the snapshot does not hold goes (also what the last game
@@ -158,34 +247,36 @@ pub fn write_copy(dir: &Path, from: &str, files: &[(String, u64)], blob: &[u8]) 
     for p in present.iter().filter(|p| !wanted.contains(p.as_str())) {
         let _ = std::fs::remove_file(dir.join(p));
     }
+    // Marked first: a copy that stops half-way is still a copy.
+    let m = dir.join(MARKER);
+    std::fs::create_dir_all(m.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(m, format!("{from}\n")).map_err(|e| e.to_string())?;
     let done = voxel_api::par::map(parts.len(), |i| -> Result<(String, Known), String> {
-        let (path, b) = parts[i];
+        let (path, len, bytes) = parts[i];
         let p = dir.join(path);
-        let h = hash(b);
-        if let Some(k) = known.get(path)
-            && k.len == b.len() as u64
-            && k.hash == h
-            && modified(&p) == Some((k.len, k.modified))
-        {
-            return Ok((path.to_string(), *k));
+        let h = bytes.map_or_else(|h| h, hash);
+        if let Some(k) = here.in_place(path, len, &h) {
+            return Ok((path.to_string(), k));
         }
+        let b = match bytes {
+            Ok(b) => std::borrow::Cow::Borrowed(b),
+            Err(h) => here.read(path, len, &h).ok_or_else(|| format!("{NOT_HELD}{path}"))?.into(),
+        };
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        std::fs::write(&p, b).map_err(|e| format!("{}: {e}", p.display()))?;
-        let (len, modified) = modified(&p).unwrap_or((b.len() as u64, 0));
+        std::fs::write(&p, &b).map_err(|e| format!("{}: {e}", p.display()))?;
+        let (len, modified) = modified(&p).unwrap_or((len, 0));
         Ok((path.to_string(), Known { len, modified, hash: h }))
     });
     let mut manifest = String::new();
     for r in done {
         let (path, k) = r?;
-        let hex: String = k.hash.iter().map(|b| format!("{b:02x}")).collect();
-        manifest.push_str(&format!("{}\t{}\t{hex}\t{path}\n", k.len, k.modified));
+        manifest.push_str(&format!("{}\t{}\t{}\t{path}\n", k.len, k.modified, hex(&k.hash)));
     }
-    let m = dir.join(MARKER);
-    std::fs::create_dir_all(m.parent().unwrap()).map_err(|e| e.to_string())?;
-    std::fs::write(m, format!("{from}\n")).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(MANIFEST), manifest).map_err(|e| e.to_string())?;
+    // What was fetched is in its place now.
+    let _ = std::fs::remove_dir_all(got_dir(dir));
     Ok(())
 }
 

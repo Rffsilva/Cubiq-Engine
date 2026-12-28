@@ -615,6 +615,12 @@ connection is bad. To try a game on a bad connection, give the bots one:
 
     cubiq bots 127.0.0.1:7800 --key <key> --count 32 --loss 5 --delay 50 --jitter 20
 
+Before they are in the game, players fetch the assets (models, sounds and so
+on) that they lack: next to nothing for somebody who has the game installed or
+was in it before (`bots --have <folder of the game>`), all of them for the
+rest. What arrived stays when the connection breaks. While a player waits in
+their own game, "Joining..." shows how far it is.
+
 Limits for now: voxel edits are sent to every player, not just
 those nearby. Digging shows after a round trip to the server.
 

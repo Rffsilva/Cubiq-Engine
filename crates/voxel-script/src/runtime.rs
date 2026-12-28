@@ -24,6 +24,7 @@ use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 mod acting;
 mod bodies;
+mod clock;
 mod combat;
 mod flares;
 mod friends;
@@ -341,9 +342,8 @@ pub struct ScriptRules {
     math: Table,
     print: Function,
     require: Function,
-    deadline: Arc<AtomicU64>,
-    /// The same limit on the thread's own processor time.
-    cpu_end: Arc<AtomicU64>,
+    /// When this tick's script time is up.
+    clock: Arc<clock::Clock>,
     epoch: Instant,
     /// Where the script was when its time ran out (file:line in
     /// function; empty when not in a game script), found by the interrupt
@@ -503,48 +503,40 @@ impl ScriptRules {
         }
         lua.set_memory_limit(MEMORY_LIMIT)?;
         lua.sandbox(true)?;
-        let deadline = Arc::new(AtomicU64::new(u64::MAX));
+        let clock = Arc::new(clock::Clock::default());
+        clock.stop();
         let epoch = Instant::now();
-        let cpu_end = Arc::new(AtomicU64::new(0));
         let timeout_at = Arc::new(std::sync::Mutex::new(None));
         {
-            let (deadline, cpu_end, at) = (deadline.clone(), cpu_end.clone(), timeout_at.clone());
+            let (clock, at) = (clock.clone(), timeout_at.clone());
             lua.set_interrupt(move |lua| {
-                let now = epoch.elapsed().as_nanos() as u64;
-                if now > deadline.load(Ordering::Relaxed) {
-                    // The machine may have paused this thread (a game that is
-                    // just opening its window, a busy computer): that is not
-                    // the script's time.
-                    let left = cpu_end.load(Ordering::Relaxed).saturating_sub(thread_cpu_ns());
-                    if left == 0 {
-                        // Where it was, before any pcall swallows it.
-                        let mut here = None;
-                        for level in 0..64 {
-                            let Some((src, line, name)) = lua.inspect_stack(level, |d| {
-                                (
-                                    d.source().short_src.map(|s| s.to_string()).unwrap_or_default(),
-                                    d.current_line(),
-                                    d.names().name.map(|n| n.to_string()),
-                                )
-                            }) else {
-                                break;
-                            };
-                            if let (true, Some(line)) = (src.starts_with("scripts/"), line) {
-                                here = Some(match name {
-                                    Some(n) => format!("{src}:{line} in function '{n}'"),
-                                    None => format!("{src}:{line}"),
-                                });
-                                break;
-                            }
+                if clock.is_up(epoch.elapsed().as_nanos() as u64, thread_cpu_ns) {
+                    // Where it was, before any pcall swallows it.
+                    let mut here = None;
+                    for level in 0..64 {
+                        let Some((src, line, name)) = lua.inspect_stack(level, |d| {
+                            (
+                                d.source().short_src.map(|s| s.to_string()).unwrap_or_default(),
+                                d.current_line(),
+                                d.names().name.map(|n| n.to_string()),
+                            )
+                        }) else {
+                            break;
+                        };
+                        if let (true, Some(line)) = (src.starts_with("scripts/"), line) {
+                            here = Some(match name {
+                                Some(n) => format!("{src}:{line} in function '{n}'"),
+                                None => format!("{src}:{line}"),
+                            });
+                            break;
                         }
-                        if let Ok(mut a) = at.lock()
-                            && a.is_none()
-                        {
-                            *a = Some(here.unwrap_or_default());
-                        }
-                        return Err(rt_err(TIMEOUT));
                     }
-                    deadline.store(now + left, Ordering::Relaxed);
+                    if let Ok(mut a) = at.lock()
+                        && a.is_none()
+                    {
+                        *a = Some(here.unwrap_or_default());
+                    }
+                    return Err(rt_err(TIMEOUT));
                 }
                 Ok(VmState::Continue)
             });
@@ -572,8 +564,7 @@ impl ScriptRules {
             math,
             print,
             require,
-            deadline,
-            cpu_end,
+            clock,
             epoch,
             timeout_at,
             budget: TICK_BUDGET_MS * 1_000_000,
@@ -603,24 +594,19 @@ impl ScriptRules {
     pub(crate) fn untimed<R>(&self, f: impl FnOnce() -> R) -> R {
         let (t, cpu) = (Instant::now(), thread_cpu_ns());
         let r = f();
-        self.cpu_end.fetch_add(thread_cpu_ns().saturating_sub(cpu), Ordering::Relaxed);
-        let spent = t.elapsed().as_nanos() as u64;
-        let mut d = self.deadline.load(Ordering::Relaxed);
-        while let Err(now) = self
-            .deadline
-            .compare_exchange_weak(d, d.saturating_add(spent), Ordering::Relaxed, Ordering::Relaxed)
-        {
-            d = now;
-        }
+        let cpu = thread_cpu_ns().saturating_sub(cpu);
+        self.clock.add(t.elapsed().as_nanos() as u64, cpu);
         r
     }
 
     /// Give the scripts `budget` ns from now.
     fn start_clock(&self, budget: u64) {
         *self.timeout_at.lock().unwrap() = None;
-        let now = self.epoch.elapsed().as_nanos() as u64;
-        self.deadline.store(now + budget, Ordering::Relaxed);
-        self.cpu_end.store(thread_cpu_ns().saturating_add(budget), Ordering::Relaxed);
+        self.clock.start(self.now_ns(), thread_cpu_ns(), budget);
+    }
+
+    fn now_ns(&self) -> u64 {
+        self.epoch.elapsed().as_nanos() as u64
     }
 
     /// Script names, sorted.
@@ -1550,7 +1536,7 @@ impl voxel_net::core::GameRules for ScriptRules {
             this.run_tick(&ac, events);
             Ok(())
         });
-        self.deadline.store(u64::MAX, Ordering::Relaxed);
+        self.clock.stop();
         if let Err(e) = r {
             let msg = describe(&e);
             ac.borrow_mut().log.push(LogLine::Error(format!("scripting: {msg}")));
@@ -1610,7 +1596,7 @@ impl voxel_net::core::GameRules for ScriptRules {
             this.settle(&ac);
             Ok(r)
         });
-        self.deadline.store(u64::MAX, Ordering::Relaxed);
+        self.clock.stop();
         if self.timeout_at.lock().unwrap().take().is_some() {
             return Err(format!("the code ran longer than a tick's {TICK_BUDGET_MS} ms and was stopped"));
         }
@@ -2733,17 +2719,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     // look at a part of the world that is not loaded yet generates it,
     // which can take far longer than the budget, through no fault of the
     // script (a game spawning animals on the ground as it starts).
-    let (deadline, cpu_end) = (&this.deadline, &this.cpu_end);
-    let untimed = move |f: &mut dyn FnMut()| {
-        let (t, cpu) = (Instant::now(), thread_cpu_ns());
-        f();
-        cpu_end.fetch_add(thread_cpu_ns().saturating_sub(cpu), Ordering::Relaxed);
-        let spent = t.elapsed().as_nanos() as u64;
-        let mut d = deadline.load(Ordering::Relaxed);
-        while let Err(now) = deadline.compare_exchange_weak(d, d.saturating_add(spent), Ordering::Relaxed, Ordering::Relaxed) {
-            d = now;
-        }
-    };
+    let untimed = move |f: &mut dyn FnMut()| this.untimed(f);
     set(
         "voxel",
         scope.create_function(move |_, pos: Value| {
@@ -3366,10 +3342,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "time_left",
         scope.create_function(move |_, ()| {
-            let left = this
-                .deadline
-                .load(Ordering::Relaxed)
-                .saturating_sub(this.epoch.elapsed().as_nanos() as u64);
+            let left = this.clock.left(this.now_ns());
             Ok(left as f64 / 1e6)
         })?,
     )?;

@@ -68,6 +68,10 @@ pub struct BotsArgs {
     /// Times a second each bot digs a hole.
     #[arg(long, default_value_t = 0.0)]
     pub digs: f64,
+    /// A folder of the same game that the bots have files of already, like
+    /// players who installed it (without it, they fetch all of them)
+    #[arg(long)]
+    pub have: Option<PathBuf>,
 }
 
 pub fn serve(a: &ServeArgs) -> i32 {
@@ -249,9 +253,10 @@ pub fn bots(a: &BotsArgs) -> i32 {
             return 1;
         }
     }
+    let have: Vec<_> = a.have.iter().cloned().collect();
     for i in 0..a.count {
         let name = format!("bot{}", i + 1);
-        match GameClient::connect(&addr, &name, &a.key, &base.join(&name)) {
+        match GameClient::connect_with(&addr, &name, &a.key, &base.join(&name), have.clone(), Default::default()) {
             Ok(c) => bots.push((
                 c,
                 Walk {
@@ -273,6 +278,7 @@ pub fn bots(a: &BotsArgs) -> i32 {
     let mut last = Instant::now();
     let mut prev = t0;
     let mut code = 0;
+    let (mut waiting, all) = (bots.len(), bots.len());
     while t0.elapsed().as_secs_f64() < a.seconds {
         let now = t0.elapsed().as_secs_f64();
         let dt = prev.elapsed().as_secs_f64();
@@ -293,6 +299,12 @@ pub fn bots(a: &BotsArgs) -> i32 {
             for e in c.poll(now) {
                 eprintln!("{}: {e}", c.core.name);
             }
+        }
+        let without = bots.iter().filter(|(c, _)| !c.core.ready).count();
+        if without < waiting {
+            waiting = without;
+            let kb = bots.iter().map(|b| b.0.core.stats.bytes_in).sum::<u64>() / 1024 / bots.len() as u64;
+            println!("{now:.1} s: the world reached {} of {all} bots ({kb} KB per bot)", all - without);
         }
         bots.retain(|(c, _)| {
             if c.lost() {
@@ -320,7 +332,13 @@ pub fn bots(a: &BotsArgs) -> i32 {
         }
         std::thread::sleep(Duration::from_millis(16));
     }
+    if waiting > 0 {
+        eprintln!("the world did not reach {waiting} of {all} bots");
+        code = 1;
+    }
     drop(bots);
+    // Time to say goodbye: otherwise their names stay taken for a while.
+    std::thread::sleep(Duration::from_millis(400));
     drop(bad);
     let _ = std::fs::remove_dir_all(&base);
     code

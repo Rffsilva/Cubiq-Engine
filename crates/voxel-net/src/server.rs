@@ -13,11 +13,15 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use crate::core::{ClientId, LogLine, ServerCore};
 use crate::host::{Host, Invite};
 use crate::proto::{ClientMsg, ServerMsg};
-use crate::{compact, fast, quic, wire};
+use crate::{compact, fast, fetch, quic, wire};
 
-/// A client whose outgoing queue grows past this is dropped (it stopped
-/// reading).
+/// A client whose outgoing queue has grown past this is dropped when it
+/// takes nothing for [`STUCK`] (it stopped reading): one that is slow but
+/// gets on, with a large world on the way, is not.
 const MAX_BACKLOG: usize = 600;
+const STUCK: Duration = Duration::from_secs(10);
+/// Past this it is dropped in any case: it will not catch up.
+const HOPELESS: usize = 6000;
 /// Largest hello, and largest message from a player, bytes.
 const MAX_HELLO: u32 = 4 << 10;
 const MAX_FROM_CLIENT: u32 = 1 << 20;
@@ -64,12 +68,26 @@ struct OutTx {
     tx: tokio::sync::mpsc::UnboundedSender<Out>,
     /// Messages not sent yet.
     waiting: Arc<AtomicUsize>,
+    /// Bytes the connection took.
+    taken: Arc<AtomicU64>,
+    /// How many that were when they last grew, and when.
+    seen: (u64, Instant),
 }
 
 impl OutTx {
     fn send(&self, o: Out) {
         self.waiting.fetch_add(1, Ordering::Relaxed);
         let _ = self.tx.send(o);
+    }
+
+    /// The player no longer reads what is sent.
+    fn stuck(&mut self) -> bool {
+        let taken = self.taken.load(Ordering::Relaxed);
+        let waiting = self.waiting.load(Ordering::Relaxed);
+        if taken != self.seen.0 || waiting <= MAX_BACKLOG {
+            self.seen = (taken, Instant::now());
+        }
+        waiting > HOPELESS || self.seen.1.elapsed() > STUCK
     }
 }
 
@@ -79,6 +97,8 @@ enum In {
         version: u32,
         name: String,
         key_ok: bool,
+        /// The assets they fetched (see [`crate::fetch`]).
+        has: Option<HashMap<String, crate::files::Hash>>,
         out: OutTx,
     },
     Msg(ClientId, ClientMsg, usize),
@@ -176,10 +196,11 @@ impl GameServer {
                                         version,
                                         name,
                                         key_ok,
+                                        has,
                                         out,
                                     } => {
                                         outs.insert(id, out);
-                                        if let Err(reason) = core.connect(id, version, &name, key_ok) {
+                                        if let Err(reason) = core.connect_with(id, version, &name, key_ok, has) {
                                             outs[&id].send((ServerMsg::Refused { reason: reason.clone() }, Vec::new()));
                                             outs.remove(&id);
                                             let _ = log_tx.send(LogLine::Info(format!("refused {name}: {reason}")));
@@ -198,8 +219,8 @@ impl GameServer {
                             }
                             core.tick();
                             for o in core.take_outgoing() {
-                                let Some(tx) = outs.get(&o.to) else { continue };
-                                if tx.waiting.load(Ordering::Relaxed) > MAX_BACKLOG {
+                                let Some(tx) = outs.get_mut(&o.to) else { continue };
+                                if tx.stuck() {
                                     outs.remove(&o.to);
                                     core.disconnect(o.to);
                                     continue;
@@ -411,21 +432,36 @@ async fn serve_conn(id: ClientId, conn: &quinn::Connection, net: &Net) -> Result
         let p = quic::proof(conn, net.key.as_deref().unwrap_or_default(), quic::End::Server)?;
         w.write_all(&wire::encode(&serde_json::json!({ "proof": p }), &[])?).await?;
     }
+    let mut has = None;
+    if key_ok {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let who = name.clone();
+        net.tell(In::With(Box::new(move |core| {
+            let _ = tx.send(core.assets_for(version, &who));
+        })))?;
+        if let Some(assets) = rx.await? {
+            has = Some(fetch::give(&mut w, &mut r, &assets, &net.sent).await?);
+        }
+    }
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
     let waiting = Arc::new(AtomicUsize::new(0));
+    let taken = Arc::new(AtomicU64::new(0));
     let out = OutTx {
         tx,
         waiting: waiting.clone(),
+        taken: taken.clone(),
+        seen: (0, Instant::now()),
     };
     net.tell(In::Join {
         id,
         version,
         name,
         key_ok,
+        has,
         out,
     })?;
     let fast = Mutex::new(fast::Sender::default());
-    let write = send_all(conn, w, rx, &fast, &waiting, &net.sent);
+    let write = send_all(conn, w, rx, &fast, &waiting, &taken, &net.sent);
     let read = async {
         loop {
             let (h, _) = quic::read_frame(&mut r, MAX_FROM_CLIENT, 0).await?;
@@ -458,6 +494,7 @@ async fn send_all(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<Out>,
     fast: &Mutex<fast::Sender>,
     waiting: &AtomicUsize,
+    taken: &AtomicU64,
     sent: &AtomicU64,
 ) -> Result<(), Error> {
     let (tx, mut slow) = tokio::sync::mpsc::unbounded_channel::<Out>();
@@ -499,7 +536,10 @@ async fn send_all(
                 next = if b.len() < WRITE_TOGETHER { slow.try_recv().ok() } else { None };
             }
             sent.fetch_add(b.len() as u64, Ordering::Relaxed);
-            w.write_all(&b).await?;
+            for piece in b.chunks(WRITE_TOGETHER) {
+                w.write_all(piece).await?;
+                taken.fetch_add(piece.len() as u64, Ordering::Relaxed);
+            }
             waiting.fetch_sub(count, Ordering::Relaxed);
         }
         // The last words (why a player is refused) should arrive.

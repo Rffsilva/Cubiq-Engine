@@ -2711,6 +2711,12 @@ after every larger change.
   --jitter 20` plays it with 5% of the packets lost, 50 ms delay each way
   and up to 20 ms more. It prints the ping, how often a player's own
   movement was corrected and the longest wait for news.
+- Who joins from another computer first fetches the game's assets they
+  lack, and is in the game when all are there. A player who has the game
+  installed, or was in this one before, lacks few or none; a join that
+  broke goes on from where it was. `cubiq bots` fetches everything, like
+  somebody who has nothing, and says when the world arrived;
+  `--have <folder of the game>` makes the bots players who installed it.
 - Connections are encrypted and use UDP: a server on the internet needs
   its UDP port (7800 by default) open. Keep the random join key: a short
   one can be guessed.
