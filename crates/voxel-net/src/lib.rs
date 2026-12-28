@@ -27,6 +27,7 @@ pub mod compact;
 pub mod core;
 pub mod falling;
 pub mod fast;
+pub mod fetch;
 pub mod files;
 pub mod flares;
 pub mod host;
@@ -47,7 +48,7 @@ pub mod wire;
 pub mod worldsave;
 
 /// Network protocol version; both sides must match.
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 33;
 /// Default game port.
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.

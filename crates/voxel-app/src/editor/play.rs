@@ -360,7 +360,8 @@ impl Play {
                 (Some(srv), local, key.unwrap_or_default(), title)
             }
         };
-        let mut client = GameClient::connect(&addr, name, &key, &play_dir(project_root, &format!("client-{name}")))?;
+        let copy = play_dir(project_root, &format!("client-{name}"));
+        let mut client = GameClient::connect_with(&addr, name, &key, &copy, vec![project_root.to_path_buf()], Default::default())?;
         let started = Instant::now();
         let mut early = Vec::new();
         if server.is_some() {

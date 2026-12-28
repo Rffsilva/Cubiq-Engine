@@ -16,6 +16,7 @@ use voxel_api::{Event, Session, SessionConfig};
 use voxel_sim::{CharacterParams, CharacterState, DT, Input, VoxelWorld, controller, platform};
 
 use crate::fast::{self, Fast};
+use crate::fetch::{self, Progress};
 use crate::files;
 use crate::platforms::Track;
 use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, State};
@@ -74,6 +75,8 @@ struct Snap {
 pub struct ClientCore {
     pub session: Session,
     dir: PathBuf,
+    /// Other folders that hold files of the same game (see [`crate::fetch`]).
+    others: Vec<PathBuf>,
     pub name: String,
     pub server_name: String,
     pub player: u32,
@@ -210,6 +213,7 @@ impl ClientCore {
         Self {
             session,
             dir: dir.to_path_buf(),
+            others: Vec::new(),
             name: name.into(),
             server_name: String::new(),
             player: 0,
@@ -448,9 +452,19 @@ impl ClientCore {
                 self.server_name = server_name;
             }
             ServerMsg::Refused { reason } => return Err(format!("the server refused: {reason}")),
-            ServerMsg::Snapshot { world, files, .. } => {
+            ServerMsg::Snapshot { world, files, held, .. } => {
                 self.session.close();
-                files::write_copy(&self.dir, &self.server_name, &files, &blob)?;
+                let named = held
+                    .iter()
+                    .map(|(i, h)| Some((files.get(*i as usize)?.0.clone(), files::unhex(h)?)));
+                let held = named.collect::<Option<_>>().ok_or("the snapshot names files it does not have")?;
+                if let Err(e) = files::write_copy_held(&self.dir, &self.server_name, &files, &blob, &held, &self.others) {
+                    if e.starts_with(files::NOT_HELD) {
+                        self.out.push(ClientMsg::ResyncAll);
+                        return Err(format!("{e}; asking for all of them"));
+                    }
+                    return Err(e);
+                }
                 self.session.project_open(&self.dir.to_string_lossy()).map_err(|e| e.to_string())?;
                 self.session.world_open(&world).map_err(|e| e.to_string())?;
                 self.session.set_replica(Some(self.server_name.clone()));
@@ -1189,6 +1203,8 @@ fn predict(
 enum Got {
     Msg(Box<ServerMsg>, Vec<u8>),
     Fast(Fast),
+    /// The game's files did not get here: why.
+    Broke(String),
 }
 
 /// A client connected to a server (see [`crate::quic`]).
@@ -1210,6 +1226,20 @@ impl GameClient {
     /// Connect and say hello; the world arrives with the first messages
     /// (call [`GameClient::poll`] until `core.ready`).
     pub fn connect(addr: &str, name: &str, key: &str, dir: &Path) -> Result<Self, String> {
+        Self::connect_with(addr, name, key, dir, Vec::new(), Arc::default())
+    }
+
+    /// [`Self::connect`] for somebody who may have files of the game
+    /// already: `others` are folders of the game (the installed one, an
+    /// earlier copy) to take them from. `progress` follows the rest.
+    pub fn connect_with(
+        addr: &str,
+        name: &str,
+        key: &str,
+        dir: &Path,
+        others: Vec<PathBuf>,
+        progress: Arc<Progress>,
+    ) -> Result<Self, String> {
         let sa = addr
             .to_socket_addrs()
             .map_err(|e| format!("{addr}: {e}"))?
@@ -1223,6 +1253,9 @@ impl GameClient {
             lost: Arc::default(),
             bytes_in: Arc::default(),
             fast: Arc::default(),
+            dir: dir.to_path_buf(),
+            others: others.clone(),
+            progress,
         };
         let (lost, bytes_in, fast) = (line.lost.clone(), line.bytes_in.clone(), line.fast.clone());
         let (name2, key) = (name.to_string(), key.to_string());
@@ -1256,8 +1289,10 @@ impl GameClient {
             .recv()
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("cannot reach {addr}: {e}"))?;
+        let mut core = ClientCore::new(dir, name);
+        core.others = others;
         Ok(Self {
-            core: ClientCore::new(dir, name),
+            core,
             conn,
             stream,
             fast,
@@ -1281,6 +1316,11 @@ impl GameClient {
             let (m, b) = match g {
                 Got::Fast(f) => {
                     self.core.on_fast(f, now);
+                    continue;
+                }
+                Got::Broke(why) => {
+                    errors.push(why);
+                    self.lost.store(true, Ordering::Relaxed);
                     continue;
                 }
                 Got::Msg(m, b) => match *m {
@@ -1365,6 +1405,10 @@ struct Line {
     lost: Arc<AtomicBool>,
     bytes_in: Arc<AtomicU64>,
     fast: Arc<Mutex<fast::Receiver>>,
+    /// Where the game's copy goes, and where files of it may be already.
+    dir: PathBuf,
+    others: Vec<PathBuf>,
+    progress: Arc<Progress>,
 }
 
 impl Line {
@@ -1409,6 +1453,19 @@ impl Line {
             let _ = self.tx.send(Got::Msg(Box::new(refused), Vec::new()));
             return Ok(());
         }
+        // First the files this computer lacks, unless there is nothing to
+        // fetch: then the game begins at once.
+        let mut first = quic::read_frame(&mut r, wire::MAX_HEADER, wire::MAX_BLOB).await?;
+        if fetch::is_offer(&first.0) {
+            self.bytes_in.fetch_add(8 + first.0.len() as u64, Ordering::Relaxed);
+            if let Err(e) = fetch::take(&first.0, &mut w, &mut r, &self.dir, &self.others, &self.progress, &self.bytes_in).await {
+                let _ = self.tx.send(Got::Broke(format!(
+                    "the game's files did not all arrive ({e}); join again to go on from there"
+                )));
+                return Ok(());
+            }
+            first = quic::read_frame(&mut r, wire::MAX_HEADER, wire::MAX_BLOB).await?;
+        }
         let write = async {
             while let Some(b) = frames.recv().await {
                 w.write_all(&b).await?;
@@ -1417,8 +1474,12 @@ impl Line {
         };
         let read = async {
             let mut decoder = compact::Decoder::default();
+            let mut first = Some(first);
             loop {
-                let (h, b) = quic::read_frame(&mut r, wire::MAX_HEADER, wire::MAX_BLOB).await?;
+                let (h, b) = match first.take() {
+                    Some(f) => f,
+                    None => quic::read_frame(&mut r, wire::MAX_HEADER, wire::MAX_BLOB).await?,
+                };
                 self.bytes_in.fetch_add((8 + h.len() + b.len()) as u64, Ordering::Relaxed);
                 let mut m = decoder.decode(&h)?;
                 // Held while sending: datagrams read against this state

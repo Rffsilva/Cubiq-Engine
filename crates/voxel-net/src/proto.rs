@@ -32,6 +32,9 @@ pub enum ClientMsg {
     },
     /// The client's world copy went wrong: send a fresh snapshot.
     Resync,
+    /// The same, with every file in it: one the last snapshot only named
+    /// is not there.
+    ResyncAll,
     /// The player clicked a button or slot of the screen they are shown.
     UiClick {
         element: String,
@@ -118,10 +121,14 @@ pub enum ServerMsg {
     Refused {
         reason: String,
     },
-    /// Project files follow in the blob, in order.
+    /// Project files follow in the blob, in order, but for those in `held`.
     Snapshot {
         world: String,
         files: Vec<(String, u64)>,
+        /// Files the client has already (see [`crate::fetch`]): their
+        /// places in `files`, and their hashes.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        held: Vec<(u32, String)>,
         seq: u64,
     },
     /// A model blob the next entries need.

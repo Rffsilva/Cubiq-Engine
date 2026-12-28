@@ -3,8 +3,9 @@
 //! messages it queues. The TCP server does that in real time; headless
 //! tests and AI play-tests do it as fast as they like.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use crossbeam_channel::Receiver;
@@ -50,6 +51,9 @@ pub struct ClientSlot {
     seq: u64,
     /// Model blobs it has.
     models: HashSet<String>,
+    /// The assets it has, for a client elsewhere: snapshots name them
+    /// instead of sending them again. None: they always get all.
+    has: Option<HashMap<String, files::Hash>>,
     /// Text a script shows on this player's screen.
     pub hud: Option<String>,
     /// Entities this client knows, by id: look, last move, last turn.
@@ -848,6 +852,8 @@ pub struct ServerCore {
     /// prefabs from the same library ([`Self::with_library`]) and is not
     /// sent them. Set before they join; the first to join under it is them.
     pub at_home: Option<String>,
+    /// The game's assets while somebody fetches them, for the next who joins.
+    assets: Weak<crate::fetch::Assets>,
 }
 
 /// What a game that saves its world keeps track of.
@@ -967,6 +973,7 @@ impl ServerCore {
             collapses: Default::default(),
             quest_defs: Default::default(),
             at_home: None,
+            assets: Weak::new(),
         })
     }
 
@@ -1029,17 +1036,58 @@ impl ServerCore {
             }
         }
         slot.seq = seq;
-        let (list, blob) = files::pack(files);
+        let mut held = Vec::new();
+        if let Some(has) = &mut slot.has {
+            let hashes = voxel_api::par::map(files.len(), |i| files::is_asset(&files[i].0).then(|| files::hash(&files[i].1)));
+            let mut now = HashMap::new();
+            for (i, h) in hashes.into_iter().enumerate() {
+                let (Some(h), path) = (h, &files[i].0) else { continue };
+                if has.get(path) == Some(&h) {
+                    held.push((i as u32, files::hex(&h)));
+                }
+                now.insert(path.clone(), h);
+            }
+            *has = now;
+        }
+        let list = files.iter().map(|(p, b)| (p.clone(), b.len() as u64)).collect();
+        let mut blob = Vec::new();
+        let mut skip = held.iter().map(|h| h.0 as usize).peekable();
+        for (i, (_, b)) in files.iter().enumerate() {
+            if skip.next_if_eq(&i).is_none() {
+                blob.extend_from_slice(b);
+            }
+        }
         self.out.push(Outgoing {
             to: id,
-            msg: ServerMsg::Snapshot { world, files: list, seq },
+            msg: ServerMsg::Snapshot {
+                world,
+                files: list,
+                held,
+                seq,
+            },
             blob,
         });
         Ok(())
     }
 
-    /// A client said hello. On success its player is in the game.
-    pub fn connect(&mut self, id: ClientId, version: u32, name: &str, key_ok: bool) -> Result<(), String> {
+    /// The assets somebody on another computer should have before they
+    /// join. None: nothing to fetch, or they will not be let in.
+    pub fn assets_for(&mut self, version: u32, name: &str) -> Option<Arc<crate::fetch::Assets>> {
+        if self.at_home.as_deref() == Some(name) || self.admit(version, name, true).is_err() {
+            return None;
+        }
+        if let Some(a) = self.assets.upgrade() {
+            return Some(a);
+        }
+        // What goes wrong here is told when they join.
+        let (_, files) = self.session.snapshot_files().ok()?;
+        let a = Arc::new(crate::fetch::Assets::of(files));
+        self.assets = Arc::downgrade(&a);
+        Some(a)
+    }
+
+    /// May somebody of this name join now?
+    fn admit(&self, version: u32, name: &str, key_ok: bool) -> Result<(), String> {
         let refuse = |s: String| Err(s);
         if version != VERSION {
             return refuse(format!(
@@ -1057,6 +1105,25 @@ impl ServerCore {
         if self.clients.values().any(|c| c.name == name) || ["server", "agent", "(compacted)"].contains(&name) {
             return refuse(format!("the name '{name}' is taken"));
         }
+        Ok(())
+    }
+
+    /// A client said hello. On success its player is in the game.
+    pub fn connect(&mut self, id: ClientId, version: u32, name: &str, key_ok: bool) -> Result<(), String> {
+        self.connect_with(id, version, name, key_ok, None)
+    }
+
+    /// [`Self::connect`] for somebody who has fetched these assets
+    /// ([`Self::assets_for`]).
+    pub fn connect_with(
+        &mut self,
+        id: ClientId,
+        version: u32,
+        name: &str,
+        key_ok: bool,
+        has: Option<HashMap<String, files::Hash>>,
+    ) -> Result<(), String> {
+        self.admit(version, name, key_ok)?;
         let (mut data, problem) = players::load(&self.dir, name);
         data.max_values = self.limits.saved_values;
         if let Some(p) = problem {
@@ -1074,6 +1141,7 @@ impl ServerCore {
                 entity,
                 seq: 0,
                 models: HashSet::new(),
+                has,
                 hud: None,
                 known: Default::default(),
                 tracks: Default::default(),
@@ -1228,7 +1296,12 @@ impl ServerCore {
                 }
             }
             ClientMsg::DialogueChoose { node, index } => self.dialogue_choose(id, &node, index as usize),
-            ClientMsg::Resync => {
+            ClientMsg::Resync | ClientMsg::ResyncAll => {
+                if let (ClientMsg::ResyncAll, Some(slot)) = (&m, self.clients.get_mut(&id))
+                    && let Some(has) = &mut slot.has
+                {
+                    has.clear();
+                }
                 if let Err(e) = self.send_snapshot(id) {
                     self.log.push(LogLine::Error(format!("snapshot for {name}: {e}")));
                 }
