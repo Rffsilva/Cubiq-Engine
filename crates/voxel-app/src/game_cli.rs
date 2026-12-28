@@ -337,6 +337,8 @@ pub fn bots(a: &BotsArgs) -> i32 {
         code = 1;
     }
     drop(bots);
+    // Time to say goodbye: otherwise their names stay taken for a while.
+    std::thread::sleep(Duration::from_millis(400));
     drop(bad);
     let _ = std::fs::remove_dir_all(&base);
     code

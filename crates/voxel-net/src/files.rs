@@ -186,6 +186,10 @@ fn files_under(root: &Path, dir: &Path, top: bool, out: &mut Vec<String>) {
     }
 }
 
+/// A file of a snapshot: path, length, and its bytes or the hash of one
+/// this computer has.
+type Part<'a> = (&'a str, u64, Result<&'a [u8], Hash>);
+
 /// Make a game copy hold exactly a snapshot (besides what the game saves,
 /// in `saves/`). Files the copy already holds unchanged are not written
 /// again, so a large project starts quickly after its first start; the
@@ -224,8 +228,7 @@ pub fn write_copy_held(
     // checked in full next time.
     let _ = std::fs::remove_file(dir.join(MANIFEST));
     let mut at = 0usize;
-    // Each file's bytes, or the hash of one this computer has.
-    let parts: Vec<(&str, u64, Result<&[u8], Hash>)> = files
+    let parts: Vec<Part> = files
         .iter()
         .map(|(p, len)| {
             if let Some(h) = held.get(p) {
