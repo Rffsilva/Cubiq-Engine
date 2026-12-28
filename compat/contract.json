@@ -1,5 +1,5 @@
 {
- "engine": "0.18.0",
+ "engine": "0.19.0",
  "formats": {
   "cameras.toml": 1,
   "materials.toml": 2,
@@ -1314,7 +1314,7 @@
  },
  "script_functions": {
   "after": ["seconds: number","fn: function"],
-  "aim": ["player: entity"],
+  "aim": ["player: entity","how?: table"],
   "ask": ["persona: string","player?: entity","text: string","fn: function"],
   "attach": ["id: entity","part: string","model: string","how?: table"],
   "attached": ["id: entity"],
@@ -1457,13 +1457,14 @@
   "set_time_of_day": ["hour: number","day_minutes?: number","player?: entity"],
   "set_vehicle": ["id: entity","vehicle?: any"],
   "set_velocity": ["id: entity","velocity?: position","spin?: position"],
+  "set_volume": ["player?: entity","levels: table"],
   "shake": ["player?: entity","strength: number","seconds: number","options?: table"],
   "shoot": null,
   "show": ["id: entity"],
   "sit": ["id: entity","on: entity","how?: table"],
   "smear": ["id: entity","opts?: table"],
-  "sound": ["name: string","pos?: position","volume?: number","material?: string"],
-  "sound_to": ["player: entity","name: string","volume?: number"],
+  "sound": ["name: string","pos?: position","volume?: number","material?: string","group?: string"],
+  "sound_to": ["player: entity","name: string","volume?: number","group?: string"],
   "spawn": ["def: table"],
   "stamp": ["prefab: string","pos: position","turn?: number"],
   "stand": ["id: entity","pos?: position"],
@@ -1488,6 +1489,7 @@
   "ui_set": null,
   "unmark": ["id: number"],
   "vehicle": ["id: entity"],
+  "volume": ["player: entity"],
   "voxel": ["pos: position"],
   "walk_to": ["id: entity","pos: position","opts?: table"],
   "walking": ["id: entity"]
@@ -1743,7 +1745,8 @@
   },
   "event of kit/enemy": {
    "enemy_down": null,
-   "enemy_hit": null
+   "enemy_hit": null,
+   "enemy_windup": null
   },
   "event of kit/health": {
    "damage": null,
@@ -1756,7 +1759,8 @@
   "event of kit/npc": {
    "npc_attack": null,
    "npc_down": null,
-   "npc_state": null
+   "npc_state": null,
+   "npc_windup": null
   },
   "event of kit/pickup": {
    "pickup": null
@@ -2228,6 +2232,7 @@
    "use_key": null
   },
   "prop of kit/enemy": {
+   "attack_clip": null,
    "damage": null,
    "hit_every": null,
    "hurt_effect": null,
@@ -2239,7 +2244,8 @@
    "sight": null,
    "stomp": null,
    "stomp_damage": null,
-   "targets": null
+   "targets": null,
+   "windup": null
   },
   "prop of kit/health": {
    "hp": null,
@@ -2255,6 +2261,7 @@
   },
   "prop of kit/npc": {
    "attack": null,
+   "attack_clip": null,
    "cooldown": null,
    "damage": null,
    "effect": null,
@@ -2278,7 +2285,8 @@
    "sound": null,
    "speed": null,
    "targets": null,
-   "wait": null
+   "wait": null,
+   "windup": null
   },
   "prop of kit/pickup": {
    "effect": null,
