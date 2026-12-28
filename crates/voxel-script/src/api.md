@@ -61,7 +61,8 @@ end)
 - Each script has its own globals. Share code with `require("name")`,
   which returns what `scripts/name.luau` returned.
 - Limits: 50 ms of script time per game tick in total (time in which
-  the computer paused the game does not count; the tick that starts the
+  the computer paused the game, or stood still itself for a moment as
+  rented ones do, does not count; the tick that starts the
   scripts has 1 second, to build the level) and 64 MB of memory. A call that runs longer is cut short (what it changed before
   stays), a warning names the script and the line it was at, and the
   game goes on: the script still runs next tick. A script that runs out
