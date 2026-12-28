@@ -933,6 +933,10 @@ fn pointer_events(
     });
 }
 
+/// What the world view hears of the mouse. It never takes the keyboard focus:
+/// with it (after Tab) every key of a game would count as typing.
+const VIEW_SENSE: egui::Sense = egui::Sense::CLICK.union(egui::Sense::DRAG);
+
 /// The world view: camera control, picking, tool clicks and gizmos.
 fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
     let rect = ui.max_rect();
@@ -940,7 +944,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     if let Some(at) = st.replay_pointer {
         draw_replay_pointer(ui.ctx(), at);
     }
-    let resp = ui.interact(rect, ui.scope_id().with("viewport"), egui::Sense::click_and_drag());
+    let resp = ui.interact(rect, ui.scope_id().with("viewport"), VIEW_SENSE);
     let ppp = ui.ctx().pixels_per_point();
 
     // Camera: right drag looks (relative mouse motion arrives as device
@@ -1737,6 +1741,37 @@ mod key_tests {
         ] {
             let n = voxel_net::keys::key_name(k).unwrap();
             assert!(egui::Key::from_name(&n).is_some(), "{n}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    /// A game may use Tab as a key: walking goes on after it.
+    #[test]
+    fn tab_does_not_take_the_keys_from_a_game() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0));
+        for pressed in [false, true, false, false, true, false] {
+            let events = Vec::from_iter(pressed.then_some(egui::Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }));
+            let raw = egui::RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                ui.interact(rect, ui.scope_id().with("viewport"), VIEW_SENSE);
+                assert!(!ui.ctx().egui_wants_keyboard_input());
+            });
+            out.textures_delta.clear();
         }
     }
 }
