@@ -8,13 +8,13 @@ import path from 'node:path';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const wrong = [], downloads = new Set();
-const page = p => {
-  const f = path.join(root, p === '' || p.endsWith('/') ? p + 'index.html' : p);
+const page = f => {
+  if (existsSync(path.join(f, 'index.html'))) return path.join(f, 'index.html');
   return existsSync(f) ? f : existsSync(f + '.html') ? f + '.html' : null;
 };
 const ids = f => new Set([...readFileSync(f, 'utf8').matchAll(/\sid="([^"]+)"/g)].map(m => m[1]));
 
-for (const file of readdirSync(root)) {
+for (const file of readdirSync(root, { recursive: true })) {
   const full = path.join(root, file);
   if (file.endsWith('.js')) {
     try { execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' }); }
@@ -30,7 +30,7 @@ for (const file of readdirSync(root)) {
     if (/\/releases\/(latest\/)?download\//.test(link)) downloads.add(link);
     if (/^(https?|data|mailto):/.test(link)) continue;
     const [to, anchor] = link.split('#');
-    const target = to === '' ? full : page(to.replace(/^\.?\//, ''));
+    const target = to === '' ? full : page(path.join(to.startsWith('/') ? root : path.dirname(full), to));
     if (!target) wrong.push(`${file}: ${raw} does not exist`);
     else if (anchor && !ids(target).has(anchor)) wrong.push(`${file}: ${raw} has no such place in ${path.basename(target)}`);
   }
