@@ -97,6 +97,12 @@ pub struct PlayerId(pub u32);
 /// loses its oldest inputs rather than lagging forever.
 pub const MAX_QUEUED_INPUTS: usize = 8;
 
+/// Ticks a player's input may come late: each tick run meanwhile, on
+/// their last input, stands in for the next input (it is acknowledged), so
+/// that one is not taken again when it comes, and the player's own
+/// prediction, a step per input, stays right.
+pub const MAX_LATE_INPUTS: u32 = 6;
+
 #[derive(Clone, Debug)]
 pub struct Player {
     pub id: PlayerId,
@@ -107,6 +113,13 @@ pub struct Player {
     /// The newest input applied (what the client is told it can forget).
     pub acked: u32,
     inside: BTreeSet<EntityId>,
+    /// The newest input that really came (`acked` also counts ticks that
+    /// stood in for late ones).
+    got: u32,
+    /// Ticks in a row that stood in for an input.
+    gap: u32,
+    /// A jump among the inputs that came after a tick stood in for them.
+    late_jump: bool,
 }
 
 /// Something that happened during a tick, for scripts and tools.
@@ -586,6 +599,9 @@ impl Sim {
                 last: Input::default(),
                 acked: 0,
                 inside: BTreeSet::new(),
+                got: 0,
+                gap: 0,
+                late_jump: false,
             },
         );
         let ev = SimEvent::PlayerJoined {
@@ -616,6 +632,12 @@ impl Sim {
         };
         let newest = p.queue.back().map_or(p.acked, |i| i.seq);
         if input.seq <= newest {
+            // One a tick already stood in for: what it held counts.
+            if input.seq > p.got && p.queue.is_empty() {
+                p.got = input.seq;
+                p.late_jump |= input.buttons & Input::JUMP != 0;
+                p.last = Input { seq: p.last.seq, ..input };
+            }
             return;
         }
         p.queue.push_back(input);
@@ -641,6 +663,8 @@ impl Sim {
                 p.acked = i.seq;
                 p.last = i;
             }
+            p.got = p.got.max(p.acked);
+            p.gap = 0;
             p.last.move_x = 0;
             p.last.move_z = 0;
             p.last.buttons = 0;
@@ -649,14 +673,28 @@ impl Sim {
 
     fn next_input(p: &mut Player) -> Input {
         match p.queue.pop_front() {
-            Some(i) => {
+            Some(mut i) => {
                 p.acked = i.seq;
+                p.got = i.seq;
                 p.last = i;
+                p.gap = 0;
+                if std::mem::take(&mut p.late_jump) {
+                    i.buttons |= Input::JUMP;
+                }
                 i
             }
             None => {
                 let mut i = p.last;
                 i.buttons &= !Input::JUMP;
+                if std::mem::take(&mut p.late_jump) {
+                    i.buttons |= Input::JUMP;
+                }
+                // Late (not playing at all: not yet, or too long): this
+                // tick is the next input's step.
+                if p.got > 0 && p.gap < MAX_LATE_INPUTS {
+                    p.gap += 1;
+                    p.acked += 1;
+                }
                 i
             }
         }

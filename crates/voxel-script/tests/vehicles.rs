@@ -263,3 +263,89 @@ fn a_camera_moved_every_tick_glides() {
     }
     assert!(least > 0.4 && most < 0.6, "a frame moves the camera {least:.2} to {most:.2} m");
 }
+
+/// How late things come in [`fly_with`].
+#[derive(Clone, Copy, PartialEq)]
+enum Late {
+    /// The server's ticks, which then catch up.
+    Ticks,
+    /// The player's inputs, on the way to the server.
+    Inputs,
+    /// The player's window, which stands still and then catches up.
+    Window,
+}
+
+/// A player flown along at 25 m/s by `game.set_motion` for ten seconds
+/// at 60 frames a second, with something 90 ms late every 0.75 s: how
+/// far the drawn player moves a frame (least, most) and the corrections.
+fn fly_with(late: Late) -> (f64, f64, u64, f64) {
+    let script = r#"
+        game.on("join", function(p)
+            game.set_motion(p, {mode = "fly", velocity = {x = 25, y = 0, z = 0}, gravity = 0})
+        end)
+    "#;
+    let mut n = Net::new(&[], script);
+    n.run(30, [0.0, 0.0], 0.0);
+    let frame = 1.0 / 60.0;
+    let mut server_t = n.now;
+    let mut late_until = 0.0;
+    let mut last: Option<glam::DVec3> = None;
+    let (mut least, mut most) = (f64::MAX, 0.0f64);
+    let mut held = 0.0;
+    for f in 0..600 {
+        n.now += frame;
+        if f % 45 == 20 {
+            late_until = n.now + 0.09;
+        }
+        let waiting = n.now < late_until;
+        if late == Late::Window && waiting {
+            held += frame;
+        } else {
+            n.client.update(frame + held, Controls::default());
+            held = 0.0;
+        }
+        if !(late == Late::Inputs && waiting) {
+            for m in n.client.take_out() {
+                n.core.handle(1, m);
+            }
+        }
+        while server_t + DT <= n.now && !(late == Late::Ticks && waiting) {
+            server_t += DT;
+            n.core.tick();
+            for o in n.core.take_outgoing() {
+                n.client.receive(o.msg, o.blob, n.now).unwrap();
+            }
+        }
+        if late == Late::Window && waiting {
+            continue;
+        }
+        let at = n.client.drawn_feet();
+        if f > 60
+            && let Some(l) = last
+        {
+            let d = (at - l).length();
+            least = least.min(d);
+            most = most.max(d);
+        }
+        last = Some(at);
+    }
+    let s = &n.client.stats;
+    (least, most, s.corrections, s.last_correction_m)
+}
+
+/// A player flown along by `game.set_motion` moves evenly in their window
+/// when the server's ticks or their inputs come late now and then, and a
+/// window that stands still is not corrected afterwards (dev team issue
+/// #279, part 2: leaps of 3 m).
+#[test]
+fn flying_stays_smooth_when_something_comes_late() {
+    for late in [Late::Ticks, Late::Inputs] {
+        let (least, most, corrections, last) = fly_with(late);
+        assert!(
+            least > 0.4 && most < 0.45 && corrections == 0,
+            "a frame moves them {least:.2} to {most:.2} m (25 m/s is 0.42 m a frame); {corrections} corrections, the last {last:.2} m"
+        );
+    }
+    let (_, _, corrections, last) = fly_with(Late::Window);
+    assert_eq!(corrections, 0, "the last {last:.2} m");
+}
