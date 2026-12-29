@@ -57,6 +57,8 @@ pub struct GameServer {
     threads: Vec<JoinHandle<()>>,
     control: Sender<In>,
     stop_net: Option<tokio::sync::oneshot::Sender<()>>,
+    /// See [`ServerCore::game_id`].
+    pub game_id: String,
 }
 
 /// A message on its way to a client, encoded by the thread that writes to
@@ -109,6 +111,7 @@ enum In {
 impl GameServer {
     /// Start serving `core`.
     pub fn start(mut core: ServerCore, cfg: ServerConfig) -> Result<Self, String> {
+        let game_id = core.game_id.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(Mutex::new(ServerStats::default()));
         let (in_tx, in_rx) = unbounded::<In>();
@@ -175,6 +178,7 @@ impl GameServer {
             always: always.map(|k| Invite::new(addr.port(), k)),
             endpoint: endpoint_for_friends,
             invite: None,
+            announcer: None,
         }));
 
         // Tick.
@@ -264,6 +268,7 @@ impl GameServer {
             threads,
             control,
             stop_net: Some(stop_net),
+            game_id,
         })
     }
 
@@ -288,6 +293,21 @@ impl GameServer {
         self.ask(move |core| core.host.as_mut().map(|h| h.open(port, key)))
             .flatten()
             .unwrap_or_else(|| Err("the game does not answer".into()))
+    }
+
+    /// Open games of the same game on the local network (see
+    /// [`ServerCore::nearby`]) without waiting for the game: `own_port` is
+    /// this game's, when it is hosted, left out.
+    pub fn nearby(&self, own_port: Option<u16>) -> Result<Vec<crate::lan::Nearby>, String> {
+        let mut v = crate::lan::seen(crate::lan::BEACON_PORT, own_port)?;
+        v.retain(|n| n.game == self.game_id);
+        Ok(v)
+    }
+
+    /// Joining another game failed: the game's scripts hear it
+    /// (`join_failed`, see [`ServerCore::join_failed`]).
+    pub fn join_failed(&self, address: String, why: String) {
+        self.with_core(move |core| core.join_failed(&address, &why));
     }
 
     /// How others join, while they can.
@@ -374,6 +394,8 @@ struct Door {
     /// Shared with the network thread, which closes it with the game.
     endpoint: Arc<Mutex<Option<quinn::Endpoint>>>,
     invite: Option<Invite>,
+    /// Says on the local network that the game is open.
+    announcer: Option<crate::lan::Announcer>,
 }
 
 impl Host for Door {
@@ -413,6 +435,21 @@ impl Host for Door {
         };
         endpoint.close(0u8.into(), b"the host closed the game to others");
         true
+    }
+
+    fn announce(&mut self, beacon: Option<crate::lan::Beacon>) {
+        match (beacon, &self.announcer) {
+            (None, _) => self.announcer = None,
+            (Some(b), Some(a)) => a.set(b),
+            (Some(b), None) => match crate::lan::Announcer::start(b, crate::lan::BEACON_PORT) {
+                Ok(a) => self.announcer = Some(a),
+                Err(e) => log::warn!("cannot announce the game on the network: {e}"),
+            },
+        }
+    }
+
+    fn nearby(&mut self) -> Result<Vec<crate::lan::Nearby>, String> {
+        crate::lan::seen(crate::lan::BEACON_PORT, self.invite().map(|i| i.port))
     }
 }
 

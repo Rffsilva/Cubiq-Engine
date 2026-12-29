@@ -44,6 +44,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |lua, opts: Option<Table>| {
             const W: &str = "game.host";
             let (mut port, mut key) = (None, None);
+            let mut listing = voxel_net::core::Listing::default();
             if let Some(t) = opts {
                 for pair in t.pairs::<String, Value>() {
                     let (k, v) = pair?;
@@ -59,12 +60,26 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                             }
                             port = Some(n as u16);
                         }
-                        "key" => key = Some(text("game.host: key", &v, 128)?),
-                        _ => return Err(rt_err(format!("{W}: unknown setting '{k}'; settings are port and key"))),
+                        // "": no key, anyone may join.
+                        "key" => match &v {
+                            Value::String(s) if s.to_str()?.trim().is_empty() => key = Some(String::new()),
+                            _ => key = Some(text("game.host: key", &v, 128)?),
+                        },
+                        "listed" => match v {
+                            Value::Boolean(b) => listing.listed = b,
+                            _ => return Err(rt_err(format!("{W}: listed must be true or false"))),
+                        },
+                        "name" => listing.name = Some(text("game.host: name", &v, 64)?),
+                        _ => {
+                            return Err(rt_err(format!(
+                                "{W}: unknown setting '{k}'; settings are port, key, listed and name"
+                            )));
+                        }
                     }
                 }
             }
             let mut a = ac.borrow_mut();
+            *a.listing = listing;
             let opened = match a.host.as_mut() {
                 Some(h) => h.open(port, key),
                 None => Err("this game has no network".into()),
@@ -94,22 +109,58 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, ()| Ok(ac.borrow_mut().host.as_mut().is_some_and(|h| h.close())))?,
     )?;
     set(
-        "join",
-        scope.create_function(move |_, (player, address, key): (u32, Value, Option<String>)| {
-            let address = text("game.join: address", &address, 512)?;
-            let (address, pasted) = read_address(&address);
-            let key = key.or(pasted).unwrap_or_default().trim().to_string();
-            let mut a = ac.borrow_mut();
-            let Some(name) = a.clients.values().find(|c| c.entity == EntityId(player)).map(|c| c.name.clone()) else {
-                return Err(rt_err(format!("game.join: {player} is not a player")));
-            };
-            a.log.push(LogLine::Info(format!("{name} goes to the game at {address}")));
-            a.first_person(Some(EntityId(player)), |f| {
-                f.travel.count += 1;
-                f.travel.to = Some((address.clone(), key.clone()));
-            });
-            Ok(())
+        "nearby",
+        scope.create_function(move |lua, ()| {
+            let found = ac.borrow_mut().nearby();
+            match found {
+                Ok(list) => {
+                    let t = lua.create_table()?;
+                    for (i, n) in list.iter().enumerate() {
+                        let g = lua.create_table()?;
+                        g.raw_set("name", n.name.as_str())?;
+                        g.raw_set("host", n.host.as_str())?;
+                        g.raw_set("players", n.players)?;
+                        g.raw_set("locked", n.locked)?;
+                        g.raw_set("version", n.version)?;
+                        g.raw_set("same_version", n.version == voxel_net::VERSION)?;
+                        g.raw_set("address", n.address.as_str())?;
+                        t.raw_set(i + 1, g)?;
+                    }
+                    Ok((Value::Table(t), None))
+                }
+                Err(e) => Ok((Value::Table(lua.create_table()?), Some(e))),
+            }
         })?,
+    )?;
+    set(
+        "join",
+        scope.create_function(
+            move |_, (player, address, key, opts): (u32, Value, Option<String>, Option<Table>)| {
+                const W: &str = "game.join";
+                let mut as_name = None;
+                for pair in opts.iter().flat_map(|o| o.pairs::<String, Value>()) {
+                    let (k, v) = pair?;
+                    match k.as_str() {
+                        "name" => as_name = Some(text("game.join: name", &v, 32)?),
+                        _ => return Err(rt_err(format!("{W}: unknown setting '{k}'; the setting is name"))),
+                    }
+                }
+                let address = text("game.join: address", &address, 512)?;
+                let (address, pasted) = read_address(&address);
+                let key = key.or(pasted).unwrap_or_default().trim().to_string();
+                let mut a = ac.borrow_mut();
+                let Some(name) = a.clients.values().find(|c| c.entity == EntityId(player)).map(|c| c.name.clone()) else {
+                    return Err(rt_err(format!("game.join: {player} is not a player")));
+                };
+                a.log.push(LogLine::Info(format!("{name} goes to the game at {address}")));
+                a.first_person(Some(EntityId(player)), |f| {
+                    f.travel.count += 1;
+                    f.travel.to = Some((address.clone(), key.clone()));
+                    f.travel.name = as_name.clone();
+                });
+                Ok(())
+            },
+        )?,
     )?;
     set(
         "leave",
@@ -117,6 +168,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             ac.borrow_mut().first_person(player.map(EntityId), |f| {
                 f.travel.count += 1;
                 f.travel.to = None;
+                f.travel.name = None;
             });
             Ok(())
         })?,

@@ -144,6 +144,7 @@ end)
 | `"enter_water"` | who | a character (player or walking character) or a physics body (debris) went into water or another liquid: at least a quarter of it is under, about knee deep for a person |
 | `"leave_water"` | who | it came out again (not sent for something removed while in the water) |
 | `"chat"` | player, text | a player typed a chat line (everyone sees it too); with `game.ask` characters can answer |
+| `"join_failed"` | player, trouble, reason, address | going to another game (`game.join`, the Play together screen) did not work; `trouble`: `"key"` (wrong or missing key), `"version"` (another engine version), `"full"`, `"name"` (taken or not allowed), `"no_answer"` (nobody there, or the world did not arrive) or `"other"`; `reason`: the words. Comes only in the game window (test games never join) |
 | `"ui_input"` | player, id, text, screen | a player finished typing into an input of their screen (Enter, or they left the field after a change); `text` is at most the input's `max` letters, without line breaks |
 | `"ui_click"` | player, id, screen, button, shift | a player clicked a button or clickable slot of the game screen they are shown (`id` is the element's id); `button` is `"left"` or `"right"`, `shift` is true with Shift held |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
@@ -1432,29 +1433,48 @@ play`), and everything a block game needs:
   listens on a UDP port and others can join; nobody in it is disturbed.
   Returns `{address, port, key}` to show or hand on, or `nil` and the
   reason. `opts`: `port` (default 7800, or any free one when that is
-  taken) and `key` (default: a new random one; keep it, short keys can be
-  guessed). Called again it returns the same invite. `game.hosting()`: the
+  taken), `key` (default: a new random one; keep it, short keys can be
+  guessed; `""`: no key, anyone on the network may join), `listed`
+  (default true: other copies of the same game on the local network find
+  it with `game.nearby()`; false: only those given the address) and `name`
+  (what their list calls it; default the host player's name). Called again
+  it returns the same invite (the name and `listed` change). `game.hosting()`: the
   invite while the game is open to others, else `nil`.
   `game.stop_hosting()` closes it: friends who came in that way leave
   (true; false when it was not open, or is a `cubiq serve` server, which
   always is). The address is the one on the local network: friends
   elsewhere need the public address, and the router must forward the port.
-- `game.join(player, address, key)`: send a player from this game to
+- `game.nearby()`: hosted games of this same game on the local network
+  (the same Wi-Fi or cable), not this one: a list of `{name, host,
+  players, locked, version, same_version, address}`; `locked`: it needs a
+  key; `same_version` false: another engine version, which cannot be
+  joined. Hand `address` to `game.join`. The first call starts looking, so
+  the list fills within about a second: call it again now and then (every
+  second or two) while a menu shows it. Games announce themselves about
+  once a second on UDP port 7799 while hosted; one that stops is gone
+  after about 4 seconds. On error (no network) an empty list and the
+  reason. In test games it lists what `play_start` `nearby` gives.
+- `game.join(player, address, key, opts?)`: send a player from this game to
   another one, such as a friend's. They stay here until the other world
-  has arrived, so a wrong address or key only shows them a message.
+  has arrived, so a wrong address or key only shows them a message, and
+  scripts hear `"join_failed"`. `opts`: `name` (1 to 32 characters), the
+  name to join with, instead of the one the player chose last.
   `address` is `"192.168.1.20:7800"` (without a port: 7800) and may hold
   the key too, after a space. `game.leave(player?)`: back to their own
   game (nothing happens when they are in it); they also go back when the
   host leaves. Their own game starts again from what it saved.
 - `game.play_together(player?, opts?)`: open the ready-made screen for both:
-  a button that hosts and shows address and key with a Copy button, and
-  fields to type or paste a friend's; in a friend's game, the way back.
+  a key field (empty: anyone may join) and a button that hosts and shows
+  address and key with a Copy button; the games found on this network,
+  each with a Join button (it asks for the key first when the game needs
+  one); and fields to type or paste a friend's; in a friend's game, the way back.
   Game screens have no text fields, so use it for typing an address. Esc
   closes it. `opts`: `host = false` or `join = false` leaves out that
   part; `words = {title = "Zusammen spielen", join = "Los"}` changes its
   texts (`title`, `host`, `hosting`, `network`, `copy`, `stop`,
-  `join_title`, `name`, `address`, `key`, `join`, `joining`, `joined`,
-  `leave`, `close`).
+  `join_title`, `name`, `nearby`, `nobody`, `players`, `locked`,
+  `password`, `other_version`, `address`, `key`, `join`, `joining`,
+  `joined`, `leave`, `close`).
 - `game.pause(on, opts?)`: stop the world behind the game's own menu:
   while paused there is no simulation, physics, walking, kit behaviour,
   `'tick'` handler, timer (`game.after`, `game.every`) or clock

@@ -1212,6 +1212,22 @@ impl ScriptRules {
                     ..
                 } => self.on_projectile_hit(ac, *projectile, *owner, *target, *pos, *normal, *damage, *explode),
                 SimEvent::Track { .. } => {}
+                SimEvent::JoinFailed {
+                    entity,
+                    address,
+                    trouble,
+                    reason,
+                } => {
+                    for (s, f) in self.handlers("join_failed") {
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, trouble.as_str(), reason.as_str(), address.as_str()),
+                            "'join_failed'",
+                        );
+                    }
+                }
                 SimEvent::Chat { entity, text } => {
                     for (s, f) in self.handlers("chat") {
                         self.call(ac, &s, &f, (entity.0, text.as_str()), "'chat'");

@@ -2076,6 +2076,20 @@ impl PlaySession {
 
     /// Write telemetry for this game to `<project>/telemetry/` (source
     /// "bots"), as a real server does for players.
+    /// Games that `game.nearby` lists in this test, as if they were open
+    /// on the network (a test game has no network).
+    pub fn pretend_nearby(&mut self, games: Vec<voxel_net::lan::Nearby>) {
+        let game = self.core.game_id.clone();
+        let nearby = games
+            .into_iter()
+            .map(|n| voxel_net::lan::Nearby { game: game.clone(), ..n })
+            .collect();
+        self.core.host = Some(Box::new(voxel_net::host::Practice {
+            nearby,
+            ..Default::default()
+        }));
+    }
+
     pub fn record_telemetry(&mut self, project_root: &Path) -> ApiResult<()> {
         let r = voxel_net::telemetry::Recorder::start(project_root, &self.world, "bots").map_err(|e| ApiError::new(ErrorCode::Io, e))?;
         self.core.rules = Some(r.wrap(self.core.rules.take()));
@@ -2114,6 +2128,7 @@ impl PlaySession {
                     | SimEvent::Action { entity, .. }
                     | SimEvent::Control { entity, .. }
                     | SimEvent::Device { entity, .. }
+                    | SimEvent::JoinFailed { entity, .. }
                     | SimEvent::Pointer { entity, .. }
                     | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
                     SimEvent::ProjectileHit { owner, .. } => owner.map(|o| self.entity_name(o.0)).unwrap_or_default(),
@@ -2739,6 +2754,7 @@ impl PlaySession {
             SimEvent::Action { entity, which, .. } => ("action", Some(which.name()), *entity),
             SimEvent::Control { entity, name, .. } => ("control", Some(name.as_str()), *entity),
             SimEvent::Device { entity, device } => ("device", Some(device.as_str()), *entity),
+            SimEvent::JoinFailed { entity, trouble, .. } => ("join_failed", Some(trouble.as_str()), *entity),
             SimEvent::Pointer { entity, pointer } => ("pointer", Some(pointer.phase.name()), *entity),
             SimEvent::ProjectileHit { owner, target, .. } => {
                 hit_name = target.map(|t| self.entity_name(t.0)).unwrap_or_default();

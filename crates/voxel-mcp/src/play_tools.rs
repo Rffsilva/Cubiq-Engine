@@ -45,6 +45,12 @@ pub struct PlayStartArgs {
     /// is a new player (game.away is nil). Example: 10800.
     #[serde(default)]
     pub away: Option<f64>,
+    /// Games `game.nearby` finds on the network in this test (a test game
+    /// has no network), to try a game's own list of games to join.
+    /// Example: [{"name": "Ana's farm", "host": "Ana", "players": 2,
+    /// "locked": false, "version": 34, "address": "192.168.1.20:7800"}].
+    #[serde(default)]
+    pub nearby: Vec<voxel_net::lan::Nearby>,
 }
 
 fn one_bot() -> Vec<String> {
@@ -438,6 +444,9 @@ impl VoxelServer {
                 .await
                 .map_err(|e| ApiError::internal(e.to_string()))?;
             let mut s = self.start_play(a.world, a.bots, a.away).await?;
+            if !a.nearby.is_empty() {
+                s.pretend_nearby(a.nearby);
+            }
             if a.telemetry {
                 let root = self.session_call(|s| s.project_root()).await?;
                 s.record_telemetry(&root)?;
