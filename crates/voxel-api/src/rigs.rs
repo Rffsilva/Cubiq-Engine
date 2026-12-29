@@ -100,7 +100,7 @@ fn rig_problem(name: &str, problems: &[String]) -> ApiError {
 }
 
 impl Session {
-    fn rigs_dir(&self) -> ApiResult<std::path::PathBuf> {
+    pub(crate) fn rigs_dir(&self) -> ApiResult<std::path::PathBuf> {
         Ok(self.project_root()?.join("assets").join("rigs"))
     }
 
@@ -310,14 +310,15 @@ impl Session {
     }
 
     /// Delete a project rig file (a built-in rig of that name comes back).
-    pub fn rig_delete(&self, name: &str) -> ApiResult<()> {
+    pub fn rig_delete(&mut self, name: &str) -> ApiResult<()> {
         self.writable_root()?;
         voxel_project::validate_name("rig", name)?;
         let p = self.rigs_dir()?.join(format!("{name}.toml"));
         std::fs::remove_file(&p).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => ApiError::new(ErrorCode::NotFound, format!("the project has no rig file '{name}'")),
             _ => ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())),
-        })
+        })?;
+        self.clay_release(name)
     }
 
     /// The rig in one pose as a single model (for pictures and checks):

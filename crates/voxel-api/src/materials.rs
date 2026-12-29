@@ -205,6 +205,7 @@ pub fn resolve(field: &str, m: &MaterialRef) -> ApiResult<u16> {
 
 /// Most materials one project can define.
 pub const MAX_PROJECT_MATERIALS: usize = TABLE_SIZE - PROJECT_BASE as usize;
+const MAKE_ROOM: &str = "project_clean lists the ones nothing uses, and with share: true also merges colours of Clay models that look nearly the same; apply: true does it";
 /// 2: textures. Files without any are still written as 1, for older engines.
 pub const FILE_FORMAT: u32 = 2;
 
@@ -245,6 +246,13 @@ pub struct ProjectMaterial {
     /// out: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strands: Option<StrandSpec>,
+}
+
+impl ProjectMaterial {
+    pub(crate) fn rgb(&self) -> Option<[u8; 3]> {
+        let [_, r, g, b] = parse_color("color", &self.color).ok()?.to_be_bytes();
+        Some([r, g, b])
+    }
 }
 
 fn is_zero(x: &f32) -> bool {
@@ -550,7 +558,8 @@ impl Materials {
             return Err(ApiError::new(
                 crate::ErrorCode::LimitExceeded,
                 format!("a project can define {MAX_PROJECT_MATERIALS} materials"),
-            ));
+            )
+            .with_hint(MAKE_ROOM));
         }
         let id = self
             .project
@@ -651,6 +660,14 @@ impl Materials {
     }
 
     /// Removes materials. Only for ones nothing uses.
+    /// Says so when three quarters of the materials a project can have are
+    /// taken.
+    pub fn nearly_full(&self) -> Option<String> {
+        let n = self.project.len();
+        (n * 4 >= MAX_PROJECT_MATERIALS * 3)
+            .then(|| format!("the project has {n} of the {MAX_PROJECT_MATERIALS} materials it can have. {MAKE_ROOM}"))
+    }
+
     pub(crate) fn remove(&mut self, ids: &std::collections::HashSet<u16>) {
         self.project.retain(|m| !ids.contains(&m.id));
     }

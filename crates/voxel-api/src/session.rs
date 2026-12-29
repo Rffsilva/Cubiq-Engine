@@ -645,7 +645,7 @@ impl Session {
             }
         }
         let mut info = self.project_info()?;
-        info.notes = notes;
+        info.notes.splice(0..0, notes);
         Ok(info)
     }
 
@@ -674,7 +674,7 @@ impl Session {
             open_world: self.world.as_ref().map(|w| w.name.clone()),
             created: m.created.clone(),
             engine_version_on_disk: m.engine.clone(),
-            notes: Vec::new(),
+            notes: self.materials().nearly_full().into_iter().collect(),
         })
     }
 
