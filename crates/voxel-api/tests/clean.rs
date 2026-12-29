@@ -169,6 +169,7 @@ fn cleaning_lists_first_and_spares_what_is_used_or_kept() {
     let ask = |apply| Clean {
         apply,
         keep: vec!["lava_*".into()],
+        share: false,
     };
     let look = s.project_clean(&ask(false)).unwrap();
     assert!(!look.applied && look.names.contains(&"paint".to_string()));
@@ -191,4 +192,119 @@ fn cleaning_lists_first_and_spares_what_is_used_or_kept() {
     assert!(mostly(&s, "ball", 0));
     let again = s.project_clean(&ask(false)).unwrap();
     assert_eq!((again.materials, again.model_files), (0, 0));
+}
+
+#[test]
+fn a_model_a_script_names_gives_its_old_colours_back() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    let bot = |c: &str| format!("model bot\nbox size=0.4 at=0,0.2,0 color={c}\npart hat at=0,0.4,0\n  ball size=0.3 at=0,0.15,0 color={c}");
+    write(&mut s, "bot", &bot("#c03030"));
+    s.script_write("main", "game.spawn(\"bot\", 1, 2, 3)\nlocal hat = \"bot--hat\"\n")
+        .unwrap();
+    let ids = s.materials().project().iter().map(|m| m.id.to_string());
+    let hum = ids.collect::<Vec<_>>().join(" ");
+    std::fs::create_dir_all(d.path().join("g/assets/sounds")).unwrap();
+    std::fs::write(d.path().join("g/assets/sounds/crow.hum"), format!("tone {hum}")).unwrap();
+    for colour in ["#30a040", "#3040c0", "#a0a030"] {
+        write(&mut s, "bot", &bot(colour));
+        let fresh = tempfile::tempdir().unwrap();
+        let mut alone = session(fresh.path());
+        write(&mut alone, "bot", &bot(colour));
+        assert_eq!(count(&s), count(&alone), "{colour}");
+        assert_eq!(colours(&s, "bot"), colours(&alone, "bot"), "{colour}");
+    }
+}
+
+#[test]
+fn a_deleted_model_takes_its_colours_with_it() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    write(&mut s, "ball", &ball("#c03030"));
+    let n = count(&s);
+    write(&mut s, "draft", &ball("#30a040"));
+    s.prefab_delete("draft").unwrap();
+    assert_eq!(count(&s), n);
+    // One with joints keeps them until its rig is gone too.
+    let bot = "model bot\nbox size=0.4 at=0,0.2,0 color=#806040\npart hat at=0,0.4,0\n  ball size=0.3 at=0,0.15,0 color=#3040c0";
+    write(&mut s, "bot", bot);
+    s.prefab_delete("bot").unwrap();
+    assert!(!colours(&s, "bot--hat").is_empty() && s.rig_get("bot").is_ok());
+    s.rig_delete("bot").unwrap();
+    assert_eq!(count(&s), n);
+    assert_eq!(s.prefab_list().unwrap().len(), 1);
+    assert!(s.clay_source("bot").is_ok());
+}
+
+#[test]
+fn models_that_look_nearly_the_same_share_their_colours() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    write(&mut s, "ball", &ball("#c03030"));
+    let n = count(&s);
+    write(&mut s, "twin", &ball("#30a040"));
+    // As an older engine wrote them: a set for every model.
+    let red: Vec<String> = colours(&s, "ball");
+    let twins: Vec<(String, String)> = s
+        .materials()
+        .project()
+        .iter()
+        .filter(|m| m.name.starts_with("twin_"))
+        .zip(red.iter().cycle())
+        .map(|(m, c)| (m.color.clone(), c.clone()))
+        .collect();
+    let all = n + twins.len();
+    s.close();
+    let file = d.path().join("g/materials.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    for (green, red) in &twins {
+        text = text.replace(green, red);
+    }
+    std::fs::write(&file, text).unwrap();
+    s.project_open("g").unwrap();
+    let voxels = |s: &Session| -> Vec<String> {
+        let m = s.prefab_model("twin").unwrap();
+        m.voxels()
+            .iter()
+            .map(|v| {
+                s.materials()
+                    .project()
+                    .iter()
+                    .find(|m| m.id == *v)
+                    .map_or(String::new(), |m| m.color.clone())
+            })
+            .collect()
+    };
+    let before = voxels(&s);
+    let share = |apply| Clean {
+        apply,
+        share: true,
+        keep: Vec::new(),
+    };
+    let look = s.project_clean(&share(false)).unwrap();
+    assert_eq!((look.shared, count(&s)), (twins.len(), all));
+    let done = s.project_clean(&share(true)).unwrap();
+    assert_eq!((done.shared, count(&s)), (twins.len(), n));
+    assert_eq!(voxels(&s), before);
+    assert_eq!(s.project_clean(&share(true)).unwrap().shared, 0);
+}
+
+#[test]
+fn a_nearly_full_table_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    assert!(s.project_info().unwrap().notes.is_empty());
+    s.close();
+    let many: String = (0..2900)
+        .map(|i| {
+            format!(
+                "[[material]]\nid = {}\nname = \"paint{i}\"\ncolor = \"#{i:06x}\"\nroughness = 0.8\n",
+                256 + i
+            )
+        })
+        .collect();
+    std::fs::write(d.path().join("g/materials.toml"), format!("format = 1\n{many}")).unwrap();
+    let says = |n: &[String]| n.iter().any(|n| n.contains("of the 3840"));
+    assert!(says(&s.project_open("g").unwrap().notes));
+    assert!(says(&write(&mut s, "ball", &ball("#c03030")).notes));
 }

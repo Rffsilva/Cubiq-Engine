@@ -18,7 +18,7 @@ pub use voxel_project::Look;
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
-use crate::materials::{MaterialSpec, ProjectMaterial};
+use crate::materials::{MAX_PROJECT_MATERIALS, MaterialSpec, ProjectMaterial};
 use crate::people::{Person, text};
 use crate::prefabs::{PrefabInfo, check_description};
 use crate::session::Session;
@@ -82,6 +82,12 @@ pub struct Built {
     pub why: Option<String>,
 }
 
+/// The prefab of one part of a model.
+fn part_prefab(model: &str, part: &str) -> String {
+    let (short, part): (String, String) = (model.chars().take(28).collect(), part.chars().take(34).collect());
+    format!("{short}--{part}")
+}
+
 impl Built {
     /// The whole model's box, voxels, and which of them are filled (x
     /// fastest, then y, then z).
@@ -109,7 +115,8 @@ pub struct ClaySaved {
     /// The rig, when the model has joints.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rig: Option<RigInfo>,
-    /// Materials added for its colours. Writing a model again gives the ones
+    /// Materials added for its colours; shades that nearly match one of
+    /// another model share it. Writing a model again gives the ones
     /// only its last version used their new colour instead.
     pub new_materials: usize,
     pub notes: Vec<String>,
@@ -167,8 +174,31 @@ struct Colours {
     left: HashSet<u16>,
 }
 
-/// Colours this close in every channel, of 255, share a material.
-const SAME_SHADE: u8 = 4;
+/// Shades of one model this close (CIE Lab, where 2 to 3 is the least most
+/// people can tell side by side) become one.
+const SAME_SHADE: f32 = 3.0;
+
+/// How close a shade and its roughness must be to share a material with
+/// another model: a little less close once the table is half full.
+pub(crate) fn near(materials: usize) -> (f32, f32) {
+    if materials * 2 > MAX_PROJECT_MATERIALS {
+        (5.0, 0.25)
+    } else {
+        (SAME_SHADE, 0.1)
+    }
+}
+
+pub(crate) fn looks(c: [u8; 3]) -> glam::Vec3 {
+    voxel_clay::compare::lab(glam::Vec3::from_array(c.map(|v| v as f32)) / 255.0)
+}
+
+/// The Clay model a material was made for, if it still has the name and the
+/// description it got then.
+pub(crate) fn made_for(m: &ProjectMaterial) -> Option<&str> {
+    let (kind, model) = m.description.strip_prefix("a ")?.split_once("colour of the model ")?;
+    let number = m.name.rsplit_once('_')?.1;
+    (KINDS.contains(&kind) && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(model)
+}
 
 const KINDS: [&str; 4] = ["", "metal ", "glowing ", "see-through "];
 
@@ -176,21 +206,20 @@ fn about(kind: &str, model: &str) -> String {
     format!("a {kind}colour of the model {model}")
 }
 
-/// Picks at most `k` colours to stand for all of them. How far apart they
+/// Picks at most `k` colours to stand for all of them, and no more than
+/// one can tell apart. How far apart they
 /// look counts for more than how often they are used, so that a pair of
 /// small bright eyes keeps its colour in a big dark model.
 fn few_colours(hist: &HashMap<[u8; 3], u64>, k: usize) -> HashMap<[u8; 3], [u8; 3]> {
     let mut all: Vec<([u8; 3], u64)> = hist.iter().map(|(c, n)| (*c, *n)).collect();
     all.sort_unstable_by_key(|c| (std::cmp::Reverse(c.1), c.0));
-    if all.len() <= k {
-        return all.into_iter().map(|(c, _)| (c, c)).collect();
-    }
     let rgb = |c: [u8; 3]| glam::Vec3::from_array(c.map(|v| v as f32));
-    let looks: Vec<glam::Vec3> = all.iter().map(|c| voxel_clay::compare::lab(rgb(c.0) / 255.0)).collect();
+    let looks: Vec<glam::Vec3> = all.iter().map(|c| looks(c.0)).collect();
     // Each new one is the worst served so far.
-    let mut picks = vec![looks[0]];
+    let Some(first) = looks.first() else { return HashMap::new() };
+    let mut picks = vec![*first];
     let mut far: Vec<f32> = looks.iter().map(|l| l.distance_squared(picks[0])).collect();
-    while picks.len() < k {
+    while picks.len() < k && far.iter().any(|f| *f > SAME_SHADE * SAME_SHADE) {
         let need = |i: usize| far[i] * (all[i].1 as f32).powf(0.25);
         let Some(i) = (0..all.len()).max_by(|a, b| need(*a).total_cmp(&need(*b)).then(b.cmp(a))) else {
             break;
@@ -1024,7 +1053,9 @@ impl Session {
         let about: String = b.model.about.chars().take(200).collect();
         check_description(&about)?;
         let old = self.clay_old(name)?;
-        let made = self.clay_materials(name, &b.whole.cells, colours as usize, &old)?;
+        let mut saved: HashSet<String> = b.rig.iter().map(|p| part_prefab(name, &p.name)).collect();
+        saved.insert(name.to_string());
+        let made = self.clay_materials(name, &b.whole.cells, colours as usize, &old, &saved)?;
         let map = made.map;
         let mut notes = Vec::new();
         let source = format!(
@@ -1039,14 +1070,10 @@ impl Session {
         voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
         let shown = self.clay_show(name, b, &was)?;
         let mut rig = None;
-        let mut saved = HashSet::from([name.to_string()]);
         if !b.rig.is_empty() {
             let mut parts = Vec::new();
-            let short: String = name.chars().take(28).collect();
             for p in &b.rig {
-                let part: String = p.name.chars().take(34).collect();
-                let model = format!("{short}--{part}");
-                saved.insert(model.clone());
+                let model = part_prefab(name, &p.name);
                 let desc = format!("part of the model {name}");
                 self.clay_prefab(
                     &model,
@@ -1124,6 +1151,7 @@ impl Session {
             notes.push(format!("in voxels, though the game's look is smooth: {e}"));
         }
         self.clay_forget(&old, &saved, &made.left)?;
+        notes.extend(self.materials().nearly_full());
         Ok(ClaySaved {
             file: format!("assets/clay/{name}.clay"),
             prefab,
@@ -1267,6 +1295,29 @@ impl Session {
         Ok(old)
     }
 
+    /// After a model's prefab or rig was deleted: once both are gone, its
+    /// parts go too, and always the colours made for it that nothing uses
+    /// any more. Its text stays.
+    pub(crate) fn clay_release(&mut self, name: &str) -> ApiResult<()> {
+        if !self.materials().project().iter().any(|m| made_for(m) == Some(name)) {
+            return Ok(());
+        }
+        let root = self.project()?.root().to_path_buf();
+        let gone = self.models.prefab(name).is_err() && !self.rigs_dir()?.join(format!("{name}.toml")).exists();
+        let mut old = if gone { self.clay_old(name)? } else { Old::default() };
+        if old.without.prefabs.is_empty() {
+            old.used = crate::clean::usage(&root, self.materials(), &self.models, &old.without)?;
+        }
+        let left = self
+            .materials()
+            .project()
+            .iter()
+            .filter(|m| made_for(m) == Some(name) && !old.used.materials.contains(&m.id))
+            .map(|m| m.id)
+            .collect();
+        self.clay_forget(&old, &HashSet::new(), &left)
+    }
+
     /// Removes what the last version had and neither the new one nor
     /// anything else uses: parts, stored models and materials.
     fn clay_forget(&mut self, old: &Old, saved: &HashSet<String>, left: &HashSet<u16>) -> ApiResult<()> {
@@ -1306,7 +1357,14 @@ impl Session {
     /// A project material for each colour, reduced to about `most`: one
     /// that is there already and looks the same, else one that only the
     /// last version of the model used, else a new one.
-    fn clay_materials(&mut self, name: &str, cells: &[(IVec3, Paint)], most: usize, old: &Old) -> ApiResult<Colours> {
+    fn clay_materials(
+        &mut self,
+        name: &str,
+        cells: &[(IVec3, Paint)],
+        most: usize,
+        old: &Old,
+        saved: &HashSet<String>,
+    ) -> ApiResult<Colours> {
         let mut hist: [HashMap<[u8; 3], u64>; ALL_KINDS] = Default::default();
         let mut rough = [(0.0f64, 0u64); ALL_KINDS];
         for (_, p) in cells {
@@ -1321,19 +1379,11 @@ impl Session {
         let base: String = name.chars().take(56).collect();
         let mut mats = self.materials().clone();
         // The model's own, as it made them.
-        let texts = KINDS.map(|k| about(k, name));
-        let own: HashSet<u16> = mats
-            .project()
-            .iter()
-            .filter(|m| {
-                let number = m.name.strip_prefix(&base).and_then(|r| r.strip_prefix('_'));
-                number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) && texts.contains(&m.description)
-            })
-            .map(|m| m.id)
-            .collect();
-        // A part of the last version that something else names stays as it is.
+        let own: HashSet<u16> = mats.project().iter().filter(|m| made_for(m) == Some(name)).map(|m| m.id).collect();
+        // A part of the last version that something else names stays as it
+        // is, unless this one has it too.
         let mut busy = old.used.materials.clone();
-        for n in &old.used.named {
+        for n in old.used.named.difference(saved) {
             if let Ok(p) = self.models.prefab(n) {
                 for h in std::iter::once(p.model).chain(p.fine.map(|f| f.model)) {
                     busy.extend(self.models.materials_in(&h)?.iter().flat_map(|m| m.iter().copied()));
@@ -1384,12 +1434,11 @@ impl Session {
         // The same colour first, then one so close that nobody sees it.
         let mut used = HashSet::new();
         let mut changed = false;
-        for far in [0, SAME_SHADE] {
+        let (near, rougher) = near(mats.project().len());
+        for far in [0.0, near] {
             for w in wants.iter_mut().filter(|w| w.id.is_none()) {
-                let off = |m: &ProjectMaterial| {
-                    let c = crate::materials::parse_color("color", &m.color).ok()?.to_be_bytes();
-                    (0..3).map(|i| c[i + 1].abs_diff(w.colour[i])).max()
-                };
+                let want = looks(w.colour);
+                let off = |m: &ProjectMaterial| Some(looks(m.rgb()?).distance(want));
                 let fits = |m: &&ProjectMaterial| {
                     m.metal == (sort(w.kind) == 1)
                         && (m.emission > 0.0) == (sort(w.kind) == 2)
@@ -1405,8 +1454,13 @@ impl Session {
                     .iter()
                     .filter(fits)
                     .filter(|m| m.surface.as_ref() == Some(&w.look) && m.strands.is_none())
-                    .filter(|m| own.contains(&m.id) || (m.roughness - w.rough).abs() <= 0.1)
-                    .min_by_key(|m| (off(m), m.id))
+                    .filter(|m| own.contains(&m.id) || (m.roughness - w.rough).abs() <= rougher)
+                    .min_by(|a, b| {
+                        off(a)
+                            .unwrap_or(f32::MAX)
+                            .total_cmp(&off(b).unwrap_or(f32::MAX))
+                            .then(a.id.cmp(&b.id))
+                    })
                     .or_else(|| all.iter().filter(fits).find(|m| own.contains(&m.id)))
                     .map(|m| (m.id, m.name.clone(), m.surface.is_none(), m.roughness));
                 if let Some((id, n, plain, rough)) = have {

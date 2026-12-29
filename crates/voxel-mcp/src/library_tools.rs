@@ -257,7 +257,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Clean up what the game no longer uses: project materials that no world, prefab, script, rig or settings file uses, and model files (assets/models) that no prefab or world refers to. Without apply it only lists them; look at the list, then call it again with apply: true. Everything that can still come back counts as used: undone edits, checkpoints and deleted worlds. Put materials you want for later, or that a script names from pieces (\"lava_\"..n), in keep. model_write tidies up after itself, so this is for models deleted, drafts dropped and projects from before."
+        description = "Clean up what the game no longer uses: project materials that no world, prefab, script, rig or settings file uses, and model files (assets/models) that no prefab or world refers to. Without apply it only lists them; look at the list, then call it again with apply: true. Everything that can still come back counts as used: undone edits, checkpoints and deleted worlds. Put materials you want for later, or that a script names from pieces (\"lava_\"..n), in keep. model_write tidies up after itself, so this is for drafts dropped and projects from before. A project close to the 3840 materials it can have: share: true also merges the colours of Clay models that look nearly the same."
     )]
     async fn project_clean(
         &self,

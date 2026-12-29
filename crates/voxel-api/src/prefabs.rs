@@ -432,7 +432,8 @@ impl Session {
 
     pub fn prefab_delete(&mut self, name: &str) -> ApiResult<()> {
         self.writable_check()?;
-        self.models.prefab_delete(name)
+        self.models.prefab_delete(name)?;
+        self.clay_release(name)
     }
 
     /// The prefab's voxels, for previews.

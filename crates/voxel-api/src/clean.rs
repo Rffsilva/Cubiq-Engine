@@ -8,10 +8,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_core::materials::PROJECT_BASE;
+use voxel_gen::VoxelModel;
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::materials::Materials;
@@ -39,7 +41,8 @@ pub(crate) struct Without {
 #[derive(Clone, Copy, PartialEq)]
 enum Numbers {
     /// Only those after `material`, `from` and `to` are materials: world
-    /// journals and saved games, which are full of whole coordinates.
+    /// journals and saved games, which are full of whole coordinates, and
+    /// sounds, moves, effects and screens, full of other numbers.
     AfterKey,
     /// Any whole number may be one.
     Any,
@@ -141,7 +144,11 @@ impl Scan<'_> {
                 continue;
             }
             let journal = rel.extension().is_some_and(|x| x == "jsonl") || rel.starts_with("saves");
-            self.text(&text, if journal { Numbers::AfterKey } else { Numbers::Any });
+            // Hertz, points and seconds are no materials.
+            let other = ["sounds", "motions", "flares", "ui", "quests"]
+                .iter()
+                .any(|d| rel.starts_with(Path::new("assets").join(d)));
+            self.text(&text, if journal || other { Numbers::AfterKey } else { Numbers::Any });
         }
         Ok(())
     }
@@ -172,6 +179,10 @@ pub struct Clean {
     /// Remove what is listed. Left out: only list it.
     #[serde(default)]
     pub apply: bool,
+    /// Also give colours of different Clay models that look nearly the same
+    /// one material. The models' voxels are saved again with it.
+    #[serde(default)]
+    pub share: bool,
     /// Materials to keep though nothing uses them yet, by name; `lib_*`
     /// keeps all that start with `lib_`.
     #[serde(default)]
@@ -182,6 +193,8 @@ pub struct Clean {
 pub struct Cleaned {
     /// False: this was only a look, nothing changed.
     pub applied: bool,
+    /// With `share`: colours of Clay models that others stand for.
+    pub shared: usize,
     /// Project materials nothing uses.
     pub materials: usize,
     /// Their names, at most 200.
@@ -197,11 +210,88 @@ pub struct Cleaned {
 }
 
 impl Session {
+    /// Colours made for Clay models that look nearly like another one, and
+    /// which one can stand for them.
+    fn alike(&self) -> ApiResult<HashMap<u16, u16>> {
+        let all = self.materials().project();
+        let (near, rougher) = crate::session::clay::near(all.len());
+        let mut stay: Vec<(&crate::materials::ProjectMaterial, glam::Vec3)> = Vec::new();
+        let mut map = HashMap::new();
+        for m in all {
+            let (Some(_), Some(c)) = (crate::session::clay::made_for(m), m.rgb()) else {
+                continue;
+            };
+            let look = crate::session::clay::looks(c);
+            let same = stay
+                .iter()
+                .filter(|(o, l)| {
+                    l.distance(look) <= near
+                        && (o.roughness - m.roughness).abs() <= rougher
+                        && o.metal == m.metal
+                        && o.liquid == m.liquid
+                        && o.emission == m.emission
+                        && o.variation == m.variation
+                        && o.transparency == m.transparency
+                        && o.surface == m.surface
+                        && o.strands == m.strands
+                })
+                .min_by(|a, b| a.1.distance(look).total_cmp(&b.1.distance(look)));
+            match same {
+                Some((o, _)) => drop(map.insert(m.id, o.id)),
+                None => stay.push((m, look)),
+            }
+        }
+        let mut shown = HashSet::new();
+        for n in self.models.prefab_names()? {
+            let Ok(p) = self.models.prefab(&n) else { continue };
+            for h in std::iter::once(p.model).chain(p.fine.map(|f| f.model)) {
+                shown.extend(self.models.materials_in(&h)?.iter().flat_map(|m| m.iter().copied()));
+            }
+        }
+        map.retain(|m, _| shown.contains(m));
+        Ok(map)
+    }
+
+    /// Saves every prefab again with other materials. Worlds keep theirs.
+    fn recolour(&mut self, map: &HashMap<u16, u16>) -> ApiResult<()> {
+        for n in self.models.prefab_names()? {
+            // One that cannot be read is not ours to change.
+            let Ok(old) = self.models.prefab(&n) else { continue };
+            let again = |h: &str| -> ApiResult<Option<(String, Arc<VoxelModel>)>> {
+                if !self.models.materials_in(h)?.is_some_and(|m| m.iter().any(|i| map.contains_key(i))) {
+                    return Ok(None);
+                }
+                let m = self.models.get(h)?;
+                let voxels = m.voxels().iter().map(|v| *map.get(v).unwrap_or(v)).collect();
+                let m = VoxelModel::new(m.size(), voxels).ok_or_else(|| ApiError::internal("a model of another size"))?;
+                self.models.put(m).map(Some)
+            };
+            let mut p = old.clone();
+            if let Some((hash, m)) = again(&old.model)? {
+                p.materials = Prefab::describe(&m, hash.clone(), "", String::new()).materials;
+                p.model = hash;
+            }
+            if let Some(f) = &mut p.fine
+                && let Some((hash, _)) = again(&f.model)?
+            {
+                f.model = hash;
+            }
+            if p.model != old.model || p.fine != old.fine {
+                self.models.prefab_save(&n, &p)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Lists, or removes, the materials and stored models nothing uses.
     pub fn project_clean(&mut self, a: &Clean) -> ApiResult<Cleaned> {
         let root = if a.apply { self.writable_project()? } else { self.project()? }
             .root()
             .to_path_buf();
+        let map = if a.share { self.alike()? } else { HashMap::new() };
+        if a.apply && !map.is_empty() {
+            self.recolour(&map)?;
+        }
         let used = usage(&root, self.materials(), &self.models, &Without::default())?;
         let kept = |n: &str| {
             a.keep.iter().any(|k| match k.strip_suffix('*') {
@@ -234,6 +324,12 @@ impl Session {
         if gone.len() > 200 {
             notes.push(format!("{} more materials are not listed", gone.len() - 200));
         }
+        if !a.apply && !map.is_empty() {
+            notes.push(format!(
+                "{} colours of Clay models look nearly like another one; most of them go too with apply = true and are not in materials",
+                map.len()
+            ));
+        }
         if !a.apply && (!gone.is_empty() || !files.is_empty()) {
             notes.push(
                 "nothing was changed; apply = true removes these. A name that a script puts together from pieces is not seen: put it in keep"
@@ -242,6 +338,7 @@ impl Session {
         }
         Ok(Cleaned {
             applied: a.apply,
+            shared: map.len(),
             materials: gone.len(),
             materials_left: self.materials().project().len() - if a.apply { 0 } else { gone.len() },
             names: gone.into_iter().take(200).map(|g| g.1).collect(),

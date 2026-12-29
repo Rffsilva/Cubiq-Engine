@@ -287,6 +287,11 @@ Nothing you do needs to lose work. Pick the smallest safety net that fits:
   them. A world, prefab, script, rig or settings file that names one keeps
   it, and so does an edit that can be redone or a deleted world. A name
   that a script puts together from pieces is not seen: put it in `keep`.
+  Clay models written again or deleted give back their old colours by
+  themselves. A project can have 3,840 materials; from three quarters of
+  that `model_write` and `project_info` say so. `{"share": true, "apply":
+  true}` then also merges the colours of Clay models that look nearly the
+  same, in all prefabs (models placed in a world before stay as they are).
 
 Name experiments clearly (`level-1-moat-try`, not `test2`), write a note
 on each checkpoint, and tell the person which checkpoint or snapshot to
