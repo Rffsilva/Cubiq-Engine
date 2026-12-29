@@ -7,6 +7,10 @@ The landing page: plain HTML, CSS and one script, with no build step. Look at it
   When the page changes anyway, raise the fixed version in `index.html` too.
 - `demos.html` offers the games of Rffsilva/Cubiq-game-studio, and Loamhold from Rffsilva/Loamhold (`data-repo`). `demos.js` moves each link to the game's newest
   release in its repository (tag `<game>-v<version>`, files ending in `-mac.zip` and `-windows.zip`). A new game needs an entry by hand.
+- `loamhold/` is the website of Loamhold, https://cubiqengine.com/loamhold/, with a look of its own. It used to be `docs/` in
+  Rffsilva/Loamhold, which now only sends visitors here. Its `site.js` moves the downloads to the newest main release and shows or hides
+  text by version (`data-since`, `data-until`). When a main version comes out, raise the fixed links there and in `demos.html`
+  before the old release is deleted: the check fails on a download that is gone.
 - `node site/check.mjs` checks links, scripts and downloads. A pull request that only touches `site/` runs that
   (`.github/workflows/site.yml`) instead of the engine's tests.
 - Every number on the page comes from a measurement or a real run. Check it before changing it.
