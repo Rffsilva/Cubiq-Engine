@@ -1839,6 +1839,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, player: u32| Ok(ac.borrow_mut().end_talk(EntityId(player))))?,
     )?;
     set(
+        "away",
+        scope.create_function(move |_, player: u32| Ok(ac.borrow().player_data(EntityId(player)).and_then(|d| d.away)))?,
+    )?;
+    set(
         "data",
         scope.create_function(move |lua, (player, key): (u32, String)| {
             let a = ac.borrow();

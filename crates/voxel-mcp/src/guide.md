@@ -2683,6 +2683,10 @@ after every larger change.
   as a player quitting and coming back: what the game saves (players'
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
+- `game.away(player)` tells scripts how long a returning player was
+  gone (nil: new). Test it with `play_restart {"away": 10800}` (three
+  hours; default 0) or `play_start {"away": 10800}` (every bot joins as a
+  returning player).
 
 - Many models: a world may place thousands. Only those in use (land being
   built near a player, a picture, a collision) are unpacked, up to 128 MB

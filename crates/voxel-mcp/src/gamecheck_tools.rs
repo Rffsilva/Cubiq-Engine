@@ -301,14 +301,14 @@ impl VoxelServer {
             Some(w) => w.clone(),
             None => self.session_call(|s| s.world_name()).await?,
         };
-        let mut started = self.start_play(Some(world_name.clone()), plan.bots.clone()).await;
+        let mut started = self.start_play(Some(world_name.clone()), plan.bots.clone(), None).await;
         // Nobody asked for two players: a game made for one gets one.
         if a.players.is_none()
             && let Err(e) = &started
             && let Some(room) = full_at(&e.message).filter(|n| (1..plan.bots.len()).contains(n))
         {
             plan.bots.truncate(room);
-            started = self.start_play(Some(world_name.clone()), plan.bots.clone()).await;
+            started = self.start_play(Some(world_name.clone()), plan.bots.clone(), None).await;
         }
         let session = match started {
             Ok(s) => s,

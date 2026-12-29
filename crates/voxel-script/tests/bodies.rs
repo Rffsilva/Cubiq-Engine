@@ -176,3 +176,24 @@ fn mistakes_say_how_to_put_them_right() {
         assert!(out.contains(want), "{want}\n{out}");
     }
 }
+
+/// A game's own `body`, `vehicle` or `joints` value that is not `true` or a
+/// table (dev team issue #272: the name of a player's rig) is left alone:
+/// no error, no physics body. A table still makes one.
+#[test]
+fn a_games_own_text_under_body_is_left_alone() {
+    let t = dir();
+    let script = r#"
+        game.on("join", function(p) game.set_prop(p, "body", "player") end)
+        local crate = game.spawn{kind = "crate", name = "crate", model = "post", pos = {x = 3, y = 0, z = 3}}
+        game.set_prop(crate, "body", "wooden")
+        game.set_prop(crate, "vehicle", "cart")
+        game.set_prop(crate, "joints", 2)
+        local box = game.spawn{kind = "crate", name = "box", model = "post", pos = {x = -3, y = 0, z = 3}}
+        game.set_prop(box, "body", {mass = 20})
+        game.after(0.5, function() game.log(game.prop(crate, "body"), game.body(crate) == nil, game.body(box) ~= nil) end)
+    "#;
+    let mut core = game(t.path(), &[], &[], None, script);
+    let out = run(&mut core, 30);
+    assert_eq!(out, ["wooden true true"], "{out:?}");
+}

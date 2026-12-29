@@ -80,7 +80,7 @@ impl VoxelServer {
             return Err(ToolError(ApiError::invalid("steps", "1 to 1000 steps")));
         }
         let bots = a.bots.clone().unwrap_or_else(|| vec!["p1".into()]);
-        let session = self.start_play(a.world.clone(), bots).await.map_err(ToolError)?;
+        let session = self.start_play(a.world.clone(), bots, None).await.map_err(ToolError)?;
         let start = session.start_info().clone();
         let dir = session.dir().with_extension("gym");
         drop(session);

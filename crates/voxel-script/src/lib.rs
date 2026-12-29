@@ -144,6 +144,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "talk",
     "end_talk",
     "data",
+    "away",
     "set_data",
     "give",
     "take",

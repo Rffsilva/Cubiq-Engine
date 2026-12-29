@@ -32,6 +32,22 @@ pub struct PlayerData {
     /// Most named values (0: [`MAX_KEYS`]); the game's setting, not saved.
     #[serde(skip)]
     pub max_values: usize,
+    /// When this file was last written, seconds since 1970 (the computer's
+    /// clock). Only the engine reads it: scripts see [`Self::away`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<u64>,
+    /// Real seconds between the last write of this player's file and their
+    /// joining now (`game.away`); None: a new player. Never negative, also
+    /// when the computer's clock was set back. Not saved.
+    #[serde(skip)]
+    pub away: Option<f64>,
+}
+
+/// Seconds since 1970 by the computer's clock.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl PlayerData {
@@ -142,6 +158,7 @@ pub fn load(game_dir: &Path, player: &str) -> (PlayerData, Option<String>) {
     };
     match serde_json::from_str::<PlayerData>(&text) {
         Ok(mut d) => {
+            d.away = d.saved_at.map(|t| unix_now().saturating_sub(t) as f64);
             // Files edited by hand stay inside the limits.
             d.data.retain(|k, v| check_key(k).is_ok() && check_value(v).is_ok());
             d.items.retain(|k, n| check_key(k).is_ok() && *n > 0);
@@ -170,11 +187,13 @@ pub fn load(game_dir: &Path, player: &str) -> (PlayerData, Option<String>) {
     }
 }
 
-/// Write a player's data (the whole file is replaced in one step).
-pub fn save(game_dir: &Path, player: &str, data: &PlayerData) -> Result<(), String> {
+/// Write a player's data (the whole file is replaced in one step), with
+/// the time it was written ([`PlayerData::saved_at`]).
+pub fn save(game_dir: &Path, player: &str, data: &mut PlayerData) -> Result<(), String> {
     let d = dir(game_dir);
     std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     let p = d.join(file_name(player));
+    data.saved_at = Some(unix_now());
     let text = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
     voxel_project::fsutil::atomic_write(&p, text.as_bytes()).map_err(|e| e.to_string())
 }
@@ -232,8 +251,11 @@ mod tests {
         let mut d = PlayerData::default();
         d.set("level", Some(json!(2))).unwrap();
         d.give("coin", 3).unwrap();
-        save(dir.path(), "Ann/../x", &d).unwrap();
-        assert_eq!(load(dir.path(), "Ann/../x"), (d, None));
+        save(dir.path(), "Ann/../x", &mut d).unwrap();
+        let (mut back, problem) = load(dir.path(), "Ann/../x");
+        assert!(back.away.is_some_and(|a| (0.0..5.0).contains(&a)), "{:?}", back.away);
+        back.away = None;
+        assert_eq!((back, problem), (d, None));
         assert_eq!(load(dir.path(), "ann"), (PlayerData::default(), None));
         let p = super::dir(dir.path()).join(file_name("bob"));
         std::fs::write(&p, "{ not json").unwrap();

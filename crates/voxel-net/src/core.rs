@@ -786,6 +786,10 @@ impl CoreAccess<'_> {
     }
 }
 
+/// Seconds after which a player's file is written again even if nothing in
+/// it changed, so it knows about when they were last here (`game.away`).
+const STAMP_EVERY: u64 = 60;
+
 pub struct ServerCore {
     pub session: Session,
     pub sim: Sim,
@@ -796,6 +800,10 @@ pub struct ServerCore {
     pub log: Vec<LogLine>,
     /// Milliseconds the last tick took.
     pub tick_ms: f64,
+    /// Seconds every joining player was away (`game.away`), instead of what
+    /// their saved file says: play tests and replays set it so they play
+    /// the same every time. Negative: as a new player (nil).
+    pub away: Option<f64>,
     /// Ticks run, paused ones too (the game's tick stands still while
     /// paused): presses are counted and states sent by it.
     beats: u64,
@@ -950,6 +958,7 @@ impl ServerCore {
             rules: None,
             log,
             tick_ms: 0.0,
+            away: None,
             beats: 0,
             digging: true,
             light: Light::default(),
@@ -1126,6 +1135,11 @@ impl ServerCore {
         self.admit(version, name, key_ok)?;
         let (mut data, problem) = players::load(&self.dir, name);
         data.max_values = self.limits.saved_values;
+        // Tests and replays say how long the player was away, so they play
+        // the same every time (`play_start` `away`).
+        if let Some(a) = self.away {
+            data.away = (a >= 0.0).then_some(a);
+        }
         if let Some(p) = problem {
             log::error!("{p}");
             self.log.push(LogLine::Error(p));
@@ -1201,9 +1215,10 @@ impl ServerCore {
         let Some(c) = self.clients.remove(&id) else {
             return;
         };
-        if c.unsaved
-            && let Err(e) = players::save(&self.dir, &c.name, &c.data)
-        {
+        // Always written as they leave: the time they left is what
+        // `game.away` counts from when they come back.
+        let mut c = c;
+        if let Err(e) = players::save(&self.dir, &c.name, &mut c.data) {
             self.log.push(LogLine::Error(format!("saving {}: {e}", c.name)));
         }
         let events = self.sim.leave(c.player);
@@ -1542,9 +1557,13 @@ impl ServerCore {
     /// Write the data of every player whose data changed since it was
     /// last written.
     pub fn save_players(&mut self) {
+        let now = players::unix_now();
         for c in self.clients.values_mut() {
-            if c.unsaved {
-                match players::save(&self.dir, &c.name, &c.data) {
+            // Also unchanged data now and then, so a game that is closed
+            // without a goodbye still knows about when they were last here.
+            let stale = c.data.saved_at.is_none_or(|t| now.saturating_sub(t) >= STAMP_EVERY);
+            if c.unsaved || stale {
+                match players::save(&self.dir, &c.name, &mut c.data) {
                     Ok(()) => c.unsaved = false,
                     Err(e) => self.log.push(LogLine::Error(format!("saving {}: {e}", c.name))),
                 }

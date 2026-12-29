@@ -277,7 +277,9 @@ fn player_data_survives_leaving_and_a_server_restart() {
         // Leaving writes the file at once; coming back reads it.
         core.disconnect(1);
         let file = dir.path().join("game/saves/players/ann.json");
-        let on_disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let mut on_disk: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        // With when it was written, for `game.away`.
+        assert!(on_disk.as_object_mut().unwrap().remove("saved_at").is_some_and(|t| t.is_u64()));
         assert_eq!(on_disk, json!({"data": {"visits": 1, "title": "hero"}, "items": {"coin": 3}}));
         core.connect(3, VERSION, "ann", true).unwrap();
         run(&mut core, 3, &mut seen);

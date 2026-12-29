@@ -1102,6 +1102,9 @@ pub struct StartInfo {
     pub files: Vec<(String, Vec<u8>)>,
     pub bots: Vec<String>,
     pub project_root: Option<PathBuf>,
+    /// Seconds every bot was away when it joined (`game.away`); None: what
+    /// the saved files say. See [`voxel_net::ServerCore::away`].
+    pub away: Option<f64>,
 }
 
 impl Drop for PlaySession {
@@ -1136,7 +1139,7 @@ impl PlaySession {
     /// `project_root` is where the game's scripts are read from (Luau, in
     /// scripts/); a script that fails to load is logged as an error.
     pub fn start(dir: &Path, world: &str, files: Vec<(String, Vec<u8>)>, bots: &[String], project_root: Option<&Path>) -> ApiResult<Self> {
-        Self::open(dir, world, files, bots, project_root, true)
+        Self::open(dir, world, files, bots, project_root, None, true)
     }
 
     /// Start in a game folder kept from game to game (claimed with
@@ -1149,6 +1152,7 @@ impl PlaySession {
         files: Vec<(String, Vec<u8>)>,
         bots: &[String],
         project_root: Option<&Path>,
+        away: Option<f64>,
     ) -> ApiResult<Self> {
         let (dir, lock) = claimed;
         // Only the copies stay: the server's and these bots'.
@@ -1167,7 +1171,7 @@ impl PlaySession {
             }
         }
         let _ = std::fs::remove_dir_all(dir.join("server").join("saves"));
-        let mut s = Self::open(&dir, world, files, bots, project_root, false)?;
+        let mut s = Self::open(&dir, world, files, bots, project_root, away, false)?;
         s.dir_lock = Some(lock);
         Ok(s)
     }
@@ -1177,8 +1181,11 @@ impl PlaySession {
     /// same bots joining: saved player data and, for a world with
     /// `save_world` on, the world's changes are kept; everything else
     /// starts over.
-    pub fn reopen(mut self) -> ApiResult<Self> {
+    /// `away`: seconds every bot was away (`game.away`); None: 0, so a
+    /// test plays the same every time.
+    pub fn reopen(mut self, away: Option<f64>) -> ApiResult<Self> {
         let mut start = self.start.clone();
+        start.away = Some(away.unwrap_or(0.0));
         let dir = self.dir.clone();
         for f in &self.start_models {
             let p = dir.join("server").join(f);
@@ -1187,7 +1194,15 @@ impl PlaySession {
         }
         self.keep_dir = true;
         drop(self);
-        Self::open(&dir, &start.world, start.files, &start.bots, start.project_root.as_deref(), false)
+        Self::open(
+            &dir,
+            &start.world,
+            start.files,
+            &start.bots,
+            start.project_root.as_deref(),
+            start.away,
+            false,
+        )
     }
 
     fn open(
@@ -1196,6 +1211,7 @@ impl PlaySession {
         files: Vec<(String, Vec<u8>)>,
         bots: &[String],
         project_root: Option<&Path>,
+        away: Option<f64>,
         fresh: bool,
     ) -> ApiResult<Self> {
         if bots.is_empty() || bots.len() > MAX_BOTS {
@@ -1216,6 +1232,7 @@ impl PlaySession {
             files: files.iter().filter(|f| !is_model(&f.0)).cloned().collect(),
             bots: bots.to_vec(),
             project_root: project_root.map(Path::to_path_buf),
+            away,
         };
         let start_models = files.iter().filter(|f| is_model(&f.0)).map(|f| f.0.clone()).collect();
         let mut core = ServerCore::new(&dir.join("server"), world, files, "play").map_err(|e| {
@@ -1225,6 +1242,7 @@ impl PlaySession {
             ApiError::new(ErrorCode::FailedPrecondition, format!("could not start the game: {e}"))
         })?;
         core.host = Some(Box::new(voxel_net::host::Practice::default()));
+        core.away = away;
         if let Some(root) = project_root {
             match voxel_script::ScriptRules::from_project(root) {
                 Ok(r) => core.rules = Some(Box::new(r)),
@@ -3322,7 +3340,15 @@ impl PlaySession {
         cancel: &Cancel,
         stop: &mut dyn FnMut(&PlaySession) -> bool,
     ) -> ApiResult<(PlaySession, bool)> {
-        let mut s = PlaySession::start(dir, &start.world, start.files.clone(), &start.bots, start.project_root.as_deref())?;
+        let mut s = PlaySession::open(
+            dir,
+            &start.world,
+            start.files.clone(),
+            &start.bots,
+            start.project_root.as_deref(),
+            start.away,
+            true,
+        )?;
         if stop(&s) {
             return Ok((s, true));
         }

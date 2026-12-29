@@ -528,6 +528,12 @@ use these for anything that must last.
   65536) and screen values (`game.ui_set`, up to 16384) each player may
   hold; `game.limits()` reads them. The tool `play_load_test` says how
   many players the game holds.
+- `game.away(player)`: real seconds since this player was last in the
+  game (by the computer's clock, from when their file was last written:
+  as they left, and at least once a minute while they play), or `nil` for
+  a new player. Never negative, also when the clock was set back. Use it
+  for "while you were gone" rewards: crops that grew, energy that came
+  back. Play tests set it: `play_start` and `play_restart` take `away`.
 - `game.give(player, item, count?)`: give `count` (default 1) of an
   item. Returns how many they have now. A player holds at most 64
   different items.
@@ -1124,7 +1130,10 @@ pushed by people and by other bodies.
   `without` (parts of its rig that bump into nothing).
   `game.set_body(id, false)` takes it away. In a level: the property
   `body`, `true` or the same table. Players and walking characters have
-  none. At most 500 bodies; ones that lie still cost nothing.
+  none. At most 500 bodies; ones that lie still cost nothing. The
+  properties `body`, `vehicle` and `joints` are read by the physics only
+  when they are `true` or a table: a game's own text or number under
+  those names (`game.set_prop(p, "body", "player")`) is left alone.
 - `game.body(id)`: `{mass, velocity, speed, spin, yaw, lean, up, centre,
   resting, fixed, wet}` or nil. `lean` is 0 upright, 180 upside down;
   `spin` degrees a second about x, y and z; `wet` the share under water.
@@ -1372,8 +1381,10 @@ play`), and everything a block game needs:
   of the wall, as a shooter's camera wants). `ease` (seconds, 0 to 10): the window moves the camera
   from where it was to the new settings (place, look, `fov`, `tilt`)
   over that time, smoothly; without it a change takes one tick, so it
-  never jumps (call it every tick with `ease = 0` for a camera the script
-  moves itself). The window draws the character and camera between
+  never jumps. A camera the script moves itself: call it every tick with
+  the new `at` (and `look_at`), without `ease` or with `ease = 0`; the
+  window draws the camera between the places it heard, as it draws other
+  entities, so it glides at the frame rate. The window draws the character and camera between
   ticks, so walking is as smooth as the frame rate, and a third-person
   camera a wall pulled in lets out again over about half a second. Each
   call replaces the last; `game.set_camera(nil, p)` gives back the usual
