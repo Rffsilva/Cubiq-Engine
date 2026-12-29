@@ -1,5 +1,5 @@
 {
- "engine": "0.19.0",
+ "engine": "0.20.0",
  "formats": {
   "cameras.toml": 1,
   "materials.toml": 2,
@@ -436,7 +436,8 @@
    "": {"takes":["object"]},
    ".data": {"takes":["object"],"default":{}},
    ".items": {"takes":["object"],"default":{}},
-   ".items{}": {"takes":["integer"],"min":0.0}
+   ".items{}": {"takes":["integer"],"min":0.0},
+   ".saved_at": {"takes":["integer","null"],"min":0.0}
   },
   "saves/worlds/*.json": {
    "": {"takes":["object"]},
@@ -1318,6 +1319,7 @@
   "ask": ["persona: string","player?: entity","text: string","fn: function"],
   "attach": ["id: entity","part: string","model: string","how?: table"],
   "attached": ["id: entity"],
+  "away": null,
   "beam": ["from: any","to: any","opts?: table"],
   "bend": ["id: entity","part: string","opts?: table"],
   "biome": ["x: number","z: number"],
@@ -1376,7 +1378,7 @@
   "in_water": null,
   "items": null,
   "job": ["text: string","count: number","step: function","done?: function"],
-  "join": ["player: entity","address: string","key?: string"],
+  "join": ["player: entity","address: string","key?: string","opts?: table"],
   "joint": ["joint: table"],
   "joint_info": ["joint: number"],
   "joints": ["id?: entity"],
@@ -1400,6 +1402,7 @@
   "movement": ["id?: entity"],
   "movement_effect": ["id: entity","name: string","settings: table","seconds?: number"],
   "near": ["pos: position","radius: number","kind?: string"],
+  "nearby": [],
   "not_busy": ["text?: string"],
   "on": ["event: string","fn: function"],
   "pad": ["player?: entity"],
@@ -2795,6 +2798,7 @@
    "got_up": null,
    "impact": null,
    "join": null,
+   "join_failed": null,
    "joint_broke": null,
    "leave": null,
    "leave_water": null,
@@ -5807,7 +5811,8 @@
    ".view": {"takes":["string"],"one_of":["albedo","ambient_occlusion","bounced_light","distance","fallback","levels","normals","shaded","shadow","step_heat_map"]}
   },
   "play_restart": {
-   "": {"takes":["object"]}
+   "": {"takes":["object"]},
+   ".away": {"takes":["null","number"]}
   },
   "play_rewind": {
    "": {"takes":["object"]},
@@ -5815,8 +5820,17 @@
   },
   "play_start": {
    "": {"takes":["object"]},
+   ".away": {"takes":["null","number"]},
    ".bots": {"takes":["array"]},
    ".bots[]": {"takes":["string"]},
+   ".nearby": {"takes":["array"]},
+   ".nearby[]": {"takes":["object"]},
+   ".nearby[].address": {"takes":["string"],"needed":true},
+   ".nearby[].host": {"takes":["string"],"needed":true},
+   ".nearby[].locked": {"takes":["boolean"],"needed":true},
+   ".nearby[].name": {"takes":["string"],"needed":true},
+   ".nearby[].players": {"takes":["integer"],"needed":true,"min":0.0},
+   ".nearby[].version": {"takes":["integer"],"needed":true,"min":0.0},
    ".telemetry": {"takes":["boolean"]},
    ".world": {"takes":["null","string"]}
   },
@@ -6341,7 +6355,8 @@
    "": {"takes":["object"]},
    ".apply": {"takes":["boolean"]},
    ".keep": {"takes":["array"]},
-   ".keep[]": {"takes":["string"]}
+   ".keep[]": {"takes":["string"]},
+   ".share": {"takes":["boolean"]}
   },
   "project_close": {
    "": {"takes":["object"]}
