@@ -236,6 +236,7 @@ impl Env {
             files,
             bots: bots.to_vec(),
             project_root: Some(project),
+            away: None,
         })
     }
 

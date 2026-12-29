@@ -2165,9 +2165,22 @@ impl EditorApp {
             if f.travel.count != game.travels {
                 game.travels = f.travel.count;
                 self.st.actions.push(Action::Together(match f.travel.to.clone() {
-                    Some((address, key)) => together::Ask::Join { address, key },
+                    Some((address, key)) => together::Ask::Join {
+                        address,
+                        key,
+                        name: f.travel.name.clone(),
+                    },
                     None => together::Ask::Leave,
                 }));
+            }
+            // The list of games on this network, while the screen shows it.
+            let now = self.st.started.elapsed().as_secs_f64();
+            let t = &mut self.st.together;
+            if t.open && !t.away && !t.setup.no_join && now - t.looked >= 1.0 {
+                t.looked = now;
+                if let Some(s) = &game.server {
+                    t.nearby = s.nearby(t.invite.as_ref().map(|i| i.port)).unwrap_or_default();
+                }
             }
             if f.together.count != game.togethers {
                 game.togethers = f.together.count;
@@ -2498,10 +2511,10 @@ impl EditorApp {
         let root = PathBuf::from(&self.st.project.root);
         let Some(game) = &self.game else { return };
         match ask {
-            together::Ask::Host => {
+            together::Ask::Host { key } => {
                 let Some(s) = &game.server else { return };
                 self.st.together.problem = None;
-                match s.host(None, None) {
+                match s.host(None, Some(key)) {
                     Ok(i) => self.st.together.invite = Some(i),
                     Err(e) => self.st.together.failed(e, now),
                 }
@@ -2512,11 +2525,11 @@ impl EditorApp {
                     self.st.together.invite = s.invite();
                 }
             }
-            together::Ask::Join { address, key } => {
+            together::Ask::Join { address, key, name } => {
                 if self.trip.is_some() {
                     return;
                 }
-                let typed = self.st.together.name.trim().to_string();
+                let typed = name.unwrap_or_else(|| self.st.together.name.trim().to_string());
                 let name = if typed.is_empty() {
                     together::friends_name(&self.st)
                 } else {
@@ -2530,14 +2543,19 @@ impl EditorApp {
                 let dir = play::Play::joined_dir(&root, self.trips);
                 // The installed game, and the copy of the last visit.
                 let others = vec![root.clone(), play::Play::joined_dir(&root, self.trips + 1)];
-                match together::Trip::start(address, key, name, dir, others) {
+                match together::Trip::start(address.clone(), key, name, dir, others) {
                     Ok(t) => {
                         self.st.together.progress = t.progress.clone();
                         self.trip = Some(t);
                         self.st.together.joining = true;
                         self.st.together.problem = None;
                     }
-                    Err(e) => self.st.together.failed(e, now),
+                    Err(e) => {
+                        if let Some(s) = &game.server {
+                            s.join_failed(address, e.clone());
+                        }
+                        self.st.together.failed(e, now);
+                    }
                 }
             }
             together::Ask::Leave if self.st.together.away => self.go_home(None),
@@ -2564,6 +2582,10 @@ impl EditorApp {
             }
             Err(e) => {
                 self.st.log(true, format!("cannot join {address}: {e}"));
+                // The game's scripts hear it too (`join_failed`).
+                if let Some(s) = self.game.as_ref().and_then(|g| g.server.as_ref()) {
+                    s.join_failed(address, e.clone());
+                }
                 let now = self.st.started.elapsed().as_secs_f64();
                 self.st.together.failed(e, now);
             }

@@ -229,3 +229,37 @@ fn a_player_drives_and_sees_from_the_seat() {
     assert_eq!(out, ["out nil true"]);
     assert!(n.client.params.seat.is_none());
 }
+
+/// A camera the script moves every tick (dev team issue #279: a strategy
+/// view circling at 30 m/s) is drawn between the places heard, so each
+/// frame at 60 a second moves it nearly the same 0.5 m, not 1 m and then
+/// nothing.
+#[test]
+fn a_camera_moved_every_tick_glides() {
+    let script = r#"
+        game.on("tick", function()
+            local p = game.players()[1]
+            if not p then return end
+            local t = game.time() * 3
+            game.set_camera({at = {x = 10 * math.cos(t), y = 20, z = 10 * math.sin(t)}, look_at = {x = 0, y = 0, z = 0}, ease = 0}, p)
+        end)
+    "#;
+    let mut n = Net::new(&[], script);
+    n.run(60, [0.0, 0.0], 0.0);
+    let mut last: Option<glam::DVec3> = None;
+    let (mut least, mut most) = (f64::MAX, 0.0f64);
+    for _ in 0..60 {
+        n.run(1, [0.0, 0.0], 0.0);
+        // Two frames a tick: one at the tick, one half way to the next.
+        for half in [0.0, DT / 2.0] {
+            let at = n.client.drawn_camera(n.now + half).pos;
+            if let Some(l) = last {
+                let d = at.distance(l);
+                least = least.min(d);
+                most = most.max(d);
+            }
+            last = Some(at);
+        }
+    }
+    assert!(least > 0.4 && most < 0.6, "a frame moves the camera {least:.2} to {most:.2} m");
+}

@@ -45,18 +45,35 @@ pub trait Host: Send {
     /// Stop letting others in; those who came in that way leave. False
     /// when it was not open, or is a server that is always open.
     fn close(&mut self) -> bool;
+
+    /// Say on the local network that this game is open to others, from
+    /// now on and about once a second; None: stop saying it.
+    fn announce(&mut self, _beacon: Option<crate::lan::Beacon>) {}
+
+    /// Open games heard on the local network lately, of every game, not
+    /// this one. The first call starts listening.
+    fn nearby(&mut self) -> Result<Vec<crate::lan::Nearby>, String> {
+        Ok(Vec::new())
+    }
 }
 
 /// Hosting for games without a network (test games): gives out an invite,
 /// so that a game's menu can be tried, but nobody can join with it.
 #[derive(Default)]
-pub struct Practice(Option<Invite>);
+pub struct Practice {
+    /// The practice invite, once the game asked for one.
+    pub invite: Option<Invite>,
+    /// What the game would say on the network now.
+    pub beacon: Option<crate::lan::Beacon>,
+    /// Games a test pretends are on the network (`game.nearby`).
+    pub nearby: Vec<crate::lan::Nearby>,
+}
 
 impl Host for Practice {
     fn open(&mut self, port: Option<u16>, key: Option<String>) -> Result<Invite, String> {
         let port = port.unwrap_or(crate::DEFAULT_PORT);
         Ok(self
-            .0
+            .invite
             .get_or_insert_with(|| Invite {
                 address: format!("127.0.0.1:{port}"),
                 port,
@@ -66,17 +83,25 @@ impl Host for Practice {
     }
 
     fn invite(&self) -> Option<Invite> {
-        self.0.clone()
+        self.invite.clone()
     }
 
     fn close(&mut self) -> bool {
-        self.0.take().is_some()
+        self.invite.take().is_some()
+    }
+
+    fn announce(&mut self, beacon: Option<crate::lan::Beacon>) {
+        self.beacon = beacon;
+    }
+
+    fn nearby(&mut self) -> Result<Vec<crate::lan::Nearby>, String> {
+        Ok(self.nearby.clone())
     }
 }
 
 /// This computer's address on the network it reaches others through.
 /// Connecting a UDP socket sends nothing: it only picks the way out.
-fn own_address() -> IpAddr {
+pub(crate) fn own_address() -> IpAddr {
     let out = || {
         let s = UdpSocket::bind("0.0.0.0:0").ok()?;
         s.connect("192.0.2.1:9").ok()?;
@@ -112,6 +137,42 @@ pub struct Travel {
     /// The game to join: address and key. None: back to their own game.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<(String, String)>,
+    /// The name to join with (`game.join` `{name}`); None: the player's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// What kind of trouble stopped a join, for `join_failed`: "key" (wrong
+/// or missing key), "version" (another engine version), "full", "name"
+/// (the name is taken or not allowed), "no_answer" (nobody there, or the
+/// world did not arrive) or "other".
+pub fn join_trouble(why: &str) -> &'static str {
+    let w = why.to_lowercase();
+    if w.contains("key") {
+        "key"
+    } else if w.contains("protocol") || w.contains("version") {
+        "version"
+    } else if w.contains("full") {
+        "full"
+    } else if w.contains("name") {
+        "name"
+    } else if [
+        "timed out",
+        "timeout",
+        "no answer",
+        "did not arrive",
+        "lost",
+        "unreachable",
+        "refused",
+        "idle",
+    ]
+    .iter()
+    .any(|t| w.contains(t))
+    {
+        "no_answer"
+    } else {
+        "other"
+    }
 }
 
 impl Travel {
@@ -164,6 +225,12 @@ pub const WORDS: &[(&str, &str)] = &[
     ("stop", "Stop letting friends in"),
     ("join_title", "Join a friend"),
     ("name", "Your name"),
+    ("nearby", "Games on this network"),
+    ("nobody", "No games found on this network yet."),
+    ("players", "players"),
+    ("locked", "needs a key"),
+    ("password", "Key (leave empty to let anyone in)"),
+    ("other_version", "another version"),
     ("address", "Address"),
     ("key", "Key"),
     ("join", "Join"),
@@ -176,6 +243,24 @@ pub const WORDS: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kinds_of_join_trouble() {
+        assert_eq!(join_trouble("wrong key"), "key");
+        assert_eq!(
+            join_trouble("it does not know the join key: this is not the server the key is for"),
+            "key"
+        );
+        assert_eq!(
+            join_trouble("this server speaks protocol 34, the client 33: install ..."),
+            "version"
+        );
+        assert_eq!(join_trouble("the server is full (8 players)"), "full");
+        assert_eq!(join_trouble("the name 'ana' is taken"), "name");
+        assert_eq!(join_trouble("10.0.0.9:7800: the world did not arrive"), "no_answer");
+        assert_eq!(join_trouble("timed out"), "no_answer");
+        assert_eq!(join_trouble("something odd"), "other");
+    }
 
     #[test]
     fn addresses_people_type() {

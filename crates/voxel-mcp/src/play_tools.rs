@@ -39,6 +39,18 @@ pub struct PlayStartArgs {
     /// "bots"), so telemetry_report can compare bots with real players.
     #[serde(default)]
     pub telemetry: bool,
+    /// Seconds every bot was away since it last played (`game.away` in
+    /// scripts), to test what a game does for a returning player, such as
+    /// "you were gone 3 hours: your crops grew". Default: none, every bot
+    /// is a new player (game.away is nil). Example: 10800.
+    #[serde(default)]
+    pub away: Option<f64>,
+    /// Games `game.nearby` finds on the network in this test (a test game
+    /// has no network), to try a game's own list of games to join.
+    /// Example: [{"name": "Ana's farm", "host": "Ana", "players": 2,
+    /// "locked": false, "version": 34, "address": "192.168.1.20:7800"}].
+    #[serde(default)]
+    pub nearby: Vec<voxel_net::lan::Nearby>,
 }
 
 fn one_bot() -> Vec<String> {
@@ -344,7 +356,7 @@ impl VoxelServer {
     }
 
     /// Start a session from the open project (copy of its files).
-    pub(crate) async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
+    pub(crate) async fn start_play(&self, world: Option<String>, bots: Vec<String>, away: Option<f64>) -> ApiResult<PlaySession> {
         let (world_name, files, base, root) = self
             .session_call(move |s| {
                 if let Some(w) = &world
@@ -366,7 +378,7 @@ impl VoxelServer {
             voxel_net::files::sweep_old_dirs(&base);
             let claimed = voxel_net::files::claim_dir(&base, "game-")
                 .map_err(|e| ApiError::new(ErrorCode::Io, format!("could not start the game: {e}")))?;
-            PlaySession::start_in(claimed, &world_name, files, &bots, Some(&root))
+            PlaySession::start_in(claimed, &world_name, files, &bots, Some(&root), away)
         })
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?
@@ -384,7 +396,7 @@ impl VoxelServer {
         };
         let r: ApiResult<(u64, Vec<ExpectResult>)> = async {
             t.validate()?;
-            let session = self.start_play(Some(t.world.clone()), t.bots.clone()).await?;
+            let session = self.start_play(Some(t.world.clone()), t.bots.clone(), None).await?;
             let cancel = Cancel::new(Some(PLAY_TIMEOUT));
             let c2 = cancel.clone();
             let watcher = tokio::spawn(async move {
@@ -431,7 +443,10 @@ impl VoxelServer {
             tokio::task::spawn_blocking(move || slot.lock().unwrap().take())
                 .await
                 .map_err(|e| ApiError::internal(e.to_string()))?;
-            let mut s = self.start_play(a.world, a.bots).await?;
+            let mut s = self.start_play(a.world, a.bots, a.away).await?;
+            if !a.nearby.is_empty() {
+                s.pretend_nearby(a.nearby);
+            }
             if a.telemetry {
                 let root = self.session_call(|s| s.project_root()).await?;
                 s.record_telemetry(&root)?;

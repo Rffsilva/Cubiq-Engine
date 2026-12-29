@@ -25,6 +25,17 @@ pub const BODY: &str = "body";
 pub const JOINTS: &str = "joints";
 /// The property that makes it a vehicle.
 pub const VEHICLE: &str = "vehicle";
+
+/// Whether a `body`, `vehicle` or `joints` prop is meant for the physics:
+/// `true` or a table. Text, numbers and `false` are a game's own values
+/// under the same name, and left alone (dev team issue #272: a game kept
+/// the name of a rig in `body`).
+pub fn physics_prop(v: &serde_json::Value) -> bool {
+    matches!(
+        v,
+        serde_json::Value::Bool(true) | serde_json::Value::Object(_) | serde_json::Value::Array(_)
+    )
+}
 /// Most cells in the grid of a body: finer models are taken in bigger
 /// steps.
 const MAX_CELLS: usize = 150_000;
@@ -535,18 +546,16 @@ impl CoreAccess<'_> {
             if self.breaking.wrong.contains(&e.id) {
                 continue;
             }
-            if let Some(v) = e.props.get(VEHICLE)
+            if let Some(v) = e.props.get(VEHICLE).filter(|v| physics_prop(v))
                 && e.body.as_ref().is_none_or(|b| b.vehicle.is_none())
-                && *v != serde_json::Value::Bool(false)
             {
                 vehicles.push((e.id, v.clone()));
-            } else if let Some(v) = e.props.get(BODY)
+            } else if let Some(v) = e.props.get(BODY).filter(|v| physics_prop(v))
                 && e.body.is_none()
-                && *v != serde_json::Value::Bool(false)
             {
                 bodies.push((e.id, BodySpec::read(v)));
             }
-            if let Some(v) = e.props.get(JOINTS)
+            if let Some(v) = e.props.get(JOINTS).filter(|v| physics_prop(v))
                 && !self.breaking.joined.contains(&e.id)
             {
                 joints.push((e.id, v.clone()));
@@ -683,7 +692,7 @@ impl CoreAccess<'_> {
             if e.body.is_some() {
                 continue;
             }
-            let own = e.props.get(BODY).map(BodySpec::read).transpose()?;
+            let own = e.props.get(BODY).filter(|v| physics_prop(v)).map(BodySpec::read).transpose()?;
             let body = own.unwrap_or(BodySpec {
                 fixed: fixed.then_some(true),
                 ..Default::default()

@@ -94,6 +94,10 @@ pub struct ClientCore {
     /// The camera as the window shows it this frame (see
     /// [`ClientCore::drawn_camera`]).
     shown: ShownCamera,
+    /// The places a script put the camera (`game.set_camera{at}`), with the
+    /// tick each was heard on: a camera the script moves every tick is
+    /// drawn between them, as other entities are (dev team issue #279).
+    cam_track: VecDeque<CamSample>,
     pending: VecDeque<Input>,
     next_seq: u32,
     acc: f64,
@@ -225,6 +229,7 @@ impl ClientCore {
             error: DVec3::ZERO,
             prev_pos: DVec3::ZERO,
             shown: ShownCamera::default(),
+            cam_track: VecDeque::new(),
             pending: VecDeque::new(),
             next_seq: 1,
             acc: 0.0,
@@ -590,6 +595,7 @@ impl ClientCore {
         }
         if let Some(f) = &s.first_person {
             self.first_person = f.clone();
+            self.track_camera(s.tick);
         }
         if let Some(p) = &s.params {
             self.params = p.clone();
@@ -812,7 +818,16 @@ impl ClientCore {
     pub fn drawn_camera(&mut self, now: f64) -> DrawnCamera {
         let dt = self.shown.at.map_or(0.0, |t| (now - t).clamp(0.0, 0.25));
         self.shown.at = Some(now);
-        let cam = self.first_person.camera.clone();
+        let mut cam = self.first_person.camera.clone();
+        // A camera the script moves every tick: drawn between the places
+        // heard, and those moves are not eased one by one.
+        let tracked = cam.ease.is_none_or(|e| e <= 0.0).then(|| self.tracked_camera(now)).flatten();
+        let mut key = cam.clone();
+        if let Some((at, look_at)) = tracked {
+            cam.at = Some(at.to_array());
+            cam.look_at = look_at.map(|l| l.to_array());
+            (key.at, key.look_at) = (None, None);
+        }
         let seated = self.seat(now).zip(self.params.seat);
         let eye = seated.map_or_else(|| self.drawn_eye(), |((at, _), s)| at + DVec3::Y * s.eye);
         let mut pos = match cam.at {
@@ -846,9 +861,9 @@ impl ClientCore {
             tilt: cam.tilt,
         };
         // The game changed the camera: ease from what was shown.
-        if self.shown.view.as_ref() != Some(&cam) {
+        if self.shown.view.as_ref() != Some(&key) {
             let had = self.shown.view.is_some();
-            self.shown.view = Some(cam.clone());
+            self.shown.view = Some(key.clone());
             self.shown.from = had.then(|| self.shown.last.clone()).flatten();
             self.shown.t = 0.0;
         }
@@ -863,6 +878,72 @@ impl ClientCore {
         };
         self.shown.last = Some(out.clone());
         self.shake(out, now)
+    }
+
+    /// Remember where the game put the camera, heard on server tick `tick`.
+    fn track_camera(&mut self, tick: u64) {
+        let cam = &self.first_person.camera;
+        let Some(at) = cam.at else {
+            self.cam_track.clear();
+            return;
+        };
+        let look_at = cam.look_at.map(DVec3::from_array);
+        // A pause between moves (or a cut): start again from here.
+        if self
+            .cam_track
+            .back()
+            .is_some_and(|b| tick < b.tick || tick - b.tick > CAM_TRACK_GAP)
+        {
+            self.cam_track.clear();
+        }
+        if self.cam_track.back().is_some_and(|b| b.tick == tick) {
+            self.cam_track.pop_back();
+        }
+        self.cam_track.push_back(CamSample {
+            tick,
+            at: DVec3::from_array(at),
+            look_at,
+        });
+        while self.cam_track.len() > 16 {
+            self.cam_track.pop_front();
+        }
+    }
+
+    /// Where a camera the script keeps moving is drawn at `now`: between
+    /// the two places heard round the time other entities are drawn at
+    /// ([`INTERP_DELAY`] in the past), so it moves as smoothly as they do.
+    /// None: it is not moving (fewer than two places heard lately).
+    fn tracked_camera(&self, now: f64) -> Option<(DVec3, Option<DVec3>)> {
+        let clock = self.clock?;
+        let n = self.cam_track.len();
+        if n < 2 {
+            return None;
+        }
+        let t = now + clock - self.delay;
+        let tick_t = |s: &CamSample| s.tick as f64 * DT;
+        let newest = &self.cam_track[n - 1];
+        // Heard nothing new for a while: it stands where it was put.
+        if t - tick_t(newest) > CAM_TRACK_GAP as f64 * DT {
+            return None;
+        }
+        for i in (1..n).rev() {
+            let (a, b) = (&self.cam_track[i - 1], &self.cam_track[i]);
+            if tick_t(a) <= t && t <= tick_t(b) {
+                let span = tick_t(b) - tick_t(a);
+                let f = if span > 0.0 { (t - tick_t(a)) / span } else { 1.0 };
+                let look_at = match (a.look_at, b.look_at) {
+                    (Some(x), Some(y)) => Some(x.lerp(y, f)),
+                    (_, y) => y,
+                };
+                return Some((a.at.lerp(b.at, f), look_at));
+            }
+        }
+        let s = if t < tick_t(&self.cam_track[0]) {
+            &self.cam_track[0]
+        } else {
+            newest
+        };
+        Some((s.at, s.look_at))
     }
 
     /// The camera with the game's shakes (`game.shake`) on it.
@@ -1552,6 +1633,18 @@ impl DrawnCamera {
             tilt: lerp(self.tilt, to.tilt),
         }
     }
+}
+
+/// Ticks without a new camera place after which a script's camera counts
+/// as standing still (and a new place as a cut, not a move).
+const CAM_TRACK_GAP: u64 = 8;
+
+/// A place the game put the camera, heard on a server tick.
+#[derive(Clone, Copy, Debug)]
+struct CamSample {
+    tick: u64,
+    at: DVec3,
+    look_at: Option<DVec3>,
 }
 
 /// The window's camera between frames.

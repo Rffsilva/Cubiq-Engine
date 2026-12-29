@@ -442,6 +442,26 @@ pub struct CoreAccess<'a> {
     pub paused: &'a mut bool,
     /// Lets others in (see [`ServerCore::host`]).
     pub host: &'a mut Option<Box<dyn crate::host::Host>>,
+    /// See [`ServerCore::listing`].
+    pub listing: &'a mut Listing,
+    /// See [`ServerCore::game_id`].
+    pub game_id: &'a str,
+}
+
+impl CoreAccess<'_> {
+    /// See [`ServerCore::nearby`].
+    pub fn nearby(&mut self) -> Result<Vec<crate::lan::Nearby>, String> {
+        nearby_of(self.host, self.game_id)
+    }
+}
+
+fn nearby_of(host: &mut Option<Box<dyn crate::host::Host>>, game: &str) -> Result<Vec<crate::lan::Nearby>, String> {
+    let Some(h) = host.as_mut() else {
+        return Err("this game has no network".into());
+    };
+    let mut v = h.nearby()?;
+    v.retain(|n| n.game == game);
+    Ok(v)
 }
 
 /// Long jobs scripts are doing (`game.busy`): what each is and how far.
@@ -786,6 +806,26 @@ impl CoreAccess<'_> {
     }
 }
 
+/// Seconds after which a player's file is written again even if nothing in
+/// it changed, so it knows about when they were last here (`game.away`).
+const STAMP_EVERY: u64 = 60;
+
+/// How a hosted game shows on the local network (`game.host`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listing {
+    /// Others on the network see it (`game.nearby`); false: only those
+    /// given the address find it.
+    pub listed: bool,
+    /// What lists call it; None: the host player's name.
+    pub name: Option<String>,
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        Self { listed: true, name: None }
+    }
+}
+
 pub struct ServerCore {
     pub session: Session,
     pub sim: Sim,
@@ -796,6 +836,10 @@ pub struct ServerCore {
     pub log: Vec<LogLine>,
     /// Milliseconds the last tick took.
     pub tick_ms: f64,
+    /// Seconds every joining player was away (`game.away`), instead of what
+    /// their saved file says: play tests and replays set it so they play
+    /// the same every time. Negative: as a new player (nil).
+    pub away: Option<f64>,
     /// Ticks run, paused ones too (the game's tick stands still while
     /// paused): presses are counted and states sent by it.
     beats: u64,
@@ -824,6 +868,12 @@ pub struct ServerCore {
     /// Opens the game to others while it runs (`game.host`): set by the
     /// server that carries it. None: this game has no network.
     pub host: Option<Box<dyn crate::host::Host>>,
+    /// Whether and how a hosted game shows in others' lists of games on
+    /// the network (`game.host{listed, name}`).
+    pub listing: Listing,
+    /// Which game this is (the project's name): lists of games on the
+    /// network show only the same game.
+    pub game_id: String,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -928,6 +978,7 @@ impl ServerCore {
         } else {
             None
         };
+        let game_id = session.project_info().map(|p| p.name).unwrap_or_default();
         let level = session.entity_list().map_err(|e| e.to_string())?;
         let spawn = DVec3::from_array(session.world_info("").map_err(|e| e.to_string())?.spawn_point);
         let (tx, events) = crossbeam_channel::unbounded();
@@ -950,6 +1001,7 @@ impl ServerCore {
             rules: None,
             log,
             tick_ms: 0.0,
+            away: None,
             beats: 0,
             digging: true,
             light: Light::default(),
@@ -959,6 +1011,8 @@ impl ServerCore {
             flares: Default::default(),
             paused: false,
             host: None,
+            listing: Listing::default(),
+            game_id,
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
             breaking,
@@ -1086,6 +1140,60 @@ impl ServerCore {
         Some(a)
     }
 
+    /// Tell the local network about the game while it is hosted and
+    /// listed, and stop when it is not.
+    fn announce(&mut self) {
+        let Some(h) = self.host.as_ref() else { return };
+        let beacon = h.invite().filter(|_| self.listing.listed).map(|i| {
+            let host = self
+                .clients
+                .values()
+                .find(|c| c.at_home)
+                .or_else(|| self.clients.values().next())
+                .map_or_else(|| self.name.clone(), |c| c.name.clone());
+            crate::lan::Beacon {
+                cubiq: "cubiq".into(),
+                game: self.game_id.clone(),
+                name: self.listing.name.clone().unwrap_or_else(|| host.clone()),
+                host,
+                players: self.clients.len() as u32,
+                locked: !i.key.is_empty(),
+                version: VERSION,
+                port: i.port,
+            }
+        });
+        if let Some(h) = self.host.as_mut() {
+            h.announce(beacon);
+        }
+    }
+
+    /// Open games of this same game on the local network (`game.nearby`),
+    /// without this one. The first call starts looking: the list fills
+    /// within about a second.
+    pub fn nearby(&mut self) -> Result<Vec<crate::lan::Nearby>, String> {
+        nearby_of(&mut self.host, &self.game_id)
+    }
+
+    /// Going to another game did not work: the player on this computer's
+    /// scripts hear it (`join_failed`).
+    pub fn join_failed(&mut self, address: &str, why: &str) {
+        let Some(entity) = self
+            .clients
+            .values()
+            .find(|c| c.at_home)
+            .or_else(|| self.clients.values().next())
+            .map(|c| c.entity)
+        else {
+            return;
+        };
+        self.pending_events.push(SimEvent::JoinFailed {
+            entity,
+            address: address.into(),
+            trouble: crate::host::join_trouble(why).into(),
+            reason: why.into(),
+        });
+    }
+
     /// May somebody of this name join now?
     fn admit(&self, version: u32, name: &str, key_ok: bool) -> Result<(), String> {
         let refuse = |s: String| Err(s);
@@ -1126,6 +1234,11 @@ impl ServerCore {
         self.admit(version, name, key_ok)?;
         let (mut data, problem) = players::load(&self.dir, name);
         data.max_values = self.limits.saved_values;
+        // Tests and replays say how long the player was away, so they play
+        // the same every time (`play_start` `away`).
+        if let Some(a) = self.away {
+            data.away = (a >= 0.0).then_some(a);
+        }
         if let Some(p) = problem {
             log::error!("{p}");
             self.log.push(LogLine::Error(p));
@@ -1201,9 +1314,10 @@ impl ServerCore {
         let Some(c) = self.clients.remove(&id) else {
             return;
         };
-        if c.unsaved
-            && let Err(e) = players::save(&self.dir, &c.name, &c.data)
-        {
+        // Always written as they leave: the time they left is what
+        // `game.away` counts from when they come back.
+        let mut c = c;
+        if let Err(e) = players::save(&self.dir, &c.name, &mut c.data) {
             self.log.push(LogLine::Error(format!("saving {}: {e}", c.name)));
         }
         let events = self.sim.leave(c.player);
@@ -1542,9 +1656,13 @@ impl ServerCore {
     /// Write the data of every player whose data changed since it was
     /// last written.
     pub fn save_players(&mut self) {
+        let now = players::unix_now();
         for c in self.clients.values_mut() {
-            if c.unsaved {
-                match players::save(&self.dir, &c.name, &c.data) {
+            // Also unchanged data now and then, so a game that is closed
+            // without a goodbye still knows about when they were last here.
+            let stale = c.data.saved_at.is_none_or(|t| now.saturating_sub(t) >= STAMP_EVERY);
+            if c.unsaved || stale {
+                match players::save(&self.dir, &c.name, &mut c.data) {
                     Ok(()) => c.unsaved = false,
                     Err(e) => self.log.push(LogLine::Error(format!("saving {}: {e}", c.name))),
                 }
@@ -1728,6 +1846,8 @@ impl ServerCore {
             collapses: &mut self.collapses,
             paused: &mut self.paused,
             host: &mut self.host,
+            listing: &mut self.listing,
+            game_id: &self.game_id,
         };
         f(&mut acc)
     }
@@ -1736,6 +1856,9 @@ impl ServerCore {
     /// client's update.
     pub fn tick(&mut self) {
         self.beats += 1;
+        if self.beats % u64::from(voxel_sim::TICK_HZ) == 1 {
+            self.announce();
+        }
         if self.paused {
             return self.paused_tick();
         }

@@ -1212,6 +1212,22 @@ impl ScriptRules {
                     ..
                 } => self.on_projectile_hit(ac, *projectile, *owner, *target, *pos, *normal, *damage, *explode),
                 SimEvent::Track { .. } => {}
+                SimEvent::JoinFailed {
+                    entity,
+                    address,
+                    trouble,
+                    reason,
+                } => {
+                    for (s, f) in self.handlers("join_failed") {
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, trouble.as_str(), reason.as_str(), address.as_str()),
+                            "'join_failed'",
+                        );
+                    }
+                }
                 SimEvent::Chat { entity, text } => {
                     for (s, f) in self.handlers("chat") {
                         self.call(ac, &s, &f, (entity.0, text.as_str()), "'chat'");
@@ -1837,6 +1853,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "end_talk",
         scope.create_function(move |_, player: u32| Ok(ac.borrow_mut().end_talk(EntityId(player))))?,
+    )?;
+    set(
+        "away",
+        scope.create_function(move |_, player: u32| Ok(ac.borrow().player_data(EntityId(player)).and_then(|d| d.away)))?,
     )?;
     set(
         "data",

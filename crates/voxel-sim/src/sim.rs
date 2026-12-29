@@ -276,6 +276,15 @@ pub enum SimEvent {
         entity: EntityId,
         device: String,
     },
+    /// Going to another game did not work (`game.join`, the "Play together"
+    /// screen): `trouble` is the kind ([`voxel_net::host::join_trouble`]),
+    /// `reason` the words.
+    JoinFailed {
+        entity: EntityId,
+        address: String,
+        trouble: String,
+        reason: String,
+    },
     /// A projectile hit the voxels or an entity (or, for explosive ones,
     /// ran out of time) and is gone.
     ProjectileHit {

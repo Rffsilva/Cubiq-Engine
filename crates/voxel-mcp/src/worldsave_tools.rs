@@ -74,6 +74,14 @@ pub struct PlayEval {
     pub log: Vec<String>,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct PlayRestartArgs {
+    /// Seconds the players were away before coming back: what game.away
+    /// gives scripts when they join again. Default 0.
+    #[serde(default)]
+    pub away: Option<f64>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PlayReopened {
     pub world: String,
@@ -182,16 +190,16 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Close the running test game and open it again, as a player quitting and starting the game: everything the game saves is written first, then the same bots join a new game in the same folder. Players' saved data (game.set_data, items) is kept, and so are the world's changes when the world has save_world on (world_settings); everything else (where things are, timers, script variables) starts over. Use it to test that saving works: build or dig with play_step, play_restart, then check with play_observe, play_expect or play_state. Example: {}."
+        description = "Close the running test game and open it again, as a player quitting and starting the game: everything the game saves is written first, then the same bots join a new game in the same folder. Players' saved data (game.set_data, items) is kept, and so are the world's changes when the world has save_world on (world_settings); everything else (where things are, timers, script variables) starts over. Use it to test that saving works: build or dig with play_step, play_restart, then check with play_observe, play_expect or play_state. `away`: seconds the players were away before coming back (game.away in scripts; default 0), to test a game's \"while you were gone\" rewards. Example: {} or {\"away\": 3600}."
     )]
-    async fn play_restart(&self) -> Result<Json<PlayReopened>, ToolError> {
+    async fn play_restart(&self, Parameters(a): Parameters<PlayRestartArgs>) -> Result<Json<PlayReopened>, ToolError> {
         let slot = self.play_slot().clone();
         let r: ApiResult<PlayReopened> = tokio::task::spawn_blocking(move || {
             let mut g = slot.lock().unwrap();
             let old = g
                 .take()
                 .ok_or_else(|| ApiError::precondition("no game is running").with_hint("call play_start first"))?;
-            let s = old.reopen()?;
+            let s = old.reopen(a.away)?;
             let out = PlayReopened {
                 world: s.world.clone(),
                 tick: s.tick(),

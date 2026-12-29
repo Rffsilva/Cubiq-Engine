@@ -2688,6 +2688,10 @@ after every larger change.
   as a player quitting and coming back: what the game saves (players'
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
+- `game.away(player)` tells scripts how long a returning player was
+  gone (nil: new). Test it with `play_restart {"away": 10800}` (three
+  hours; default 0) or `play_start {"away": 10800}` (every bot joins as a
+  returning player).
 
 - Many models: a world may place thousands. Only those in use (land being
   built near a player, a picture, a collision) are unpacked, up to 128 MB
@@ -2736,14 +2740,22 @@ after every larger change.
 ## Playing with friends
 
 Players need only the game (`cubiq play` or a packaged app), not the
-editor. Every way in uses an address and a key.
+editor. Every way in uses an address, and a key unless the host chose
+none.
 
 - **From the game's own menu** (best for players): a button that calls
   `game.play_together(p)` opens a ready-made screen to host, or to type a
   friend's address and key. Leave it out for a game made for one player.
+  The screen lists the games on the same network: one click joins.
   For a menu all your own: `game.host()` returns `{address, port, key}` to
-  show, `game.join(p, address, key)` sends a player to another game and
-  `game.leave(p)` brings them home (`script_reference` has the details).
+  show (`game.host{key = ""}`: no key; `listed = false`: not in others'
+  lists; `name`), `game.nearby()` lists hosted games of the same game on
+  the network (`{name, host, players, locked, same_version, address}`;
+  call it every second or two while the menu shows), `game.join(p,
+  address, key, {name = "Ana"})` sends a player to another game,
+  `"join_failed"` (player, trouble, reason, address) says why that did
+  not work, and `game.leave(p)` brings them home (`script_reference` has
+  the details).
   ```lua
   game.on("ui_click", function(p, button)
       if button == "friends" then game.play_together(p) end
@@ -2763,9 +2775,14 @@ editor. Every way in uses an address and a key.
 - On one network the address shown works as it is. Over the internet,
   friends use the host's public address and the host's router must forward
   the UDP port; there is no relay that does this for them.
+- Hosted games announce themselves on UDP port 7799 by broadcast, which
+  reaches the same Wi-Fi or cable, not the internet; a firewall may ask
+  the player once to allow it.
 - In test games (`play_start`) `game.host()` gives a practice invite that
   nobody can join with, and the log says when a player would go to another
-  game, so menus can be tested. To try the real thing on one machine, run
+  game, so menus can be tested. `play_start` `nearby` (a list of `{name,
+  host, players, locked, version, address}`) is what `game.nearby()` finds
+  there, to test a game's own list. To try the real thing on one machine, run
   `cubiq serve` and `cubiq play --join 127.0.0.1:7800 --key KEY`; `--replay`
   steps can click and `"type"` into the screen.
 

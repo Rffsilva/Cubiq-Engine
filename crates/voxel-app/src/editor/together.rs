@@ -15,6 +15,7 @@ use voxel_egui::egui::{self, Color32};
 use voxel_net::client::GameClient;
 use voxel_net::fetch::Progress;
 use voxel_net::host::{Invite, Together, read_address};
+use voxel_net::lan::Nearby;
 
 /// Longest wait for a friend's world while nothing of it arrives.
 pub const PATIENCE: Duration = Duration::from_secs(120);
@@ -25,13 +26,19 @@ const NOTICE_SECS: f64 = 8.0;
 /// What the screen asks the program to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
-    /// Let others into the running game.
-    Host,
+    /// Let others into the running game, with this key ("": anyone may
+    /// join).
+    Host {
+        key: String,
+    },
     StopHosting,
     /// Go to another game.
     Join {
         address: String,
         key: String,
+        /// The name to join with (`game.join` `{name}`); None: the one on
+        /// the screen.
+        name: Option<String>,
     },
     /// Back to the player's own game.
     Leave,
@@ -46,6 +53,12 @@ pub struct TogetherUi {
     pub name: String,
     pub address: String,
     pub key: String,
+    /// The key others need, typed before hosting ("": none).
+    pub host_key: String,
+    /// Games of the same game on this network, looked at now and then.
+    pub nearby: Vec<Nearby>,
+    /// When the list was last looked at (seconds since start).
+    pub looked: f64,
     /// How others join this game, while they can.
     pub invite: Option<Invite>,
     /// On the way to another game.
@@ -117,8 +130,12 @@ impl TogetherUi {
 
     fn host_part(&mut self, ui: &mut egui::Ui, w: &Together, ask: &mut Option<Ask>) {
         let Some(i) = &self.invite else {
+            ui.label(w.word("password"));
+            ui.add(egui::TextEdit::singleline(&mut self.host_key).desired_width(260.0));
             if ui.button(w.word("host")).clicked() {
-                *ask = Some(Ask::Host);
+                *ask = Some(Ask::Host {
+                    key: self.host_key.trim().to_string(),
+                });
             }
             return;
         };
@@ -127,9 +144,11 @@ impl TogetherUi {
             ui.label(w.word("address"));
             ui.monospace(&i.address);
             ui.end_row();
-            ui.label(w.word("key"));
-            ui.monospace(&i.key);
-            ui.end_row();
+            if !i.key.is_empty() {
+                ui.label(w.word("key"));
+                ui.monospace(&i.key);
+                ui.end_row();
+            }
         });
         ui.weak(w.word("network"));
         ui.horizontal(|ui| {
@@ -144,6 +163,43 @@ impl TogetherUi {
 
     fn join_part(&mut self, ui: &mut egui::Ui, w: &Together, ask: &mut Option<Ask>) {
         ui.strong(w.word("join_title"));
+        // Games on this network: one click joins, after the key when one
+        // is needed.
+        ui.label(w.word("nearby"));
+        if self.nearby.is_empty() {
+            ui.weak(w.word("nobody"));
+        }
+        let mut picked = None;
+        for n in &self.nearby {
+            ui.horizontal(|ui| {
+                let mut line = format!("{}  ({} {})", n.name, n.players, w.word("players"));
+                if n.locked {
+                    line += &format!(", {}", w.word("locked"));
+                }
+                let same = n.version == voxel_net::VERSION;
+                if !same {
+                    line += &format!(", {}", w.word("other_version"));
+                }
+                ui.label(line);
+                let can = same && !self.joining && !self.name.trim().is_empty();
+                if ui.add_enabled(can, egui::Button::new(w.word("join"))).clicked() {
+                    picked = Some(n.clone());
+                }
+            });
+        }
+        if let Some(n) = picked {
+            self.address = n.address.clone();
+            if n.locked && self.key.trim().is_empty() {
+                self.problem = Some((format!("{}: {}", n.name, w.word("locked")), 0.0));
+            } else {
+                self.problem = None;
+                *ask = Some(Ask::Join {
+                    address: n.address,
+                    key: if n.locked { self.key.trim().to_string() } else { String::new() },
+                    name: None,
+                });
+            }
+        }
         egui::Grid::new("join").num_columns(2).show(ui, |ui| {
             for (word, value) in [("name", &mut self.name), ("address", &mut self.address), ("key", &mut self.key)] {
                 ui.label(w.word(word));
@@ -166,6 +222,7 @@ impl TogetherUi {
             *ask = Some(Ask::Join {
                 address: read_address(&self.address).0,
                 key: self.key.trim().to_string(),
+                name: None,
             });
         }
     }

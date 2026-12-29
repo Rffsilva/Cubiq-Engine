@@ -227,7 +227,7 @@ pub fn ai_play(
     let (server, thread) = VoxelServer::new(opts);
     let bots = if bots.is_empty() { vec!["ai".to_string()] } else { bots };
     let first = bots[0].clone();
-    let mut game = rt.block_on(server.start_play(world, bots)).map_err(|e| e.to_string())?;
+    let mut game = rt.block_on(server.start_play(world, bots, None)).map_err(|e| e.to_string())?;
     let json = look.format == ObserveFormat::Json;
     let write = |out: &mut dyn std::io::Write, obs: &play::observe::Observation| -> Result<(), String> {
         let r = if json {
