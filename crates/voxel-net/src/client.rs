@@ -100,6 +100,9 @@ pub struct ClientCore {
     cam_track: VecDeque<CamSample>,
     pending: VecDeque<Input>,
     next_seq: u32,
+    /// Time the server already went on for, without this client's inputs
+    /// (see `arrived`): left out of the next updates.
+    used_time: f64,
     acc: f64,
     world: Option<SimWorld>,
     events: Receiver<Event>,
@@ -232,6 +235,7 @@ impl ClientCore {
             cam_track: VecDeque::new(),
             pending: VecDeque::new(),
             next_seq: 1,
+            used_time: 0.0,
             acc: 0.0,
             world: None,
             events,
@@ -637,9 +641,18 @@ impl ClientCore {
     /// for drawing.
     fn arrived(&mut self, tick: u64, you: Option<(u32, CharacterState)>, now: f64) {
         self.refresh_world();
+        let mut went_on = false;
         if let Some((ack, _)) = you {
             while self.pending.front().is_some_and(|i| i.seq <= ack) {
                 self.pending.pop_front();
+            }
+            // The server went on without inputs this client had not made
+            // yet (its window stood still): those numbers, and the time
+            // they stand for, are used up.
+            if ack >= self.next_seq {
+                self.used_time += f64::from(ack + 1 - self.next_seq) * DT;
+                self.next_seq = ack + 1;
+                went_on = true;
             }
         }
         if let (Some((ack, you)), Some(w)) = (you, self.world.as_mut())
@@ -657,9 +670,13 @@ impl ClientCore {
             // has no tick before.
             self.prev_pos = if self.placed { self.prev_pos - diff } else { st.pos() };
             // The first state places the character: not a correction. Nor
-            // is it one when what the player sits on carries it along:
-            // the seat is drawn, not the prediction.
-            if d > 1e-6 && self.placed {
+            // is it one when what the player sits on carries it along (the
+            // seat is drawn, not the prediction), or when the server went
+            // on for this client while its window stood still: that is
+            // where it is now.
+            if went_on {
+                self.prev_pos = self.predicted.pos();
+            } else if d > 1e-6 && self.placed {
                 if self.params.seat.is_none() {
                     self.stats.corrections += 1;
                     self.stats.last_correction_m = d;
@@ -716,7 +733,9 @@ impl ClientCore {
         if !self.ready {
             return;
         }
-        self.acc = (self.acc + dt).min(0.25);
+        let used = self.used_time.min(dt);
+        self.used_time -= used;
+        self.acc = (self.acc + dt - used).min(0.25);
         // Paused by the game: inputs still go out (the server answers
         // them) but nobody walks, and the server's place stands.
         let paused = self.first_person.paused;

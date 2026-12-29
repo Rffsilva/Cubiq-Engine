@@ -695,7 +695,10 @@ player's first active quest and its step) for a line on the HUD.
   `"glide"` (falls at most `sink` m/s, default 2, and steers). `tether =
   {point = {x, y, z}, length = 6}` holds the chest within `length` of a
   point: a rope or grappling hook that swings. Each call replaces the
-  last; `game.set_motion(id, nil)` ends it. Example, a grapple:
+  last; `game.set_motion(id, nil)` ends it. Flying fast stays smooth on
+  a slow network too: when a player's input comes late, the ticks run
+  meanwhile (on their last input, up to 6) stand in for it, so their
+  own window is not put back. Example, a grapple:
   `game.set_motion(p, {tether = {point = hit, length = 8}, drag = 0.1})`.
 - `game.motion(id)`: how it moves now: `velocity` ({x, y, z} m/s),
   `speed`, `ground_speed`, `on_ground`, `touching_wall` (moving into a
