@@ -821,8 +821,9 @@ impl VoxelServer {
                     && let Some(bot) = &bot
                 {
                     let eye = glam::DVec3::from_array(camera.position);
-                    let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
+                    let (hand, arms) = p.hand_scene(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
                     std::sync::Arc::make_mut(&mut world.objects).extend(hand);
+                    std::sync::Arc::make_mut(&mut world.people).extend(arms);
                 }
                 let own_eyes = me.is_some() && !p.camera_outside(me);
                 p.put_flares(&mut world, &camera, (w, h), me, own_eyes, back);

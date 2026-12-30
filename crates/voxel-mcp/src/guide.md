@@ -128,6 +128,15 @@ over between calls, so use a saved play test (`play_test_run`) or
   appear; the ready-made example now uses 2.5. `world_open` and
   `world_create` add a `warning:` note naming biomes that are missing or
   under 2% of the land.
+- **First person, two ways.** Quick: `game.hold` puts one thing in front of
+  the eyes, `game.swing(p, "slash")` (or `swing = "slash"` in `game.hold`)
+  chooses how it moves, and `rig = "fp_arms"` holds a figure of your own
+  there. Better for a game with weapons and skills:
+  `game.set_camera({body = true}, p)` shows the character's own body from
+  its eyes, so every clip, weapon (`game.attach`) and effect made for third
+  person works in first person too; tune `back`, `arms` and `follow` with
+  `play_view` through a bot, and give a clip that hides the view a second
+  version named `<clip>_first`.
 - `game.hold(p, model, nil, {scale, offset, turn})` sizes and places
   each held item; `play_view` through that bot's eyes draws it (or the
   bare arm) just as the game window does, swinging after a primary

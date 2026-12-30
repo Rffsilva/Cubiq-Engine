@@ -10,9 +10,9 @@ use glam::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_anim::Rig;
-use voxel_api::flare_run::{Alone, Body, Cue, Flares, Target, moments, put};
+use voxel_api::flare_run::{Alone, Body, Cue, Eyes, Flares, Target, moments, put};
 use voxel_api::render::{CameraPose, WorldRef};
-use voxel_api::session::figures::playing;
+use voxel_api::session::figures::{Own, playing};
 use voxel_net::core::EFFECT_RADIUS;
 use voxel_sim::{DT, Entity, EntityId};
 
@@ -213,8 +213,12 @@ impl PlaySession {
                 let t = now - DT * (1.0 - f);
                 let turn = (here.1 - was.1 + 180.0).rem_euclid(360.0) - 180.0;
                 let (feet, yaw) = (was.0.lerp(here.0, f), was.1 + turn * f);
-                let body = self.body_at(e, rig.as_deref(), feet, yaw, t, &mut w.sizes);
+                let body = self.body_at(e, rig.as_deref(), None, feet, yaw, t, &mut w.sizes);
                 w.run.track(id, t, body);
+                if let (Some(own), Some(rig)) = (self.inside(id), &rig) {
+                    let body = self.body_at(e, Some(rig), Some(own), feet, yaw, t, &mut w.sizes);
+                    w.run.track_inside(id, t, body);
+                }
             }
             if let Some(rig) = &rig
                 && w.run.dressed(id)
@@ -260,7 +264,18 @@ impl PlaySession {
         self.flares = w;
     }
 
-    fn body_at(&self, e: &Entity, rig: Option<&Rig>, feet: DVec3, yaw: f64, t: f64, sizes: &mut HashMap<String, Option<DVec3>>) -> Body {
+    /// Where its parts are; `own`: as it sees itself.
+    #[allow(clippy::too_many_arguments)]
+    fn body_at(
+        &self,
+        e: &Entity,
+        rig: Option<&Rig>,
+        own: Option<Own<'_>>,
+        feet: DVec3,
+        yaw: f64,
+        t: f64,
+        sizes: &mut HashMap<String, Option<DVec3>>,
+    ) -> Body {
         let scale = e.scale.unwrap_or(1.0);
         let session = &self.core.session;
         let mut size = |m: &str| {
@@ -269,8 +284,13 @@ impl PlaySession {
         };
         match rig {
             Some(rig) => {
+                let first = own.map(|o| o.body.rig(rig));
+                let rig = first.as_ref().unwrap_or(rig);
                 let auto = voxel_anim::pick_clip(rig, self.motion_of(e));
                 let mut local = rig.pose_with(auto, e.anim.as_ref().map(playing), e.drawn.as_ref().map_or(t, |d| d.moment(t)));
+                if let Some(o) = own {
+                    o.pose(rig, &mut local, scale);
+                }
                 if e.acting.is_some() || e.drawn.is_some() {
                     use voxel_api::session::act::{Cast, SimCast, act};
                     // Effects do not look for the ground under each foot.
@@ -347,7 +367,21 @@ impl PlaySession {
         let sees = |c: &Cue| c.player.is_none_or(|p| me.is_none_or(|m| m == p));
         let run = &mut self.flares.run;
         let f = match me.filter(|_| eyes) {
-            Some(m) => run.look_through(m, now, &view, sees),
+            Some(m) => {
+                let session = &self.core.session;
+                let bot = self.bots.iter().find(|b| b.client.entity == m);
+                let first = bot.map(|b| &b.client.first_person);
+                if first.is_some_and(|f| f.camera.own_body().is_some()) {
+                    run.look_through(m, now, &view, Eyes::Body, sees)
+                } else {
+                    let basis = (view.forward.as_dvec3(), view.right.as_dvec3(), view.up.as_dvec3());
+                    let hand = |t: f64| match bot.and_then(|b| Some((b, b.client.first_person.hand.as_ref()?))) {
+                        Some((b, h)) => session.hand_spots(&h.held(), b.arm.motion(h, t), view.eye, basis, t),
+                        None => Vec::new(),
+                    };
+                    run.look_through(m, now, &view, Eyes::Hand(&hand), sees)
+                }
+            }
             None => run.look_if(now, &view, sees),
         };
         put(world, f);

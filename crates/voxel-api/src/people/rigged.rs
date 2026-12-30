@@ -460,6 +460,21 @@ impl Rigged {
                 }
             }
         }
+        // Parts left out (the head, in first person) shrink to nothing.
+        for (i, _) in local.1.iter().flat_map(|w| &w.sizes).filter(|s| s.1.max_element() < 0.01) {
+            let Some(first) = rig.parts.get(*i).and_then(|p| f.find(&p.name)) else {
+                continue;
+            };
+            let at = out.joints[first].transform_point3(f.joints[first].bound);
+            let small = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(1e-3)) * Mat4::from_translation(-at);
+            let mut goes = vec![false; f.joints.len()];
+            for i in first..f.joints.len() {
+                goes[i] = i == first || f.joints[i].parent.is_some_and(|u| goes[u]);
+                if goes[i] {
+                    out.joints[i] = small * out.joints[i];
+                }
+            }
+        }
         out
     }
 }

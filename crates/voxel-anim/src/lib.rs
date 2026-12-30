@@ -20,6 +20,7 @@ pub mod builtin;
 pub mod figure;
 pub mod human;
 pub mod kata;
+pub mod own;
 pub use builtin::{LOOKS, PLAYER_RIG, builtin_models, builtin_rig, builtin_rig_names, is_builtin};
 
 /// A rig: parts and clips. Saved as `assets/rigs/<name>.toml`.
@@ -478,7 +479,8 @@ impl Rig {
         Ok(out)
     }
 
-    fn names(&self) -> String {
+    /// Its parts, for messages.
+    pub fn names(&self) -> String {
         let names: Vec<&str> = self.parts.iter().map(|p| p.name.as_str()).collect();
         names.join(", ")
     }
@@ -878,6 +880,14 @@ impl Rig {
             return Vec::new();
         };
         self.clips.get(p.clip).map_or_else(Vec::new, |c| c.active(p.pace.at(t)))
+    }
+
+    /// Lay a clip over part of `pose` ([`Playing::over`]) as it is at `t`.
+    pub fn lay_over(&self, pose: &mut LocalPose, playing: &Playing, t: f64) {
+        if let Some(l) = Layer::of(playing) {
+            let w = l.weight(t);
+            l.put(self, pose, t, |_| w);
+        }
     }
 
     /// The pose at game time `t` with no history: what a script `playing`
