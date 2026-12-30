@@ -122,7 +122,7 @@ pub struct ExpectReport {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlayViewArgs {
-    /// See through this bot's eyes (its own figure is left out).
+    /// See through this bot's eyes (its own figure is left out unless the game shows it: game.set_camera body).
     #[serde(default)]
     pub bot: Option<String>,
     /// Or look from this camera instead (every figure drawn).

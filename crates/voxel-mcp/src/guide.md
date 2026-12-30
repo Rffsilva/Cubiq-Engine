@@ -136,7 +136,13 @@ over between calls, so use a saved play test (`play_test_run`) or
   its eyes, so every clip, weapon (`game.attach`) and effect made for third
   person works in first person too; tune `back`, `arms` and `follow` with
   `play_view` through a bot, and give a clip that hides the view a second
-  version named `<clip>_first`.
+  version named `<clip>_first`. Write those clips in Kata (`motion_write`),
+  as for third person. To stay in view, keep the hand 1.3 to 1.6 m high
+  and at least 0.5 m in front (`hand_r at=0.58,1.36,0.24` for a guard),
+  hold the weapon with `hold sword hand_r ... blade`, point it with
+  `sword to=`, and play it over the upper body
+  (`game.play(p, "slash", {over = "belly", once = true})`) so the legs
+  keep walking.
 - `game.hold(p, model, nil, {scale, offset, turn})` sizes and places
   each held item; `play_view` through that bot's eyes draws it (or the
   bare arm) just as the game window does, swinging after a primary

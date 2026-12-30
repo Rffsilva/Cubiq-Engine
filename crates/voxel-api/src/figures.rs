@@ -88,17 +88,24 @@ pub fn shown_on(own: &OwnBody, rig: &Rig, attached: &[Attachment]) -> Vec<Attach
 /// An entity's clip in seconds of game time.
 pub fn playing(a: &voxel_sim::entity::Anim) -> Playing<'_> {
     let s = |tick: u64| tick as f64 * voxel_sim::DT;
+    let pace = |a: &voxel_sim::entity::Anim| Pace {
+        since: s(a.since()),
+        at: a.at.unwrap_or(0.0),
+        speed: a.speed(),
+    };
     Playing {
         clip: &a.clip,
         start: s(a.start),
         over: a.over.as_deref(),
         fade: a.fade,
-        pace: Pace {
-            since: s(a.since()),
-            at: a.at.unwrap_or(0.0),
-            speed: a.speed(),
-        },
+        pace: pace(a),
         end: a.end,
+        before: a.before.as_deref().map(|b| voxel_anim::Before {
+            clip: &b.clip,
+            over: b.over.as_deref().unwrap_or("*"),
+            fade: b.fade,
+            pace: pace(b),
+        }),
     }
 }
 
@@ -379,7 +386,13 @@ impl Session {
 
     /// A figure in a pose with what it carries, `place` from its space
     /// (feet at the origin, facing +x) to the world.
-    pub(crate) fn posed_scene(&self, rig: &Rig, local: &LocalPose, attached: &[Attachment], place: DAffine3) -> (Vec<SceneObject>, Vec<ScenePerson>) {
+    pub(crate) fn posed_scene(
+        &self,
+        rig: &Rig,
+        local: &LocalPose,
+        attached: &[Attachment],
+        place: DAffine3,
+    ) -> (Vec<SceneObject>, Vec<ScenePerson>) {
         let (mut out, mut people) = self.carried(rig, local, DVec3::ZERO, attached);
         match self.rig_person(rig) {
             Ok(Some(body)) => people.push(body.posed(rig, local, DAffine3::IDENTITY, attached.iter().map(|a| a.part.as_str()))),

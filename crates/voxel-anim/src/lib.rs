@@ -689,6 +689,19 @@ pub struct Playing<'a> {
     pub pace: Pace,
     /// The second of the clip it ends at by itself.
     pub end: Option<f64>,
+    /// The clip over part of the body it replaced.
+    pub before: Option<Before<'a>>,
+}
+
+/// A clip over part of the body that another one replaced while it showed.
+/// It stays under that one until that one is all there, so what is below
+/// both never shows in between.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Before<'a> {
+    pub clip: &'a str,
+    pub over: &'a str,
+    pub fade: Option<f64>,
+    pub pace: Pace,
 }
 
 impl<'a> Playing<'a> {
@@ -700,6 +713,7 @@ impl<'a> Playing<'a> {
             fade: None,
             pace: Pace::from(start),
             end: None,
+            before: None,
         }
     }
 }
@@ -900,6 +914,21 @@ impl Rig {
             return self.pose_at(Some((p.clip, 0.0)), p.pace.at(t));
         };
         let mut pose = self.pose_at(auto.map(|c| (c, 0.0)), t);
+        if let Some(b) = &p.before {
+            let old = Layer {
+                run: Run::new(b.clip, 0.0, b.pace),
+                over: b.over.into(),
+                fade: b.fade.unwrap_or(OVER_S).max(0.0),
+                end: None,
+            };
+            let own = if old.fade > 1e-6 {
+                (1.0 - (t - p.start) / old.fade).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (on, left) = (l.covers(self), l.left(t));
+            old.put(self, &mut pose, t, |i| if on[i] { own.max(left) } else { own });
+        }
         let w = l.weight(t);
         l.put(self, &mut pose, t, |_| w);
         pose
@@ -1342,6 +1371,7 @@ mod tests {
             end: None,
             over: Some(over),
             fade: Some(fade),
+            before: None,
         };
         let lean = |a: &mut Animator, part: usize, t: f64| to_euler(a.local_pose(&rig, t).0[part].0)[2];
         let mut a = Animator::default();
@@ -1357,6 +1387,19 @@ mod tests {
             last = x;
         }
         assert!((last - 20.0).abs() < 1e-6 && a.going.is_empty());
+        // The same without a history, as in a picture.
+        let old = clip("a", 0.0, "belly", 0.05);
+        let new = Playing {
+            before: Some(Before {
+                clip: "a",
+                over: "belly",
+                fade: old.fade,
+                pace: old.pace,
+            }),
+            ..clip("b", 1.0, "belly", 0.2)
+        };
+        let lean_at = |t: f64| to_euler(rig.pose_with(Some("idle"), Some(new), t).0[1].0)[2];
+        assert!(lean_at(1.0).abs() < 1e-6 && (lean_at(1.1) - 10.0).abs() < 0.1 && (lean_at(1.3) - 20.0).abs() < 1e-6);
         // Three quick ones: nothing jumps.
         for (n, t) in [("a", 2.0), ("b", 2.1), ("a", 2.15)] {
             let before = lean(&mut a, 1, t);

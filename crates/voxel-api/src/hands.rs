@@ -147,7 +147,10 @@ impl Swing {
             && !KINDS.iter().any(|n| n.0 == k)
         {
             let all: Vec<&str> = KINDS.iter().map(|k| k.0).collect();
-            return Err(format!("there is no kind '{k}' (kinds: {}; or give keys of your own)", all.join(", ")));
+            return Err(format!(
+                "there is no kind '{k}' (kinds: {}; or give keys of your own)",
+                all.join(", ")
+            ));
         }
         if self.keys.len() > 32 {
             return Err("at most 32 keys".into());
@@ -155,7 +158,7 @@ impl Swing {
         if self.keys.iter().any(|k| !(k.t > 0.0 && k.t < 1.0)) || self.keys.windows(2).any(|w| w[0].t >= w[1].t) {
             return Err("the t of each key is a share of the swing: more than 0, less than 1, and later than the one before".into());
         }
-        if self.keys.iter().flat_map(|k| k.offset).any(|v| !(v.abs() <= 3.0)) {
+        if self.keys.iter().flat_map(|k| k.offset).any(|v| v.is_nan() || v.abs() > 3.0) {
             return Err("offsets are at most 3 metres".into());
         }
         Ok(())
@@ -562,6 +565,7 @@ impl HandRig {
                     speed: c.length / how.seconds,
                 },
                 end: Some(c.length),
+                before: None,
             };
             rig.lay_over(&mut local, &over, since);
         }
@@ -625,7 +629,15 @@ impl Session {
     /// The arm, the held thing or the rig in the hand in front of a camera
     /// at `eye` (yaw and pitch in degrees), as first person draws it.
     /// Empty when what is held cannot be loaded. `t`: game time, seconds.
-    pub fn hand_scene(&self, held: &Held<'_>, m: HandMotion<'_>, eye: DVec3, yaw: f64, pitch: f64, t: f64) -> (Vec<SceneObject>, Vec<ScenePerson>) {
+    pub fn hand_scene(
+        &self,
+        held: &Held<'_>,
+        m: HandMotion<'_>,
+        eye: DVec3,
+        yaw: f64,
+        pitch: f64,
+        t: f64,
+    ) -> (Vec<SceneObject>, Vec<ScenePerson>) {
         if let Some(r) = held.rig {
             let Ok(rig) = self.rig_shared(r) else { return Default::default() };
             let h = HandRig::new(rig, held, m, eye, camera_basis(yaw, pitch), t);
@@ -703,7 +715,10 @@ mod tests {
             how.check().unwrap();
             for t in [0.0, 0.8] {
                 let p = sword(Some(&how), Some(t));
-                assert!(p.at.distance(rest.at) < 1e-6 && p.pose.angle_between(rest.pose) < 1e-6, "{kind} {t}");
+                assert!(
+                    p.at.distance(rest.at) < 1e-6 && p.pose.angle_between(rest.pose) < 1e-6,
+                    "{kind} {t}"
+                );
             }
             // It stays in one piece and never jumps.
             let mut last = rest;

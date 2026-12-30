@@ -426,7 +426,9 @@ impl Body {
     /// them: `seen` says where the hand it draws is, what it holds and the
     /// parts of a rig in front of the eyes ([`crate::hands`]).
     pub fn seen_in_hand(&mut self, seen: Vec<PartSpot>) {
-        let Some(hand) = seen.iter().find(|p| p.name == crate::hands::HAND).cloned() else { return };
+        let Some(hand) = seen.iter().find(|p| p.name == crate::hands::HAND).cloned() else {
+            return;
+        };
         let held = seen.iter().find(|p| p.on.is_some()).cloned();
         let right = |n: &str| ["hand", "arm", "elbow", "wrist"].iter().any(|h| n.contains(h)) && !n.ends_with("_l");
         for p in &mut self.parts {

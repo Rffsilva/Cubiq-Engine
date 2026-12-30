@@ -112,8 +112,7 @@ impl HandState {
             let rig = rig.and_then(|r| self.posed(r.clone(), eye, basis, now));
             return rig.map_or_else(Vec::new, |r| r.spots(size));
         }
-        shared::place(&hand.held(), self.motion(now), size)
-            .map_or_else(Vec::new, |p| shared::spots(&p, hand.model.as_deref(), eye, basis))
+        shared::place(&hand.held(), self.motion(now), size).map_or_else(Vec::new, |p| shared::spots(&p, hand.model.as_deref(), eye, basis))
     }
 
     /// The arm or the held thing, for a camera at `eye` with this basis.

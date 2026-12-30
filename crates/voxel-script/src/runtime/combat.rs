@@ -1152,7 +1152,10 @@ fn how_swung(call: &str, v: Value, rig: Option<&voxel_anim::Rig>) -> mlua::Resul
     Ok(Some(s))
 }
 
-fn how_held(call: &str, how: Option<Table>) -> mlua::Result<(Option<f64>, Option<[f64; 3]>, Option<[f64; 3]>)> {
+/// Scale, offset and turn of a held thing.
+type HowHeld = (Option<f64>, Option<[f64; 3]>, Option<[f64; 3]>);
+
+fn how_held(call: &str, how: Option<Table>) -> mlua::Result<HowHeld> {
     let (mut scale, mut offset, mut turn) = (None, None, None);
     if let Some(t) = how {
         for pair in t.pairs::<String, Value>() {
@@ -1178,7 +1181,10 @@ fn how_held(call: &str, how: Option<Table>) -> mlua::Result<(Option<f64>, Option
                 }
                 "turn" => turn = Some(vec3(&v, &format!("{call}: turn"))?.to_array()),
                 _ => {
-                    return Err(rt_err(format!("{call}: unknown option '{k}' (options: scale, offset, turn{})", if call == HOLD { ", swing, rig, clip, part" } else { "" })));
+                    return Err(rt_err(format!(
+                        "{call}: unknown option '{k}' (options: scale, offset, turn{})",
+                        if call == HOLD { ", swing, rig, clip, part" } else { "" }
+                    )));
                 }
             }
         }

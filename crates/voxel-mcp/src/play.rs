@@ -1015,7 +1015,11 @@ impl ArmState {
             swing: self.swing.since.map(|s| t - s).filter(|s| *s >= 0.0),
             how: self.swing.how.as_ref(),
             // A hand given before the bot's first step is long in view.
-            shown: if self.shown.as_ref() == Some(h) { (t - self.since as f64 * voxel_sim::DT).max(0.0) } else { 10.0 },
+            shown: if self.shown.as_ref() == Some(h) {
+                (t - self.since as f64 * voxel_sim::DT).max(0.0)
+            } else {
+                10.0
+            },
             ..voxel_api::hands::HandMotion::REST
         }
     }
@@ -2680,7 +2684,9 @@ impl PlaySession {
         yaw: f64,
         pitch: f64,
     ) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
-        let Ok(i) = self.bot_index(bot, "bot") else { return Default::default() };
+        let Ok(i) = self.bot_index(bot, "bot") else {
+            return Default::default();
+        };
         let b = &self.bots[i];
         let view = &b.client.first_person;
         // Its own body carries what it carries.

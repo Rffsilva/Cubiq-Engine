@@ -1307,7 +1307,7 @@ play`), and everything a block game needs:
   clips; `game.hold` is not drawn. Clips over the upper body
   (`game.play(p, "slash", {over = "torso", once = true})`) bring the hands
   into view. `body` can be a table: `back` (metres the neck stands behind
-  the camera, 0.3), `side` (to the right, 0), `up` (0), `arms` (metres
+  the camera, 0.2), `side` (to the right, 0), `up` (0), `arms` (metres
   the arms are set ahead at the shoulders, 0.1), `follow` (degrees the
   arms turn up and down with the view at most, 70; hanging arms stay),
   `lean` (how much of a clip's lean the trunk keeps, 0 to 1, default 0, so

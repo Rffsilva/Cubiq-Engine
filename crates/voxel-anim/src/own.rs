@@ -50,7 +50,7 @@ pub struct OwnBody {
 impl Default for OwnBody {
     fn default() -> Self {
         Self {
-            back: 0.3,
+            back: 0.2,
             side: 0.0,
             up: 0.0,
             arms: 0.1,
@@ -187,11 +187,7 @@ impl OwnBody {
             .find_map(|n| rig.part_index(n))
             .or(chest)
             .map_or(DVec3::Y * (eye - UNDER), |i| f.joint[i]);
-        let step = DVec3::new(
-            -self.back - neck.x,
-            self.up + (eye - UNDER - neck.y).min(0.0),
-            self.side - neck.z,
-        );
+        let step = DVec3::new(-self.back - neck.x, self.up + (eye - UNDER - neck.y).min(0.0), self.side - neck.z);
         for (i, p) in rig.parts.iter().enumerate() {
             if p.parent.is_none() {
                 local.0[i].1 += step;
@@ -199,7 +195,11 @@ impl OwnBody {
         }
         // Smooth figures are one skin: the hidden part shrinks to nothing.
         for i in self.hide.iter().filter_map(|n| rig.part_index(n)) {
-            local.1.get_or_insert_with(|| Box::new(Warp::default())).sizes.push((i, DVec3::splat(1e-3)));
+            local
+                .1
+                .get_or_insert_with(|| Box::new(Warp::default()))
+                .sizes
+                .push((i, DVec3::splat(1e-3)));
         }
     }
 }
@@ -246,7 +246,7 @@ mod tests {
                 let mut p = rig.pose_at(Some((clip, 0.0)), k as f64 * 0.07);
                 own.pose(&rig, &mut p, 1.62, 0.0);
                 let n = neck(&rig, &p);
-                assert!((n.x + 0.3).abs() < 1e-9 && n.z.abs() < 1e-9 && n.y <= 1.5 + 1e-9, "{clip} {k}: {n}");
+                assert!((n.x + 0.2).abs() < 1e-9 && n.z.abs() < 1e-9 && n.y <= 1.5 + 1e-9, "{clip} {k}: {n}");
                 // Upright: the chest is over the hips.
                 let f = rig.frames(&p);
                 let up = f.rot[rig.part_index("chest").unwrap()] * DVec3::Y;

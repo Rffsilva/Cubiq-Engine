@@ -2649,6 +2649,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     at: (how.from > 0.0).then_some(how.from),
                     since: None,
                     slowed: None,
+                    before: None,
                 };
                 if how.once || how.speed != 1.0 {
                     new.set_speed(how.speed, tick);
