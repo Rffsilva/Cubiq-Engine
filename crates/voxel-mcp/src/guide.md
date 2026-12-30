@@ -2688,6 +2688,9 @@ after every larger change.
   as a player quitting and coming back: what the game saves (players'
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
+- Saved values (`game.set_data`) may be text up to 64 KB or tables; values
+  that belong to the world, not a player, use `game.set_world_data`
+  (kept across `play_restart` and server restarts).
 - `game.away(player)` tells scripts how long a returning player was
   gone (nil: new). Test it with `play_restart {"away": 10800}` (three
   hours; default 0) or `play_start {"away": 10800}` (every bot joins as a
@@ -2841,7 +2844,9 @@ Games where players dig, build and shape the world need three things:
    cut short with a warning and the game goes on; three in 10 seconds
    stop the script. In long loops, check `game.time_left()` and finish
    next tick, or hand the loop to `game.job(text, count, step, done)`,
-   which does that and shows players a progress bar.
+   which does that and shows players a progress bar. Long work of any
+   shape goes in `game.work(fn, {ms = 5})`: it pauses where its share of
+   the tick runs out and goes on next tick.
 
 Test it the way a player would: `play_start`, make the changes with
 `play_step` (a bot digging with `action`, or pressing a key your script

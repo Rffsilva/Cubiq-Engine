@@ -262,6 +262,25 @@ struct Asks {
 /// rules while the live brain may still answer the old ones).
 static ASK_BASE: AtomicU64 = AtomicU64::new(1);
 
+/// Long work of a script (`game.work`): a coroutine paused where its
+/// share of a tick ran out, going on next tick.
+struct Work {
+    script: String,
+    thread: mlua::Thread,
+    /// Its share of each tick, nanoseconds.
+    share: u64,
+}
+
+/// The work running now and when its share is up (nanoseconds since the
+/// rules' epoch): the interrupt pauses it then.
+type Running = Arc<std::sync::Mutex<Option<(mlua::Thread, u64)>>>;
+
+/// Longest a work may go on past the tick's script time where it cannot
+/// be paused (inside a `table.sort` comparison, say) before it is cut off.
+const WORK_GRACE_NS: u64 = 50_000_000;
+/// A work's share of each tick unless it says otherwise, milliseconds.
+const WORK_MS: f64 = 5.0;
+
 struct Instance {
     script: String,
     me: Table,
@@ -274,6 +293,8 @@ struct Rt {
     handlers: Vec<(String, String, Function)>,
     timers: BTreeMap<u64, Timer>,
     next_timer: u64,
+    /// Long work (`game.work`), by id: it runs a share of each tick.
+    works: BTreeMap<u64, Work>,
     modules: HashMap<String, Module>,
     /// Each script's globals.
     envs: HashMap<String, Table>,
@@ -350,6 +371,8 @@ pub struct ScriptRules {
     /// itself, so it is known even when a `pcall` caught the error.
     /// Some: the time ran out in the running call.
     timeout_at: Arc<std::sync::Mutex<Option<String>>>,
+    /// See [`Running`].
+    running: Running,
     /// Script time allowed per tick, nanoseconds ([`TICK_BUDGET_MS`]).
     budget: u64,
     /// The game has quest files (looked up once).
@@ -360,6 +383,25 @@ pub struct ScriptRules {
 
 pub(crate) fn chunk_name(script: &str) -> String {
     format!("scripts/{script}.luau")
+}
+
+/// A value a script saves (`game.set_data`, `game.set_world_data`): nil
+/// (removes it), a number, true/false, text or a table of those.
+fn saved_value(lua: &Lua, what: &str, value: Value) -> mlua::Result<Option<serde_json::Value>> {
+    let bad = || rt_err(format!("{what}: values are numbers, text, true/false, tables of those, or nil"));
+    match value {
+        Value::Nil => Ok(None),
+        Value::Boolean(b) => Ok(Some(serde_json::Value::Bool(b))),
+        Value::Integer(n) => Ok(Some(serde_json::json!(n))),
+        Value::Number(n) if n.is_finite() => Ok(Some(serde_json::json!(n))),
+        Value::String(s) => Ok(Some(serde_json::Value::String(s.to_str()?.to_string()))),
+        Value::Table(_) => lua.from_value::<serde_json::Value>(value).map(Some).map_err(|e| {
+            rt_err(format!(
+                "{what}: a table to save holds only numbers, text, true/false and tables ({e})"
+            ))
+        }),
+        _ => Err(bad()),
+    }
 }
 
 fn rt_err(s: impl Into<String>) -> mlua::Error {
@@ -507,10 +549,25 @@ impl ScriptRules {
         clock.stop();
         let epoch = Instant::now();
         let timeout_at = Arc::new(std::sync::Mutex::new(None));
+        let running: Running = Default::default();
         {
-            let (clock, at) = (clock.clone(), timeout_at.clone());
+            let (clock, at, running) = (clock.clone(), timeout_at.clone(), running.clone());
             lua.set_interrupt(move |lua| {
-                if clock.is_up(epoch.elapsed().as_nanos() as u64, thread_cpu_ns) {
+                let now = epoch.elapsed().as_nanos() as u64;
+                let up = clock.is_up(now, thread_cpu_ns);
+                // Long work pauses when its share, or the tick's script
+                // time, is used up, and goes on next tick. Where it cannot
+                // pause, the tick's time is up and it goes on too long,
+                // it is cut off as any call.
+                if let Ok(w) = running.lock()
+                    && let Some((thread, until)) = w.as_ref()
+                    && (now >= *until || up)
+                    && !(up && now > until + WORK_GRACE_NS)
+                    && lua.current_thread() == *thread
+                {
+                    return Ok(VmState::Yield);
+                }
+                if up {
                     // Where it was, before any pcall swallows it.
                     let mut here = None;
                     for level in 0..64 {
@@ -567,6 +624,7 @@ impl ScriptRules {
             clock,
             epoch,
             timeout_at,
+            running,
             budget: TICK_BUDGET_MS * 1_000_000,
             has_quests: Default::default(),
             tracer: Tracer::new(&lua)?,
@@ -1519,7 +1577,54 @@ impl ScriptRules {
             self.call(ac, &s, &f, (), "a timer (game.after/game.every)");
             self.settle(ac);
         }
+        self.run_works(ac);
         self.sync_instances(ac);
+    }
+
+    /// Each long work (`game.work`) goes on for its share of this tick, as
+    /// far as the tick's script time allows, in the order they began.
+    fn run_works(&self, ac: &RefCell<&mut CoreAccess<'_>>) {
+        let ids: Vec<u64> = self.rt.borrow().works.keys().copied().collect();
+        for id in ids {
+            let left = self.clock.left(self.now_ns());
+            // Leave a little of the tick for what comes after.
+            if left < 2_000_000 {
+                break;
+            }
+            let (script, thread, share) = {
+                let rt = self.rt.borrow();
+                let Some(w) = rt.works.get(&id) else { continue };
+                (w.script.clone(), w.thread.clone(), w.share)
+            };
+            if self.rt.borrow().stopped.contains_key(&script) {
+                continue;
+            }
+            self.rt.borrow_mut().current = script.clone();
+            let t0 = self.epoch.elapsed().as_nanos() as u64;
+            *self.running.lock().unwrap() = Some((thread.clone(), t0 + share.min(left - 1_000_000)));
+            let r = thread.resume::<()>(());
+            *self.running.lock().unwrap() = None;
+            {
+                let ns = self.epoch.elapsed().as_nanos() as u64 - t0;
+                let mut rt = self.rt.borrow_mut();
+                let e = rt.profile.entry((script.clone(), "game.work".into())).or_default();
+                e.0 += 1;
+                e.1 += ns;
+                e.2 = e.2.max(ns);
+            }
+            let finished = !matches!(thread.status(), mlua::thread::ThreadStatus::Resumable);
+            if finished {
+                self.rt.borrow_mut().works.remove(&id);
+            }
+            if let Err(e) = r {
+                self.rt.borrow_mut().works.remove(&id);
+                self.failed(ac, &script, &e);
+            }
+            if self.timeout_at.lock().unwrap().is_some() {
+                self.overran(ac, &script, &[], Some("game.work"));
+            }
+            self.settle(ac);
+        }
     }
 }
 
@@ -1673,6 +1778,47 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "cancel",
         scope.create_function(move |_, id: u64| Ok(rt.borrow_mut().timers.remove(&id).is_some()))?,
+    )?;
+    set(
+        "work",
+        scope.create_function(move |lua, (f, opts): (Function, Option<Table>)| {
+            const W: &str = "game.work";
+            let mut ms = WORK_MS;
+            for pair in opts.iter().flat_map(|o| o.pairs::<String, Value>()) {
+                let (k, v) = pair?;
+                match (k.as_str(), v) {
+                    ("ms", Value::Integer(n)) => ms = n as f64,
+                    ("ms", Value::Number(n)) => ms = n,
+                    ("ms", _) => return Err(rt_err(format!("{W}: ms must be a number"))),
+                    _ => return Err(rt_err(format!("{W}: unknown setting '{k}'; the setting is ms"))),
+                }
+            }
+            if !(ms.is_finite() && (0.1..=TICK_BUDGET_MS as f64).contains(&ms)) {
+                return Err(rt_err(format!("{W}: ms must be 0.1 to {TICK_BUDGET_MS}")));
+            }
+            let thread = lua.create_thread(f)?;
+            let mut rt = rt.borrow_mut();
+            rt.next_timer += 1;
+            let id = rt.next_timer;
+            let script = rt.current.clone();
+            rt.works.insert(
+                id,
+                Work {
+                    script,
+                    thread,
+                    share: (ms * 1e6) as u64,
+                },
+            );
+            Ok(id)
+        })?,
+    )?;
+    set(
+        "working",
+        scope.create_function(move |_, id: u64| Ok(rt.borrow().works.contains_key(&id)))?,
+    )?;
+    set(
+        "stop_work",
+        scope.create_function(move |_, id: u64| Ok(rt.borrow_mut().works.remove(&id).is_some()))?,
     )?;
     set("time", scope.create_function(move |_, ()| Ok(ac.borrow().sim.tick as f64 * DT))?)?;
     set("tick", scope.create_function(move |_, ()| Ok(ac.borrow().sim.tick))?)?;
@@ -1870,18 +2016,42 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "set_data",
-        scope.create_function(move |_, (player, key, value): (u32, String, Value)| {
-            let v = match value {
-                Value::Nil => None,
-                Value::Boolean(b) => Some(serde_json::Value::Bool(b)),
-                Value::Integer(n) => Some(serde_json::json!(n)),
-                Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
-                Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
-                _ => return Err(rt_err("game.set_data: values are numbers, text, true/false or nil")),
-            };
+        scope.create_function(move |lua, (player, key, value): (u32, String, Value)| {
+            let v = saved_value(lua, "game.set_data", value)?;
             ac.borrow_mut()
                 .data_set(EntityId(player), &key, v)
                 .map_err(|e| rt_err(format!("game.set_data: {e}")))
+        })?,
+    )?;
+    set(
+        "world_data",
+        scope.create_function(move |lua, key: String| match ac.borrow().world_values.data.get(&key) {
+            Some(v) => lua.to_value(v),
+            None => Ok(Value::Nil),
+        })?,
+    )?;
+    set(
+        "set_world_data",
+        scope.create_function(move |lua, (key, value): (String, Value)| {
+            let v = saved_value(lua, "game.set_world_data", value)?;
+            ac.borrow_mut()
+                .world_values
+                .set(&key, v)
+                .map(|_| ())
+                .map_err(|e| rt_err(format!("game.set_world_data: {e}")))
+        })?,
+    )?;
+    set(
+        "world_data_keys",
+        scope.create_function(move |_, prefix: Option<String>| {
+            let a = ac.borrow();
+            let p = prefix.unwrap_or_default();
+            Ok(a.world_values
+                .data
+                .keys()
+                .filter(|k| k.starts_with(&p))
+                .cloned()
+                .collect::<Vec<_>>())
         })?,
     )?;
     let item_count = |f: &str, n: Option<f64>| -> mlua::Result<u32> {
@@ -3328,11 +3498,14 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 let (k, v) = pair.map_err(|_| rt_err(format!("{W}: give numbers, like {{saved_values = 8000}}")))?;
                 let (field, max) = match k.as_str() {
                     "saved_values" => (&mut l.saved_values, voxel_net::players::MAX_KEYS_CEILING),
+                    "saved_bytes" => (&mut l.saved_bytes, voxel_net::players::MAX_BYTES_CEILING),
+                    "world_values" => (&mut l.world_values, voxel_net::players::WORLD_MAX_KEYS_CEILING),
+                    "world_bytes" => (&mut l.world_bytes, voxel_net::players::MAX_BYTES_CEILING),
                     "screen_values" => (&mut l.screen_values, voxel_net::core::MAX_SCREEN_VALUES_CEILING),
                     "players" => (&mut l.players, voxel_net::MAX_PLAYERS_CEILING),
                     _ => {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are players, saved_values and screen_values"
+                            "{W}: unknown setting '{k}'; settings are players, saved_values, saved_bytes, world_values, world_bytes and screen_values"
                         )));
                     }
                 };
@@ -3344,7 +3517,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             *a.limits = l;
             for c in a.clients.values_mut() {
                 c.data.max_values = l.saved_values;
+                c.data.max_bytes = l.saved_bytes;
             }
+            a.world_values.max_values = l.world_values;
+            a.world_values.max_bytes = l.world_bytes;
             Ok(())
         })?,
     )?;
@@ -3355,6 +3531,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let t = lua.create_table()?;
             t.raw_set("players", l.players)?;
             t.raw_set("saved_values", l.saved_values)?;
+            t.raw_set("saved_bytes", l.saved_bytes)?;
+            t.raw_set("world_values", l.world_values)?;
+            t.raw_set("world_bytes", l.world_bytes)?;
             t.raw_set("screen_values", l.screen_values)?;
             Ok(t)
         })?,

@@ -446,6 +446,8 @@ pub struct CoreAccess<'a> {
     pub listing: &'a mut Listing,
     /// See [`ServerCore::game_id`].
     pub game_id: &'a str,
+    /// See [`ServerCore::world_values`].
+    pub world_values: &'a mut players::WorldValues,
 }
 
 impl CoreAccess<'_> {
@@ -510,6 +512,11 @@ impl Busy {
 pub struct Limits {
     /// Saved values per player.
     pub saved_values: usize,
+    /// Bytes of saved values per player.
+    pub saved_bytes: usize,
+    /// The world's saved values (`game.set_world_data`), and their bytes.
+    pub world_values: usize,
+    pub world_bytes: usize,
     /// Players in the game at once (up to
     /// [`crate::MAX_PLAYERS_CEILING`]); lowering it sends nobody away.
     pub players: usize,
@@ -524,6 +531,9 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             saved_values: players::MAX_KEYS,
+            saved_bytes: players::MAX_BYTES,
+            world_values: players::WORLD_MAX_KEYS,
+            world_bytes: players::WORLD_MAX_BYTES,
             players: MAX_PLAYERS,
             screen_values: voxel_ui::MAX_VALUES,
         }
@@ -874,6 +884,8 @@ pub struct ServerCore {
     /// Which game this is (the project's name): lists of games on the
     /// network show only the same game.
     pub game_id: String,
+    /// What scripts keep for the world itself (`game.world_data`).
+    pub world_values: players::WorldValues,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -979,6 +991,10 @@ impl ServerCore {
             None
         };
         let game_id = session.project_info().map(|p| p.name).unwrap_or_default();
+        let (world_values, problem) = players::WorldValues::load(dir);
+        if let Some(p) = problem {
+            log.push(LogLine::Error(p));
+        }
         let level = session.entity_list().map_err(|e| e.to_string())?;
         let spawn = DVec3::from_array(session.world_info("").map_err(|e| e.to_string())?.spawn_point);
         let (tx, events) = crossbeam_channel::unbounded();
@@ -1012,6 +1028,7 @@ impl ServerCore {
             paused: false,
             host: None,
             listing: Listing::default(),
+            world_values,
             game_id,
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
@@ -1234,6 +1251,7 @@ impl ServerCore {
         self.admit(version, name, key_ok)?;
         let (mut data, problem) = players::load(&self.dir, name);
         data.max_values = self.limits.saved_values;
+        data.max_bytes = self.limits.saved_bytes;
         // Tests and replays say how long the player was away, so they play
         // the same every time (`play_start` `away`).
         if let Some(a) = self.away {
@@ -1668,6 +1686,9 @@ impl ServerCore {
                 }
             }
         }
+        if let Err(e) = self.world_values.save(&self.dir) {
+            self.log.push(LogLine::Error(format!("saving the world's values: {e}")));
+        }
     }
 
     fn action(&mut self, entity: EntityId, name: &str, a: &Action) -> Result<(), String> {
@@ -1848,6 +1869,7 @@ impl ServerCore {
             host: &mut self.host,
             listing: &mut self.listing,
             game_id: &self.game_id,
+            world_values: &mut self.world_values,
         };
         f(&mut acc)
     }

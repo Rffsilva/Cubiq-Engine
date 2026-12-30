@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use voxel_api::session::dialogue::{check_key, check_value, truthy};
+use voxel_api::session::dialogue::{check_key, truthy};
 
 /// Most named values one player may hold, unless the game says otherwise
 /// (`game.set_limits{saved_values = n}`).
@@ -21,6 +21,178 @@ pub const MAX_ITEM_KINDS: usize = 64;
 pub const MAX_ITEM_COUNT: u32 = 1_000_000_000;
 /// Ticks between saves of changed player data (10 seconds).
 pub const SAVE_EVERY: u64 = 300;
+/// Longest text a saved value may be, bytes.
+pub const MAX_TEXT_BYTES: usize = 65536;
+/// How deep tables in a saved value may nest.
+pub const MAX_DEPTH: usize = 8;
+/// Bytes of saved values one player may hold, unless the game says
+/// otherwise (`game.set_limits{saved_bytes = n}`).
+pub const MAX_BYTES: usize = 1 << 20;
+/// The most a game may let a player, or the world, hold.
+pub const MAX_BYTES_CEILING: usize = 64 << 20;
+/// Bytes of saved values the world holds (`game.set_world_data`), unless
+/// the game says otherwise (`game.set_limits{world_bytes = n}`).
+pub const WORLD_MAX_BYTES: usize = 8 << 20;
+/// Most named values the world holds (`game.set_limits{world_values = n}`).
+pub const WORLD_MAX_KEYS: usize = 65536;
+/// The most named values a game may let the world hold.
+pub const WORLD_MAX_KEYS_CEILING: usize = 1 << 20;
+
+/// What one saved value costs: its key and the value written out, bytes.
+pub fn value_size(key: &str, v: &serde_json::Value) -> usize {
+    key.len() + serde_json::to_string(v).map_or(0, |t| t.len())
+}
+
+/// Is `v` a value a game may save: a number, true/false, text of at most
+/// [`MAX_TEXT_BYTES`], or a table of those (lists and named fields,
+/// [`MAX_DEPTH`] deep)? Returns what it costs ([`value_size`]).
+pub fn check_saved(key: &str, v: &serde_json::Value) -> Result<usize, String> {
+    fn walk(v: &serde_json::Value, depth: usize) -> Result<(), String> {
+        use serde_json::Value as J;
+        match v {
+            J::Bool(_) => Ok(()),
+            J::Number(n) if n.as_f64().is_some_and(f64::is_finite) => Ok(()),
+            J::Number(_) => Err("numbers must be finite".into()),
+            J::String(s) if s.len() <= MAX_TEXT_BYTES => Ok(()),
+            J::String(_) => Err(format!("text values are at most {MAX_TEXT_BYTES} bytes")),
+            J::Null if depth > 0 => Ok(()),
+            J::Null => Err("nil is not a value: it removes one".into()),
+            _ if depth >= MAX_DEPTH => Err(format!("tables nest at most {MAX_DEPTH} deep")),
+            J::Array(a) => a.iter().try_for_each(|x| walk(x, depth + 1)),
+            J::Object(o) => o.values().try_for_each(|x| walk(x, depth + 1)),
+        }
+    }
+    walk(v, 0)?;
+    Ok(value_size(key, v))
+}
+
+/// Set a named value in `data` (None removes it), keeping to at most
+/// `max_keys` values and `max_bytes` bytes ([`value_size`]); `bytes` is
+/// what `data` costs now. Returns whether anything changed. `whose` names
+/// the holder and the settings in errors.
+fn set_value(
+    data: &mut BTreeMap<String, serde_json::Value>,
+    bytes: &mut usize,
+    (max_keys, max_bytes): (usize, usize),
+    whose: (&str, &str, &str),
+    key: &str,
+    value: Option<serde_json::Value>,
+) -> Result<bool, String> {
+    check_key(key)?;
+    let old = data.get(key).map_or(0, |v| value_size(key, v));
+    let Some(v) = value else {
+        let had = data.remove(key).is_some();
+        *bytes = bytes.saturating_sub(old);
+        return Ok(had);
+    };
+    let new = check_saved(key, &v)?;
+    if data.get(key) == Some(&v) {
+        return Ok(false);
+    }
+    let (holder, values, sizes) = whose;
+    if !data.contains_key(key) && data.len() >= max_keys {
+        return Err(format!(
+            "{holder} holds at most {max_keys} values (game.set_limits{{{values} = n}})"
+        ));
+    }
+    let after = bytes.saturating_sub(old) + new;
+    if after > max_bytes {
+        return Err(format!(
+            "{holder} holds at most {max_bytes} bytes of values, this would be {after} (game.set_limits{{{sizes} = n}})"
+        ));
+    }
+    data.insert(key.to_string(), v);
+    *bytes = after;
+    Ok(true)
+}
+
+/// What a game keeps for the world itself, not for a player
+/// (`game.world_data`): `saves/world_values.json`, read when the server
+/// starts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorldValues {
+    #[serde(default)]
+    pub data: BTreeMap<String, serde_json::Value>,
+    /// Most named values and bytes (0: [`WORLD_MAX_KEYS`],
+    /// [`WORLD_MAX_BYTES`]); the game's settings, not saved.
+    #[serde(skip)]
+    pub max_values: usize,
+    #[serde(skip)]
+    pub max_bytes: usize,
+    /// What [`Self::data`] costs now ([`value_size`]).
+    #[serde(skip)]
+    pub bytes: usize,
+    /// Changed since it was written.
+    #[serde(skip)]
+    pub unsaved: bool,
+}
+
+impl WorldValues {
+    pub fn set(&mut self, key: &str, value: Option<serde_json::Value>) -> Result<bool, String> {
+        let limits = (
+            if self.max_values == 0 { WORLD_MAX_KEYS } else { self.max_values },
+            if self.max_bytes == 0 { WORLD_MAX_BYTES } else { self.max_bytes },
+        );
+        let changed = set_value(
+            &mut self.data,
+            &mut self.bytes,
+            limits,
+            ("the world", "world_values", "world_bytes"),
+            key,
+            value,
+        )?;
+        self.unsaved |= changed;
+        Ok(changed)
+    }
+
+    fn path(game_dir: &Path) -> PathBuf {
+        game_dir.join("saves").join("world_values.json")
+    }
+
+    /// Read them; none when there is no file. A file that cannot be read
+    /// is kept aside as `<file>.bad` (the error says so).
+    pub fn load(game_dir: &Path) -> (Self, Option<String>) {
+        let p = Self::path(game_dir);
+        let text = match std::fs::read_to_string(&p) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
+            Err(e) => return (Self::default(), Some(format!("{}: {e}", p.display()))),
+        };
+        match serde_json::from_str::<Self>(&text) {
+            Ok(mut w) => {
+                w.data.retain(|k, v| check_key(k).is_ok() && check_saved(k, v).is_ok());
+                w.bytes = w.data.iter().map(|(k, v)| value_size(k, v)).sum();
+                (w, None)
+            }
+            Err(e) => {
+                let bad = p.with_extension("json.bad");
+                let _ = std::fs::rename(&p, &bad);
+                (
+                    Self::default(),
+                    Some(format!(
+                        "the world's saved values could not be read ({e}); the file was moved to {}",
+                        bad.display()
+                    )),
+                )
+            }
+        }
+    }
+
+    /// Write them (the whole file is replaced in one step) when they changed.
+    pub fn save(&mut self, game_dir: &Path) -> Result<(), String> {
+        if !self.unsaved {
+            return Ok(());
+        }
+        let p = Self::path(game_dir);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        voxel_project::fsutil::atomic_write(&p, text.as_bytes()).map_err(|e| e.to_string())?;
+        self.unsaved = false;
+        Ok(())
+    }
+}
 
 /// One player's saved values and items.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -32,6 +204,12 @@ pub struct PlayerData {
     /// Most named values (0: [`MAX_KEYS`]); the game's setting, not saved.
     #[serde(skip)]
     pub max_values: usize,
+    /// Most bytes of values (0: [`MAX_BYTES`]); the game's setting.
+    #[serde(skip)]
+    pub max_bytes: usize,
+    /// What [`Self::data`] costs now ([`value_size`]).
+    #[serde(skip)]
+    pub bytes: usize,
     /// When this file was last written, seconds since 1970 (the computer's
     /// clock). Only the engine reads it: scripts see [`Self::away`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,24 +231,18 @@ pub fn unix_now() -> u64 {
 impl PlayerData {
     /// Set a value (None removes it). Returns whether anything changed.
     pub fn set(&mut self, key: &str, value: Option<serde_json::Value>) -> Result<bool, String> {
-        check_key(key)?;
-        match value {
-            None => Ok(self.data.remove(key).is_some()),
-            Some(v) => {
-                check_value(&v)?;
-                if self.data.get(key) == Some(&v) {
-                    return Ok(false);
-                }
-                let max = if self.max_values == 0 { MAX_KEYS } else { self.max_values };
-                if !self.data.contains_key(key) && self.data.len() >= max {
-                    return Err(format!(
-                        "a player holds at most {max} values (game.set_limits{{saved_values = n}} allows up to {MAX_KEYS_CEILING})"
-                    ));
-                }
-                self.data.insert(key.to_string(), v);
-                Ok(true)
-            }
-        }
+        let limits = (
+            if self.max_values == 0 { MAX_KEYS } else { self.max_values },
+            if self.max_bytes == 0 { MAX_BYTES } else { self.max_bytes },
+        );
+        set_value(
+            &mut self.data,
+            &mut self.bytes,
+            limits,
+            ("a player", "saved_values", "saved_bytes"),
+            key,
+            value,
+        )
     }
 
     pub fn count(&self, item: &str) -> u32 {
@@ -160,11 +332,12 @@ pub fn load(game_dir: &Path, player: &str) -> (PlayerData, Option<String>) {
         Ok(mut d) => {
             d.away = d.saved_at.map(|t| unix_now().saturating_sub(t) as f64);
             // Files edited by hand stay inside the limits.
-            d.data.retain(|k, v| check_key(k).is_ok() && check_value(v).is_ok());
+            d.data.retain(|k, v| check_key(k).is_ok() && check_saved(k, v).is_ok());
             d.items.retain(|k, n| check_key(k).is_ok() && *n > 0);
             while d.data.len() > MAX_KEYS_CEILING {
                 d.data.pop_last();
             }
+            d.bytes = d.data.iter().map(|(k, v)| value_size(k, v)).sum();
             while d.items.len() > MAX_ITEM_KINDS {
                 d.items.pop_last();
             }
@@ -209,8 +382,13 @@ mod tests {
         assert_eq!(d.set("level", Some(json!(3))), Ok(true));
         assert_eq!(d.set("level", Some(json!(3))), Ok(false));
         assert!(d.set("", Some(json!(1))).is_err());
-        assert!(d.set("list", Some(json!([1]))).is_err());
-        assert!(d.set("long", Some(json!("x".repeat(301)))).is_err());
+        assert_eq!(d.set("list", Some(json!([1, {"a": "b"}]))), Ok(true), "tables are kept");
+        assert_eq!(d.set("long", Some(json!("x".repeat(5000)))), Ok(true));
+        assert!(d.set("longer", Some(json!("x".repeat(MAX_TEXT_BYTES + 1)))).is_err());
+        assert!(d.set("nothing", Some(json!(null))).is_err());
+        d.set("list", None).unwrap();
+        d.set("long", None).unwrap();
+        assert_eq!(d.bytes, value_size("level", &json!(3)));
         assert_eq!(d.set("level", None), Ok(true));
         for i in 0..MAX_KEYS {
             d.set(&format!("k{i}"), Some(json!(true))).unwrap();

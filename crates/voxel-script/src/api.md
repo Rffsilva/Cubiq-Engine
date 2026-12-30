@@ -81,7 +81,19 @@ end)
   the work next tick (`game.after(0, fn)`). `game.job(text, count,
   step, done?)` does that for you: it calls `step(i)` for i = 1 to
   `count`, as many each tick as the time allows, shows players a
-  progress bar with `text` meanwhile, then calls `done()`. For work
+  progress bar with `text` meanwhile, then calls `done()`.
+  `game.work(fn, opts?)` is for long work of any shape (nested loops,
+  searches, sorting, laying out a dungeon): it runs `fn` as a coroutine
+  with a share of each tick, `opts.ms` milliseconds (default 5, 0.1 to
+  50). When the share, or the tick's script time, is used up it pauses
+  wherever it is and goes on next tick, its locals and loops intact, so
+  it is never cut off and nothing has to be done twice. World changes and
+  `game.*` calls work in it as anywhere. Returns an id: `game.working(id)`
+  is true until `fn` returns, `game.stop_work(id)` ends it (true when it
+  was running). Several run one after another in the order they began;
+  an error in one is logged like any other and ends it. It cannot pause
+  inside a `table.sort` comparison or a metamethod, so keep those short.
+  Combine it with `game.busy` for a progress bar. For work
   spread over ticks your own way, `game.busy(text, done)` shows (or
   moves on) a progress bar, `done` 0 to 1 or nil when not known, and
   `game.not_busy(text?)` takes it away (nil: all). Without one a long
@@ -519,15 +531,30 @@ after the server restarts. Entity props (`game.set_prop`) are not saved;
 use these for anything that must last.
 - `game.data(player, key)`: a saved value, or `nil` when it was never
   set.
-- `game.set_data(player, key, value)`: save a number, text (at most 300
-  characters) or true/false; `nil` removes it. A player holds at most
-  4096 values by default (`game.set_limits`); keys are at most 64
-  characters.
+- `game.set_data(player, key, value)`: save a number, true/false, text
+  (up to 64 KB) or a table of those (lists and named fields, nested up
+  to 8 deep: a map, a talent tree, a town); `nil` removes it. A player
+  holds at most 4096 values and 1 MB of them by default (each value
+  counts its key and its text as JSON; `game.set_limits{saved_values,
+  saved_bytes}`); keys are at most 64 characters. A value that does not
+  fit is an error and changes nothing, so check `pcall` where a value
+  grows with play.
+- `game.world_data(key)` and `game.set_world_data(key, value)`: the same
+  for values that belong to the world, not to a player (a town anyone
+  may visit, a boss that was beaten, a market's prices). Saved in the
+  game's `saves/world_values.json` beside the players' values, there
+  before anybody joins and after the server restarts; up to 65536 values
+  and 8 MB by default (`game.set_limits{world_values, world_bytes}`).
+  `game.world_data_keys(prefix?)`: their keys, those starting with
+  `prefix` when given (`"town_"`). Kept by `play_restart` too; `play_start`
+  starts without them.
 - `game.set_limits{players = n, saved_values = n, screen_values = n}`:
   how many players may be in the game at once (64 unless changed, up to
   256; lowering it sends nobody away), and how many saved values (up to
   65536) and screen values (`game.ui_set`, up to 16384) each player may
-  hold; `game.limits()` reads them. The tool `play_load_test` says how
+  hold; also `saved_bytes` (bytes of saved values per player, up to 64 MB),
+  `world_values` (up to 1048576) and `world_bytes` (up to 64 MB) for
+  `game.set_world_data`; `game.limits()` reads them all. The tool `play_load_test` says how
   many players the game holds.
 - `game.away(player)`: real seconds since this player was last in the
   game (by the computer's clock, from when their file was last written:
