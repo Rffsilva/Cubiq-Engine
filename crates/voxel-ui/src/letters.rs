@@ -75,6 +75,33 @@ pub fn shadow(font: f64) -> f32 {
     (font as f32 * 0.06).max(1.0)
 }
 
+/// Lay a colour over a pixel as the window does: mixed as light, not as
+/// stored bytes (`share` 0 to 1 takes the place of the colour's alpha).
+pub fn blend(pixel: &mut [u8], color: [u8; 4], share: f32) {
+    static LIGHT: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|i| match i as f32 / 255.0 {
+            v if v < 0.04045 => v / 12.92,
+            v => ((v + 0.055) / 1.055).powf(2.4),
+        })
+    });
+    if share <= 0.0 {
+        return;
+    }
+    for (old, new) in pixel.iter_mut().zip(&color[..3]) {
+        if share >= 1.0 || old == new {
+            *old = *new;
+            continue;
+        }
+        let v = LIGHT[*old as usize] * (1.0 - share) + LIGHT[*new as usize] * share;
+        let v = if v < 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        *old = (v * 255.0).round() as u8;
+    }
+}
+
 /// Lays out and draws the window's letters without a window.
 pub struct Letters {
     fonts: Fonts,
@@ -134,10 +161,7 @@ impl Letters {
                         }
                         let a = atlas[(u, v)].a() as f32 / 255.0 * color[3] as f32 / 255.0;
                         let d = (y as usize * width + x as usize) * 4;
-                        for k in 0..3 {
-                            let old = rgba[d + k] as f32;
-                            rgba[d + k] = (old + (color[k] as f32 - old) * a).round() as u8;
-                        }
+                        blend(&mut rgba[d..d + 3], *color, a);
                     }
                 }
             }

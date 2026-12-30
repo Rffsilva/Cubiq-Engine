@@ -183,8 +183,38 @@ pub fn warnings(
     out
 }
 
-fn rgb(c: [u8; 4]) -> ([u8; 3], f32) {
-    ([c[0], c[1], c[2]], c[3] as f32 / 255.0)
+/// How round the window draws an element's corners, pixels.
+fn round_of(p: &Placed) -> f64 {
+    let share = match p.kind {
+        Kind::Panel => 0.04,
+        Kind::Bar | Kind::Button => 0.2,
+        Kind::Input => 0.15,
+        Kind::Text | Kind::Icon => 0.1,
+        Kind::Slot => 0.0,
+    };
+    (p.rect[3] * share).min(10.0)
+}
+
+/// A box with round corners and smooth edges, filled or (`line`) only its
+/// edge, one pixel wide.
+fn rounded(img: &mut Image, [x, y, w, h]: [f64; 4], round: f64, color: [u8; 4], line: bool) {
+    let round = round.min(w / 2.0).min(h / 2.0).max(0.0);
+    let (x1, y1) = ((x + w).ceil().min(img.width as f64), (y + h).ceil().min(img.height as f64));
+    for py in y.floor().max(0.0) as u32..y1.max(0.0) as u32 {
+        for px in x.floor().max(0.0) as u32..x1.max(0.0) as u32 {
+            // How far outside the box the pixel's middle is.
+            let dx = (px as f64 + 0.5 - x - w / 2.0).abs() - (w / 2.0 - round);
+            let dy = (py as f64 + 0.5 - y - h / 2.0).abs() - (h / 2.0 - round);
+            let far = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - round;
+            let mut a = (0.5 - far).clamp(0.0, 1.0);
+            if line {
+                a -= (-0.5 - far).clamp(0.0, 1.0);
+            }
+            a *= color[3] as f64 / 255.0;
+            let d = ((py * img.width + px) * 4) as usize;
+            voxel_ui::letters::blend(&mut img.rgba[d..d + 3], color, a as f32);
+        }
+    }
 }
 
 /// One line of text at a corner of its box: `at` is the point and `side`
@@ -219,8 +249,7 @@ pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) 
         if p.kind == Kind::Icon {
             let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
             if let Some(bg) = p.background {
-                let (c, a) = rgb(bg);
-                im::fill_rect(img, x, y, w, h, c, a);
+                rounded(img, p.rect, round_of(p), bg, false);
             }
             let px = (w.min(h) as f64 * 0.8).round().clamp(16.0, 512.0) as u32;
             if let Some(pic) = (!p.text.is_empty()).then(|| icon(&p.text, px)).flatten() {
@@ -231,8 +260,20 @@ pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) 
         let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
         if let Some(i) = &p.item {
             if let Some(bg) = p.background.filter(|_| !p.follow) {
-                let (c, a) = rgb(bg);
-                im::fill_rect(img, x, y, w, h, c, a);
+                rounded(img, p.rect, 0.0, bg, false);
+                if p.frame {
+                    // Sunk into the panel: dark top left, light bottom right.
+                    let [rx, ry, rw, rh] = p.rect;
+                    let t = (rh * 0.045).max(1.0);
+                    for (edge, c) in [
+                        ([rx, ry, rw, t], [0, 0, 0, 130]),
+                        ([rx, ry, t, rh], [0, 0, 0, 130]),
+                        ([rx, ry + rh - t, rw, t], [255, 255, 255, 90]),
+                        ([rx + rw - t, ry, t, rh], [255, 255, 255, 90]),
+                    ] {
+                        rounded(img, edge, 0.0, c, false);
+                    }
+                }
             }
             let px = (w.min(h) as f64 * 0.8).round().clamp(16.0, 512.0) as u32;
             if let Some(pic) = (!i.icon.is_empty()).then(|| icon(&i.icon, px)).flatten() {
@@ -253,36 +294,41 @@ pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) 
                 write(img, letters, &n, size, at, [1.0, 1.0], p.color, shadow);
             }
             if i.on {
-                for (a, b) in [
-                    ((x, y), (x + w, y)),
-                    ((x, y + h), (x + w, y + h)),
-                    ((x, y), (x, y + h)),
-                    ((x + w, y), (x + w, y + h)),
+                let t = (p.rect[3] * 0.07).max(2.0);
+                let [rx, ry, rw, rh] = p.rect;
+                for edge in [
+                    [rx - t / 2.0, ry - t / 2.0, rw + t, t],
+                    [rx - t / 2.0, ry + rh - t / 2.0, rw + t, t],
+                    [rx - t / 2.0, ry - t / 2.0, t, rh + t],
+                    [rx + rw - t / 2.0, ry - t / 2.0, t, rh + t],
                 ] {
-                    im::line(img, a, b, [255, 255, 255], 1.0);
+                    rounded(img, edge, 0.0, [255; 4], false);
                 }
             }
             if !i.icon.is_empty() {
                 continue;
             }
         } else {
-            if let Some(bg) = p.background {
-                let (c, a) = rgb(bg);
-                im::fill_rect(img, x, y, w, h, c, a);
-            } else if p.kind == Kind::Button {
-                im::fill_rect(img, x, y, w, h, [43, 93, 140], 0.9);
+            // What the window gives a thing without a background.
+            let bg = p.background.or(match p.kind {
+                Kind::Button => Some([43, 93, 140, 230]),
+                Kind::Bar => Some([0, 0, 0, 150]),
+                Kind::Input => Some([0, 0, 0, 170]),
+                _ => None,
+            });
+            if let Some(bg) = bg {
+                rounded(img, p.rect, round_of(p), bg, false);
             }
         }
         if p.kind == Kind::Bar {
-            let (c, a) = rgb(p.color);
-            im::fill_rect(img, x, y, (w as f64 * p.fill).round() as i32, h, c, a);
+            let full = [p.rect[0], p.rect[1], p.rect[2] * p.fill, p.rect[3]];
+            if full[2] > 0.5 {
+                rounded(img, full, round_of(p), p.color, false);
+            }
         }
         if p.kind == Kind::Button || p.kind == Kind::Input {
-            let edge = [220, 230, 240];
-            im::line(img, (x, y), (x + w - 1, y), edge, 0.6);
-            im::line(img, (x, y + h - 1), (x + w - 1, y + h - 1), edge, 0.6);
-            im::line(img, (x, y), (x, y + h - 1), edge, 0.6);
-            im::line(img, (x + w - 1, y), (x + w - 1, y + h - 1), edge, 0.6);
+            let a = if p.kind == Kind::Button { 110 } else { 120 };
+            rounded(img, p.rect, round_of(p), [255, 255, 255, a], true);
         }
         let area = p.rect.map(|v| v as f32);
         if p.kind == Kind::Input {
@@ -323,9 +369,8 @@ fn paste(img: &mut Image, pic: &Image, x0: i32, y0: i32, opacity: f32) {
             let s = ((y as u32 * pic.width + x as u32) * 4) as usize;
             let d = ((ty as u32 * img.width + tx as u32) * 4) as usize;
             let a = pic.rgba[s + 3] as f32 / 255.0 * opacity;
-            for k in 0..3 {
-                img.rgba[d + k] = (img.rgba[d + k] as f32 * (1.0 - a) + pic.rgba[s + k] as f32 * a).round() as u8;
-            }
+            let c = [pic.rgba[s], pic.rgba[s + 1], pic.rgba[s + 2], 255];
+            voxel_ui::letters::blend(&mut img.rgba[d..d + 3], c, a);
         }
     }
 }

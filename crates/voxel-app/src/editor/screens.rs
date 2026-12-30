@@ -745,9 +745,14 @@ pub fn type_in(
             r,
             egui::TextEdit::singleline(&mut field.1)
                 .id(id)
-                .font(font)
+                .font(font.clone())
                 .text_color(if hidden { Color32::TRANSPARENT } else { col(p.color) })
-                .hint_text(egui::RichText::new(if hidden { "" } else { &p.hint }).color(Color32::from_white_alpha(110)))
+                // Without a font of its own the hint is in the editor's small letters.
+                .hint_text(
+                    egui::RichText::new(if hidden { "" } else { &p.hint })
+                        .font(font)
+                        .color(Color32::from_white_alpha(110)),
+                )
                 .char_limit(p.letters.max(1))
                 .align(align)
                 .frame(egui::Frame::NONE)
