@@ -799,31 +799,55 @@ impl Layer {
     /// How much of it shows at `now`. It goes by the clip's own time, so
     /// one that is held while it fades out stays as it is.
     fn weight(&self, now: f64) -> f64 {
-        let part = |t: f64| {
-            if self.fade > 1e-6 {
-                (t / self.fade).clamp(0.0, 1.0)
-            } else {
-                f64::from(t >= 0.0)
-            }
+        let come = now - self.run.start;
+        let come = if self.fade > 1e-6 {
+            (come / self.fade).clamp(0.0, 1.0)
+        } else {
+            f64::from(come >= 0.0)
         };
-        part(now - self.run.start).min(self.end.map_or(1.0, |e| part(e - self.run.pace.at(now))))
+        come.min(self.left(now))
     }
 
-    fn put(&self, rig: &Rig, pose: &mut LocalPose, now: f64, weight: f64) {
-        let Some(clip) = rig.clips.get(&self.run.clip).filter(|_| weight > 0.0) else {
-            return;
+    /// How much is left of it at `now` towards its own end: 1 until its last
+    /// `fade` seconds.
+    fn left(&self, now: f64) -> f64 {
+        let Some(e) = self.end else { return 1.0 };
+        let t = e - self.run.pace.at(now);
+        if self.fade > 1e-6 {
+            (t / self.fade).clamp(0.0, 1.0)
+        } else {
+            f64::from(t >= 0.0)
+        }
+    }
+
+    /// Which parts of the rig it moves.
+    fn covers(&self, rig: &Rig) -> Vec<bool> {
+        let Some(clip) = rig.clips.get(&self.run.clip) else {
+            return vec![false; rig.parts.len()];
         };
+        match rig.branch(&self.over) {
+            Some(b) if self.over != "*" => b,
+            _ => rig.parts.iter().map(|p| clip.tracks.contains_key(&p.name)).collect(),
+        }
+    }
+
+    /// Lay it over `pose`, as much on each part as `weight` says.
+    fn put(&self, rig: &Rig, pose: &mut LocalPose, now: f64, weight: impl Fn(usize) -> f64) {
+        let Some(clip) = rig.clips.get(&self.run.clip) else { return };
+        let on: Vec<(usize, f64)> = self
+            .covers(rig)
+            .iter()
+            .enumerate()
+            .filter(|(_, on)| **on)
+            .map(|(i, _)| (i, weight(i)))
+            .collect();
+        if on.iter().all(|(_, w)| *w <= 0.0) {
+            return;
+        }
         let theirs = rig.sample(clip, self.run.pace.at(now));
-        let branch = rig.branch(&self.over);
-        for (i, p) in rig.parts.iter().enumerate() {
-            let on = match &branch {
-                Some(b) if self.over != "*" => b[i],
-                _ => clip.tracks.contains_key(&p.name),
-            };
-            if on {
-                let ((ra, pa), (rb, pb)) = (pose.0[i], theirs.0[i]);
-                pose.0[i] = (ra.slerp(rb, weight), pa.lerp(pb, weight));
-            }
+        for (i, w) in on.into_iter().filter(|(_, w)| *w > 0.0) {
+            let ((ra, pa), (rb, pb)) = (pose.0[i], theirs.0[i]);
+            pose.0[i] = (ra.slerp(rb, w), pa.lerp(pb, w));
         }
     }
 }
@@ -866,7 +890,8 @@ impl Rig {
             return self.pose_at(Some((p.clip, 0.0)), p.pace.at(t));
         };
         let mut pose = self.pose_at(auto.map(|c| (c, 0.0)), t);
-        l.put(self, &mut pose, t, l.weight(t));
+        let w = l.weight(t);
+        l.put(self, &mut pose, t, |_| w);
         pose
     }
 }
@@ -885,9 +910,9 @@ pub struct Animator {
     /// Seconds the last switch takes (none: [`BLEND_S`]).
     blend: Option<f64>,
     over: Option<Layer>,
-    /// A clip over part of the body that was taken off, since when, and how
-    /// much of it showed then.
-    going: Option<(Layer, f64, f64)>,
+    /// Clips over part of the body that were taken off or replaced, the
+    /// oldest first.
+    going: Vec<Going>,
 }
 
 /// Seconds a switch between clips takes.
@@ -940,6 +965,15 @@ pub fn pick_clip(rig: &Rig, m: Motion) -> Option<&'static str> {
         &["idle"]
     };
     want.iter().copied().find(|n| has(n))
+}
+
+/// A clip over part of the body on its way out.
+#[derive(Clone, Debug)]
+struct Going {
+    layer: Layer,
+    since: f64,
+    /// How much of it showed then.
+    from: f64,
 }
 
 /// How fast `clip` plays on a character going `speed` m/s: at the pace
@@ -1039,7 +1073,11 @@ impl Animator {
         if let Some(l) = self.over.take() {
             let w = l.weight(now);
             if w > 0.0 {
-                self.going = Some((l, now, w));
+                self.going.push(Going {
+                    layer: l,
+                    since: now,
+                    from: w,
+                });
             }
         }
         self.over = new;
@@ -1119,15 +1157,49 @@ impl Animator {
     /// The local pose at `now`.
     pub fn local_pose(&mut self, rig: &Rig, now: f64) -> LocalPose {
         let mut pose = self.whole(rig, now);
-        if let Some((l, since, from)) = &self.going {
-            let w = if l.fade > 1e-6 { from - (now - since) / l.fade } else { 0.0 };
-            l.put(rig, &mut pose, now, w);
-            if w <= 0.0 {
-                self.going = None;
+        if self.over.is_none() && self.going.is_empty() {
+            return pose;
+        }
+        // How much each part still has of the clip that was replaced: under
+        // the one that comes in over it, it stays until that one is all
+        // there, so what is below both never shows. Newest first.
+        let n = rig.parts.len();
+        let mut under = vec![0.0; n];
+        let mut seen = vec![1.0; n];
+        if let Some(l) = &self.over {
+            let (w, left) = (l.weight(now), l.left(now));
+            for (i, _) in l.covers(rig).iter().enumerate().filter(|(_, on)| **on) {
+                (under[i], seen[i]) = (left, 1.0 - w);
             }
         }
+        let mut weights = vec![Vec::new(); self.going.len()];
+        for (g, out) in self.going.iter().zip(&mut weights).rev() {
+            let l = &g.layer;
+            let own = if l.fade > 1e-6 {
+                (1.0 - (now - g.since) / (l.fade * g.from)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let on = l.covers(rig);
+            let part: Vec<f64> = (0..n).map(|i| if on[i] { own.max(under[i]) } else { 0.0 }).collect();
+            // Gone for good once nothing of it can be seen.
+            if own > 0.0 || (0..n).any(|i| part[i] * seen[i] > 1e-6) {
+                *out = part.iter().map(|p| p * g.from).collect();
+            }
+            for i in (0..n).filter(|i| on[*i]) {
+                // What it had wholly covered does not come back.
+                let below = if g.from < 1.0 { part[i] } else { 0.0 };
+                (under[i], seen[i]) = (below, seen[i] * (1.0 - part[i] * g.from));
+            }
+        }
+        for (g, w) in self.going.iter().zip(&weights).filter(|(_, w)| !w.is_empty()) {
+            g.layer.put(rig, &mut pose, now, |i| w[i]);
+        }
+        let mut keep = weights.iter().map(|w| !w.is_empty());
+        self.going.retain(|_| keep.next().unwrap_or(false));
         if let Some(l) = &self.over {
-            l.put(rig, &mut pose, now, l.weight(now));
+            let w = l.weight(now);
+            l.put(rig, &mut pose, now, |_| w);
         }
         pose
     }
@@ -1208,6 +1280,90 @@ pub fn to_text(rig: &Rig) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Dev team issue #300: from one clip over a part to the next, the clip
+    /// below shows only as far as both let it.
+    #[test]
+    fn a_fade_between_two_clips_over_a_part_leaves_out_what_is_below() {
+        let rig = parse(
+            r#"
+            [[parts]]
+            name = "hips"
+            model = ""
+            pivot = [0, 1, 0]
+            offset = [0, 0, 0]
+            [[parts]]
+            name = "belly"
+            model = ""
+            pivot = [0, 1, 0]
+            offset = [0, 0, 0]
+            parent = "hips"
+            [[parts]]
+            name = "arm"
+            model = ""
+            pivot = [0, 1, 0]
+            offset = [0, 0, 0]
+            parent = "belly"
+            [clips.idle]
+            length = 1.0
+            [[clips.idle.tracks.belly]]
+            t = 0.0
+            rot = [0, 0, -40]
+            [[clips.idle.tracks.arm]]
+            t = 0.0
+            rot = [0, 0, -40]
+            [clips.a]
+            length = 9.0
+            [[clips.a.tracks.belly]]
+            t = 0.0
+            rot = [0, 0, 0]
+            [clips.b]
+            length = 9.0
+            [[clips.b.tracks.belly]]
+            t = 0.0
+            rot = [0, 0, 20]
+            "#,
+        )
+        .unwrap();
+        let clip = |clip, start, over, fade| Playing {
+            clip,
+            start,
+            pace: Pace::from(start),
+            end: None,
+            over: Some(over),
+            fade: Some(fade),
+        };
+        let lean = |a: &mut Animator, part: usize, t: f64| to_euler(a.local_pose(&rig, t).0[part].0)[2];
+        let mut a = Animator::default();
+        a.play(Some("idle"), 0.0);
+        a.play_over(Some(clip("a", 0.0, "belly", 0.05)), 0.0);
+        assert!(lean(&mut a, 1, 1.0).abs() < 1e-6);
+        // The new one comes in slower than the old one goes out.
+        a.play_over(Some(clip("b", 1.0, "belly", 0.2)), 1.0);
+        let mut last = 0.0;
+        for k in 0..=12 {
+            let x = lean(&mut a, 1, 1.0 + k as f64 / 40.0);
+            assert!(x > last - 1e-6 && x < 20.0 + 1e-6, "{k}: {last} {x}");
+            last = x;
+        }
+        assert!((last - 20.0).abs() < 1e-6 && a.going.is_empty());
+        // Three quick ones: nothing jumps.
+        for (n, t) in [("a", 2.0), ("b", 2.1), ("a", 2.15)] {
+            let before = lean(&mut a, 1, t);
+            a.play_over(Some(clip(n, t, "belly", 0.2)), t);
+            assert!((lean(&mut a, 1, t) - before).abs() < 1e-6);
+            for k in 0..5 {
+                assert!(lean(&mut a, 1, t + k as f64 / 100.0) > -1e-6);
+            }
+        }
+        // One over less of the body: the rest goes back to what is below.
+        a.play_over(Some(clip("b", 4.0, "arm", 0.2)), 4.0);
+        assert!((lean(&mut a, 1, 4.1) + 20.0).abs() < 1.0);
+        assert!((lean(&mut a, 1, 4.3) + 40.0).abs() < 1e-6);
+        // Taken off, it all does.
+        a.play_over(None, 5.0);
+        assert!((lean(&mut a, 2, 5.3) + 40.0).abs() < 1e-6 && a.going.is_empty());
+    }
 
     #[test]
     fn placed_parts_turn_with_the_entity() {
