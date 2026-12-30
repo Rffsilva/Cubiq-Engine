@@ -229,3 +229,35 @@ fn it_says_what_must_come_first() {
     merge(d);
     assert_eq!(seen(&open(d), "ball"), ball);
 }
+
+#[test]
+fn a_picked_and_a_rebased_commit_work_the_same_way() {
+    for how in ["cherry-pick", "rebase"] {
+        let d = tempfile::tempdir().unwrap();
+        let d = d.path();
+        start(d);
+        let mut s = open(d);
+        write(&mut s, "tree", "#30a040");
+        let tree = seen(&s, "tree");
+        s.close();
+        commit(d, "a tree");
+        git(d, &["checkout", "-q", "other"]);
+        let mut s = open(d);
+        write(&mut s, "sky", "#3040c0");
+        let sky = seen(&s, "sky");
+        s.close();
+        commit(d, "the sky");
+        if how == "rebase" {
+            assert!(!try_git(d, &["rebase", "main"]));
+        } else {
+            git(d, &["checkout", "-q", "main"]);
+            assert!(!try_git(d, &["cherry-pick", "other"]));
+        }
+        let r = merge(d);
+        assert_eq!(r.prefabs, ["sky"], "{how}");
+        git(d, &["add", "-A"]);
+        git(d, &["-c", "core.editor=true", how, "--continue"]);
+        let s = open(d);
+        assert_eq!((seen(&s, "tree"), seen(&s, "sky")), (tree, sky), "{how}");
+    }
+}
