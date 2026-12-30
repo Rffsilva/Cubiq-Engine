@@ -2161,7 +2161,7 @@ place. Both ways can be mixed in one game.
   the thing held in the hand at once.
 - Put example values in `preview` and check with `screen_preview`: it
   draws the screen over the world and warns about elements off the
-  screen, overlapping buttons, text too wide for its box and values
+  screen, overlapping buttons, text too long for its box and values
   that are used but not given. Pass `aspects: [[1080,1080],[2560,1080]]`
   to check square and very wide screens too, and `plain: true` to leave
   the world out: done at once, also without a graphics card
