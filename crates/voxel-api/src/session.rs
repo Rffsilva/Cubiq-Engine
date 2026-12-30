@@ -499,7 +499,7 @@ impl Session {
         self.listeners.retain(|l| l.send(e.clone()).is_ok());
     }
 
-    fn resolve_root(&self, path: &str) -> ApiResult<PathBuf> {
+    pub(crate) fn resolve_root(&self, path: &str) -> ApiResult<PathBuf> {
         if path.trim().is_empty() {
             return Err(ApiError::invalid("path", "must not be empty"));
         }

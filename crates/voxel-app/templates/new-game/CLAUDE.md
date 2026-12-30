@@ -44,6 +44,8 @@ Work in small loops, and look at your work after every step:
    tests (`play_test_save`, `test_save`) and run them all
    (`play_test_run`, `test_run`) before you call a milestone done.
 5. **Commit** with git after each working step, with a plain message.
+   After merging a branch that also made models, call `project_merge` (or
+   run `cubiq merge-materials`) before you commit the merge.
 6. **Show the owner**: tell them to run `cubiq play .` (or `cubiq edit .`
    to look around), and attach a picture from `render_view`.
 

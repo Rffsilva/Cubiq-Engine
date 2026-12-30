@@ -403,6 +403,40 @@ impl ModelStore {
         self.blob(hash).ok().and_then(|p| p.metadata().ok()).map_or(0, |m| m.len())
     }
 
+    /// Stores a model again with other materials; None when it has none of
+    /// those in `map`.
+    pub(crate) fn recolour(&self, hash: &str, map: &HashMap<u16, u16>) -> ApiResult<Option<(String, Arc<VoxelModel>)>> {
+        if !self.materials_in(hash)?.is_some_and(|m| m.iter().any(|i| map.contains_key(i))) {
+            return Ok(None);
+        }
+        let m = self.get(hash)?;
+        let voxels = m.voxels().iter().map(|v| *map.get(v).unwrap_or(v)).collect();
+        let m = VoxelModel::new(m.size(), voxels).ok_or_else(|| ApiError::internal("a model of another size"))?;
+        self.put(m).map(Some)
+    }
+
+    /// Saves a prefab again with other materials, if it has any in `map`.
+    /// Worlds that have copies of it keep theirs.
+    pub(crate) fn recolour_prefab(&self, name: &str, map: &HashMap<u16, u16>) -> ApiResult<bool> {
+        // One that cannot be read is not ours to change.
+        let Ok(old) = self.prefab(name) else { return Ok(false) };
+        let mut p = old.clone();
+        if let Some((hash, m)) = self.recolour(&old.model, map)? {
+            p.materials = Prefab::describe(&m, hash.clone(), "", String::new()).materials;
+            p.model = hash;
+        }
+        if let Some(f) = &mut p.fine
+            && let Some((hash, _)) = self.recolour(&f.model, map)?
+        {
+            f.model = hash;
+        }
+        let changed = p.model != old.model || p.fine != old.fine;
+        if changed {
+            self.prefab_save(name, &p)?;
+        }
+        Ok(changed)
+    }
+
     /// Removes a model's file. Only for one that nothing uses.
     pub(crate) fn forget(&self, hash: &str) -> ApiResult<()> {
         let p = self.blob(hash)?;
