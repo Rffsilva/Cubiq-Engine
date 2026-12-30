@@ -3,7 +3,7 @@
 use glam::{DQuat, DVec3};
 use voxel_kata::body::{Body, Bone, stem};
 use voxel_kata::change::{clear_floor, clear_head, onto};
-use voxel_kata::curve::fit;
+use voxel_kata::curve::{Point, fit};
 use voxel_kata::eyes::Sight;
 use voxel_kata::lang::arc;
 use voxel_kata::motion::Motion;
@@ -288,6 +288,27 @@ fn hip_height(rig: &Rig, body: &Body) -> f64 {
         .unwrap_or(body.rest()[0].y)
 }
 
+/// A recording's end is a little off its start: spread that over its last
+/// part, so that a loop goes round without a jolt. Less than `least` does
+/// not show; more than `most` is a cut that is meant. The last of `v` is
+/// the first again.
+fn close_loop<P: Point>(v: &mut [P], least: f64, most: f64) {
+    let Some(last) = v.len().checked_sub(2).filter(|l| *l >= 8) else {
+        return;
+    };
+    // Where the next picture would be if it went on like this.
+    let on = v[last].step(v[last - 1].to(v[last]));
+    let gap = on.to(v[0]);
+    if !(least..most).contains(&gap.length()) {
+        return;
+    }
+    let long = 24.min(last / 3);
+    for k in 0..long {
+        let u = 1.0 - k as f64 / long as f64;
+        v[last - k] = v[last - k].step(gap * (u * u * (3.0 - 2.0 * u)));
+    }
+}
+
 /// Any movement as a clip of `rig`.
 pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<String>) {
     sized(rig, m, events, &|_| None, None)
@@ -387,6 +408,12 @@ fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> 
             });
         }
     }
+    if looped && step.is_none() {
+        for i in 0..n {
+            close_loop(&mut turns[i], 0.5f64.to_radians(), 15f64.to_radians());
+            close_loop(&mut shifts[i], 0.003, 0.1);
+        }
+    }
     let length = m.length().max(1.0 / 60.0);
     let mut out = Clip {
         length,
@@ -437,19 +464,36 @@ fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> 
         }
         let moves = b.iter().any(|k| k.v.length() > 0.001);
         let both = moves && parent[i].is_none();
-        let keys = at
-            .into_iter()
-            .map(|f| Key {
-                t: ((f as f64 / 60.0).min(length) * 1e4).round() / 1e4,
-                rot: round(to_euler(turns[i][f]), 10.0),
-                pos: if both { round(shifts[i][f].to_array(), 1e4) } else { [0.0; 3] },
-                ease: if step.is_some() { Ease::Step } else { Ease::Flow },
-            })
-            .map(|mut k| {
-                k.t = k.t.min(length);
-                k
-            })
-            .collect();
+        let key = |f: usize| Key {
+            t: (((f as f64 / 60.0).min(length) * 1e4).round() / 1e4).min(length),
+            rot: round(to_euler(turns[i][f]), 10.0),
+            pos: if both { round(shifts[i][f].to_array(), 1e4) } else { [0.0; 3] },
+            ease: if step.is_some() { Ease::Step } else { Ease::Flow },
+        };
+        let mut keys: Vec<Key> = at.iter().map(|f| key(*f)).collect();
+        if looped && step.is_none() {
+            // The curve that goes round is not quite the open one the keys
+            // were chosen for: look at it as it plays, and put a key where
+            // it strays.
+            let far = (close * 2.0).to_radians();
+            for _ in 0..frames {
+                let off = |f: usize| {
+                    let (r, p) = crate::sample_track(&keys, f as f64 / 60.0, length, true);
+                    let shift = if both { p.distance(shifts[i][f]) / 0.006 } else { 0.0 };
+                    (r.angle_between(turns[i][f]) / far).max(shift)
+                };
+                let worst = (0..frames - 1).filter(|f| !at.contains(f)).map(|f| (off(f), f));
+                let Some((e, f)) = worst.max_by(|a, b| a.0.total_cmp(&b.0)) else {
+                    break;
+                };
+                if e <= 1.0 {
+                    break;
+                }
+                let k = at.partition_point(|x| *x < f);
+                at.insert(k, f);
+                keys.insert(k, key(f));
+            }
+        }
         out.tracks.insert(rig.parts[i].name.clone(), keys);
     }
     let missed = rig
