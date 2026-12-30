@@ -149,7 +149,7 @@ impl Letters {
                 let mesh = &row.visuals.mesh;
                 // Every letter is a rectangle of four corners, the first its
                 // top left and the last its bottom right.
-                for q in mesh.vertices[row.visuals.glyph_vertex_range.clone()].chunks_exact(4) {
+                for q in mesh.vertices[row.visuals.glyph_vertex_range.clone()].as_chunks::<4>().0 {
                     let x0 = (ax + row.pos.x + q[0].pos.x).round() as i64;
                     let y0 = (ay + row.pos.y + q[0].pos.y).round() as i64;
                     let (u0, v0) = (q[0].uv.x as usize, q[0].uv.y as usize);
