@@ -12,6 +12,7 @@
 
 pub mod fonts;
 pub mod glass;
+pub mod letters;
 
 use std::collections::BTreeMap;
 

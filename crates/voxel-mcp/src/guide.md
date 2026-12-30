@@ -2187,7 +2187,12 @@ place. Both ways can be mixed in one game.
   so a game can have its own lettering; they travel to every player.
   `screen_save` and `screen_preview` warn about letters no font has
   (they show as empty boxes in the window), checking texts, hints and
-  preview values. `screen_preview` itself draws a simple block font.
+  preview values. `screen_preview` and `play_view` with
+  `screens` draw text with the same fonts.
+- Text breaks at a new line (also written as the two characters `\n`)
+  and wraps to the width of its element, in the window and in pictures
+  alike. `screen_preview` warns when the wrapped lines are higher than
+  the box, or when one word is wider than it and is cut in two.
 - Icons: an element of kind `icon` draws an item's picture (a prefab or
   library prop by name) in its box: `"text": "pickaxe"`, or
   `"text": "{slot1}"` for a hotbar slot a script fills with

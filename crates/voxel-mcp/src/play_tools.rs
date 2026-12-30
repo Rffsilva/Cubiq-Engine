@@ -138,7 +138,7 @@ pub struct PlayViewArgs {
     #[serde(default = "yes")]
     pub mark_entities: bool,
     /// Through a bot's eyes: draw the game screen it is shown (HUD, menu)
-    /// over the picture, as in the game window (a simple block font).
+    /// over the picture, as in the game window.
     #[serde(default)]
     pub screens: bool,
     /// From a camera: the moment this share of a tick earlier (0 to 1; 0.5
@@ -878,7 +878,9 @@ impl VoxelServer {
                     })
                     .await?;
                 let mut icon = |n: &str, px: u32| icons.get(&(n.to_string(), px)).cloned();
-                crate::screen_tools::draw(&mut img, &placed, &mut icon);
+                let fonts = self.session_call(|s| Ok(s.project_fonts())).await?;
+                let mut letters = voxel_ui::letters::Letters::new(fonts);
+                crate::screen_tools::draw(&mut img, &placed, &mut icon, &mut letters);
                 notes.push(format!("screen '{name}' drawn over the picture ({} elements shown)", placed.len()));
             }
             None if a.screens => notes.push("the bot is shown no game screen".into()),
