@@ -33,7 +33,7 @@ section,.hero,footer{padding:clamp(40px,6vw,84px) max(5vw,18px)}
 .void .words{margin-top:32px}
 .void .words>p:not(.note){font-size:19px}
 .note{color:#d9b8ff}
-.news{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 5vw;margin:44px 0}
+.news{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px 3vw;margin:44px 0}
 .news img{width:100%;aspect-ratio:16/9;object-fit:cover;margin-bottom:20px}
 .news p{margin-top:8px}
 .void dt{color:#cf9bff}
