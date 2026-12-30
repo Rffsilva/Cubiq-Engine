@@ -47,9 +47,11 @@ figcaption{padding:20px 22px 26px}figcaption p{margin-top:8px}
 .suits{background:var(--lake);display:grid;grid-template-columns:2fr 3fr;gap:32px 5vw}
 dl{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 32px}
 dt{font-weight:800;font-size:20px;color:var(--shard)}dd{margin:2px 0 0}
+.six{background:var(--lake)}
+.lands{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:36px}
 .together{background:var(--sand);color:var(--ink);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 6vw}
 footer{display:flex;flex-wrap:wrap;gap:4px 28px;padding-block:28px}
 footer a{min-height:44px;display:inline-flex;align-items:center}
-@media(max-width:820px){.trio,.news,.city,.suits,.together{grid-template-columns:minmax(0,1fr)}.pitch{grid-template-columns:minmax(0,1fr);gap:22px}.shore{object-position:46% 100%}}
-@media(max-width:480px){dl{grid-template-columns:minmax(0,1fr)}.hero nav span{gap:16px}.dl a{width:100%}}
+@media(max-width:820px){.lands{grid-template-columns:repeat(2,minmax(0,1fr))}.trio,.news,.city,.suits,.together{grid-template-columns:minmax(0,1fr)}.pitch{grid-template-columns:minmax(0,1fr);gap:22px}.shore{object-position:46% 100%}}
+@media(max-width:480px){.lands{grid-template-columns:minmax(0,1fr)}dl{grid-template-columns:minmax(0,1fr)}.hero nav span{gap:16px}.dl a{width:100%}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
