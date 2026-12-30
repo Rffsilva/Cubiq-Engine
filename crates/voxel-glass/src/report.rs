@@ -204,7 +204,8 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
             stage.focus = None;
         }
         let prims = stage.draw(g, values, &View::still(w, h));
-        let hits = stage.hits.clone();
+        // What is carried lies over other things on purpose; it comes last.
+        let hits: Vec<Hit> = stage.hits.iter().filter(|h| !h.follow).cloned().collect();
         (prims, hits)
     };
     let (prims, hits) = lay(&mut stage, 1920.0, 1080.0);

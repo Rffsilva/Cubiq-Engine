@@ -103,7 +103,7 @@ pub fn placed(index: usize, h: Hit) -> Placed {
         fill: h.fill as f64,
         item: h.item.as_ref().map(|i| SlotItem::read(Some(i))),
         click: h.click && !h.off && h.what != What::Input,
-        follow: false,
+        follow: h.follow,
         catches: h.catches,
         hint: h.hint,
         letters: if h.what == What::Input {

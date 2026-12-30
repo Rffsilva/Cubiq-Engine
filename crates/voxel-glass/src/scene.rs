@@ -71,6 +71,8 @@ pub struct Hit {
     pub item: Option<Value>,
     /// Clicks on it do not reach the world behind.
     pub catches: bool,
+    /// It hangs on the pointer: clicks go through it.
+    pub follow: bool,
     pub first: bool,
     /// Size of its letters, pixels, and their colour.
     pub font: f32,
@@ -302,6 +304,24 @@ struct Inst<'a> {
     nudge: [Option<f32>; 2],
 }
 
+/// Take what is marked `follow` out of the things and their boxes, where it
+/// has no room of its own. An empty slot is not carried.
+fn take_held<'a>(from: &mut Vec<Inst<'a>>, held: &mut Vec<Inst<'a>>) {
+    let mut k = 0;
+    while k < from.len() {
+        if !from[k].node.has("follow") {
+            take_held(&mut from[k].kids, held);
+            k += 1;
+            continue;
+        }
+        let i = from.remove(k);
+        let name = i.item.as_ref().and_then(|v| v.as_str().or_else(|| v.get("icon")?.as_str()));
+        if i.node.kind.what != What::Slot || name.is_some_and(|n| !n.is_empty()) {
+            held.push(i);
+        }
+    }
+}
+
 fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
@@ -426,7 +446,7 @@ impl Stage {
             own: &self.own.clone(),
             entry: None,
         };
-        let menu = g.sort == crate::lang::Sort::Menu;
+        let menu = self.menu(g);
         let page = self.page(g, values).map(|p| (p.name.clone(), &p.nodes[..]));
         let mut used = HashSet::new();
         let mut all = Vec::new();
@@ -437,7 +457,7 @@ impl Stage {
                 view,
                 dt,
                 used: &mut used,
-                focusing: g.sort == crate::lang::Sort::Menu,
+                focusing: menu,
                 ground: false,
             };
             e.kids(&g.nodes, &scope, "", 0.0, None, &mut all);
@@ -457,10 +477,18 @@ impl Stage {
             view,
         };
         let m = g.look.margin;
+        let mut held = Vec::new();
+        take_held(&mut all, &mut held);
         for i in &mut all {
             out.root(i, screen, m);
         }
-        out.tip(&mut all, &g.look, screen);
+        // What the player carries covers what a tip would tell about.
+        if held.is_empty() {
+            out.tip(&mut all, &g.look, screen);
+        }
+        for i in &mut held {
+            out.hang(i, screen, m);
+        }
         let (prims, mut hits) = (out.prims, out.hits);
         for h in &mut hits {
             h.rect = h.rect.map(|v| v * s);
@@ -468,6 +496,7 @@ impl Stage {
         self.hits = hits;
         // A copy made by `each` was named `first`: its first copy has it.
         let gone = |f: &String| !self.hits.iter().any(|h| h.id == *f);
+        let menu = self.menu(g);
         if menu && self.focus.as_ref().is_none_or(gone) {
             let first = self.hits.iter().find(|h| h.first && h.click && !h.off);
             let next = first.map(|h| h.id.clone());
@@ -495,6 +524,12 @@ impl Stage {
                 behind: &behind,
             },
         );
+    }
+
+    /// Does it take the mouse and the keys now: a menu, or a HUD while a
+    /// button marked `first` shows ("Play again" when a round is over)?
+    pub fn menu(&self, g: &Glass) -> bool {
+        g.is_menu() || self.hits.iter().any(|h| h.first && h.click && !h.off)
     }
 
     /// What the pointer is over among the things that can be clicked.
@@ -688,6 +723,11 @@ fn slider_track(r: [f32; 4]) -> [f32; 4] {
 
 fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0] + r[2] && p[1] < r[1] + r[3]
+}
+
+/// Is anything marked `first`?
+pub(crate) fn has_first(g: &Glass) -> bool {
+    first_of(&g.nodes).is_some() || g.pages.iter().any(|p| first_of(&p.nodes).is_some())
 }
 
 fn first_of(nodes: &[Node]) -> Option<String> {
@@ -1314,6 +1354,42 @@ impl Out<'_> {
         self.pinned(i, [0.0, 0.0, screen[0], screen[1]], margin, "center");
     }
 
+    /// Draw a carried thing with its middle at the pointer; without one on
+    /// what has the focus (a controller, a still picture), else at its place.
+    /// Clicks go through it.
+    fn hang(&mut self, i: &mut Inst, screen: [f32; 2], margin: f32) {
+        let s = self.s;
+        let focus = self.stage.focus.as_ref().filter(|_| self.stage.keys || self.view.still);
+        let on = focus.and_then(|f| self.hits.iter().find(|h| h.id == *f && h.click));
+        let at = match (self.view.pointer, on) {
+            (Some(p), _) => Some([p[0] / s, p[1] / s]),
+            // A little lower, so that both can be seen.
+            (None, Some(h)) => Some([h.rect[0] + h.rect[2] * 0.7, h.rect[1] + h.rect[3] * 0.7]),
+            _ => None,
+        };
+        if i.node.kind.what == What::Slot {
+            // The thing alone, without the slot's ground and edge.
+            let st = &mut i.style;
+            (st.fill, st.line, st.pattern, st.shadow, st.inner) = (None, None, None, None, None);
+            (st.glow, st.double, st.brackets, st.stripe, st.studs) = (None, None, None, None, None);
+            st.frost = None;
+        }
+        self.ground = None;
+        let from = self.hits.len();
+        match at {
+            Some([x, y]) => {
+                let [w, h] = self.measure(i, screen, screen[0]);
+                self.put(i, [x - w * 0.5, y - h * 0.5, w, h]);
+            }
+            None if self.view.still => self.root(i, screen, margin),
+            // The mouse has left the window.
+            None => {}
+        }
+        for h in &mut self.hits[from..] {
+            (h.follow, h.click, h.catches) = (true, false, false);
+        }
+    }
+
     fn pinned(&mut self, i: &mut Inst, area: [f32; 4], margin: f32, usual: &str) {
         let [w, h] = self.measure(i, [area[2], area[3]], area[2]);
         let (fx, fy) = place_of(i.node.get("at").unwrap_or(usual));
@@ -1540,6 +1616,7 @@ impl Out<'_> {
             catches: i.click
                 || (solid && !matches!(what, What::Text | What::Icon)) && i.node.kind.name != "veil"
                 || i.node.kind.name == "veil" && i.come.is_none(),
+            follow: false,
             first: i.node.has("first"),
             font: st.size.unwrap_or(28.0) * s,
             color,

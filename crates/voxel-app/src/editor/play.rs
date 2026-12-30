@@ -94,8 +94,15 @@ pub struct PlayUi {
         std::sync::Arc<voxel_ui::Layout>,
         std::collections::BTreeMap<String, serde_json::Value>,
     )>,
-    /// The two while they are written in the Glass language.
-    pub glass: std::rc::Rc<std::cell::RefCell<[super::glass::Layer; 2]>>,
+    /// The conversation's screen and its values, while the player is in one.
+    pub talk: Option<(
+        std::sync::Arc<voxel_ui::Layout>,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    )>,
+    /// The three while they are written in the Glass language, in that order.
+    pub glass: std::rc::Rc<std::cell::RefCell<[super::glass::Layer; 3]>>,
+    /// Where the conversation was last drawn: its place in the dialogue.
+    pub talk_node: String,
     /// A button of the game screen was clicked (its id).
     pub ui_click: Option<UiClick>,
     /// What is typed into the game screen's inputs.
@@ -166,21 +173,6 @@ impl PlayUi {
         Some(rect.min + egui::vec2(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5))
     }
 
-    /// The answer a controller stands on in the conversation; picks it when
-    /// its button went down.
-    pub fn pad_answer(&mut self) -> Option<u32> {
-        let d = self.dialogue.as_ref().filter(|_| self.device.is_pad())?;
-        if self.pad_at.node.as_ref() != Some(&d.node) {
-            (self.pad_at.node, self.pad_at.answer) = (Some(d.node.clone()), 0);
-        }
-        let (at, picked) = voxel_net::padmenu::answer(self.pad_at.answer, d.choices.len(), &self.pad);
-        self.pad_at.answer = at;
-        if picked {
-            self.dialogue_choose = Some(at);
-        }
-        Some(at)
-    }
-
     /// Lay out the Glass screens for this frame, and take the keys, typing
     /// and slider drags on them.
     pub fn glass_frame(&mut self, ui: &mut egui::Ui, rect: egui::Rect, ppp: f32, pointer: Option<egui::Pos2>, paused: bool, now: f64) {
@@ -188,13 +180,21 @@ impl PlayUi {
         let mut done = super::glass::Done::default();
         let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
         for (i, l) in layers.borrow_mut().iter_mut().enumerate() {
-            let shown = if i == 0 { &self.screen } else { &self.inventory };
+            let shown = [&self.screen, &self.inventory, &self.talk][i];
             let Some((s, v)) = shown.as_ref().and_then(|(l, v)| Some((l.glass.as_ref()?, v))) else {
                 l.clear();
                 continue;
             };
             // The one on top has the mouse and the keys.
-            let mine = !paused && self.dialogue.is_none() && (i == 1 || self.inventory.is_none());
+            let covered = [self.inventory.is_some() || self.dialogue.is_some(), self.dialogue.is_some(), false][i];
+            let mine = !paused && !covered;
+            // New answers: stand on the first again.
+            if i == 2
+                && let Some(d) = self.dialogue.as_ref().filter(|d| d.node != self.talk_node)
+            {
+                self.talk_node.clone_from(&d.node);
+                l.clear_focus();
+            }
             let at = pointer.filter(|_| mine);
             l.draw(s, v, rect, ppp, at, down, now, self.icons.time);
             if !mine {
@@ -207,6 +207,17 @@ impl PlayUi {
             }
             l.pad(s, v, &self.pad, &mut done);
             let inputs = l.inputs(ppp);
+            match i {
+                2 => {
+                    let answer = done.clicks.drain(..).find_map(|id| id.strip_prefix("answer.")?.parse::<u32>().ok());
+                    self.dialogue_choose = answer.filter(|n| *n > 0).map(|n| n - 1).or(self.dialogue_choose);
+                }
+                1 if done.clicks.iter().any(|id| id == "close") => {
+                    self.inventory_open = false;
+                    done.clicks.clear();
+                }
+                _ => {}
+            }
             if let Some(stage) = &mut l.stage {
                 self.ui_inputs
                     .extend(super::screens::type_in(ui, rect, inputs, &mut self.typing, Some(stage)));

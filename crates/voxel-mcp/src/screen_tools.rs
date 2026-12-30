@@ -220,6 +220,7 @@ fn rounded(img: &mut Image, [x, y, w, h]: [f64; 4], round: f64, color: [u8; 4], 
 /// One line of text at a corner of its box: `at` is the point and `side`
 /// says which part of the line stands there (0 left or top, 0.5 middle, 1
 /// right or bottom).
+#[allow(clippy::too_many_arguments)]
 fn write(
     img: &mut Image,
     letters: &mut Letters,

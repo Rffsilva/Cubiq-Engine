@@ -716,13 +716,17 @@ pub fn to_text(l: &Layout) -> Result<String, String> {
 /// The name of the inventory and quest log screen.
 pub const INVENTORY: &str = "inventory";
 
-/// Screens built into the engine, as their TOML text. A project file
-/// `assets/ui/<name>.toml` replaces one.
-pub const BUILTIN: &[(&str, &str)] = &[(INVENTORY, include_str!("inventory.toml"))];
+/// The name of the conversation box (`game.talk`).
+pub const DIALOGUE: &str = "dialogue";
 
-/// A built-in screen by name.
-pub fn builtin(name: &str) -> Option<Layout> {
-    BUILTIN.iter().find(|b| b.0 == name).and_then(|b| parse(b.1).ok())
+/// The engine's own screens and the ready Glass screen each one is. A
+/// project's `assets/ui/<name>.glass` (or `.toml`) replaces one.
+pub const BUILTIN: &[(&str, &str)] = &[(INVENTORY, "bag"), (DIALOGUE, "dialogue")];
+
+/// The Glass text of one of the engine's own screens, in a look.
+pub fn builtin(name: &str, look: &str) -> Option<String> {
+    let (_, ready) = BUILTIN.iter().find(|b| b.0 == name)?;
+    Some(voxel_glass::ready_screen(ready)?.replacen("\nlook plain\n", &format!("\nlook {look}\n"), 1))
 }
 
 /// A starting HUD: health bar, score, a message line.
@@ -870,12 +874,14 @@ mod tests {
 
     #[test]
     fn built_in_screens_are_sound() {
-        for (name, text) in BUILTIN {
-            let l = parse(text).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!(l.problems(), Vec::new(), "{name}");
-            assert_eq!(builtin(name), Some(l));
+        for (name, _) in BUILTIN {
+            for look in ["plain", "parchment"] {
+                let text = builtin(name, look).unwrap_or_else(|| panic!("{name}"));
+                assert!(text.contains(&format!("\nlook {look}\n")), "{name}: {look}");
+                glass::read(&text, &|_| None, glass::fonts(&[])).unwrap_or_else(|e| panic!("{name}: {e}"));
+            }
         }
-        assert!(builtin("nope").is_none());
+        assert!(builtin("nope", "plain").is_none());
     }
 
     #[test]

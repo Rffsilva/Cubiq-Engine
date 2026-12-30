@@ -59,6 +59,7 @@ pub const SCREENS: &[(&str, &str)] = texts!(
     "defeat",
     "dialogue",
     "fighter_hud",
+    "bag",
     "inventory",
     "loading",
     "lobby",
@@ -113,6 +114,18 @@ pub enum Steer {
     Go(Way),
     Select,
     Back,
+}
+
+/// Does a screen no window shows take the mouse now ([`Stage::menu`])?
+pub fn takes_mouse(g: &Glass, fonts: &std::sync::Arc<Fonts>, values: &Values, own: &Values) -> bool {
+    if g.is_menu() || !scene::has_first(g) {
+        return g.is_menu();
+    }
+    let mut s = Stage::new(fonts.clone());
+    s.dry = true;
+    s.own = own.clone();
+    s.draw(g, values, &View::still(1920.0, 1080.0));
+    s.menu(g)
 }
 
 /// Do that on a screen no window shows, as [`click`] does. `focus` is the

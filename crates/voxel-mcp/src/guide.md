@@ -2134,6 +2134,13 @@ In the window, menus take the mouse, the arrow keys with Enter, and Esc (the
 thing with `key="Esc"`, a button called `close`, or back a page). HUDs leave
 the mouse to the game.
 
+The engine's own screens are Glass too: the bag and quests (I), and the
+conversation box. They take the look `assets/ui/game.look` when there is one,
+else the look of your HUD, so choosing a look for the HUD dresses them as well.
+
+A HUD leaves the mouse to the game, except while a button marked `first`
+shows (`button again "Play again" first if=ended`).
+
 A screen for players answers three questions at a glance: what is happening
 to me, what can I do, and what is the best thing to do now. One thing stands
 out per screen; the rest is quiet.
@@ -2221,6 +2228,11 @@ place. Both ways can be mixed in one game.
 - A script starts it: `game.talk(player, name)`, usually from a trigger's
   `enter`. The player's character stands still while they talk. The
   `"choice"` and `"talk_end"` events tell scripts what was picked.
+- Players see it in the engine's conversation box: the ready Glass screen
+  `dialogue`, in the look of your game's screens. Change it with
+  `glass_save {"name": "dialogue", "from": "dialogue"}`: its values are
+  `who`, `line` and `answers`, and a click on `answer.1` picks the first.
+  `play_view {"bot": "ana", "screens": true}` shows it.
 - Player data is what the game remembers about each player: values
   (`game.data` / `game.set_data`) and items (`game.give`, `game.take`,
   `game.count`, `game.items`). It is saved by player name and is back
@@ -2298,9 +2310,10 @@ are free and repeatable. Write rules for anything a test depends on.
   dialogue that does not exist, a target no entity has, an item nothing
   gives). Have the world open so it can look at the entities.
 - Players press I for the inventory screen: their items and active
-  quests with the current step ("Find 3 herbs (1/3)"). It is the built-in
-  game screen `inventory`; `screen_save` with the name `inventory`
-  replaces it with your own layout. Its values: `items`, `quests` (text,
+  quests with the current step ("Find 3 herbs (1/3)"). It is the ready
+  Glass screen `bag` in your game's look; `glass_save {"name":
+  "inventory", "from": "bag"}` makes it yours to change. Its values: `bag`,
+  `log`, `done` (lists for `each=`), and as plain text `items`, `quests` (
   one entry per line), `item_1`... `item_12`, `quest_1`... `quest_6`,
   `item_count`, `quest_count`, `quests_done`, `no_items`, `no_quests`, `inventory_key`,
   plus everything the game set with `game.ui_set`. For a quest line on

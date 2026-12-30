@@ -160,6 +160,8 @@ pub struct ClientCore {
     pub dialogue: Option<crate::proto::DialogueView>,
     /// The items this player holds (name: count).
     pub items: std::collections::BTreeMap<String, u32>,
+    /// What slots show for the items ([`ClientCore::item_picture`]).
+    pictures: std::sync::Mutex<std::collections::HashMap<String, String>>,
     /// The quests this player has started (active first).
     pub quests: Vec<crate::proto::QuestView>,
     /// Sounds the server asked for, oldest first (the game takes them).
@@ -273,6 +275,7 @@ impl ClientCore {
             dialogue: None,
             items: Default::default(),
             quests: Vec::new(),
+            pictures: Default::default(),
             messages: Vec::new(),
             messages_got: 0,
             stats: ClientStats::default(),
@@ -347,15 +350,34 @@ impl ClientCore {
     }
 
     /// The layout of the inventory and quest log screen (opened with I):
-    /// the project's `assets/ui/inventory.toml` when it has one, else the
-    /// built-in screen.
+    /// the project's screen "inventory" when it has one, else the engine's
+    /// own in the game's look.
     pub fn inventory_layout(&self) -> voxel_ui::Layout {
-        let name = crate::quests::INVENTORY_SCREEN;
-        self.session
-            .ui_get(name)
-            .ok()
-            .or_else(|| voxel_ui::builtin(name))
-            .unwrap_or_default()
+        self.session.engine_screen(crate::quests::INVENTORY_SCREEN)
+    }
+
+    /// The conversation the player is in as the screen "dialogue" shows it:
+    /// `who`, `line` and `answers`, on top of the game's own values.
+    pub fn dialogue_values(&self) -> Option<std::collections::BTreeMap<String, serde_json::Value>> {
+        let d = self.dialogue.as_ref()?;
+        let mut v = self.ui.values.clone();
+        v.insert("who".into(), d.speaker.clone().into());
+        v.insert("line".into(), d.text.clone().into());
+        v.insert("answers".into(), d.choices.clone().into());
+        Some(v)
+    }
+
+    /// The picture a slot shows for an item: its prefab or library thing,
+    /// else the icon of that name, else a parcel.
+    fn item_picture(&self, name: &str) -> String {
+        let mut known = self.pictures.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = known.get(name) {
+            return p.clone();
+        }
+        let has = self.session.item_icon(name, 16).is_ok() || voxel_ui::glass::lang::font::icon(name).is_some();
+        let p = if has { name } else { "package" }.to_string();
+        known.insert(name.to_string(), p.clone());
+        p
     }
 
     /// The values the inventory screen shows now (see
@@ -363,7 +385,7 @@ impl ClientCore {
     pub fn inventory_values(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
         let f = &self.first_person;
         let key = crate::pad::prompt("inventory", self.device, &f.keys, &f.pad);
-        crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values, &key)
+        crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values, &key, &|n| self.item_picture(n))
     }
 
     /// The values the player's screen shows: the game's and its own.

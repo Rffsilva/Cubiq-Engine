@@ -414,131 +414,51 @@ impl Build<'_> {
         Ok(())
     }
 
-    /// The screen `<template>_hud` with the named parts.
+    /// The screen `<template>_hud` with the named parts, written in Glass in
+    /// the look the game's screens have.
     fn hud(&mut self, name: &str, description: &str, parts: &[&str]) -> ApiResult<()> {
-        use voxel_ui::{Anchor, Element, Kind, Layout};
-        let el = |id: &str, kind: Kind, anchor: Anchor, offset: [f64; 2], size: [f64; 2], text: &str, font: f64| Element {
-            id: id.into(),
-            kind,
-            anchor,
-            offset,
-            size,
-            text: text.into(),
-            font,
-            align: Default::default(),
-            color: "#FFFFFF".into(),
-            background: None,
-            value: String::new(),
-            max: "100".into(),
-            show_if: String::new(),
-            click: false,
-            follow: false,
-            catch_clicks: None,
-            hint: String::new(),
-            frame: true,
-        };
-        let mut l = Layout {
-            description: description.into(),
-            ..Default::default()
-        };
-        let mut right = 30.0;
-        for part in parts {
-            match *part {
-                "health" => {
-                    let mut e = el(
-                        "health",
-                        Kind::Bar,
-                        Anchor::BottomLeft,
-                        [40.0, -40.0],
-                        [420.0, 40.0],
-                        "{health} / {max_health}",
-                        26.0,
-                    );
-                    e.value = "health".into();
-                    e.max = "max_health".into();
-                    e.color = "#D83A3A".into();
-                    e.background = Some("#000000A0".into());
-                    l.elements.push(e);
-                    l.preview.insert("health".into(), json!(72));
-                    l.preview.insert("max_health".into(), json!(100));
-                }
-                "score" => {
-                    l.elements.push(el(
-                        "score",
-                        Kind::Text,
-                        Anchor::TopRight,
-                        [-40.0, right],
-                        [500.0, 56.0],
-                        "Score: {score}",
-                        40.0,
-                    ));
-                    right += 56.0;
-                    l.preview.insert("score".into(), json!(7));
-                }
-                "top" | "fastest" | "best" | "falls" => {
-                    let (id, text, sample) = match *part {
-                        "top" => ("top", "Best: {top}", json!("ann 12")),
-                        "fastest" => ("top", "Fastest: {top}", json!("ann 0:41.2")),
-                        "best" => ("best", "Your best: {best}", json!("0:42.5")),
-                        _ => ("falls", "Falls: {falls}", json!(3)),
-                    };
-                    let mut e = el(id, Kind::Text, Anchor::TopRight, [-40.0, right], [500.0, 44.0], text, 28.0);
-                    e.show_if = id.into();
-                    e.color = "#D8D8D8".into();
-                    l.elements.push(e);
-                    right += 44.0;
-                    l.preview.insert(id.into(), sample);
-                }
-                "time" => {
-                    let mut e = el("time", Kind::Text, Anchor::Top, [0.0, 30.0], [400.0, 64.0], "{time}", 48.0);
-                    e.show_if = "time".into();
-                    l.elements.push(e);
-                    l.preview.insert("time".into(), json!("1:05.0"));
-                }
-                "info" => {
-                    let mut e = el("info", Kind::Text, Anchor::TopLeft, [40.0, 30.0], [700.0, 50.0], "{info}", 32.0);
-                    e.show_if = "info".into();
-                    l.elements.push(e);
-                    l.preview.insert("info".into(), json!("Wave 2 of 5"));
-                }
-                "quest" => {
-                    let mut e = el("quest", Kind::Text, Anchor::TopLeft, [40.0, 84.0], [900.0, 44.0], "{quest}", 28.0);
-                    e.show_if = "quest".into();
-                    e.color = "#FFE27A".into();
-                    l.elements.push(e);
-                    l.preview.insert("quest".into(), json!("Herbs for the healer: Pick 3 herbs (1/3)"));
-                }
-                "restart" => {
-                    let mut e = el(
-                        "kit_restart",
-                        Kind::Button,
-                        Anchor::Center,
-                        [0.0, 140.0],
-                        [360.0, 80.0],
-                        "Play again",
-                        36.0,
-                    );
-                    e.background = Some("#2A6FD6".into());
-                    e.show_if = "ended".into();
-                    l.elements.push(e);
-                }
-                _ => {}
+        let has = |p: &&str| parts.contains(p);
+        let mut t = format!("glass {name} \"{description}\"\nlook {}\nhud\n", self.s.game_look());
+        t += "preview health=72 max_health=100 score=7 top=\"ann 12\" best=\"0:42.5\" falls=3 time=\"1:05.0\"\n";
+        t += "preview info=\"Wave 2 of 5\" quest=\"Herbs for the healer: Pick 3 herbs (1/3)\" message=\"Go!\"\n\n";
+        if ["info", "quest"].iter().any(has) {
+            t += "col at=top_left gap=10 across=start\n";
+            if has(&"info") {
+                t += "  plate if=info enter=fade,0.2\n    text \"{info}\" size=30\n";
+            }
+            if has(&"quest") {
+                t += "  plate gap=10 if=quest enter=left,0.2\n    icon scroll .gold icon_size=26\n    text \"{quest}\" size=26 max_w=760\n";
             }
         }
-        let mut m = el(
-            "message",
-            Kind::Text,
-            Anchor::Center,
-            [0.0, -250.0],
-            [1400.0, 90.0],
-            "{message}",
-            52.0,
-        );
-        m.color = "#FFE27A".into();
-        m.show_if = "message".into();
-        l.elements.push(m);
-        l.preview.insert("message".into(), json!("Go!"));
-        self.s.ui_save(name, &l)?;
+        if has(&"time") {
+            t += "plate at=top gap=12 if=time\n  icon timer icon_size=34\n  number \"{time}\" size=46\n";
+        }
+        if ["score", "top", "fastest", "best", "falls"].iter().any(has) {
+            t += "col at=top_right gap=8 across=end\n";
+            if has(&"score") {
+                t += "  plate gap=12\n    icon star .gold icon_size=34\n    number \"{score:,}\" size=46 react=score,punch\n";
+            }
+            for (part, value, words) in [
+                ("top", "top", "Best"),
+                ("fastest", "top", "Fastest"),
+                ("best", "best", "Your best"),
+                ("falls", "falls", "Falls"),
+            ] {
+                if has(&part) {
+                    t += &format!("  text \"{words}: {{{value}}}\" size=26 if={value}\n");
+                }
+            }
+        }
+        if has(&"health") {
+            t += "stack at=bottom_left\n  bar health value=health max=max_health .health w=420 h=40 react=health,flash\n";
+            t += "  row at=left x=14 gap=10\n    icon heart icon_size=24 icon_color=white\n";
+            t += "    text \"{health} / {max_health}\" size=25 color=white readable=no outline=4,black/80\n";
+        }
+        t += "text \"{message}\" at=center y=-250 size=56 text=center max_w=1400 .accent if=message enter=pop,0.2\n";
+        if has(&"restart") {
+            t += "button kit_restart \"Play again\" at=center y=140 w=360 .primary icon=arrow-clockwise first if=ended\n";
+        }
+        self.s.glass_save(name, &t)?;
         self.out.screens.push(name.into());
         Ok(())
     }
@@ -1207,7 +1127,11 @@ mod tests {
                     s.prefab_info(m).unwrap();
                 }
             }
-            s.ui_get(&r.screens[0]).unwrap();
+            assert!(
+                s.ui_get(&r.screens[0]).unwrap().glass.is_some(),
+                "{}: its HUD is written in Glass",
+                t.name
+            );
             assert!(s.cutscene_get(&r.cutscenes[0]).unwrap().length() > 3.0);
             assert!(s.script_read(&t.name).unwrap().contains("kit/core"));
             // Options are documented with defaults of the right kind.
