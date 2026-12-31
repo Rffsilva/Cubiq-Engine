@@ -56,6 +56,10 @@ pub struct Cutout {
 /// The longer side pictures are worked on at.
 pub const WORK: usize = 160;
 
+/// Light a screen always throws back: without it the darkest greys would
+/// be worlds apart.
+const VEIL: f32 = 0.006;
+
 /// Oklab times 100 of an sRGB colour: a step of about 2 is just seen.
 pub fn lab(rgb: [u8; 3]) -> [f32; 3] {
     static TABLE: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
@@ -65,7 +69,7 @@ pub fn lab(rgb: [u8; 3]) -> [f32; 3] {
             if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         })
     });
-    let [r, g, b] = rgb.map(|c| t[c as usize]);
+    let [r, g, b] = rgb.map(|c| (t[c as usize] + VEIL) / (1.0 + VEIL));
     let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
     let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
@@ -96,7 +100,7 @@ fn rgb_of(c: [f32; 3]) -> [u8; 3] {
         -0.004_196_086_3 * p - 0.703_418_6 * q + 1.707_614_7 * r,
     ];
     let to = |c: f32| {
-        let c = c.clamp(0.0, 1.0);
+        let c = (c * (1.0 + VEIL) - VEIL).clamp(0.0, 1.0);
         let v = if c <= 0.003_130_8 {
             c * 12.92
         } else {
@@ -305,6 +309,27 @@ fn usual(lab: &[Vec<[f32; 3]>], seen: &[Vec<bool>], near: f32) -> (Vec<[f32; 3]>
         sure[i] = c / v.len() as f32;
     }
     (plate, sure)
+}
+
+/// The one colour everything stands before, if nearly all that keeps still
+/// has it: a black studio, a green screen.
+fn one_colour(lab: &[Vec<[f32; 3]>], seen: &[Vec<bool>]) -> Option<[f32; 3]> {
+    let n = lab.len();
+    let (mut still, mut all) = (Vec::new(), 0usize);
+    for i in (0..n.saturating_sub(3)).step_by((n / 16).max(1)) {
+        for p in (0..lab[i].len()).step_by(7).filter(|&p| seen[i][p] && seen[i + 3][p]) {
+            all += 1;
+            if apart(lab[i][p], lab[i + 3][p]) < 1.5 {
+                still.push(lab[i][p]);
+            }
+        }
+    }
+    if still.len() * 6 < all {
+        return None;
+    }
+    let mid: [f32; 3] = std::array::from_fn(|k| median(&mut still.iter().map(|c| c[k]).collect::<Vec<_>>()));
+    let near = still.iter().filter(|c| apart(**c, mid) < 4.0).count();
+    (near * 100 > still.len() * 90).then_some(mid)
 }
 
 /// The heart of a fire is as steady as a wall, but it lies in the flames
@@ -662,6 +687,11 @@ fn look(clip: &Clip, behind: &Behind) -> Result<(Cutout, Vec<[i32; 2]>), String>
     }
     let grain = median(&mut quiet).min(6.0);
 
+    let one = if matches!(behind, Behind::Find) {
+        one_colour(&frames, &seen)
+    } else {
+        None
+    };
     let plate = match behind {
         Behind::Plain(c) => vec![lab(*c); w * h],
         Behind::Picture(i) => {
@@ -671,6 +701,7 @@ fn look(clip: &Clip, behind: &Behind) -> Result<(Cutout, Vec<[i32; 2]>), String>
             fill(&mut p, &hole, w, h);
             p
         }
+        Behind::Find if one.is_some() => vec![one.unwrap_or_default(); w * h],
         Behind::Find => {
             let (mut p, sure) = usual(&frames, &seen, (3.0 * grain).max(2.5));
             came_to_stay(&mut p, &frames, &seen, (w, h), grain);
