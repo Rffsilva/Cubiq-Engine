@@ -167,7 +167,10 @@ over between calls, so use a saved play test (`play_test_run`) or
   `layered`) can lie tens to a couple of hundred metres up, so always
   ask `ground_height` (or look at the spawn point) before placing
   things. `ground_height` gives the ground under trees, not their
-  leaves (`canopy` is the treetop there).
+  leaves (`canopy` is the treetop there). In scripts `game.ground(x, z)`
+  answers places asked before from memory until the world changes, and
+  `game.grounds(min, max, step)` gives a whole area in one call; a
+  game needs no height map of its own.
 - One voxel is **0.0625 m** (6.25 cm, 16 voxels per metre). A person is
   about 1.8 m tall: 29 voxels. A door is about 1 m by 2.1 m.
 - Shapes smaller than half a voxel are refused; a feature thinner than one

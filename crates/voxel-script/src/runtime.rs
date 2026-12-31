@@ -404,6 +404,9 @@ fn saved_value(lua: &Lua, what: &str, value: Value) -> mlua::Result<Option<serde
     }
 }
 
+/// Most places one `game.grounds` call answers.
+const MAX_GROUNDS: usize = 65_536;
+
 fn rt_err(s: impl Into<String>) -> mlua::Error {
     mlua::Error::runtime(s.into())
 }
@@ -2966,9 +2969,50 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (x, z): (f64, f64)| {
             let a = ac.borrow();
             let mut r = Err(voxel_api::ApiError::internal("not run"));
-            untimed(&mut || r = a.session.ground_height(&[[x, z]], &Cancel::new(None)));
+            untimed(&mut || r = a.session.ground_samples(&[[x, z]], &Cancel::new(None)));
             let s = r.map_err(|e| rt_err(format!("game.ground: {}", e.message)))?;
             Ok(s.first().and_then(|s| s.height))
+        })?,
+    )?;
+    set(
+        "grounds",
+        scope.create_function(move |lua, (min, max, step): (Value, Value, Option<f64>)| {
+            let lo = vec3(&min, "game.grounds: min")?;
+            let hi = vec3(&max, "game.grounds: max")?;
+            let step = step.unwrap_or(1.0);
+            if !(step.is_finite() && step >= 0.05) {
+                return Err(rt_err("game.grounds: step is metres between places, 0.05 or more"));
+            }
+            let (x0, z0) = (lo.x.min(hi.x), lo.z.min(hi.z));
+            let nx = ((lo.x.max(hi.x) - x0) / step + 1e-9).floor() as usize + 1;
+            let nz = ((lo.z.max(hi.z) - z0) / step + 1e-9).floor() as usize + 1;
+            if nx.saturating_mul(nz) > MAX_GROUNDS {
+                return Err(rt_err(format!(
+                    "game.grounds: {nx} x {nz} places is over {MAX_GROUNDS}; ask for a smaller box or a longer step"
+                )));
+            }
+            let points: Vec<[f64; 2]> = (0..nz)
+                .flat_map(|j| (0..nx).map(move |i| [x0 + i as f64 * step, z0 + j as f64 * step]))
+                .collect();
+            let a = ac.borrow();
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.ground_samples(&points, &Cancel::new(None)));
+            let found = r.map_err(|e| rt_err(format!("game.grounds: {}", e.message)))?;
+            let heights = lua.create_table_with_capacity(found.len(), 0)?;
+            for (i, g) in found.iter().enumerate() {
+                match g.height {
+                    Some(h) => heights.raw_set(i + 1, h)?,
+                    None => heights.raw_set(i + 1, false)?,
+                }
+            }
+            let out = lua.create_table()?;
+            out.set("x", x0)?;
+            out.set("z", z0)?;
+            out.set("step", step)?;
+            out.set("w", nx)?;
+            out.set("h", nz)?;
+            out.set("heights", heights)?;
+            Ok(out)
         })?,
     )?;
     set(

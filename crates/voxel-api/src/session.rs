@@ -5,6 +5,7 @@
 //! it is applied, so what the session shows is always what a reopen would
 //! rebuild from disk.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -202,7 +203,23 @@ struct OpenWorld {
     /// In a game: how many ops there may be before the ones written over
     /// are dropped (see [`Session::drop_covered`]).
     fold_at: usize,
+    /// Ground heights already found, for games that ask about the same
+    /// places again and again (see [`Session::ground_height`]).
+    ground: std::sync::Mutex<GroundCache>,
 }
+
+/// Ground heights already found in a world; all forgotten when the
+/// world's edits change. (Keeping the voxels read on the way down for the
+/// next place was measured slower than reading afresh.)
+#[derive(Default)]
+struct GroundCache {
+    /// [`EditList::version`] they were found at.
+    version: u64,
+    found: HashMap<[u64; 2], GroundSample>,
+}
+
+/// Most places a [`GroundCache`] keeps before it starts again.
+const GROUND_CACHE: usize = 1 << 16;
 
 /// The first [`OpenWorld::fold_at`].
 const FOLD_AT: usize = 20_000;
@@ -829,6 +846,7 @@ impl Session {
             history,
             recent: Default::default(),
             fold_at: FOLD_AT,
+            ground: Default::default(),
         });
         self.drop_covered(0);
         self.emit(Event::WorldOpened { world: name.to_string() });
@@ -1516,22 +1534,80 @@ impl Session {
     /// not ground: under water the height is the bed, and `water` the
     /// surface.
     pub fn ground_height(&self, points: &[[f64; 2]], cancel: &Cancel) -> ApiResult<Vec<GroundSample>> {
-        let w = self.world()?;
         if points.is_empty() || points.len() > 256 {
             return Err(ApiError::invalid("points", "give 1 to 256 [x, z] pairs"));
         }
-        let mut s = Sampler::new(w.source.clone(), 0);
-        let liquids = self.materials.liquids();
+        let w = self.world()?;
         let mut out = Vec::with_capacity(points.len());
-        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
         for (i, &[x, z]) in points.iter().enumerate() {
             crate::ops::finite3_pub(&format!("points[{i}]"), [x, 0.0, z])?;
-            // Start above the generator's own estimate and above any edit.
-            let mut top = w.source.ground_height(x, z) + 64.0;
-            if let Some(t) = edits_top {
-                top = top.max(t);
+            out.push(self.ground_at(w, &mut Sampler::new(w.source.clone(), 0), x, z, cancel)?);
+        }
+        Ok(out)
+    }
+
+    /// [`Self::ground_height`] for any number of points, for games that ask
+    /// often. Places asked before are answered from memory until the
+    /// world's edits change.
+    pub fn ground_samples(&self, points: &[[f64; 2]], cancel: &Cancel) -> ApiResult<Vec<GroundSample>> {
+        let w = self.world()?;
+        for (i, &[x, z]) in points.iter().enumerate() {
+            crate::ops::finite3_pub(&format!("points[{i}]"), [x, 0.0, z])?;
+        }
+        let mut cache = w.ground.lock().unwrap_or_else(|e| e.into_inner());
+        let version = w.edits.version();
+        if cache.version != version || cache.found.len() > GROUND_CACHE {
+            cache.found.clear();
+            cache.version = version;
+        }
+        let key = |&[x, z]: &[f64; 2]| [x.to_bits(), z.to_bits()];
+        if let [p] = points {
+            if let Some(g) = cache.found.get(&key(p)) {
+                return Ok(vec![g.clone()]);
             }
-            let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| cancel.is_cancelled())?;
+            let g = self.ground_at(w, &mut Sampler::new(w.source.clone(), 0), p[0], p[1], cancel)?;
+            cache.found.insert(key(p), g.clone());
+            return Ok(vec![g]);
+        }
+        let mut missing: Vec<[f64; 2]> = points.iter().filter(|p| !cache.found.contains_key(&key(p))).copied().collect();
+        missing.sort_unstable_by_key(key);
+        missing.dedup_by_key(|p| key(p));
+        // Many new places are shared out between threads.
+        const PIECE: usize = 32;
+        let work = |k: usize| {
+            let piece = &missing[k * PIECE..((k + 1) * PIECE).min(missing.len())];
+            piece
+                .iter()
+                .map(|&[x, z]| self.ground_at(w, &mut Sampler::new(w.source.clone(), 0), x, z, cancel))
+                .collect::<ApiResult<Vec<_>>>()
+        };
+        let n = missing.len().div_ceil(PIECE);
+        let pieces = if n <= 1 {
+            (0..n).map(work).collect()
+        } else {
+            crate::par::map(n, work)
+        };
+        let mut found = missing.iter();
+        for piece in pieces {
+            for g in piece? {
+                cache.found.insert(key(found.next().unwrap()), g);
+            }
+        }
+        Ok(points.iter().map(|p| cache.found[&key(p)].clone()).collect())
+    }
+
+    /// The ground at one place: see [`Self::ground_height`].
+    fn ground_at(&self, w: &OpenWorld, s: &mut Sampler, x: f64, z: f64, cancel: &Cancel) -> ApiResult<GroundSample> {
+        let liquids = self.materials.liquids();
+        {
+            let s: &mut Sampler = s;
+            // Start above the generator's own estimate and above the edits
+            // over this place (not those elsewhere).
+            let mut top = w.source.ground_height(x, z) + 64.0;
+            if let Some(t) = w.edits.top_over(x, z) {
+                top = top.max(t + 1.0);
+            }
+            let hit = crate::query::raycast(s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| cancel.is_cancelled())?;
             cancel.check()?;
             let mut ground = hit.as_ref().map(|h| (h.point[1], h.material));
             let mut water = None;
@@ -1586,7 +1662,7 @@ impl Session {
                 }
                 cancel.check()?;
             }
-            out.push(GroundSample {
+            Ok(GroundSample {
                 x,
                 z,
                 height: ground.map(|g| g.0),
@@ -1594,9 +1670,8 @@ impl Session {
                 water,
                 canopy,
                 biome: w.source.biome(x, z),
-            });
+            })
         }
-        Ok(out)
     }
 
     /// The heights [`Self::ground_height`] gives, for any number of points
@@ -1608,7 +1683,7 @@ impl Session {
         if let Some(i) = points.iter().position(|p| !(p[0].is_finite() && p[1].is_finite())) {
             crate::ops::finite3_pub(&format!("points[{}]", i % 256), [points[i][0], 0.0, points[i][1]])?;
         }
-        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
+        let edits = &w.edits;
         let source = &w.source;
         const PIECE: usize = 64;
         let pieces = crate::par::map(points.len().div_ceil(PIECE), |k| {
@@ -1616,8 +1691,8 @@ impl Session {
             let piece = &points[k * PIECE..((k + 1) * PIECE).min(points.len())];
             let height = |&[x, z]: &[f64; 2]| {
                 let mut top = source.ground_height(x, z) + 64.0;
-                if let Some(t) = edits_top {
-                    top = top.max(t);
+                if let Some(t) = edits.top_over(x, z) {
+                    top = top.max(t + 1.0);
                 }
                 let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| false)?;
                 Ok(hit.map(|h| h.point[1]))

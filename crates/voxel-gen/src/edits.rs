@@ -578,6 +578,9 @@ struct Inner {
     bounds: Vec<(DVec3, DVec3)>,
     grid: IntMap<IVec3, Vec<u32>>,
     large: Vec<u32>,
+    /// The highest top (metres) of the edits over each column of cells
+    /// (x, z), large ones left out: they are in `large`.
+    tops: IntMap<glam::IVec2, f64>,
     /// The number of each edit, counted from the list's start: it stays
     /// when edits before it are dropped ([`EditList::keep`]).
     serial: Vec<u64>,
@@ -618,6 +621,12 @@ impl Inner {
         if n > MAX_CELLS_PER_EDIT {
             self.large.push(i);
             return;
+        }
+        for z in a.z..=c.z {
+            for x in a.x..=c.x {
+                let t = self.tops.entry(glam::IVec2::new(x, z)).or_insert(f64::NEG_INFINITY);
+                *t = t.max(b.1.y);
+            }
         }
         for z in a.z..=c.z {
             for y in a.y..=c.y {
@@ -741,6 +750,22 @@ impl EditList {
 
     pub fn len(&self) -> usize {
         self.inner.read().unwrap().edits.len()
+    }
+
+    /// The highest top (metres) of the edits that reach over the point
+    /// (x, z), or None when none does: where a look down for the ground
+    /// starts. A cheap look at the column's cells, not at every edit.
+    pub fn top_over(&self, x: f64, z: f64) -> Option<f64> {
+        let inner = self.inner.read().unwrap();
+        let cell = glam::IVec2::new((x / CELL).floor() as i32, (z / CELL).floor() as i32);
+        let mut top = inner.tops.get(&cell).copied().unwrap_or(f64::NEG_INFINITY);
+        for &i in &inner.large {
+            let (lo, hi) = inner.bounds[i as usize];
+            if lo.x - 1.0 <= x && hi.x + 1.0 >= x && lo.z - 1.0 <= z && hi.z + 1.0 >= z {
+                top = top.max(hi.y);
+            }
+        }
+        top.is_finite().then_some(top)
     }
 
     pub fn is_empty(&self) -> bool {

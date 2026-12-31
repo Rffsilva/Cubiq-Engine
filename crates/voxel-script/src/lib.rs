@@ -152,6 +152,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "data",
     "away",
     "now",
+    "grounds",
     "date",
     "set_data",
     "world_data",

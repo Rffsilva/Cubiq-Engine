@@ -1686,7 +1686,16 @@ end)
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
   Under water this is the bed, not the surface. Under a tree it is the
   ground the tree stands on, not its leaves (to spawn animals on the
-  ground, not in the treetops).
+  ground, not in the treetops). Places asked before are answered from
+  memory until the world changes, and one tall building only makes the
+  places under it dearer, so there is no need for a height map of your
+  own.
+- `game.grounds(min, max, step?)`: the ground over a whole area in one
+  call: places from `min` to `max` (`{x, z}`; `y` is not used) every
+  `step` metres (default 1, at most 65536 places). Returns `{x, z, step,
+  w, h, heights}`: `heights` row by row, `heights[j * w + i + 1]` is the
+  ground at `x + i * step, z + j * step`, `false` where there is none.
+  For a building site, a map, a path's slope.
 - `game.raycast(from, dir, max)`: `{point, normal, distance, material}`
   of the first voxel along a ray, or `nil`. This one stops at water too
   (`material` is `"water"`); `game.hit_scan`, `game.can_see` and
