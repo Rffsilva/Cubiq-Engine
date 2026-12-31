@@ -6,14 +6,18 @@
 //! where things are, so every viewer sees the same and any moment can be
 //! looked at. The output is a list of flat shapes with crisp edges.
 
+mod alike;
 mod builtin;
+mod clip;
 pub mod draw;
 mod lang;
 mod play;
 mod report;
 mod words;
 
+pub use alike::{Alike, Parts, Told, alike};
 pub use builtin::{BUILTIN, SETS};
+pub use clip::{Behind, Clip, Cutout, cutout, cuts, hex_of};
 pub use draw::*;
 pub use lang::{Fault, Flare, KINDS, Kind, LANGUAGE, Line, Paint, Set, hex, parse, parse_set, parse_with};
 pub use play::{Play, play};

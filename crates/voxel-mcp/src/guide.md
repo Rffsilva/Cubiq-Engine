@@ -1910,6 +1910,21 @@ itself, so it is sharp at any size and costs the server one message.
   on your own character. With `set: true` it draws every event of a set, a
   row each (`event: "heavy_hit"` for one alone). `flare_list` and
   `flare_delete` do what they say.
+- **Like one in a video**: `flare_compare {"file": "refs/blast.mp4",
+  "start": 1.2, "end": 2.4, "name": "my_blast"}` says how close yours comes
+  to an effect in a clip, filmed or drawn: a score 0 to 100, its parts
+  `colour`, `shape`, `timing`, `motion` and `look`, and `differences` in
+  words that name what to change ("the clip's effect lasts 0.42 s, yours
+  0.9 s: too long; `pace=2.14`"). Look at the picture's middle row first: it
+  is what was taken for the effect. If people who move, subtitles or a
+  second effect are in it, give `area` (shares of the picture), and if a
+  part of the effect is missing, `behind_at` (a second at which the place is
+  empty) or `behind` (its colour). Then change the text, send it again as
+  `source`, and stop when the score does. 90 and up is the same effect; wild
+  things such as fire are as good as they get at about 75, since no two
+  seconds of a real fire are alike. `against` takes a second clip in place
+  of an effect: one of `play_record` compares what players see. Videos need
+  ffmpeg on the machine; a .gif or a folder of pictures does not.
 - **Where it stays**: on a `part` it goes along with it; a loop on an
   entity goes along with its feet; a short effect stays where it began.
   `on=ground` lies on the floor below.

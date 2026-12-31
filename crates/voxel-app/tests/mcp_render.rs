@@ -651,6 +651,45 @@ fn a_drawn_effect_shows_in_its_sheet() {
     assert!(all > one && one > 300 && tall > low, "{all} {one}, {tall} {low}");
 }
 
+/// An effect held against pictures of itself scores high, against another
+/// lower, and the answer says what differs.
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn an_effect_is_compared_with_a_clip() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    // A red disc that grows for 0.3 s and is gone after 0.5 s.
+    let dir = d.path().join("g/refs/red");
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..24 {
+        let t = (i - 5) as f32 / 24.0;
+        let r = 14.0 + 40.0 * (t / 0.3).min(1.0);
+        let mut img = voxel_mcp::image::blank(240, 160, [40, 44, 50]);
+        for y in 0..160 {
+            for x in 0..240 {
+                if (0.0..0.5).contains(&t) && ((x - 110) as f32).hypot((y - 80) as f32) < r {
+                    voxel_mcp::image::fill_rect(&mut img, x, y, 1, 1, [255, 32, 32], 1.0);
+                }
+            }
+        }
+        std::fs::write(dir.join(format!("{i:03}.png")), voxel_mcp::image::encode_png(&img).unwrap()).unwrap();
+    }
+    let mut score = |source: &str| c.ok("flare_compare", json!({"file": "refs/red", "source": source})).0;
+    let near = score("flare near\nat 0 disc size=0.5>2@0.6>2 life=0.5 color=#ff2020 core=#ff2020 edge=#ff2020");
+    let far = score("flare far\nat 0 star size=1>3:out life=1.4 color=#2040ff points=5");
+    let v = |r: &Value, k: &str| r["parts"][k].as_f64().unwrap();
+    assert!(
+        near["score"].as_f64().unwrap() > far["score"].as_f64().unwrap() + 30.0,
+        "{near}\n{far}"
+    );
+    assert!(v(&near, "colour") > 60.0 && v(&far, "colour") < 30.0, "{near}\n{far}");
+    assert!(
+        v(&far, "timing") < 50.0 && far["differences"].to_string().contains("too long"),
+        "{far}"
+    );
+}
+
 /// Issues #179 and #184: `figure_light = "toon"` draws smooth figures, and
 /// the voxel world beside them, in two flat tones with a line round them.
 #[test]

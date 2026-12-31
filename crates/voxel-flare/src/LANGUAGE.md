@@ -5,7 +5,8 @@ arcs, auras, beams, shockwaves, lightning, impact frames, and fire, smoke,
 water, snow or lava. You write a few lines of text; the engine draws them
 with hard, clean edges, like a drawn film, or, with `look real`, as a
 camera sees them. The tool `flare_design` writes a first text from plain
-words ("a small blue campfire with thick black smoke").
+words ("a small blue campfire with thick black smoke"), and `flare_compare`
+says how close a text comes to an effect in a video, and what to change.
 
     flare heavy_hit "a heavy punch lands"
     color main #ffb020
