@@ -5313,6 +5313,7 @@ dependencies = [
 name = "voxel-net"
 version = "0.20.0"
 dependencies = [
+ "base64 0.23.1",
  "blake3",
  "crossbeam-channel",
  "getrandom 0.4.4",

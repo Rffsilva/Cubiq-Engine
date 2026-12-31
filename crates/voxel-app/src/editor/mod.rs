@@ -2280,7 +2280,7 @@ impl EditorApp {
             Some((l.clone()?, v))
         });
         for l in ui.glass.borrow_mut().iter_mut() {
-            l.fetch(|name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
+            l.fetch(&core.canvases, |name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
         }
         let lost = game.client.lost();
         let mut show = None;

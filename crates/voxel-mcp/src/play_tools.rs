@@ -854,13 +854,13 @@ impl VoxelServer {
                 let own_eyes = me.is_some() && !p.camera_outside(me);
                 p.put_flares(&mut world, &camera, (w, h), me, own_eyes, back);
                 let screens = match (&bot, want_screen) {
-                    (Some(b), true) => p.bot_screens(b)?,
-                    _ => Vec::new(),
+                    (Some(b), true) => (p.bot_screens(b)?, p.bot_canvases(b)?),
+                    _ => Default::default(),
                 };
                 Ok((world, camera, (markers, overlay, screens), p.tick()))
             })
             .await?;
-        let (markers, (overlay, holding), screens) = markers;
+        let (markers, (overlay, holding), (screens, canvases)) = markers;
         let req = ViewRequest {
             camera,
             width: w,
@@ -883,7 +883,7 @@ impl VoxelServer {
         }
         for (name, layout, values) in screens {
             if layout.glass.is_some() {
-                self.glass_over(&mut img, &layout, &values, tick as f64 / voxel_sim::TICK_HZ as f64)
+                self.glass_over(&mut img, &layout, &values, tick as f64 / voxel_sim::TICK_HZ as f64, &canvases)
                     .await?;
                 notes.push(format!("screen '{name}' drawn over the picture"));
             } else {

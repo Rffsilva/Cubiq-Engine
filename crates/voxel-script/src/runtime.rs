@@ -3855,6 +3855,104 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "canvas",
+        scope.create_function(move |_, (player, name, opts): (u32, String, Value)| {
+            const W: &str = "game.canvas";
+            use voxel_net::canvas::{self, Canvas};
+            let mut a = ac.borrow_mut();
+            let slot = a
+                .clients
+                .values_mut()
+                .find(|c| c.entity.0 == player)
+                .ok_or_else(|| rt_err(format!("{W}: {player} is not a player in the game")))?;
+            let t = match opts {
+                Value::Nil => {
+                    let had = slot.canvases.remove(&name).is_some();
+                    if had {
+                        slot.canvases_gone.push(name);
+                    }
+                    return Ok(had);
+                }
+                Value::Table(t) => t,
+                _ => {
+                    return Err(rt_err(format!(
+                        "{W}: give {{w = 256, h = 256, fill = \"#000000\", smooth = false}}, or nil to remove it"
+                    )));
+                }
+            };
+            if name.is_empty() || name.chars().count() > 64 {
+                return Err(rt_err(format!("{W}: a name of 1 to 64 letters")));
+            }
+            let side = |k: &str| -> mlua::Result<usize> {
+                let v = t.get::<Option<f64>>(k)?.unwrap_or(0.0);
+                if !(v.is_finite() && v >= 1.0 && v <= canvas::MAX_SIDE as f64) {
+                    return Err(rt_err(format!("{W}: {k} is 1 to {} cells", canvas::MAX_SIDE)));
+                }
+                Ok(v as usize)
+            };
+            let (w, h) = (side("w")?, side("h")?);
+            let fill = match t.get::<Option<String>>("fill")? {
+                Some(f) => canvas::colour(&f).ok_or_else(|| rt_err(format!("{W}: fill is a colour like \"#203040\"")))?,
+                None => 0,
+            };
+            let smooth = t.get::<Option<bool>>("smooth")?.unwrap_or(false);
+            if !slot.canvases.contains_key(&name) && slot.canvases.len() >= canvas::MAX_CANVASES {
+                return Err(rt_err(format!("{W}: at most {} canvases a player", canvas::MAX_CANVASES)));
+            }
+            slot.canvases_gone.retain(|g| g != &name);
+            slot.canvases.insert(name, Canvas::new(w, h, fill, smooth));
+            Ok(true)
+        })?,
+    )?;
+    set(
+        "paint",
+        scope.create_function(move |_, (player, name, cells): (u32, String, Table)| {
+            const W: &str = "game.paint";
+            let mut a = ac.borrow_mut();
+            let slot = a
+                .clients
+                .values_mut()
+                .find(|c| c.entity.0 == player)
+                .ok_or_else(|| rt_err(format!("{W}: {player} is not a player in the game")))?;
+            let Some(c) = slot.canvases.get_mut(&name) else {
+                return Err(rt_err(format!(
+                    "{W}: player {player} has no canvas '{name}'; make it with game.canvas"
+                )));
+            };
+            let n = cells.raw_len();
+            if n % 3 != 0 {
+                return Err(rt_err(format!("{W}: cells come in threes: {{x, y, colour, x, y, colour, ...}}")));
+            }
+            let mut colours: std::collections::HashMap<String, u32> = Default::default();
+            let mut painted = 0;
+            for i in (1..=n).step_by(3) {
+                let x: f64 = cells.raw_get(i)?;
+                let y: f64 = cells.raw_get(i + 1)?;
+                let colour = match cells.raw_get::<Value>(i + 2)? {
+                    Value::Integer(v) => ((v as u32) << 8) | 0xff,
+                    Value::Number(v) => ((v as u32) << 8) | 0xff,
+                    Value::String(s) => {
+                        let s = s.to_string_lossy();
+                        match colours.get(&s) {
+                            Some(&c) => c,
+                            None => {
+                                let c = voxel_net::canvas::colour(&s)
+                                    .ok_or_else(|| rt_err(format!("{W}: '{s}' is not a colour like \"#203040\"")))?;
+                                colours.insert(s, c);
+                                c
+                            }
+                        }
+                    }
+                    _ => return Err(rt_err(format!("{W}: a colour is \"#rrggbb\" or 0xrrggbb"))),
+                };
+                if c.set(x.floor() as i64, y.floor() as i64, colour) {
+                    painted += 1;
+                }
+            }
+            Ok(painted)
+        })?,
+    )?;
+    set(
         "nav_area",
         scope.create_function(move |_, (name, place, opts): (String, Value, Option<Table>)| {
             const W: &str = "game.nav_area";

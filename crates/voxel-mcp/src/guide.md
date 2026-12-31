@@ -2182,6 +2182,20 @@ else the look of your HUD, so choosing a look for the HUD dresses them as well.
 A HUD leaves the mouse to the game, except while a button marked `first`
 shows (`button again "Play again" first if=ended`).
 
+**Canvases** are pictures a script paints cell by cell for one player: a map
+that fills in as they explore, a minimap, a graph, a banner. The screen shows
+one with `canvas NAME` (sized like a `picture`: `canvas map w=320 h=320`).
+The script makes it with `game.canvas(p, "map", {w = 256, h = 256, fill =
+"#10141c"})` (up to 1024 cells a side, 16 a player; `smooth = true` blends
+between cells, else each cell is a crisp square) and paints with
+`game.paint(p, "map", {x, y, "#3a7d44", x2, y2, "#c9b27a", ...})` (cells in
+threes, colours as text or 0xRRGGBB). Only the cells that changed are sent,
+so painting one cell a tick costs a few bytes; a whole 256 x 256 map goes in
+one state. `game.canvas(p, "map", nil)` removes it. Use it instead of a long
+`each=` list: lists show only their first 200 entries, and the screen
+checker says so. `play_view` with `screens: true` draws a bot's canvases;
+`glass_preview` shows a grey checker where a canvas goes.
+
 A screen for players answers three questions at a glance: what is happening
 to me, what can I do, and what is the best thing to do now. One thing stands
 out per screen; the rest is quiet.

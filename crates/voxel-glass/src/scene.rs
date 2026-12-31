@@ -201,6 +201,20 @@ impl Album {
             self.cells.insert(name.into(), None);
             return;
         };
+        // The same name and size again (a canvas a script painted on):
+        // over the old one, in its place.
+        if let Some(Some(r)) = self.cells.get(name)
+            && (r[2] - r[0]) as usize == p.width
+            && (r[3] - r[1]) as usize == p.height
+        {
+            let (x0, y0) = (r[0] as usize, r[1] as usize);
+            for y in 0..p.height {
+                let (d, s) = (((y0 + y) * ALBUM + x0) * 4, y * p.width * 4);
+                self.sheet.rgba[d..d + p.width * 4].copy_from_slice(&p.rgba[s..s + p.width * 4]);
+            }
+            self.version += 1;
+            return;
+        }
         if self.pen[0] + p.width + 2 > ALBUM {
             self.pen = [0, self.pen[1] + self.pen[2] + 2, 0];
         }

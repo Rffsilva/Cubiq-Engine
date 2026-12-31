@@ -337,6 +337,10 @@ pub struct State {
     /// empty: time runs as usual everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<Vec<voxel_sim::Slow>>,
+    /// Pictures scripts paint for this player (`game.canvas`): what
+    /// changed on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canvases: Vec<crate::canvas::CanvasNews>,
 }
 
 impl State {
@@ -370,6 +374,7 @@ impl State {
             busy: None,
             loops: None,
             time: None,
+            canvases: Vec::new(),
         }
     }
 }

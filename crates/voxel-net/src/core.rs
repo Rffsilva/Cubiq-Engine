@@ -76,6 +76,10 @@ pub struct ClientSlot {
     pub ui: UiState,
     /// The screen or its values changed since the last state.
     ui_dirty: bool,
+    /// Pictures scripts paint for this player (`game.canvas`).
+    pub canvases: std::collections::BTreeMap<String, crate::canvas::Canvas>,
+    /// Canvases removed since the last state.
+    pub canvases_gone: Vec<String>,
     /// What the game remembers about this player between sessions.
     /// Change it through [`CoreAccess`] so it is saved and sent.
     pub data: PlayerData,
@@ -1302,6 +1306,8 @@ impl ServerCore {
                 cutscene: None,
                 ui: UiState::default(),
                 ui_dirty: false,
+                canvases: Default::default(),
+                canvases_gone: Vec::new(),
                 data,
                 unsaved: false,
                 items_dirty: true,
@@ -2279,6 +2285,19 @@ impl ServerCore {
                 quests = Some(log);
             }
         }
+        let mut canvases = Vec::new();
+        if let Some(slot) = self.clients.get_mut(&id) {
+            for name in std::mem::take(&mut slot.canvases_gone) {
+                canvases.push(crate::canvas::CanvasNews {
+                    name,
+                    gone: true,
+                    ..Default::default()
+                });
+            }
+            for (name, c) in slot.canvases.iter_mut().filter(|(_, c)| c.dirty()) {
+                canvases.push(c.news(name));
+            }
+        }
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -2316,6 +2335,7 @@ impl ServerCore {
             busy: (slot.busy_seen != self.busy.changes).then(|| self.busy.list.clone()),
             loops: (slot.loops_seen != self.loops.changes).then(|| self.loops.for_player(slot.entity)),
             time: (slot.time_seen != self.sim.slows.changes).then(|| self.sim.slows.list.clone()),
+            canvases,
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;

@@ -62,6 +62,7 @@ page leave
 | `slot` | an item: `value=NAME` holds `{"icon":"sword","count":3,"color":"#b98cff","cooldown":0.4,"cooldown_until":T,"cooldown_for":S,"left":0.8,"dim":true,"on":true,"tip":"Title\nmore"}` |
 | `icon` | `icon heart`: one of 1,205 icons |
 | `picture` | an item, prefab or picture of the game by name |
+| `canvas` | `canvas map`: a picture a script paints cell by cell for this player (`game.canvas`, `game.paint`): maps that fill in, minimaps, graphs; better than a long `each=` list, which shows only 200 |
 | `key` `rule` `space` | a key cap, a dividing line, room |
 
 ## Values

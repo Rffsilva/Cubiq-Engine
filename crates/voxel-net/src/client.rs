@@ -130,6 +130,8 @@ pub struct ClientCore {
     pub light: Option<crate::proto::LightCue>,
     /// Labels, rising text, beams and rings scripts show (`game.label`...).
     pub marks: Vec<crate::marks::Mark>,
+    /// Pictures scripts paint for this player (`game.canvas`), by name.
+    pub canvases: std::collections::BTreeMap<String, crate::canvas::Shown>,
     /// Long jobs the game says it is doing (`game.busy`, `game.job`).
     pub busy: Vec<crate::proto::BusyLine>,
     /// Looping sounds this player hears (`game.loop`).
@@ -259,6 +261,7 @@ impl ClientCore {
             hud: None,
             light: None,
             marks: Vec::new(),
+            canvases: Default::default(),
             busy: Vec::new(),
             loops: Vec::new(),
             slows: Default::default(),
@@ -605,6 +608,7 @@ impl ClientCore {
         if let Some(m) = &s.marks {
             self.marks = m.clone();
         }
+        crate::canvas::apply(&mut self.canvases, &s.canvases);
         if let Some(b) = &s.busy {
             self.busy = b.clone();
         }

@@ -418,6 +418,17 @@ sees at most one screen at a time.
   panels, buttons, slots, bars and icons keep clicks on the screen; text
   only on a background. An element's `catch_clicks = false` lets them
   through to the world (a see-through frame), `true` keeps them.
+- Canvases: `game.canvas(player, name, {w = 256, h = 256, fill =
+  "#10141c", smooth = false})` makes a picture of w x h cells (1 to 1024
+  a side, at most 16 a player; making it again starts it afresh) that a
+  Glass screen shows with `canvas name`. `game.paint(player, name,
+  {x, y, colour, x, y, colour, ...})` sets cells, counted from 0 at the
+  top left; a colour is `"#rrggbb"`, `"#rrggbbaa"` or `0xrrggbb`. It
+  returns how many cells were inside. Only the cells that changed go to
+  the player, so a map that fills in as they walk costs a few bytes a
+  tick. `game.canvas(player, name, nil)` removes it (true if there was
+  one). Sharp canvases draw each cell as a crisp square; `smooth = true`
+  blends between them.
 - An `icon` element draws an item's picture (a prefab or library prop):
   its `text` is the item's name, or `"{slot1}"` to show whatever item a
   script sets with `game.ui_set(p, "slot1", "torch")` (nil: empty).

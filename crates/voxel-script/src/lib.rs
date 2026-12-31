@@ -152,6 +152,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "data",
     "away",
     "now",
+    "canvas",
+    "paint",
     "nav_area",
     "nav_areas",
     "info",

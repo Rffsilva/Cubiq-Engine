@@ -2446,6 +2446,12 @@ impl PlaySession {
         Ok(out)
     }
 
+    /// The pictures scripts painted for a bot (`game.canvas`), by name.
+    pub fn bot_canvases(&self, bot: &str) -> ApiResult<BTreeMap<String, voxel_net::canvas::Shown>> {
+        let b = self.bot_index(bot, "bot")?;
+        Ok(self.bots[b].client.canvases.clone())
+    }
+
     /// The inputs a client's game screen shows now, with their starting
     /// text.
     fn inputs(&self, client: &voxel_net::client::ClientCore) -> Vec<ButtonView> {

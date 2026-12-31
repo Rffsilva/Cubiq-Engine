@@ -22,6 +22,7 @@ pub mod badnet;
 pub mod bodies;
 pub mod breaking;
 pub mod calendar;
+pub mod canvas;
 pub mod client;
 pub mod collapses;
 pub mod compact;

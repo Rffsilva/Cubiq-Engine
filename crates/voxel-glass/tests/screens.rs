@@ -364,3 +364,37 @@ fn a_carried_stack_hangs_on_the_pointer() {
     let notes = check(&g, &fonts(), &v);
     assert!(notes.iter().all(|n| n.level != "bad"), "{notes:?}");
 }
+
+#[test]
+fn long_lists_and_canvases() {
+    let g = read("glass a\ncol\n  text \"{it}\" each=names\n  canvas map w=200 h=200");
+    let names: Vec<Value> = (0..250).map(|i| json!(format!("n{i}"))).collect();
+    let values: Values = [("names".to_string(), Value::Array(names))].into_iter().collect();
+    let notes = check(&g, &fonts(), &values);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.level == "bad" && n.what.contains("250 entries and only the first 200")),
+        "{notes:?}"
+    );
+    // The canvas is a picture called "canvas:map", sharp cells stay crisp.
+    let mut s = Stage::new(fonts());
+    s.draw(&g, &values, &View::still(800.0, 600.0));
+    assert!(s.pictures.wanted.iter().any(|w| w == "canvas:map"), "{:?}", s.pictures.wanted);
+    let red = Picture {
+        width: 4,
+        height: 4,
+        rgba: [255, 0, 0, 255].repeat(16),
+    };
+    s.pictures.put("canvas:map", Some(&red));
+    let v = s.pictures.version;
+    let blue = Picture {
+        width: 4,
+        height: 4,
+        rgba: [0, 0, 255, 255].repeat(16),
+    };
+    s.pictures.put("canvas:map", Some(&blue));
+    assert_eq!(s.pictures.version, v + 1);
+    assert_eq!(&s.pictures.sheet.rgba[..4], &[0, 0, 255, 255], "painted over in its place");
+    assert!(parse("glass a\ncanvas", &builtin_look).is_err());
+}
