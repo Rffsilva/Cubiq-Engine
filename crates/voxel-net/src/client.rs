@@ -384,7 +384,9 @@ impl ClientCore {
     /// [`crate::quests::inventory_values`]).
     pub fn inventory_values(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
         let f = &self.first_person;
-        let key = crate::pad::prompt("inventory", self.device, &f.keys, &f.pad);
+        // In a menu a controller's buttons do other things: "back" closes it.
+        let closes = if self.device.is_pad() { "menu_back" } else { "inventory" };
+        let key = crate::pad::prompt(closes, self.device, &f.keys, &f.pad);
         crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values, &key, &|n| self.item_picture(n))
     }
 
