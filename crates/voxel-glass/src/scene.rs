@@ -1211,10 +1211,11 @@ impl Out<'_> {
     }
 
     fn words<'w>(&self, i: &'w mut Inst, width: f32) -> &'w Words {
-        let fresh = i
-            .words
-            .as_ref()
-            .is_some_and(|w| w.0 == width || (w.1.lines.len() == i.text.matches('\n').count() + 1 && w.1.width <= width + 0.01));
+        // Lines made for a wider room stay as they are while they fit: a box
+        // shrinks to its longest line, and rounding must not break it again.
+        let fresh = i.words.as_ref().is_some_and(|w| {
+            w.0 == width || (w.1.width <= width + 0.01 && (width <= w.0 || w.1.lines.len() == i.text.matches('\n').count() + 1))
+        });
         if !fresh {
             let st = &i.style;
             let font = self.font(st);
