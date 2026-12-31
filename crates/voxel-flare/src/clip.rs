@@ -313,11 +313,11 @@ fn usual(lab: &[Vec<[f32; 3]>], seen: &[Vec<bool>], near: f32) -> (Vec<[f32; 3]>
 
 /// The one colour everything stands before, if nearly all that keeps still
 /// has it: a black studio, a green screen.
-fn one_colour(lab: &[Vec<[f32; 3]>], seen: &[Vec<bool>]) -> Option<[f32; 3]> {
+fn one_colour(lab: &[Vec<[f32; 3]>]) -> Option<[f32; 3]> {
     let n = lab.len();
     let (mut still, mut all) = (Vec::new(), 0usize);
     for i in (0..n.saturating_sub(3)).step_by((n / 16).max(1)) {
-        for p in (0..lab[i].len()).step_by(7).filter(|&p| seen[i][p] && seen[i + 3][p]) {
+        for p in (0..lab[i].len()).step_by(7) {
             all += 1;
             if apart(lab[i][p], lab[i + 3][p]) < 1.5 {
                 still.push(lab[i][p]);
@@ -621,9 +621,16 @@ fn look(clip: &Clip, behind: &Behind) -> Result<(Cutout, Vec<[i32; 2]>), String>
         .map(|f| shrink(f, (clip.width, clip.height), (iw, ih)).into_iter().map(lab).collect())
         .collect();
 
+    // Before one plain colour nothing tells how the camera moves, and
+    // rising flames would pass for it.
+    let one = match behind {
+        Behind::Find => one_colour(&pictures),
+        _ => None,
+    };
+
     // Where each picture lies on one canvas that stands still.
     let mut at = vec![[0i32; 2]; n];
-    if !matches!(behind, Behind::Plain(_)) {
+    if !matches!(behind, Behind::Plain(_)) && one.is_none() {
         let light: Vec<Vec<f32>> = pictures.iter().map(|p| p.iter().map(|c| c[0]).collect()).collect();
         // Against one picture for as long as it still shows, so that slow
         // moves count and small mistakes do not add up.
@@ -652,7 +659,7 @@ fn look(clip: &Clip, behind: &Behind) -> Result<(Cutout, Vec<[i32; 2]>), String>
         at = vec![lo; n];
     } else if camera > 0.03 {
         notes.push(format!(
-            "the camera moves ({:.0}% of the picture's width); that was taken out",
+            "the camera moves ({:.0}% of the picture's width); that was taken out (if it stands still, give `behind`)",
             camera * 100.0
         ));
     }
@@ -687,11 +694,6 @@ fn look(clip: &Clip, behind: &Behind) -> Result<(Cutout, Vec<[i32; 2]>), String>
     }
     let grain = median(&mut quiet).min(6.0);
 
-    let one = if matches!(behind, Behind::Find) {
-        one_colour(&frames, &seen)
-    } else {
-        None
-    };
     let plate = match behind {
         Behind::Plain(c) => vec![lab(*c); w * h],
         Behind::Picture(i) => {

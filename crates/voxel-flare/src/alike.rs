@@ -1285,6 +1285,43 @@ mod tests {
         }
     }
 
+    /// Flames that climb before black look like a camera that sinks, and
+    /// fill the same places for so long that they could pass for a wall.
+    #[test]
+    fn rising_flames_are_not_a_moving_camera() {
+        let (w, h) = (160usize, 96usize);
+        let shown = |i: usize, p: usize| {
+            let (x, y) = (p % w, p / w + 2 * i);
+            (40..120).contains(&x) && (x / 9 + y / 13) % 3 != 0
+        };
+        let frames = (0..30)
+            .map(|i| {
+                let heat = |p: usize| ((p % w * 7 + (p / w + 2 * i) * 11 + i * 29) % 90) as u8;
+                let colour = |p| {
+                    if shown(i, p) {
+                        [160 + heat(p), 50 + heat(p), 10]
+                    } else {
+                        [0, 0, 0]
+                    }
+                };
+                (0..w * h).flat_map(colour).collect()
+            })
+            .collect();
+        let c = cutout(
+            &Clip {
+                width: w,
+                height: h,
+                fps: 30.0,
+                frames,
+            },
+            &Behind::Find,
+        )
+        .unwrap();
+        assert_eq!(c.camera, 0.0);
+        let black = crate::clip::lab([0, 0, 0]);
+        assert!(c.behind.iter().all(|b| (b[0] - black[0]).abs() < 1.0), "the place is black");
+    }
+
     #[test]
     fn each_part_sees_its_own_fault() {
         let a = film(&BLAST);
