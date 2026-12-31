@@ -151,6 +151,50 @@ impl Session {
         out
     }
 
+    /// One of the engine's own screens (the bag, the conversation box): the
+    /// project's screen of that name, else the engine's in the game's look.
+    pub fn engine_screen(&self, name: &str) -> Layout {
+        let own = self.ui_get(name).ok();
+        // A conversation is drawn by Glass alone.
+        if let Some(l) = own.filter(|l| l.glass.is_some() || name != voxel_ui::DIALOGUE) {
+            return l;
+        }
+        [self.game_look(), "plain".into()]
+            .iter()
+            .find_map(|look| self.glass_read(&voxel_ui::builtin(name, look)?).ok())
+            .unwrap_or_default()
+    }
+
+    /// The look the game's screens have: `assets/ui/game.look` when there is
+    /// one, else that of its HUD, else of its first Glass screen, else plain.
+    pub fn game_look(&self) -> String {
+        if self.screen_look("game").is_some() {
+            return "game".into();
+        }
+        let of = |name: &str| {
+            let text = self.glass_text(name)?.ok()?;
+            text.lines()
+                .find_map(|l| l.strip_prefix("look "))
+                .map(|l| l.split_whitespace().next().unwrap_or_default().to_string())
+        };
+        let mut names: Vec<String> = std::iter::once("hud".to_string()).chain(self.glass_names()).collect();
+        names.retain(|n| !n.is_empty());
+        names.iter().find_map(|n| of(n)).unwrap_or_else(|| "plain".into())
+    }
+
+    /// The names of the project's Glass screens, sorted.
+    fn glass_names(&self) -> Vec<String> {
+        let dir = self.screens_dir().ok().and_then(|d| std::fs::read_dir(d).ok());
+        let mut out: Vec<String> = dir
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".glass")?.to_string()))
+            .collect();
+        out.sort();
+        out
+    }
+
     /// Read Glass text with the project's looks and fonts.
     pub fn glass_read(&self, text: &str) -> Result<Layout, voxel_ui::glass::lang::Fault> {
         voxel_ui::glass::read(text, &|n| self.screen_look(n), voxel_ui::glass::fonts(&self.named_fonts()))
@@ -225,5 +269,37 @@ impl Session {
                 ApiError::new(ErrorCode::Io, e.to_string())
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engines_own_screens_take_the_games_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::new(crate::SessionConfig {
+            projects_root: Some(dir.path().to_path_buf()),
+        });
+        s.project_create("g", None, "").unwrap();
+        let look = |s: &Session, name: &str| {
+            let g = s.engine_screen(name).glass.expect("written in Glass");
+            g.text.lines().find_map(|l| l.strip_prefix("look ")).unwrap().to_string()
+        };
+        assert_eq!((look(&s, "inventory"), look(&s, "dialogue")), ("plain".into(), "plain".into()));
+        // The HUD's look, then the game's own.
+        s.glass_save("a", "glass a \"x\"\nlook brawl\nhud\ntext \"a\"\n").unwrap();
+        assert_eq!(look(&s, "dialogue"), "brawl");
+        s.glass_save("hud", "glass hud \"x\"\nlook ember\nhud\ntext \"a\"\n").unwrap();
+        assert_eq!(look(&s, "dialogue"), "ember");
+        s.glass_save("game", "look game from parchment \"ours\"\n").unwrap();
+        assert_eq!(look(&s, "inventory"), "game");
+        // The game's own screen comes first; a list of elements can be a bag
+        // but not a conversation.
+        s.ui_save("inventory", &voxel_ui::example()).unwrap();
+        s.ui_save("dialogue", &voxel_ui::example()).unwrap();
+        assert!(s.engine_screen("inventory").glass.is_none());
+        assert_eq!(look(&s, "dialogue"), "game");
     }
 }

@@ -5440,6 +5440,7 @@ dependencies = [
 name = "voxel-ui"
 version = "0.20.0"
 dependencies = [
+ "epaint",
  "epaint_default_fonts",
  "schemars",
  "serde",

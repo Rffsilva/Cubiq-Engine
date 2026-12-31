@@ -633,9 +633,13 @@ with the interact key (E).
 
 **The inventory screen.** Players open it with I: their items and their
 active quests with the current step ("Find 3 herbs (1/3)"). It is the
-game screen `inventory`, built into the engine: save your own screen
-named `inventory` (`screen_save`) to restyle it. The engine fills in
-these values, on top of the values your game set with `game.ui_set`:
+engine's ready Glass screen `bag` in your game's look (`assets/ui/game.look`,
+else the look of your HUD). To change it, save your own screen named
+`inventory` (`glass_save {"name": "inventory", "from": "bag"}`). The engine
+fills in these values, on top of the values your game set with
+`game.ui_set`: `bag` (a list of `{icon, item, name, count}`, ready for
+slots), `log` (active quests: `{title, about, text, have, need, part}`),
+`done` (finished quests: `{title, about}`), and as plain text
 `items` (one item per line), `quests` (each active quest: its title,
 then its step), `item_1`... `item_12` and `quest_1`... `quest_6` (single
 lines), `item_count`, `quest_count`, `quests_done`, `no_items` and

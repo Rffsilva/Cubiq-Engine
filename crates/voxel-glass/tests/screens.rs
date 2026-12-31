@@ -308,3 +308,59 @@ fn a_colour_on_an_icon_beats_the_looks_colour_for_icons() {
     assert_eq!(drawn("color=#00ff00"), drawn("icon_color=#00ff00"));
     assert_ne!(drawn("color=#00ff00"), drawn(""));
 }
+
+/// "Play again" on a HUD needs the mouse, the rest of the round does not.
+#[test]
+fn a_hud_takes_the_mouse_while_its_first_button_shows() {
+    let text =
+        "glass h \"x\"\nlook plain\nhud\nbutton map \"Map\" key=\"M\" at=top\nbutton again \"Play again\" at=center first if=ended\n";
+    let g = voxel_glass::parse(text, &voxel_glass::builtin_look).unwrap();
+    let fonts = std::sync::Arc::new(voxel_glass::Fonts::new(vec![], vec![]));
+    let own = voxel_glass::Values::new();
+    let mut v = voxel_glass::Values::new();
+    assert!(!voxel_glass::takes_mouse(&g, &fonts, &v, &own));
+    v.insert("ended".into(), true.into());
+    assert!(voxel_glass::takes_mouse(&g, &fonts, &v, &own));
+    let mut focus = None;
+    let deeds = voxel_glass::steer(&g, &fonts, &v, &mut own.clone(), &mut focus, voxel_glass::Steer::Select).unwrap();
+    assert_eq!(deeds, [voxel_glass::Deed::Click("again".into())]);
+}
+
+/// Dev team issue #316: the stack a player carries hangs on the mouse.
+#[test]
+fn a_carried_stack_hangs_on_the_pointer() {
+    let text = "glass bag \"x\"\nlook plain\nmenu\npanel at=center\n  row gap=20\n    slot a value=a w=100 h=100 click first\n    slot held value=held w=74 h=74 follow\n    slot b value=b w=100 h=100 click\n";
+    let g = read(text);
+    let mut s = stage(&g);
+    let mut v = Values::new();
+    v.insert("a".into(), json!({"icon": "sword"}));
+    let mut view = View::still(1920.0, 1080.0);
+    (view.still, view.pointer) = (false, Some([300.0, 200.0]));
+    let find = |s: &Stage, id: &str| s.hits.iter().find(|h| h.id == id).cloned();
+    s.draw(&g, &v, &view);
+    assert!(find(&s, "held").is_none(), "nothing is carried");
+    let room = find(&s, "b").unwrap().rect;
+    let empty = s.draw(&g, &v, &view).len();
+
+    v.insert("held".into(), json!({"icon": "axe", "count": 3}));
+    assert!(s.draw(&g, &v, &view).len() > empty, "it is drawn");
+    let h = find(&s, "held").unwrap();
+    assert_eq!(h.rect, [263.0, 163.0, 74.0, 74.0]);
+    assert_eq!(s.hits.last().unwrap().id, "held", "above everything");
+    assert_eq!(find(&s, "b").unwrap().rect, room, "it takes no room");
+    // Over a slot, clicks go through to it.
+    let to = [room[0] + 50.0, room[1] + 50.0];
+    view.pointer = Some(to);
+    s.draw(&g, &v, &view);
+    assert_eq!(s.at(to).unwrap().id, "b");
+    // A controller has no pointer: it hangs on what has the focus.
+    let mut s = stage(&g);
+    s.draw(&g, &v, &View::still(1920.0, 1080.0));
+    let (h, a) = (find(&s, "held").unwrap().rect, find(&s, "a").unwrap().rect);
+    assert!(
+        h[0] > a[0] && h[0] < a[0] + a[2] && h[1] > a[1] && h[1] < a[1] + a[3],
+        "{h:?} {a:?}"
+    );
+    let notes = check(&g, &fonts(), &v);
+    assert!(notes.iter().all(|n| n.level != "bad"), "{notes:?}");
+}

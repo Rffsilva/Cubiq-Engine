@@ -43,7 +43,14 @@ impl ClientCore {
             return None;
         }
         let l = self.session.ui_get(self.ui.screen.as_ref()?).ok()?;
-        if l.glass.as_ref().is_some_and(|g| !g.glass.is_menu()) {
+        let own = if self.ui_own.0 == self.ui.screen {
+            self.ui_own.1.clone()
+        } else {
+            Default::default()
+        };
+        if let Some(g) = &l.glass
+            && !lang::takes_mouse(&g.glass, &g.fonts.0, &self.ui.values, &own)
+        {
             return None;
         }
         let placed = l.place(1920.0, 1080.0, &self.ui_values());
