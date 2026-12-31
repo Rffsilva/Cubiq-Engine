@@ -430,7 +430,15 @@ impl ModelStore {
         {
             f.model = hash;
         }
-        let changed = p.model != old.model || p.fine != old.fine;
+        // The colours' names keep naming the same voxels.
+        for c in &mut p.colours {
+            for m in &mut c.materials {
+                *m = *map.get(m).unwrap_or(m);
+            }
+            c.materials.sort_unstable();
+            c.materials.dedup();
+        }
+        let changed = p.model != old.model || p.fine != old.fine || p.colours != old.colours;
         if changed {
             self.prefab_save(name, &p)?;
         }

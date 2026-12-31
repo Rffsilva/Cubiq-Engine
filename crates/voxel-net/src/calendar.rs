@@ -147,7 +147,8 @@ mod tests {
         let f = Date::of(parse("2027-01-01").unwrap());
         assert_eq!((f.weekday, f.week, f.week_year, f.yearday), (5, 53, 2026, 1));
         assert_eq!(Date::of(0.0).weekday, 4);
-        assert_eq!(parse("2026-12-28T00:59:00+01:00"), Some(sun + 60.0));
+        assert_eq!(parse("2026-12-28T00:59:00+01:00"), Some(sun));
+        assert_eq!(parse("2026-12-27T18:59:00-05:00"), Some(sun));
         assert_eq!(Date::of(parse("2024-02-29T12:00:00Z").unwrap()).yearday, 60);
         assert!(parse("tomorrow").is_none());
     }
