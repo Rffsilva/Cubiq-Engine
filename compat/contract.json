@@ -1,5 +1,5 @@
 {
- "engine": "0.21.0",
+ "engine": "0.21.1",
  "formats": {
   "cameras.toml": 1,
   "materials.toml": 2,
@@ -1643,6 +1643,7 @@
    "beam_hold": null,
    "beam_palms": null,
    "beam_to": null,
+   "blade_fire": null,
    "blast": null,
    "blizzard": null,
    "block_sparks": null,
