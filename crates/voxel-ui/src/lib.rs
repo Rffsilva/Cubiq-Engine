@@ -726,7 +726,12 @@ pub const BUILTIN: &[(&str, &str)] = &[(INVENTORY, "bag"), (DIALOGUE, "dialogue"
 /// The Glass text of one of the engine's own screens, in a look.
 pub fn builtin(name: &str, look: &str) -> Option<String> {
     let (_, ready) = BUILTIN.iter().find(|b| b.0 == name)?;
-    Some(voxel_glass::ready_screen(ready)?.replacen("\nlook plain\n", &format!("\nlook {look}\n"), 1))
+    // Line by line: a checkout on Windows can end the lines with \r\n.
+    let line = |l: &str| match l.starts_with("look ") {
+        true => format!("look {look}\n"),
+        false => format!("{l}\n"),
+    };
+    Some(voxel_glass::ready_screen(ready)?.lines().map(line).collect())
 }
 
 /// A starting HUD: health bar, score, a message line.
