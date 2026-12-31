@@ -9,7 +9,7 @@ use voxel_egui::egui;
 use glam::{DVec3, IVec3};
 use voxel_anim::Passed;
 use voxel_api::SessionHandle;
-use voxel_api::flare_run::{Body, Cue, Flares, Moment};
+use voxel_api::flare_run::{Body, Cue, Eyes, Flares, Moment};
 use voxel_api::query::RayHit;
 use voxel_net::client::{Controls, GameClient};
 use voxel_net::core::{LogLine, ServerCore};
@@ -224,6 +224,31 @@ fn touched(e: &egui::Event) -> bool {
     )
 }
 
+/// How a player sees their own body now.
+struct Inside {
+    body: voxel_anim::own::OwnBody,
+    eye: f64,
+    pitch: f64,
+}
+
+impl Inside {
+    fn pose(&self, rig: &voxel_anim::Rig, local: &mut voxel_anim::LocalPose, scale: Option<f64>) {
+        let own = voxel_api::session::figures::Own {
+            body: &self.body,
+            eye: self.eye,
+            pitch: self.pitch,
+        };
+        own.pose(rig, local, scale.unwrap_or(1.0));
+    }
+}
+
+/// A rig, how its player sees themselves, and the rig drawn for that.
+type OwnRig = (
+    std::sync::Arc<voxel_anim::Rig>,
+    voxel_anim::own::OwnBody,
+    std::sync::Arc<voxel_anim::Rig>,
+);
+
 pub struct Play {
     pub server: Option<GameServer>,
     pub client: GameClient,
@@ -253,6 +278,12 @@ pub struct Play {
     pub clip_events: Vec<(DVec3, String, u32)>,
     /// Effects written in Flare, as this screen shows them.
     pub flares: Flares,
+    /// The player's hand as it is drawn in first person.
+    hand: super::hands::HandState,
+    /// The own rig as its player sees it, and what it was made from.
+    own_rig: Option<OwnRig>,
+    /// A cutscene has the camera.
+    watching: bool,
     /// Who is in the picture while a backdrop hides the world.
     pub alone: Option<voxel_api::flare_run::Alone>,
     /// Boxes of carried and plain models in metres, for the effects on them.
@@ -416,6 +447,9 @@ impl Play {
             stage: Default::default(),
             clip_events: Vec::new(),
             flares: Flares::default(),
+            hand: Default::default(),
+            own_rig: None,
+            watching: false,
             alone: None,
             sizes: Default::default(),
             early: Vec::new(),
@@ -524,6 +558,7 @@ impl Play {
         let v = c.core.predicted.vel;
         let speed = if c.core.predicted.on_ground { v[0].hypot(v[2]) } else { 0.0 };
         ui.hand.borrow_mut().update(&ui.first_person, ui.controls.primary, speed, now);
+        self.hand.clone_from(&ui.hand.borrow());
         ui.dialogue = c.core.dialogue.clone();
         ui.items = c.core.items.clone();
         ui.messages = c
@@ -545,6 +580,40 @@ impl Play {
 
     /// The rig of an entity, with the body and the face it is drawn with.
     fn rig(&mut self, e: &voxel_net::proto::EntityView) -> Option<std::sync::Arc<voxel_anim::Rig>> {
+        let rig = self.usual_rig(e)?;
+        let Some(body) = self.inside(e.id) else { return Some(rig) };
+        // As its own player sees it: made again only when something changed.
+        if let Some((from, how, made)) = &self.own_rig
+            && std::sync::Arc::ptr_eq(from, &rig)
+            && *how == body
+        {
+            return Some(made.clone());
+        }
+        let made = std::sync::Arc::new(body.rig(&rig));
+        self.own_rig = Some((rig, body, made.clone()));
+        Some(made)
+    }
+
+    /// How the player's own body is drawn in first person, when `id` is
+    /// theirs and the game shows it (`game.set_camera{body = ...}`).
+    fn inside(&self, id: u32) -> Option<voxel_anim::own::OwnBody> {
+        let core = &self.client.core;
+        let own = core.first_person.camera.own_body()?;
+        (id == core.entity && !self.watching).then(|| own.clone())
+    }
+
+    /// That with the camera's height above the feet and its pitch, to set
+    /// the pose up by.
+    fn eyes_of(&self, id: u32) -> Option<Inside> {
+        let core = &self.client.core;
+        Some(Inside {
+            body: self.inside(id)?,
+            eye: core.drawn_eye().y - core.drawn_feet().y,
+            pitch: core.look().1,
+        })
+    }
+
+    fn usual_rig(&mut self, e: &voxel_net::proto::EntityView) -> Option<std::sync::Arc<voxel_anim::Rig>> {
         let name = e.rig.as_deref()?;
         let session = &self.client.core.session;
         let look = e.drawn.as_deref().filter(|d| d.model.is_some() || !d.parts.is_empty());
@@ -643,11 +712,36 @@ impl Play {
         });
     }
 
+    /// A rig in front of the eyes (`game.hold` with `rig`): its voxel parts
+    /// and what it holds; a smooth one is drawn with the people.
+    pub fn hand_rig(&mut self, h: &voxel_api::hands::HandRig, mut model: impl FnMut(&str) -> Option<ModelRef>) -> Vec<ObjectInstance> {
+        let smooth = self.person(&h.rig);
+        if let Some(p) = &smooth {
+            let carried = h.attached.iter().map(|a| a.part.as_str());
+            self.people.push(p.posed(&h.rig, &h.local, h.place, carried));
+        }
+        let holds = |n: &str| h.attached.iter().any(|a| a.model == n);
+        let mut out = figure_carrying(&h.rig, &h.local, DVec3::ZERO, 0.0, 1.0, &h.attached, None, |n| {
+            if smooth.is_some() && !holds(n) { None } else { model(n) }
+        });
+        let (scale, turn, _) = h.place.to_scale_rotation_translation();
+        let m = glam::DMat3::from_quat(turn);
+        for o in &mut out {
+            o.position = h.place.transform_point3(o.position);
+            o.rotation = (turn * o.rotation).normalize();
+            o.voxel_size *= scale.x;
+            o.warp = m * o.warp * m.transpose();
+        }
+        out
+    }
+
     /// The entities in view, and in third person the player's own figure.
     fn drawn(&mut self, now: f64) -> Vec<voxel_net::proto::EntityView> {
+        self.watching = self.client.core.cutscene_time(now).is_some();
         let core = &mut self.client.core;
         let mut out = core.view(now);
-        if core.first_person.camera.third_person && core.own_figure_shown() {
+        let own = core.first_person.camera.own_body().is_some() && !self.watching;
+        if own || core.first_person.camera.third_person && core.own_figure_shown() {
             out.extend(core.own_view(now));
         }
         out
@@ -689,7 +783,14 @@ impl Play {
         let me = self.client.core.entity;
         self.alone = self.flares.alone(t, |c| c.player.is_none_or(|p| p == me));
         let mut seen = std::collections::HashSet::new();
-        let drawn = self.drawn(now);
+        let mut drawn = self.drawn(now);
+        for e in &mut drawn {
+            if let Some(body) = self.inside(e.id)
+                && let Some(rig) = self.usual_rig(e)
+            {
+                e.attached = voxel_api::session::figures::shown_on(&body, &rig, &e.attached);
+            }
+        }
         let mut moments = self.pose_all(&drawn, t);
         for e in drawn {
             // Hidden by a script (`game.hide`), or a building coming down
@@ -837,7 +938,10 @@ impl Play {
                 let water = walks.then(|| self.client.core.water_at(pos, e.size.map(|s| s[1])));
                 let water = water.map_or(Default::default(), |(wet, under, bed)| (voxel_anim::Water::of(wet, under), bed));
                 let (local, events) = self.animators.pose(e.id, &rig, pos, t, scripted, water);
-                let local = self.animators.hold(e.id, 0, held(e, t), local);
+                let mut local = self.animators.hold(e.id, 0, held(e, t), local);
+                if let Some(i) = self.eyes_of(e.id) {
+                    i.pose(&rig, &mut local, e.scale);
+                }
                 out.insert(e.id, events);
                 (rig, local)
             });
@@ -901,6 +1005,7 @@ impl Play {
         if !self.flares.wants(e.id) {
             return;
         }
+        let inside = self.eyes_of(e.id);
         let session = &self.client.core.session;
         let sizes = &mut self.sizes;
         let mut size = |name: &str| {
@@ -932,6 +1037,9 @@ impl Play {
                         let Some(mut pose) = self.animators.before(e.id, rig, at) else {
                             break;
                         };
+                        if let Some(i) = &inside {
+                            i.pose(rig, &mut pose, e.scale);
+                        }
                         if let Some(mut a) = self.stage.get(&e.id).filter(|a| a.acts()).cloned() {
                             let on = OnStage {
                                 actors: &self.stage,
@@ -997,13 +1105,21 @@ impl Play {
         let t = core.view_time(now).unwrap_or(now);
         let me = core.entity;
         let look = &core.first_person.camera;
-        let eyes = !cutscene && !look.third_person && look.at.is_none();
+        // Its own body is where it is seen already.
+        let eyes = !cutscene && look.eyes() && look.own_body().is_none();
         // Slow motion: each effect at the pace of its entity or place.
         self.flares
             .slow(t, |c| core.time_scale_for(now, c.entity, DVec3::from_array(c.pos)));
         let sees = |c: &Cue| c.player.is_none_or(|p| p == me);
         let out = if eyes {
-            self.flares.look_through(me, t, &view, sees)
+            let session = &core.session;
+            let hand = &self.hand;
+            let rig = hand.rig_name().and_then(|r| session.rig_shared(r).ok());
+            let basis = (view.forward.as_dvec3(), view.right.as_dvec3(), view.up.as_dvec3());
+            let size = |n: &str| session.prefab_object(n).ok().map(|(_, v, vs)| v.size().as_dvec3() * vs);
+            // The arm goes by the window's clock, the effects by the game's.
+            let seen = |at: f64| hand.spots(rig.as_ref(), view.eye, basis, now - (t - at), size);
+            self.flares.look_through(me, t, &view, Eyes::Hand(&seen), sees)
         } else {
             self.flares.look_if(t, &view, sees)
         };
@@ -1228,6 +1344,19 @@ end)
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(p.flares.take_problems().is_empty());
+
+        // Dev team issue #283: shown from its own eyes, all but the head is
+        // drawn, and effects hang on what is drawn.
+        p.client.core.first_person.camera.third_person = true;
+        let all = p.objects(|_| Some((1, 0.0625, 0.5))).len();
+        p.client.core.first_person.camera = voxel_net::proto::CameraView {
+            body: Some(Default::default()),
+            ..Default::default()
+        };
+        let mine = p.objects(|_| Some((1, 0.0625, 0.5)));
+        assert!(!mine.is_empty() && mine.len() < all, "{} of {all}", mine.len());
+        let names = p.model_names();
+        assert!(!names.iter().any(|n| n.contains("head")) && !names.is_empty(), "{names:?}");
     }
 
     /// While a backdrop is in the world's place only those it is about are

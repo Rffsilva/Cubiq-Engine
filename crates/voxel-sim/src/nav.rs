@@ -642,10 +642,47 @@ impl Grid<'_> {
     }
 }
 
+/// A box of the world that searches treat apart (`game.nav_area`): a
+/// road that costs less to walk, a building site nobody walks through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavArea {
+    pub min: DVec3,
+    pub max: DVec3,
+    /// What a metre walked in it costs, against 1 outside (0.5: walking
+    /// twice as far on it is as good).
+    pub cost: f64,
+    /// Nobody walks in it.
+    pub closed: bool,
+}
+
+impl NavArea {
+    fn holds(&self, p: DVec3) -> bool {
+        p.cmpge(self.min).all() && p.cmple(self.max).all()
+    }
+}
+
+/// What a metre costs at feet position `p`; None: closed. Where areas
+/// overlap the cheapest counts, and closed wins.
+fn cost_at(areas: &[NavArea], p: DVec3) -> Option<f64> {
+    let mut cost: Option<f64> = None;
+    for a in areas.iter().filter(|a| a.holds(p)) {
+        if a.closed {
+            return None;
+        }
+        cost = Some(cost.map_or(a.cost, |c| c.min(a.cost)));
+    }
+    Some(cost.unwrap_or(1.0))
+}
+
 /// Find a path for a character from `from` to `to` (both feet positions,
 /// roughly: each is moved to the nearest floor within a few metres).
 pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) -> Result<NavPath, NavError> {
-    let mut s = Search::new(w, p, from, to)?;
+    find_path_in(w, p, &[], from, to)
+}
+
+/// [`find_path`] with areas that cost more or less, or are closed.
+pub fn find_path_in(w: &mut dyn VoxelWorld, p: &NavParams, areas: &[NavArea], from: DVec3, to: DVec3) -> Result<NavPath, NavError> {
+    let mut s = Search::new(w, p, from, to)?.with_areas(areas);
     loop {
         if let Some(path) = s.run(w, usize::MAX) {
             return Ok(path);
@@ -683,9 +720,26 @@ pub struct Search {
     cols: SquareMap<(i32, i32), (i32, i32, Vec<i32>)>,
     fit: SquareMap<Key, bool>,
     edge: SquareMap<Key, bool>,
+    /// Areas that cost more or less, or are closed.
+    areas: Vec<NavArea>,
+    /// The heuristic's scale: the cheapest metre there is.
+    cheapest: f64,
 }
 
 impl Search {
+    /// Search with areas that cost more or less, or are closed. A closed
+    /// area the start stands in does not hold the character in.
+    pub fn with_areas(mut self, areas: &[NavArea]) -> Self {
+        let start = self.start;
+        self.areas = areas.iter().filter(|a| !(a.closed && a.holds(start))).copied().collect();
+        self.cheapest = self.areas.iter().filter(|a| !a.closed).map(|a| a.cost).fold(1.0, f64::min);
+        let sk = self.keys[0];
+        let h0 = self.h(sk);
+        self.open.clear();
+        self.open.push(Open { f: h0, g: 0.0, node: 0 });
+        self
+    }
+
     /// Start a search: find floors near both ends (cheap).
     pub fn new(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) -> Result<Self, NavError> {
         let vs = w.voxel_size();
@@ -715,6 +769,8 @@ impl Search {
             cols: SquareMap::default(),
             fit: SquareMap::default(),
             edge: SquareMap::default(),
+            areas: Vec::new(),
+            cheapest: 1.0,
         };
         let h0 = s.h(sk);
         s.open.push(Open { f: h0, g: 0.0, node: 0 });
@@ -738,12 +794,12 @@ impl Search {
     fn h(&self, k: Key) -> f64 {
         let (x, z) = ((k.0 as f64 + 0.5) * self.p.cell, (k.1 as f64 + 0.5) * self.p.cell);
         let (a, b) = ((x - self.goal.x).abs(), (z - self.goal.z).abs());
-        HEURISTIC_WEIGHT * (a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b))
+        HEURISTIC_WEIGHT * self.cheapest * (a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b))
     }
 
     /// How far a square is from the goal, up and down counted too.
     fn off(&self, k: Key) -> f64 {
-        self.h(k) + (k.2 - self.gk.2).abs() as f64 * self.vs
+        self.h(k) / self.cheapest + (k.2 - self.gk.2).abs() as f64 * self.vs
     }
 
     /// Look at up to `budget` more squares. The path when the search is
@@ -849,7 +905,15 @@ impl Search {
             }
             for (nk, leap) in moves {
                 let jump = leap || g.needs_jump(k.2, nk.2);
-                let step = (g.feet(nk) - here).length()
+                let price = if self.areas.is_empty() {
+                    1.0
+                } else {
+                    match cost_at(&self.areas, g.feet(nk)) {
+                        Some(c) => c,
+                        None => continue,
+                    }
+                };
+                let step = (g.feet(nk) - here).length() * price
                     + if leap {
                         3.0
                     } else if jump {
@@ -918,7 +982,7 @@ impl Search {
                 });
             }
         }
-        let points = smooth(g, pts);
+        let points = smooth(g, pts, &self.areas);
         let length = points
             .windows(2)
             .map(|w| (DVec3::from_array(w[1].pos) - DVec3::from_array(w[0].pos)).length())
@@ -932,8 +996,16 @@ impl Search {
     }
 }
 
+/// Whether a straight walk from `a` to `b` keeps out of closed areas and
+/// off ground dearer than `cap` a metre (a road is not left for a short
+/// cut over the grass).
+fn keeps_to(areas: &[NavArea], a: DVec3, b: DVec3, cap: f64) -> bool {
+    let n = ((b - a).length() / 0.25).ceil().max(1.0) as usize;
+    (0..=n).all(|i| cost_at(areas, a.lerp(b, i as f64 / n as f64)).is_some_and(|c| c <= cap + 1e-9))
+}
+
 /// Drop corners that a straight walk can skip.
-fn smooth(g: &mut Grid, pts: Vec<Waypoint>) -> Vec<Waypoint> {
+fn smooth(g: &mut Grid, pts: Vec<Waypoint>, areas: &[NavArea]) -> Vec<Waypoint> {
     if pts.len() <= 2 {
         return pts;
     }
@@ -946,7 +1018,14 @@ fn smooth(g: &mut Grid, pts: Vec<Waypoint>) -> Vec<Waypoint> {
         let far = (i + 16).min(pts.len() - 1);
         let far = (i + 2..=far).find(|&k| pts[k].jump).map_or(far, |k| k - 1);
         for k in (i + 2..=far).rev() {
-            if g.straight(DVec3::from_array(pts[i].pos), DVec3::from_array(pts[k].pos)) {
+            let (a, b) = (DVec3::from_array(pts[i].pos), DVec3::from_array(pts[k].pos));
+            let cap = || {
+                pts[i..=k]
+                    .iter()
+                    .map(|p| cost_at(areas, DVec3::from_array(p.pos)).unwrap_or(1.0))
+                    .fold(0.0, f64::max)
+            };
+            if (areas.is_empty() || keeps_to(areas, a, b, cap())) && g.straight(a, b) {
                 j = k;
                 break;
             }

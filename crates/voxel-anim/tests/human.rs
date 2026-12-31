@@ -256,3 +256,40 @@ fn a_person_swims_by_itself_and_a_rig_can_say_no() {
     assert!(!lend_swimming(&mut rig));
     assert_eq!(pick_clip(&rig, go(2.4, 0.0, Under)), Some("swim"));
 }
+
+/// Real recordings made into loops: nothing swings out between two keys,
+/// and an end that is a little off goes over into the start.
+#[test]
+fn looped_recordings_stay_near_their_keys() {
+    let rig = builtin_rig("human").unwrap();
+    for id in ["akimbo_stand", "march_stand", "waving_stand", "akimbo_walk", "pendulumhands_run"] {
+        let mut kata = voxel_kata::parse(&format!("base 100style/{id}\nloop")).unwrap();
+        kata.in_place = true;
+        let c = clip(&rig, &kata, true).0;
+        let turn = |k: &voxel_anim::Key| voxel_anim::euler(k.rot);
+        for (part, keys) in &c.tracks {
+            let i = rig.part_index(part).unwrap();
+            let at = |t: f64| rig.sample(&c, t).0[i].0;
+            for f in 0..(c.length * 30.0) as usize {
+                let t = f as f64 / 30.0;
+                let n = keys.partition_point(|k| k.t <= t);
+                let (a, b) = (&keys[(n + keys.len() - 1) % keys.len()], &keys[n % keys.len()]);
+                let long = (b.t - a.t).rem_euclid(c.length).max(1e-6);
+                let u = ((t - a.t).rem_euclid(c.length) / long).clamp(0.0, 1.0);
+                let off = turn(a).slerp(turn(b), u).angle_between(at(t)).to_degrees();
+                assert!(off < 12.0, "{id}: {part} is {off:.0} degrees off its keys at {t:.2} s");
+            }
+            // One picture over the end is no more of a step than those around it.
+            let step = |t: f64| {
+                at(t.rem_euclid(c.length))
+                    .angle_between(at((t + 1.0 / 60.0).rem_euclid(c.length)))
+                    .to_degrees()
+            };
+            let (over, near) = (step(-1.0 / 60.0), step(-2.0 / 60.0).max(step(0.0)));
+            assert!(
+                over < near + 1.0 || over > 15.0,
+                "{id}: {part} jumps {over:.1} degrees at the end, {near:.1} beside it"
+            );
+        }
+    }
+}

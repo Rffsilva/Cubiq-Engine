@@ -18,6 +18,8 @@
 --   kit.prop(id, key, default): an entity prop, or default when it is not set.
 --   kit.vec(value): a position {x, y, z} from a prop written as [x, y, z].
 --   kit.players(): the players as a list of {id, pos}, read once per tick.
+--     Each call gives a list of its own: change it freely (add allies, sort
+--     it), nobody else sees that.
 --   kit.name(player): the player's name.
 --   kit.is_player(id): true for players.
 --   kit.dist(a, b): metres between two positions.
@@ -251,7 +253,8 @@ end
 
 local cache_tick, cache = -1, {}
 
-function kit.players()
+-- The players this tick, shared: only for reading.
+local function players_now()
     local t = game.tick()
     if t ~= cache_tick then
         cache_tick = t
@@ -266,9 +269,17 @@ function kit.players()
     return cache
 end
 
+function kit.players()
+    local out = table.create(#players_now())
+    for i, p in players_now() do
+        out[i] = { id = p.id, pos = { x = p.pos.x, y = p.pos.y, z = p.pos.z } }
+    end
+    return out
+end
+
 function kit.nearest_player(pos, radius)
     local best, best_d = nil, radius or math.huge
-    for _, p in kit.players() do
+    for _, p in players_now() do
         local d = kit.dist(p.pos, pos)
         if d <= best_d and not game.prop(p.id, "dead") then
             best, best_d = p.id, d

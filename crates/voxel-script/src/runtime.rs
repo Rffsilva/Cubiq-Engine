@@ -150,6 +150,8 @@ struct NavCall {
     later: bool,
     /// Walk only if the way goes all the way.
     whole: bool,
+    /// Which named areas it heeds (`areas`, `ignore_areas`); None: all.
+    pick: Option<voxel_sim::sim::AreaPick>,
 }
 /// Entities a game may have in total.
 pub const MAX_ENTITIES: usize = 20_000;
@@ -401,6 +403,41 @@ fn saved_value(lua: &Lua, what: &str, value: Value) -> mlua::Result<Option<serde
             ))
         }),
         _ => Err(bad()),
+    }
+}
+
+/// What a game says about itself (`game.info`): what `cubiq package` was
+/// given, from the stamp it leaves in the package; from source, what
+/// `package.toml` says.
+#[derive(Debug, Default)]
+struct GameInfo {
+    name: Option<String>,
+    id: Option<String>,
+    version: Option<String>,
+    packaged: bool,
+}
+
+impl GameInfo {
+    fn of(root: Option<&std::path::Path>) -> Self {
+        let read = |f: &str| -> Option<GameInfo> {
+            let text = std::fs::read_to_string(root?.join(f)).ok()?;
+            let v: toml::Table = toml::from_str(&text).ok()?;
+            let get = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
+            Some(GameInfo {
+                name: get("name"),
+                id: get("id"),
+                version: get("version"),
+                packaged: false,
+            })
+        };
+        let mut i = match read(".voxel-package.toml") {
+            Some(i) => GameInfo { packaged: true, ..i },
+            None => read("package.toml").unwrap_or_default(),
+        };
+        if i.name.is_none() {
+            i.name = root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+        }
+        i
     }
 }
 
@@ -2198,6 +2235,23 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "info",
+        scope.create_function(move |lua, ()| {
+            let root = match &this.project_root {
+                Some(r) => Some(r.clone()),
+                None => ac.borrow().session.project_root().ok(),
+            };
+            let i = GameInfo::of(root.as_deref());
+            let out = lua.create_table()?;
+            out.set("name", i.name)?;
+            out.set("id", i.id)?;
+            out.set("version", i.version)?;
+            out.set("engine", voxel_api::session::ENGINE_VERSION)?;
+            out.set("packaged", i.packaged)?;
+            Ok(out)
+        })?,
+    )?;
+    set(
         "ask",
         scope.create_function(move |_, (persona, player, text, f): (String, Option<u32>, String, Function)| {
             ask(this, ac, persona, player, text, f)
@@ -2862,6 +2916,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     at: (how.from > 0.0).then_some(how.from),
                     since: None,
                     slowed: None,
+                    before: None,
                 };
                 if how.once || how.speed != 1.0 {
                     new.set_speed(how.speed, tick);
@@ -3587,9 +3642,11 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     "world_bytes" => (&mut l.world_bytes, voxel_net::players::MAX_BYTES_CEILING),
                     "screen_values" => (&mut l.screen_values, voxel_net::core::MAX_SCREEN_VALUES_CEILING),
                     "players" => (&mut l.players, voxel_net::MAX_PLAYERS_CEILING),
+                    "marks" => (&mut l.marks, voxel_net::marks::MAX_MARKS_CEILING),
+                    "player_marks" => (&mut l.player_marks, voxel_net::marks::MAX_MARKS_CEILING),
                     _ => {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are players, saved_values, saved_bytes, world_values, world_bytes and screen_values"
+                            "{W}: unknown setting '{k}'; settings are players, saved_values, saved_bytes, world_values, world_bytes, screen_values, marks and player_marks"
                         )));
                     }
                 };
@@ -3605,6 +3662,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             }
             a.world_values.max_values = l.world_values;
             a.world_values.max_bytes = l.world_bytes;
+            a.marks.max_shared = l.marks;
+            a.marks.max_own = l.player_marks;
             Ok(())
         })?,
     )?;
@@ -3619,6 +3678,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             t.raw_set("world_values", l.world_values)?;
             t.raw_set("world_bytes", l.world_bytes)?;
             t.raw_set("screen_values", l.screen_values)?;
+            t.raw_set("marks", l.marks)?;
+            t.raw_set("player_marks", l.player_marks)?;
             Ok(t)
         })?,
     )?;
@@ -3668,6 +3729,18 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             c.run = o.get::<Option<bool>>("run")?.unwrap_or(false);
             c.later = o.get::<Option<bool>>("later")?.unwrap_or(false);
             c.whole = o.get::<Option<bool>>("whole")?.unwrap_or(false);
+            let only = o
+                .get::<Option<Vec<String>>>("areas")
+                .map_err(|_| rt_err("areas: a list of area names or tags"))?;
+            let ignore = o
+                .get::<Option<Vec<String>>>("ignore_areas")
+                .map_err(|_| rt_err("ignore_areas: a list of area names or tags"))?;
+            if only.is_some() || ignore.is_some() {
+                c.pick = Some(voxel_sim::sim::AreaPick {
+                    only,
+                    ignore: ignore.unwrap_or_default(),
+                });
+            }
         }
         Ok(c)
     };
@@ -3705,8 +3778,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 c.p = c.p.with_body(&a.sim.params_of(EntityId(id)));
             }
             let mut acc = ac.borrow_mut();
+            let areas = acc.sim.areas_for(&c.pick.clone().unwrap_or_default());
             let mut r = Err(voxel_sim::nav::NavError::NoStart);
-            untimed(&mut || r = voxel_sim::nav::find_path(&mut *acc.world, &c.p, a, b));
+            untimed(&mut || r = voxel_sim::nav::find_path_in(&mut *acc.world, &c.p, &areas, a, b));
             match r {
                 Ok(path) => Ok(Value::Table(path_table(lua, &path)?)),
                 Err(_) => Ok(Value::Nil),
@@ -3724,6 +3798,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let mut guard = ac.borrow_mut();
             let acc = &mut **guard;
             let keep = std::mem::replace(&mut acc.sim.nav, c.p);
+            match c.pick.clone() {
+                Some(p) => drop(acc.sim.area_picks.insert(EntityId(id), p)),
+                None => drop(acc.sim.area_picks.remove(&EntityId(id))),
+            }
             let r = if c.later {
                 acc.sim
                     .walk_to_later(&mut *acc.world, EntityId(id), b, c.run, None, c.whole)
@@ -3752,6 +3830,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let acc = &mut **guard;
             let d = distance.filter(|d| d.is_finite()).unwrap_or(2.0);
             let keep = std::mem::replace(&mut acc.sim.nav, c.p);
+            match c.pick.clone() {
+                Some(p) => drop(acc.sim.area_picks.insert(EntityId(id), p)),
+                None => drop(acc.sim.area_picks.remove(&EntityId(id))),
+            }
             let r = if c.later {
                 acc.sim.follow_later(&mut *acc.world, EntityId(id), EntityId(target), d, c.run)
             } else {
@@ -3770,6 +3852,77 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Err(e) if e.starts_with("there is nowhere") => Ok(false),
                 Err(e) => Err(rt_err(format!("game.follow: {e}"))),
             }
+        })?,
+    )?;
+    set(
+        "nav_area",
+        scope.create_function(move |_, (name, place, opts): (String, Value, Option<Table>)| {
+            const W: &str = "game.nav_area";
+            let mut a = ac.borrow_mut();
+            if place.is_nil() {
+                return Ok(a.sim.nav_areas.remove(&name).is_some());
+            }
+            if name.is_empty() || name.chars().count() > 64 {
+                return Err(rt_err(format!("{W}: a name of 1 to 64 letters")));
+            }
+            let Value::Table(t) = &place else {
+                return Err(rt_err(format!(
+                    "{W}: give a box {{min = {{x, y, z}}, max = {{x, y, z}}}}, or nil to remove it"
+                )));
+            };
+            let lo = vec3(&t.get::<Value>("min")?, &format!("{W}: min"))?;
+            let hi = vec3(&t.get::<Value>("max")?, &format!("{W}: max"))?;
+            let (mut cost, mut closed, mut tag) = (1.0, false, String::new());
+            if let Some(o) = &opts {
+                for pair in o.pairs::<String, Value>() {
+                    let (k, v) = pair?;
+                    match (k.as_str(), v) {
+                        ("cost", Value::Number(n)) => cost = n,
+                        ("cost", Value::Integer(n)) => cost = n as f64,
+                        ("closed", Value::Boolean(b)) => closed = b,
+                        ("tag", Value::String(s)) => tag = s.to_string_lossy(),
+                        (k, _) => {
+                            return Err(rt_err(format!(
+                                "{W}: option '{k}' is not one of cost (a number), closed (true or false), tag (text)"
+                            )));
+                        }
+                    }
+                }
+            }
+            if !(cost.is_finite() && (0.1..=100.0).contains(&cost)) {
+                return Err(rt_err(format!("{W}: cost is 0.1 to 100 (1: as anywhere else; 0.5: half)")));
+            }
+            if !a.sim.nav_areas.contains_key(&name) && a.sim.nav_areas.len() >= voxel_sim::sim::MAX_NAV_AREAS {
+                return Err(rt_err(format!(
+                    "{W}: at most {} areas; remove some with game.nav_area(name, nil)",
+                    voxel_sim::sim::MAX_NAV_AREAS
+                )));
+            }
+            let area = voxel_sim::NavArea {
+                min: lo.min(hi),
+                max: lo.max(hi),
+                cost,
+                closed,
+            };
+            a.sim.nav_areas.insert(name, voxel_sim::sim::NamedArea { area, tag });
+            Ok(true)
+        })?,
+    )?;
+    set(
+        "nav_areas",
+        scope.create_function(move |lua, ()| {
+            let a = ac.borrow();
+            let out = lua.create_table()?;
+            for (name, n) in &a.sim.nav_areas {
+                let t = lua.create_table()?;
+                t.set("min", pos_table(lua, n.area.min.to_array())?)?;
+                t.set("max", pos_table(lua, n.area.max.to_array())?)?;
+                t.set("cost", n.area.cost)?;
+                t.set("closed", n.area.closed)?;
+                t.set("tag", n.tag.as_str())?;
+                out.set(name.as_str(), t)?;
+            }
+            Ok(out)
         })?,
     )?;
     set(

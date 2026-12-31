@@ -185,12 +185,13 @@ fn a_figure_tumbles_down_the_stairs_in_one_piece_and_gets_up() {
 fn knees_and_elbows_bend_one_way_only() {
     let script = r#"
         game.after(0.2, function() game.limp(game.find("dummy"), {push = {-6, 3, 2}, at = {4, 0.4, 0}}) end)
-        game.after(5, function() local i = game.limp_info(game.find("dummy")) game.log(i.resting, i.limbs > 8, i.mass > 30 and i.mass < 140) end)
+        game.after(7, function() local i = game.limp_info(game.find("dummy")) game.log(i.resting, i.limbs > 8, i.mass > 30 and i.mass < 140) end)
     "#;
     let mut n = Net::new(&[man(DUMMY, [4.0, 0.0, 0.0])], script);
     let mut out = Vec::new();
     let mut knees = [f64::MAX, f64::MIN];
-    for _ in 0..200 {
+    // How long it rolls depends on the pose it fell from: 4 to 6 seconds.
+    for _ in 0..230 {
         out.extend(n.tick(Controls::default()));
         let a = n.drawn(id(&n, DUMMY));
         let (rig, local) = a.figure.as_ref().unwrap();

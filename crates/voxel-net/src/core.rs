@@ -534,6 +534,9 @@ pub struct Limits {
     pub players: usize,
     /// Screen values per player (`game.ui_set`).
     pub screen_values: usize,
+    /// Marks everybody sees, and each player's own (`game.label`...).
+    pub marks: usize,
+    pub player_marks: usize,
 }
 
 /// Most screen values a game may let a player have.
@@ -548,6 +551,8 @@ impl Default for Limits {
             world_bytes: players::WORLD_MAX_BYTES,
             players: MAX_PLAYERS,
             screen_values: voxel_ui::MAX_VALUES,
+            marks: crate::marks::MAX_MARKS,
+            player_marks: crate::marks::MAX_MARKS,
         }
     }
 }
@@ -1192,6 +1197,7 @@ impl ServerCore {
                 locked: !i.key.is_empty(),
                 version: VERSION,
                 port: i.port,
+                id: 0,
             }
         });
         if let Some(h) = self.host.as_mut() {

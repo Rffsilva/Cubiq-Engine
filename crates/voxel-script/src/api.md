@@ -283,7 +283,11 @@ Drawn over the world for players (and listed for bots in `play_state`
 pixels of a 1080-high screen), `seconds` (how long it shows; 0 = until
 removed), `height` (metres above the entity's feet; default over its
 head), `player` (only this player sees it). Each returns an id for
-`game.unmark(id)`; at most 256 at once.
+`game.unmark(id)`. At most 256 marks everybody sees, and 256 more for
+each player that only they see (`player`), unless `game.set_limits{marks
+= n, player_marks = n}` says otherwise (up to 4096 each). When full, the
+mark that ends by itself soonest (a damage number) makes way; when none
+does, the call gives `nil` and the log warns, and the script goes on.
 - `game.label(id, text, opts?)`: a name tag over an entity that follows
   it (one per entity; `game.label(id, nil)` removes it). Shown up to 48 m.
 - `game.float_text(at, text, opts?)`: text that rises and fades: damage
@@ -554,7 +558,8 @@ use these for anything that must last.
   65536) and screen values (`game.ui_set`, up to 16384) each player may
   hold; also `saved_bytes` (bytes of saved values per player, up to 64 MB),
   `world_values` (up to 1048576) and `world_bytes` (up to 64 MB) for
-  `game.set_world_data`; `game.limits()` reads them all. The tool `play_load_test` says how
+  `game.set_world_data`; `marks` and `player_marks` (marks everybody
+  sees, and each player's own, up to 4096 each, default 256); `game.limits()` reads them all. The tool `play_load_test` says how
   many players the game holds.
 - `game.away(player)`: real seconds since this player was last in the
   game (by the computer's clock, from when their file was last written:
@@ -562,6 +567,13 @@ use these for anything that must last.
   a new player. Never negative, also when the clock was set back. Use it
   for "while you were gone" rewards: crops that grew, energy that came
   back. Play tests set it: `play_start` and `play_restart` take `away`.
+- `game.info()`: what the game is: `{name, id, version, engine,
+  packaged}`. In a packaged game, the name, id and version `cubiq
+  package` was given (flags or `package.toml`) and `packaged = true`;
+  from source, what `package.toml` says (name defaults to the project
+  folder's, `id` and `version` may be nil) and `packaged = false`.
+  `engine` is the Cubiq version running it. For a menu's "version 0.30.0
+  beta" line, and to tell players of two builds apart.
 - `game.now()`: the real time, seconds since 1970 in UTC, with
   fractions; the same all through one tick. Use it for weekly resets,
   daily quests, events on a date. It is not the game's own time
@@ -854,6 +866,8 @@ player's first active quest and its step) for a line on the HUD.
   - `once = true`: end by itself after one time through (also a looping
     clip), instead of a timer that calls `game.play(id, nil)`.
   - `fade = 0.1`: seconds to come in and to go (0.1 with `over`, else 0.2).
+    From one clip over a part to the next over the same part it goes
+    straight from the one to the other: the clip below never shows through.
     With `once` it goes by the clip's own time, so at `speed = 2` it goes
     twice as fast.
   - `speed = 0.5`: half as fast (0 to 20; 0: held). To make a wind-up last
@@ -1011,6 +1025,21 @@ and jump as set with `game.set_movement(settings, id)` (give it
   `{points = {{x, y, z, jump}...}, length, complete}`, or `nil`.
   `opts.body = id` searches as that character would walk (its size,
   step and jump); otherwise as the game's default body.
+- `game.nav_area(name, {min, max}, {cost = 0.6, closed = false, tag =
+  "road"})`: a box the searches treat apart. `cost` is what a metre in
+  it costs against 1 elsewhere (0.5: a way twice as long on it is as
+  good; up to 100 for mud to keep out of), `closed = true`: nobody's path
+  goes in (a building site; one who stands in it may walk out). Searches
+  never run scripts: they look the areas up. The same name again moves
+  or changes it; `game.nav_area(name, nil)` removes it;
+  `game.nav_areas()` lists them by name. Up to 4096. Every walker heeds
+  every area unless its `walk_to`, `follow` or `path` options say
+  `areas = {"site", ...}` (only these, by name or tag) or `ignore_areas
+  = {"road"}` (all but these): raiders that don't care for roads give
+  `ignore_areas = {"road"}`. The choice holds for that walk and the
+  searches it makes later (following, `later = true`). Where areas
+  overlap the cheapest counts, and closed wins. Paths that keep to a
+  road are not straightened across the grass.
 - `game.set_path_budget(squares)`: how many squares all background
   searches (`later = true`) together may look at in one tick (default
   2000; share it out among them). `game.path_budget()` reads it.
@@ -1349,7 +1378,47 @@ play`), and everything a block game needs:
   place, `turn` degrees of yaw (x), pitch (y) and roll (z). Give it with
   each `game.hold` (a sword bigger than a torch). `play_view` through a
   bot's eyes draws the hand the same way, swing included.
-- `game.swing(player)`: swing the arm once from a script.
+  Three more in `how`: `swing` is how it moves when the player clicks: a
+  kind (`swing = "slash"`), a table as for `game.swing`, or `false`: only
+  when a script asks. `rig = "fp_arms"` draws a rig in front of the eyes
+  instead of one prefab: arms, a bow, a gun with a bolt that moves. Its
+  origin is the eye and it faces +x, so its parts sit where they are to be
+  seen (hands about 0.5 ahead, 0.3 down, 0.2 to the side). It plays
+  `clip` (default `"idle"`), holds `model` in `part` (default
+  `"hand_r"`), and `scale`, `offset` and `turn` go for the whole of it.
+- `game.swing(player, how?)`: swing the arm once from a script. `how` is a
+  kind or a table: `{seconds = 0.5, kind = "slash"}`. Kinds: `"chop"` (the
+  usual, 0.28 seconds), `"slash"` (right to left), `"backhand"` (left to
+  right), `"stab"`, `"overhead"`, `"raise"` (up and held: a spell, a
+  torch), `"block"`, `"recoil"`. Or a way of your own: `keys = {{t = 0.3,
+  offset = {x = 0.1, y = 0.2, z = 0}, turn = {x = -40, y = 20, z = 0}}, ...}`:
+  `t` is a share of the swing (0 to 1, it begins and ends at rest),
+  `offset` metres right, up and forward, `turn` degrees round the grip:
+  yaw (positive to the left), pitch (positive tips up and back) and roll.
+  With a rig in the hand: `clip = "reload"` plays that clip, as long as
+  it is or in `seconds`. One with a `how` begins at once; a plain
+  `game.swing(p)` moves as the thing in the hand usually does.
+- **Seeing the player's own body.** `game.set_camera({body = true}, p)`:
+  first person shows the character's own figure, the one others see, but
+  for its head, in the clips it plays and with what `game.attach` gave it.
+  Weapons swing, hit and glow then as in third person, from one set of
+  clips; `game.hold` is not drawn. Clips over the upper body
+  (`game.play(p, "slash", {over = "torso", once = true})`) bring the hands
+  into view. `body` can be a table: `back` (metres the neck stands behind
+  the camera, 0.2), `side` (to the right, 0), `up` (0), `arms` (metres
+  the arms are set ahead at the shoulders, 0.1), `follow` (degrees the
+  arms turn up and down with the view at most, 70; hanging arms stay),
+  `lean` (how much of a clip's lean the trunk keeps, 0 to 1, default 0, so
+  a run does not fill the view with the chest), `hide` (parts left out
+  with all that hangs from them, `{"head", "neck"}`), `turning` (parts that turn
+  with the view, the arms), `clips` (`{slash = "slash_low"}`: another
+  clip for this view). A clip called like another with `_first` at the
+  end (`slash_first`) takes its place in this view by itself; sounds,
+  events and hits still go by the clip that was played.
+- Effects in first person (`game.flare` with `part = "hand_r"`, a set of
+  effects, their light) hang on what is seen: the thing in the hand
+  through its swing, the rig in front of the eyes, or the own body.
+  `"hand_r"` is the grip, the name of the held model its middle and blade.
 - `game.aim(player, how?)`: `dir, eye, at`: where they look now (length
   1), where their eyes are, and `at`, the point under the middle of their
   screen (nil: nothing within `reach`). `at` comes from their real camera,
@@ -1464,6 +1533,8 @@ play`), and everything a block game needs:
   camera a wall pulled in lets out again over about half a second. Each
   call replaces the last; `game.set_camera(nil, p)` gives back the usual
   camera.
+  `body = true` (or a table) shows the player's own body in first person,
+  see "First person: hands, held buttons and blocks".
 - `game.camera(player)`: those settings now, and `shake` (`{strength,
   seconds, rate}`, `seconds` still to go) while the view shakes.
 - `game.shake(player, strength, seconds, options)`: shake a player's view

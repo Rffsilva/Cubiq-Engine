@@ -214,6 +214,7 @@ fn a_swing_over_the_torso_leaves_the_legs_running() {
     let cut = Playing {
         over: Some("torso"),
         end: Some(long),
+        before: None,
         ..Playing::new("slash", start)
     };
     let (mut plain, mut both) = (Animator::default(), Animator::default());

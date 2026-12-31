@@ -136,6 +136,21 @@ over between calls, so use a saved play test (`play_test_run`) or
   appear; the ready-made example now uses 2.5. `world_open` and
   `world_create` add a `warning:` note naming biomes that are missing or
   under 2% of the land.
+- **First person, two ways.** Quick: `game.hold` puts one thing in front of
+  the eyes, `game.swing(p, "slash")` (or `swing = "slash"` in `game.hold`)
+  chooses how it moves, and `rig = "fp_arms"` holds a figure of your own
+  there. Better for a game with weapons and skills:
+  `game.set_camera({body = true}, p)` shows the character's own body from
+  its eyes, so every clip, weapon (`game.attach`) and effect made for third
+  person works in first person too; tune `back`, `arms` and `follow` with
+  `play_view` through a bot, and give a clip that hides the view a second
+  version named `<clip>_first`. Write those clips in Kata (`motion_write`),
+  as for third person. To stay in view, keep the hand 1.3 to 1.6 m high
+  and at least 0.5 m in front (`hand_r at=0.58,1.36,0.24` for a guard),
+  hold the weapon with `hold sword hand_r ... blade`, point it with
+  `sword to=`, and play it over the upper body
+  (`game.play(p, "slash", {over = "belly", once = true})`) so the legs
+  keep walking.
 - `game.hold(p, model, nil, {scale, offset, turn})` sizes and places
   each held item; `play_view` through that bot's eyes draws it (or the
   bare arm) just as the game window does, swinging after a primary
@@ -1968,6 +1983,12 @@ fighter through `colors`, not a copy of the effect for each.
   tick is slow. `{whole = true}`: go only if the way goes all the way.
   `walk_to` answers `true` (all the way), `false` (no way all the way:
   it goes as near as it can) or `nil` (nowhere to stand there).
+- Roads and places not to walk: `game.nav_area("road_1", {min = a, max =
+  b}, {cost = 0.5, tag = "road"})` makes a metre there cost half, so
+  people take the road when it is less than twice as long;
+  `{closed = true, tag = "site"}` keeps every path out. Walkers heed all
+  areas unless `walk_to`/`follow`/`path` give `areas = {...}` or
+  `ignore_areas = {"road"}`. No game-side path finder is needed.
 - `game.clock()` is a stopwatch in ms for scripts to time their own work.
 - Check a level before writing the AI: `nav_map` (where a character can
   stand, with an optional path drawn), `nav_path` (the corners of a
@@ -3216,6 +3237,11 @@ companion, or to let another AI play it.
   in Hum as its source alone, when its WAV is just what the source
   renders: a game with hundreds of Hum sounds stays small. The game makes
   the WAVs on its first start. Sounds imported from files ship as WAV.
+- `game.info()` gives scripts the game's `name`, `id` and `version` as
+  `cubiq package` was given them (`--name`, `--id`, `--version` or
+  `package.toml`), the `engine` version and `packaged`; from source it
+  reads `package.toml`. Show the build in the main menu with it instead
+  of writing the number into a script.
 - The owner plays the project itself, without packaging, with the command
   line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.

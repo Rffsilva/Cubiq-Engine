@@ -366,7 +366,35 @@ pub struct Sim {
     pub(crate) next_joint: u32,
     /// How bodies move (`game.set_physics`).
     pub physics: crate::solver::Physics,
+    /// Boxes path searches treat apart, by name (`game.nav_area`).
+    pub nav_areas: BTreeMap<String, NamedArea>,
+    /// Which of them each walker heeds; one not listed heeds them all.
+    pub area_picks: BTreeMap<EntityId, AreaPick>,
 }
+
+/// A [`nav::NavArea`] with the tag scripts choose areas by.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedArea {
+    pub area: nav::NavArea,
+    pub tag: String,
+}
+
+/// Which areas a walker heeds, by name or tag: only some, or all but some.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AreaPick {
+    pub only: Option<Vec<String>>,
+    pub ignore: Vec<String>,
+}
+
+impl AreaPick {
+    fn heeds(&self, name: &str, a: &NamedArea) -> bool {
+        let named = |l: &[String]| l.iter().any(|x| x == name || x == &a.tag);
+        self.only.as_deref().is_none_or(named) && !named(&self.ignore)
+    }
+}
+
+/// Most areas a game may name.
+pub const MAX_NAV_AREAS: usize = 4096;
 
 /// A walk waiting for its path search to finish.
 struct Pending {
@@ -407,6 +435,8 @@ impl Sim {
             searches: BTreeMap::new(),
             later_events: Vec::new(),
             nav_budget: NAV_BUDGET,
+            nav_areas: BTreeMap::new(),
+            area_picks: BTreeMap::new(),
             slows: Default::default(),
             joints: BTreeMap::new(),
             next_joint: 1,
@@ -418,6 +448,21 @@ impl Sim {
     /// body size, step and jump.
     pub fn nav_of(&self, id: EntityId) -> NavParams {
         self.nav.with_body(&self.params_of(id))
+    }
+
+    /// The areas walker `id` heeds (all, unless a pick says otherwise).
+    pub fn areas_of(&self, id: EntityId) -> Vec<nav::NavArea> {
+        let none = AreaPick::default();
+        self.areas_for(self.area_picks.get(&id).unwrap_or(&none))
+    }
+
+    /// The areas a pick heeds.
+    pub fn areas_for(&self, pick: &AreaPick) -> Vec<nav::NavArea> {
+        self.nav_areas
+            .iter()
+            .filter(|(n, a)| pick.heeds(n, a))
+            .map(|(_, a)| a.area)
+            .collect()
     }
 
     /// True while a background path search for `id` is going on.
@@ -494,6 +539,7 @@ impl Sim {
             p.inside.remove(&id);
         }
         self.slows.forget(id);
+        self.area_picks.remove(&id);
         self.entities.remove(&id)
     }
 
@@ -942,7 +988,7 @@ impl Sim {
         let from = self.walker(id)?;
         self.searches.remove(&id);
         let nav = self.nav_of(id);
-        let path = nav::find_path(w, &nav, from, to).map_err(|e| e.to_string())?;
+        let path = nav::find_path_in(w, &nav, &self.areas_of(id), from, to).map_err(|e| e.to_string())?;
         self.start_walk(id, path.clone(), to, run, None, whole, from);
         Ok(path)
     }
@@ -963,7 +1009,9 @@ impl Sim {
     ) -> Result<(), String> {
         let from = self.walker(id)?;
         let nav = self.nav_of(id);
-        let search = nav::Search::new(w, &nav, from, to).map_err(|e| e.to_string())?;
+        let search = nav::Search::new(w, &nav, from, to)
+            .map_err(|e| e.to_string())?
+            .with_areas(&self.areas_of(id));
         if let Some(e) = self.entities.get_mut(&id) {
             e.walk = None;
         }
@@ -1114,6 +1162,19 @@ impl Sim {
                 s.drives.then_some((s.on, p.last))
             })
             .collect();
+        // The areas followers heed, for their searches again.
+        let areas: BTreeMap<EntityId, Vec<nav::NavArea>> = if self.nav_areas.is_empty() {
+            BTreeMap::new()
+        } else {
+            ids.iter()
+                .filter(|id| {
+                    self.entities
+                        .get(id)
+                        .is_some_and(|e| e.walk.as_ref().is_some_and(|w| w.follow.is_some()))
+                })
+                .map(|&id| (id, self.areas_of(id)))
+                .collect()
+        };
         for id in ids {
             let e = self.entities.get_mut(&id).expect("listed");
             let c = e.character.expect("listed");
@@ -1162,7 +1223,7 @@ impl Sim {
                                     if walk.no_way {
                                         nav.max_nodes = nav.max_nodes.min(nav::RETRY_NODES);
                                     }
-                                    nav::find_path(w, &nav, c.pos(), tp)
+                                    nav::find_path_in(w, &nav, areas.get(&id).map_or(&[][..], |a| a), c.pos(), tp)
                                 }
                             {
                                 let mut nw = Walk::new(path, tp, walk.run, tick, c.pos());

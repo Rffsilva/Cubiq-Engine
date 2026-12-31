@@ -422,6 +422,31 @@ impl Body {
         }
     }
 
+    /// The hands' parts and what they carry go to where the view shows
+    /// them: `seen` says where the hand it draws is, what it holds and the
+    /// parts of a rig in front of the eyes ([`crate::hands`]).
+    pub fn seen_in_hand(&mut self, seen: Vec<PartSpot>) {
+        let Some(hand) = seen.iter().find(|p| p.name == crate::hands::HAND).cloned() else {
+            return;
+        };
+        let held = seen.iter().find(|p| p.on.is_some()).cloned();
+        let right = |n: &str| ["hand", "arm", "elbow", "wrist"].iter().any(|h| n.contains(h)) && !n.ends_with("_l");
+        for p in &mut self.parts {
+            let its = match &p.on {
+                Some(on) if right(on) => held.as_ref().unwrap_or(&hand),
+                None if right(&p.name) => &hand,
+                _ => continue,
+            };
+            (p.at, p.rot, p.line, p.limb) = (its.at, its.rot, its.line, None);
+        }
+        for s in seen {
+            match self.parts.iter_mut().find(|p| p.name == s.name) {
+                Some(p) => *p = s,
+                None => self.parts.push(s),
+            }
+        }
+    }
+
     /// The part or carried thing called `name`; `far`: its far end is
     /// meant (the hand of an arm in one piece).
     fn find(&self, name: &str) -> Option<(&PartSpot, bool)> {
@@ -522,6 +547,16 @@ impl Body {
             breadth: size.1,
         })
     }
+}
+
+/// What somebody sees of themselves in first person.
+#[derive(Clone, Copy)]
+pub enum Eyes<'a> {
+    /// Their hand: where it and what it holds are seen at a moment, as
+    /// [`crate::hands::spots`] says; nothing when no hand is drawn.
+    Hand(&'a dyn Fn(f64) -> Vec<PartSpot>),
+    /// Their own body ([`voxel_anim::own`]).
+    Body,
 }
 
 /// Where one body was lately, oldest first.
@@ -768,6 +803,9 @@ pub struct Flares {
     running: Vec<Running>,
     worn: Vec<Worn>,
     past: HashMap<u32, Past>,
+    /// Bodies as their own players see them in first person, where that is
+    /// not how others do.
+    inside: HashMap<u32, Past>,
     /// Counts effects this viewer started from sets.
     own: u32,
     /// What went wrong since [`Flares::take_problems`].
@@ -1013,6 +1051,12 @@ impl Flares {
         self.past.entry(entity).or_default().put(t, body);
     }
 
+    /// Where it is for its own player, who sees their own body
+    /// ([`Eyes::Body`]), besides [`Flares::track`].
+    pub fn track_inside(&mut self, entity: u32, t: f64, body: Body) {
+        self.inside.entry(entity).or_default().put(t, body);
+    }
+
     /// When an entity was last tracked, where its feet were and which way
     /// it faced.
     pub fn last(&self, entity: u32) -> Option<(f64, DVec3, f64)> {
@@ -1057,6 +1101,7 @@ impl Flares {
         let keep: Vec<u32> = self.past.keys().copied().filter(|e| !self.wants(*e)).collect();
         for e in keep {
             self.past.remove(&e);
+            self.inside.remove(&e);
         }
     }
 
@@ -1155,14 +1200,21 @@ impl Flares {
 impl Flares {
     /// [`Flares::look_if`] through the eyes of `entity`: its hands and what
     /// they carry are where the view shows them (see
-    /// [`Body::first_person`]).
-    pub fn look_through(&mut self, entity: u32, now: f64, view: &View, sees: impl Fn(&Cue) -> bool) -> Frame {
+    /// [`Body::first_person`]). `eyes`: what it sees of itself.
+    pub fn look_through(&mut self, entity: u32, now: f64, view: &View, eyes: Eyes<'_>, sees: impl Fn(&Cue) -> bool) -> Frame {
+        let own = self.inside.get(&entity).cloned();
         let Some(kept) = self.past.get(&entity).cloned() else {
             return self.look_if(now, view, sees);
         };
         if let Some(p) = self.past.get_mut(&entity) {
-            for (_, b) in &mut p.0 {
-                b.first_person(view.eye, view.forward.as_dvec3(), view.right.as_dvec3());
+            match (eyes, own) {
+                (Eyes::Body, own) => *p = own.unwrap_or_else(|| kept.clone()),
+                (Eyes::Hand(seen), _) => {
+                    for (t, b) in &mut p.0 {
+                        b.first_person(view.eye, view.forward.as_dvec3(), view.right.as_dvec3());
+                        b.seen_in_hand(seen(*t));
+                    }
+                }
             }
         }
         // Where its effects began is worked out anew for these eyes.

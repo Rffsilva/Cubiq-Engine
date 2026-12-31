@@ -524,9 +524,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             if let Some(t) = settings {
                 for pair in t.clone().pairs::<String, Value>() {
                     let (k, _) = pair?;
-                    if !["view", "distance", "height", "side", "hide_within", "fov", "tilt", "pitch", "yaw", "at", "look_at", "ease", "walls"].contains(&k.as_str()) {
+                    if !["view", "distance", "height", "side", "hide_within", "fov", "tilt", "pitch", "yaw", "at", "look_at", "ease", "walls", "body"].contains(&k.as_str()) {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side, hide_within (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions), ease (seconds), walls (\"pull\" or \"ignore\")"
+                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side, hide_within (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions), ease (seconds), walls (\"pull\" or \"ignore\"), body (true or a table: first person shows the player's own body)"
                         )));
                     }
                 }
@@ -560,6 +560,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 cam.at = place("at")?;
                 cam.look_at = place("look_at")?;
                 cam.ease = num("ease", 0.0, 10.0)?;
+                cam.body = own_body(t.raw_get::<Value>("body")?)?;
                 cam.through_walls = match t.raw_get::<Option<String>>("walls")?.as_deref() {
                     None | Some("pull") => false,
                     Some("ignore") => true,
@@ -569,6 +570,17 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                         )));
                     }
                 };
+            }
+            // A word that is not on their rig is said now, not never.
+            if let (Some(body), Some(id)) = (&cam.body, player) {
+                let a = ac.borrow();
+                let rig = a.sim.entities.get(&EntityId(id)).and_then(|e| e.rig.clone());
+                if let Some(r) = rig {
+                    let rig = this
+                        .untimed(|| a.session.rig_shared(&r))
+                        .map_err(|e| rt_err(format!("{W}: rig '{r}': {}", e.message)))?;
+                    body.check(&rig).map_err(|e| rt_err(format!("{W}: body: {e}")))?;
+                }
             }
             ac.borrow_mut().first_person(player.map(EntityId), |f| f.camera = cam.clone());
             Ok(())
@@ -601,6 +613,23 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 t.set("look_at", pos_table(lua, p)?)?;
             }
             t.set("ease", cam.ease)?;
+            if let Some(b) = &cam.body {
+                let k = lua.create_table()?;
+                for (n, v) in [
+                    ("back", b.back),
+                    ("side", b.side),
+                    ("up", b.up),
+                    ("arms", b.arms),
+                    ("follow", b.follow),
+                    ("lean", b.lean),
+                ] {
+                    k.set(n, v)?;
+                }
+                k.set("hide", b.hide.clone())?;
+                k.set("turning", b.turning.clone())?;
+                k.set("clips", b.clips.clone())?;
+                t.set("body", k)?;
+            }
             t.set("walls", if cam.through_walls { "ignore" } else { "pull" })?;
             let shake = a
                 .clients
@@ -776,21 +805,78 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "hold",
         scope.create_function(
-            move |_, (player, model, arm, how): (Option<u32>, Option<String>, Option<String>, Option<Table>)| {
+            move |lua, (player, model, arm, how): (Option<u32>, Option<String>, Option<String>, Option<Table>)| {
                 let mut a = ac.borrow_mut();
                 for m in [&model, &arm].into_iter().flatten().filter(|m| !m.is_empty()) {
                     this.untimed(|| a.session.prefab_object(m))
                         .map_err(|e| rt_err(format!("game.hold: {}", e.message)))?;
                 }
+                // A rig in front of the eyes, and how it all swings.
+                let take = |how: &Option<Table>, k: &str| -> mlua::Result<Value> {
+                    let Some(t) = how else { return Ok(Value::Nil) };
+                    let v = t.raw_get::<Value>(k)?;
+                    t.raw_set(k, Value::Nil)?;
+                    Ok(v)
+                };
+                // The game's own table stays as it is.
+                let how = how
+                    .as_ref()
+                    .map(|t| -> mlua::Result<Table> {
+                        let c = lua.create_table()?;
+                        for pair in t.pairs::<Value, Value>() {
+                            let (k, v) = pair?;
+                            c.raw_set(k, v)?;
+                        }
+                        Ok(c)
+                    })
+                    .transpose()?;
+                let word = |k: &str| match take(&how, k)? {
+                    Value::Nil => Ok(None),
+                    Value::String(s) => Ok(Some(s.to_str()?.to_string())),
+                    _ => Err(rt_err(format!("game.hold: {k} must be a name"))),
+                };
+                let (rig, clip, part) = (word("rig")?, word("clip")?, word("part")?);
+                let swing = take(&how, "swing")?;
+                let loaded = match &rig {
+                    Some(r) => Some(
+                        this.untimed(|| a.session.rig_shared(r))
+                            .map_err(|e| rt_err(format!("game.hold: rig '{r}': {}", e.message)))?,
+                    ),
+                    None if clip.is_some() || part.is_some() => {
+                        return Err(rt_err("game.hold: clip and part go with rig: the arms that hold the model"));
+                    }
+                    None => None,
+                };
+                if let Some(rig) = &loaded {
+                    if let Some(c) = clip.as_ref().filter(|c| !rig.clips.contains_key(*c)) {
+                        return Err(no_clip("game.hold", rig, c));
+                    }
+                    let part = part.as_deref().unwrap_or(voxel_api::hands::HAND);
+                    if model.as_ref().is_some_and(|m| !m.is_empty()) && rig.part_index(part).is_none() {
+                        return Err(rt_err(format!(
+                            "game.hold: the rig has no part '{part}' to hold the model (it has {}); name one with part",
+                            rig.names()
+                        )));
+                    }
+                }
+                let (still, swing) = match swing {
+                    Value::Boolean(on) => (!on, None),
+                    v => (false, how_swung("game.hold: swing", v, loaded.as_deref())?),
+                };
                 // How it is held: {scale = 1.5, offset = {x, y, z} (right, up,
                 // forward, metres), turn = {yaw, pitch, roll} (degrees)}.
-                let (scale, offset, turn) = how_held("game.hold", how)?;
+                let (scale, offset, turn) = how_held(HOLD, how)?;
                 let hand = model.map(|m| Hand {
                     model: (!m.is_empty()).then_some(m),
                     arm: arm.filter(|a| !a.is_empty()),
                     scale,
                     offset,
                     turn,
+                    swing,
+                    still,
+                    rig,
+                    clip,
+                    part,
                 });
                 a.first_person(player.map(EntityId), |f| f.hand = hand.clone());
                 Ok(())
@@ -894,9 +980,20 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "swing",
-        scope.create_function(move |_, player: Option<u32>| {
-            ac.borrow_mut()
-                .first_person(player.map(EntityId), |f| f.swings = f.swings.wrapping_add(1));
+        scope.create_function(move |_, (player, how): (Option<u32>, Value)| {
+            let mut a = ac.borrow_mut();
+            // A clip is one of the rig in the hand of who swings.
+            let rig = a
+                .clients
+                .values()
+                .filter(|c| player.is_none_or(|p| c.entity == EntityId(p)))
+                .find_map(|c| c.first_person.hand.as_ref()?.rig.clone())
+                .and_then(|r| this.untimed(|| a.session.rig_shared(&r)).ok());
+            let how = how_swung("game.swing", how, rig.as_deref())?;
+            a.first_person(player.map(EntityId), |f| {
+                f.swings = f.swings.wrapping_add(1);
+                f.swung = how.clone();
+            });
             Ok(())
         })?,
     )?;
@@ -934,7 +1031,133 @@ const MAX_ATTACHED: usize = 16;
 
 /// Reads how a model is held or attached: `{scale, offset, turn}`.
 #[allow(clippy::type_complexity)]
-fn how_held(call: &str, how: Option<Table>) -> mlua::Result<(Option<f64>, Option<[f64; 3]>, Option<[f64; 3]>)> {
+const HOLD: &str = "game.hold";
+
+fn finite(v: &Value) -> Option<f64> {
+    match v {
+        Value::Integer(n) => Some(*n as f64),
+        Value::Number(n) if n.is_finite() => Some(*n),
+        _ => None,
+    }
+}
+
+fn no_clip(call: &str, rig: &voxel_anim::Rig, clip: &str) -> mlua::Error {
+    let all: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
+    rt_err(format!("{call}: the rig has no clip '{clip}' (it has {})", all.join(", ")))
+}
+
+/// How first person shows the own body: true, or a table of what is not as
+/// usual.
+fn own_body(v: Value) -> mlua::Result<Option<voxel_anim::own::OwnBody>> {
+    const W: &str = "game.set_camera: body";
+    let t = match v {
+        Value::Nil | Value::Boolean(false) => return Ok(None),
+        Value::Boolean(true) => return Ok(Some(Default::default())),
+        Value::Table(t) => t,
+        _ => return Err(rt_err(format!("{W} must be true, false or a table"))),
+    };
+    let mut b = voxel_anim::own::OwnBody::default();
+    let names = |k: &str, v: &Value| -> mlua::Result<Vec<String>> {
+        match v {
+            Value::Boolean(false) => Ok(Vec::new()),
+            Value::String(s) => Ok(vec![s.to_str()?.to_string()]),
+            Value::Table(t) => t.sequence_values::<String>().collect(),
+            _ => Err(rt_err(format!("{W}: {k} is a list of parts"))),
+        }
+    };
+    for pair in t.pairs::<String, Value>() {
+        let (k, v) = pair?;
+        let within = |lo: f64, hi: f64| {
+            let n = finite(&v).filter(|n| (lo..=hi).contains(n));
+            n.ok_or_else(|| rt_err(format!("{W}: {k} must be a number from {lo} to {hi}")))
+        };
+        match k.as_str() {
+            "back" => b.back = within(-2.0, 2.0)?,
+            "side" => b.side = within(-2.0, 2.0)?,
+            "up" => b.up = within(-2.0, 2.0)?,
+            "arms" => b.arms = within(-2.0, 2.0)?,
+            "follow" => b.follow = within(0.0, 90.0)?,
+            "lean" => b.lean = within(0.0, 1.0)?,
+            "hide" => b.hide = names("hide", &v)?,
+            "turning" => b.turning = names("turning", &v)?,
+            "clips" => match v {
+                Value::Table(t) => b.clips = t.pairs::<String, String>().collect::<mlua::Result<_>>()?,
+                _ => return Err(rt_err(format!("{W}: clips is a table: usual clip = clip for first person"))),
+            },
+            _ => {
+                return Err(rt_err(format!(
+                    "{W}: unknown setting '{k}'; settings are back, side, up, arms (metres), follow (degrees), lean (0 to 1), hide, turning (parts), clips"
+                )));
+            }
+        }
+    }
+    Ok(Some(b))
+}
+
+/// How a thing in the hand swings: a kind by name, or a table.
+fn how_swung(call: &str, v: Value, rig: Option<&voxel_anim::Rig>) -> mlua::Result<Option<voxel_api::hands::Swing>> {
+    use voxel_api::hands::{Swing, SwingKey};
+    let mut s = Swing::default();
+    let mut seconds = None;
+    match v {
+        Value::Nil => return Ok(None),
+        Value::String(k) => s.kind = Some(k.to_str()?.to_string()),
+        Value::Table(t) => {
+            for pair in t.pairs::<String, Value>() {
+                let (k, v) = pair?;
+                match (k.as_str(), v) {
+                    ("seconds", v) => {
+                        let n = finite(&v).ok_or_else(|| rt_err(format!("{call}: seconds must be a number")))?;
+                        seconds = Some(n);
+                    }
+                    ("kind", Value::String(k)) => s.kind = Some(k.to_str()?.to_string()),
+                    ("clip", Value::String(k)) => s.clip = Some(k.to_str()?.to_string()),
+                    ("keys", Value::Table(list)) => {
+                        for (i, k) in list.sequence_values::<Table>().enumerate() {
+                            let (k, at) = (k?, format!("{call}: keys[{}]", i + 1));
+                            let mut key = SwingKey::default();
+                            for pair in k.pairs::<String, Value>() {
+                                let (n, v) = pair?;
+                                match n.as_str() {
+                                    "t" => key.t = finite(&v).unwrap_or(-1.0),
+                                    "offset" => key.offset = vec3(&v, &format!("{at}: offset"))?.to_array(),
+                                    "turn" => key.turn = vec3(&v, &format!("{at}: turn"))?.to_array(),
+                                    _ => return Err(rt_err(format!("{at}: unknown '{n}' (t, offset, turn)"))),
+                                }
+                            }
+                            s.keys.push(key);
+                        }
+                    }
+                    (k, _) => {
+                        return Err(rt_err(format!(
+                            "{call}: unknown or wrong option '{k}'; options are seconds, kind, keys (a list of {{t, offset, turn}}) and clip (of the rig in the hand)"
+                        )));
+                    }
+                }
+            }
+        }
+        _ => return Err(rt_err(format!("{call}: how it swings is a kind like \"slash\", or a table"))),
+    }
+    if let Some(c) = &s.clip {
+        let rig = rig.ok_or_else(|| {
+            rt_err(format!(
+                "{call}: a clip needs a rig in the hand (game.hold with rig); with game.set_camera{{body = true}} play it on the player: game.play"
+            ))
+        })?;
+        let clip = rig.clips.get(c).ok_or_else(|| no_clip(call, rig, c))?;
+        s.seconds = clip.length;
+    }
+    if let Some(n) = seconds {
+        s.seconds = n;
+    }
+    s.check().map_err(|e| rt_err(format!("{call}: {e}")))?;
+    Ok(Some(s))
+}
+
+/// Scale, offset and turn of a held thing.
+type HowHeld = (Option<f64>, Option<[f64; 3]>, Option<[f64; 3]>);
+
+fn how_held(call: &str, how: Option<Table>) -> mlua::Result<HowHeld> {
     let (mut scale, mut offset, mut turn) = (None, None, None);
     if let Some(t) = how {
         for pair in t.pairs::<String, Value>() {
@@ -962,7 +1185,11 @@ fn how_held(call: &str, how: Option<Table>) -> mlua::Result<(Option<f64>, Option
                 // Read by game.attach.
                 "colors" | "colours" if call == "game.attach" => {}
                 _ => {
-                    let more = if call == "game.attach" { ", colors" } else { "" };
+                    let more = match call {
+                        HOLD => ", swing, rig, clip, part",
+                        "game.attach" => ", colors",
+                        _ => "",
+                    };
                     return Err(rt_err(format!("{call}: unknown option '{k}' (options: scale, offset, turn{more})")));
                 }
             }

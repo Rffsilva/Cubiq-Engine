@@ -61,6 +61,7 @@ fn scaled_figures_are_drawn_bigger_from_their_feet() {
         acting: None,
         drawn: None,
         colours: None,
+        own: None,
         pos: DVec3::new(10.0, 2.0, -3.0),
         yaw: 30.0,
         rot: None,
@@ -113,6 +114,7 @@ fn carried_models_follow_their_part_and_the_figure_scale() {
         acting: None,
         drawn: None,
         colours: None,
+        own: None,
         pos: DVec3::new(10.0, 2.0, -3.0),
         yaw: 0.0,
         rot: None,
@@ -249,4 +251,90 @@ fn held_things_are_drawn_in_front_of_the_eye() {
         ..Default::default()
     };
     assert!(draw(&missing, HandMotion::REST).is_empty());
+}
+
+/// Dev team issue #283: through its own eyes a figure sees its own body
+/// without its head, and a rig in the hand moves with its clip.
+#[test]
+fn the_own_body_is_seen_from_its_eyes() {
+    use voxel_anim::own::OwnBody;
+    use voxel_api::hands::{HandMotion, Held, Swing};
+    use voxel_api::session::figures::Own;
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(&d);
+    sword(&mut s);
+    let body = OwnBody::default();
+    let carry = |part: &str| voxel_sim::Attachment {
+        part: part.into(),
+        model: "sword".into(),
+        offset: None,
+        turn: None,
+        scale: None,
+        colours: Default::default(),
+    };
+    let attached = [carry("hand_r"), carry("head")];
+    let fig = |own| Figure {
+        id: 0,
+        acting: None,
+        drawn: None,
+        colours: None,
+        own,
+        pos: DVec3::new(3.0, 1.0, 2.0),
+        yaw: 90.0,
+        rot: None,
+        scale: 1.0,
+        model: None,
+        rig: Some("human"),
+        clip: None,
+        motion: STILL,
+        attached: &attached,
+        collapse: None,
+    };
+    let own = |pitch| {
+        Some(Own {
+            body: &body,
+            eye: 1.62,
+            pitch,
+        })
+    };
+    let (others, _) = s.scene(&[fig(None)], 0.5);
+    let (mine, _) = s.scene(&[fig(own(0.0))], 0.5);
+    // Head, neck and the hat are gone, the rest is there.
+    assert_eq!(others.len() - mine.len(), 3);
+    let (key, ..) = s.prefab_object("sword").unwrap();
+    assert_eq!(mine.iter().filter(|o| o.key == key).count(), 1);
+    // Nothing is in the camera: all of it is behind or below the eyes.
+    let eye = DVec3::new(3.0, 1.0 + 1.62, 2.0);
+    assert!(mine.iter().all(|o| o.position.distance(eye) > 0.2 && o.position.y < eye.y));
+
+    // The rig in front of the eyes, its hand holding the sword.
+    let held = Held {
+        model: Some("sword"),
+        rig: Some("human"),
+        ..Default::default()
+    };
+    let reload = Swing {
+        seconds: 1.0,
+        clip: Some("run".into()),
+        ..Default::default()
+    };
+    let at = |swing| {
+        let m = HandMotion {
+            swing,
+            how: Some(&reload),
+            ..HandMotion::REST
+        };
+        let (o, _) = s.hand_scene(&held, m, eye, 90.0, 0.0, 9.0);
+        assert!(o.len() > 10);
+        let sword = o.iter().find(|o| o.key == key).unwrap().position;
+        // Effects are on the same line from the eye, at full size.
+        let look = voxel_api::hands::camera_basis(90.0, 0.0);
+        let spots = s.hand_spots(&held, m, eye, look, 9.0);
+        let on = spots.iter().find(|p| p.name == "sword").unwrap().at;
+        assert!((sword - eye).normalize().dot((on - eye).normalize()) > 1.0 - 1e-6);
+        assert!(((on - eye) * voxel_api::hands::SHRINK).distance(sword - eye) < 1e-6);
+        sword
+    };
+    assert!(at(Some(0.3)).distance(at(None)) > 0.01);
+    assert!(at(Some(0.0)).distance(at(None)) < 1e-9);
 }

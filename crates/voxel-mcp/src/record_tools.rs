@@ -707,8 +707,9 @@ impl VoxelServer {
                     let mut world = p.world_ref(skip, 0.0)?;
                     if let RecordCamera::Bot { bot } = &cam {
                         let eye = DVec3::from_array(camera.position);
-                        let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
+                        let (hand, arms) = p.hand_scene(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
                         std::sync::Arc::make_mut(&mut world.objects).extend(hand);
+                        std::sync::Arc::make_mut(&mut world.people).extend(arms);
                     }
                     p.put_flares(&mut world, &camera, (out_w, out_h), skip, skip.is_some(), 0.0);
                     let key = scene_key(&world, &camera);
