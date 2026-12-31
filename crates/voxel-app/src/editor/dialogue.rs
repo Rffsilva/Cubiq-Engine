@@ -10,7 +10,6 @@ use voxel_api::session::dialogue::{self, Dialogue, DialogueInfo};
 use voxel_egui::egui;
 use voxel_net::core::Talk;
 use voxel_net::players::PlayerData;
-use voxel_net::proto::DialogueView;
 
 use super::{Action, EditorState};
 
@@ -269,93 +268,4 @@ ui.vertical(|ui| {
         }
     });
     st.actions.extend(actions);
-}
-
-/// The conversation box at the bottom of the play view: who speaks, what
-/// they say and the numbered answers. Returns the answer picked (from 0)
-/// by a click or keys 1 to 9 (Enter when there is only one). `at`: the
-/// answer a controller stands on.
-pub fn play_box(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    d: &DialogueView,
-    hover: Option<egui::Pos2>,
-    clicked: bool,
-    at: Option<u32>,
-) -> Option<u32> {
-    let painter = ui.painter_at(rect);
-    let width = (rect.width() - 40.0).clamp(120.0, 760.0);
-    let pad = 14.0;
-    let inner = width - pad * 2.0;
-    let white = egui::Color32::from_rgb(240, 240, 240);
-    let text = painter.layout(d.text.clone(), egui::FontId::proportional(18.0), white, inner);
-    let choices: Vec<_> = d
-        .choices
-        .iter()
-        .enumerate()
-        .map(|(i, c)| painter.layout(format!("{}. {c}", i + 1), egui::FontId::proportional(16.0), white, inner - 12.0))
-        .collect();
-    let speaker_h = if d.speaker.is_empty() { 0.0 } else { 26.0 };
-    let row_gap = 6.0;
-    let choices_h: f32 = choices.iter().map(|g| g.size().y + 8.0 + row_gap).sum();
-    let height = pad + speaker_h + text.size().y + 12.0 + choices_h + pad - row_gap;
-    let min = egui::pos2(rect.center().x - width / 2.0, (rect.max.y - 24.0 - height).max(rect.min.y));
-    let frame = egui::Rect::from_min_size(min, egui::vec2(width, height));
-    painter.rect_filled(frame, 8.0, egui::Color32::from_rgba_unmultiplied(12, 14, 20, 225));
-    let mut y = min.y + pad;
-    if !d.speaker.is_empty() {
-        painter.text(
-            egui::pos2(min.x + pad, y),
-            egui::Align2::LEFT_TOP,
-            &d.speaker,
-            egui::FontId::proportional(18.0),
-            egui::Color32::from_rgb(255, 214, 110),
-        );
-        y += speaker_h;
-    }
-    let text_h = text.size().y;
-    painter.galley(egui::pos2(min.x + pad, y), text, white);
-    y += text_h + 12.0;
-    let mut picked = None;
-    for (i, g) in choices.into_iter().enumerate() {
-        let h = g.size().y + 8.0;
-        let row = egui::Rect::from_min_size(egui::pos2(min.x + pad, y), egui::vec2(inner, h));
-        let over = hover.is_some_and(|p| row.contains(p));
-        let fill = if over || at == Some(i as u32) {
-            egui::Color32::from_rgb(58, 96, 150)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22)
-        };
-        painter.rect_filled(row, 5.0, fill);
-        painter.galley(egui::pos2(row.min.x + 6.0, y + 4.0), g, white);
-        if over && clicked {
-            picked = Some(i as u32);
-        }
-        y += h + row_gap;
-    }
-    if picked.is_none() && !ui.ctx().egui_wants_keyboard_input() {
-        use egui::Key;
-        const KEYS: [Key; 9] = [
-            Key::Num1,
-            Key::Num2,
-            Key::Num3,
-            Key::Num4,
-            Key::Num5,
-            Key::Num6,
-            Key::Num7,
-            Key::Num8,
-            Key::Num9,
-        ];
-        ui.ctx().input(|i| {
-            for (n, k) in KEYS.iter().enumerate().take(d.choices.len()) {
-                if i.key_pressed(*k) {
-                    picked = Some(n as u32);
-                }
-            }
-            if d.choices.len() == 1 && i.key_pressed(Key::Enter) {
-                picked = Some(0);
-            }
-        });
-    }
-    picked
 }

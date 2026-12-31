@@ -2273,6 +2273,12 @@ impl EditorApp {
         if let Some((l, v)) = &ui.inventory {
             ui.icons.fetch(l, v, |name| core.session.item_icon(name, screens::Icons::PX).ok());
         }
+        // A conversation: the project's screen "dialogue", or the engine's.
+        ui.talk = core.dialogue_values().and_then(|v| {
+            let of = || Some(std::sync::Arc::new(core.session.engine_screen(voxel_ui::DIALOGUE)));
+            let l = self.screen_cache.entry("(conversation)".to_string()).or_insert_with(of);
+            Some((l.clone()?, v))
+        });
         for l in ui.glass.borrow_mut().iter_mut() {
             l.fetch(|name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
         }

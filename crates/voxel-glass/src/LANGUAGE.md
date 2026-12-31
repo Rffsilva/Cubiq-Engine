@@ -32,6 +32,8 @@ page leave
 - The first line is `glass NAME "what it is"`. Then, in any order:
   `look NAME`; `hud` (over the game, the player keeps playing) or `menu`
   (takes the pointer and the keys; arrow keys move the focus, Enter clicks);
+  a `hud` takes them too while a button marked `first` shows ("Play again"
+  when a round is over);
   `margin 48` (room at the edges); `color NAME #rrggbb` (a new colour, or
   another value for one of the look's, for example `color accent #39e6ff`);
   `style ...` (see below); `preview name=value ...` (example values for
@@ -94,6 +96,10 @@ page leave
 - `w` and `h`: units, `50%` or `full`; `min_w max_w min_h`; each also takes a
   value: `bar value=life max=max_life w={life_width}`, `h={it.share}%`. `grow=1` takes
   the room that is left; `pad=20` or `pad=ACROSS,DOWN` or four sides.
+- `follow` hangs a thing on the pointer, over all others: it takes no room
+  and clicks go through it. `slot held value=held w=74 h=74 follow` is the
+  stack a player carries: it shows only while `held` holds an item, and with
+  a controller it hangs on what has the focus.
 
 ## Motion
 

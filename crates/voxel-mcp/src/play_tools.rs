@@ -156,7 +156,7 @@ pub struct PlayViewArgs {
     #[serde(default = "yes")]
     pub mark_entities: bool,
     /// Through a bot's eyes: draw the game screen it is shown (HUD, menu)
-    /// over the picture, as in the game window (a simple block font).
+    /// and the conversation it is in over the picture, as in the game window.
     #[serde(default)]
     pub screens: bool,
     /// From a camera: the moment this share of a tick earlier (0 to 1; 0.5
@@ -853,14 +853,14 @@ impl VoxelServer {
                 }
                 let own_eyes = me.is_some() && !p.camera_outside(me);
                 p.put_flares(&mut world, &camera, (w, h), me, own_eyes, back);
-                let screen = match (&bot, want_screen) {
-                    (Some(b), true) => p.bot_screen(b)?,
-                    _ => None,
+                let screens = match (&bot, want_screen) {
+                    (Some(b), true) => p.bot_screens(b)?,
+                    _ => Vec::new(),
                 };
-                Ok((world, camera, (markers, overlay, screen), p.tick()))
+                Ok((world, camera, (markers, overlay, screens), p.tick()))
             })
             .await?;
-        let (markers, (overlay, holding), screen) = markers;
+        let (markers, (overlay, holding), screens) = markers;
         let req = ViewRequest {
             camera,
             width: w,
@@ -878,13 +878,15 @@ impl VoxelServer {
         if a.mark_entities {
             draw_markers(&mut img, &camera, &markers, &mut notes);
         }
-        match screen {
-            Some((name, layout, values)) if layout.glass.is_some() => {
+        if screens.is_empty() && a.screens {
+            notes.push("the bot is shown no game screen".into());
+        }
+        for (name, layout, values) in screens {
+            if layout.glass.is_some() {
                 self.glass_over(&mut img, &layout, &values, tick as f64 / voxel_sim::TICK_HZ as f64)
                     .await?;
                 notes.push(format!("screen '{name}' drawn over the picture"));
-            }
-            Some((name, layout, values)) => {
+            } else {
                 let placed = layout.place(w as f64, h as f64, &values);
                 let want: std::collections::BTreeSet<(String, u32)> = placed
                     .iter()
@@ -905,11 +907,11 @@ impl VoxelServer {
                     })
                     .await?;
                 let mut icon = |n: &str, px: u32| icons.get(&(n.to_string(), px)).cloned();
-                crate::screen_tools::draw(&mut img, &placed, &mut icon);
+                let fonts = self.session_call(|s| Ok(s.project_fonts())).await?;
+                let mut letters = voxel_ui::letters::Letters::new(fonts);
+                crate::screen_tools::draw(&mut img, &placed, &mut icon, &mut letters);
                 notes.push(format!("screen '{name}' drawn over the picture ({} elements shown)", placed.len()));
             }
-            None if a.screens => notes.push("the bot is shown no game screen".into()),
-            None => {}
         }
         let path = if a.keep {
             save(&dir, &format!("play-{}", a.bot.as_deref().unwrap_or("camera")), &img)?

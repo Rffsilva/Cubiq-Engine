@@ -14,7 +14,7 @@ type Values = BTreeMap<String, serde_json::Value>;
 /// Seconds between the values a dragged slider tells the game.
 const TELL_EVERY: f64 = 0.1;
 
-/// One screen being shown: the game's, or the inventory over it.
+/// One screen being shown: the game's, or the inventory or a conversation over it.
 #[derive(Default)]
 pub struct Layer {
     pub stage: Option<Stage>,
@@ -63,6 +63,13 @@ impl Layer {
         }
     }
 
+    /// What stands on it changed: the focus goes to the first thing again.
+    pub fn clear_focus(&mut self) {
+        if let Some(s) = &mut self.stage {
+            s.focus = None;
+        }
+    }
+
     /// Work out this frame. `pointer` is where the free mouse is.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
@@ -92,7 +99,7 @@ impl Layer {
             *stage = Stage::new(s.fonts.0.clone());
         }
         self.prims = stage.draw(&s.glass, values, &view);
-        self.menu = s.glass.is_menu() && !stage.hits.is_empty();
+        self.menu = stage.menu(&s.glass) && !stage.hits.is_empty();
     }
 
     pub fn pixel(&self, p: egui::Pos2, ppp: f32) -> [f32; 2] {

@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use voxel_api::ApiError;
 use voxel_api::render::{CameraPose, CameraSpec, Image, ViewRequest};
 use voxel_api::session::screens::ScreenInfo;
+use voxel_ui::letters::Letters;
 use voxel_ui::{Kind, Layout, Placed};
 
 use crate::image as im;
@@ -110,20 +111,15 @@ pub struct ScreenPreview {
     pub warnings: Vec<String>,
 }
 
-/// Bitmap font scale for a text size in pixels.
-fn scale_for(font: f64) -> i32 {
-    (font / 12.0).round().clamp(1.0, 4.0) as i32
-}
-
-/// Rough width of text in a font of `font` pixels: the bitmap font's
-/// width scaled to that size (about half the size per letter, like most
-/// game fonts).
-fn text_px(text: &str, font: f64) -> f64 {
-    im::text_width(text, 1) as f64 * font / 12.0
-}
-
 /// Layout problems of a screen placed on a `w` x `h` screen.
-pub fn warnings(layout: &Layout, placed: &[Placed], w: f64, h: f64, values: &BTreeMap<String, serde_json::Value>) -> Vec<String> {
+pub fn warnings(
+    layout: &Layout,
+    placed: &[Placed],
+    w: f64,
+    h: f64,
+    values: &BTreeMap<String, serde_json::Value>,
+    letters: &mut Letters,
+) -> Vec<String> {
     let mut out = Vec::new();
     let at = format!("at {w:.0}x{h:.0}");
     for p in placed {
@@ -133,16 +129,35 @@ pub fn warnings(layout: &Layout, placed: &[Placed], w: f64, h: f64, values: &BTr
         } else if x < -0.5 || y < -0.5 || x + pw > w + 0.5 || y + ph > h + 0.5 {
             out.push(format!("'{}' is partly off the screen {at}", p.id));
         }
-        if !p.text.is_empty() && p.kind != Kind::Panel {
-            let tw = text_px(&p.text, p.font);
-            if tw > pw + 1.0 {
+        if p.kind == Kind::Input {
+            let tw = letters.line(&p.text, p.font as f32).size().x as f64;
+            if tw > pw - 12.0 + 1.0 {
                 out.push(format!(
-                    "'{}': text \"{}\" is about {:.0} px wide but its box is {:.0} px {at}; make the box wider or the font smaller",
-                    p.id, p.text, tw, pw
+                    "'{}': text \"{}\" is {tw:.0} px wide but its field is {pw:.0} px {at}, so only a part of it shows",
+                    p.id, p.text
                 ));
             }
-            if p.font > ph + 1.0 {
-                out.push(format!("'{}': text is taller than its box {at}", p.id));
+        } else if voxel_ui::letters::written(p) {
+            // The window wraps text to its box, so only a word can be too
+            // wide, and what is too long gets too tall.
+            let word = letters.widest_word(&p.text, p.font as f32) as f64;
+            let g = letters.element(p);
+            let (lines, tall) = (g.rows.len(), g.size().y as f64);
+            if word > pw - 4.0 + 1.0 {
+                out.push(format!(
+                    "'{}': text \"{}\" has a word {word:.0} px wide but its box is {pw:.0} px {at}, so the word is cut in two; make the box wider or the font smaller",
+                    p.id, p.text
+                ));
+            }
+            // One line may stand out by the air above and below its letters.
+            let need = if lines > 1 { tall } else { p.font };
+            if need > ph + 1.0 {
+                out.push(format!(
+                    "'{}': text \"{}\" takes {lines} line{} {tall:.0} px high but its box is {ph:.0} px high {at}; make the box wider or higher, or the font smaller",
+                    p.id,
+                    p.text,
+                    if lines > 1 { "s," } else { "," }
+                ));
             }
         }
     }
@@ -168,20 +183,74 @@ pub fn warnings(layout: &Layout, placed: &[Placed], w: f64, h: f64, values: &BTr
     out
 }
 
-fn rgb(c: [u8; 4]) -> ([u8; 3], f32) {
-    ([c[0], c[1], c[2]], c[3] as f32 / 255.0)
+/// How round the window draws an element's corners, pixels.
+fn round_of(p: &Placed) -> f64 {
+    let share = match p.kind {
+        Kind::Panel => 0.04,
+        Kind::Bar | Kind::Button => 0.2,
+        Kind::Input => 0.15,
+        Kind::Text | Kind::Icon => 0.1,
+        Kind::Slot => 0.0,
+    };
+    (p.rect[3] * share).min(10.0)
+}
+
+/// A box with round corners and smooth edges, filled or (`line`) only its
+/// edge, one pixel wide.
+fn rounded(img: &mut Image, [x, y, w, h]: [f64; 4], round: f64, color: [u8; 4], line: bool) {
+    let round = round.min(w / 2.0).min(h / 2.0).max(0.0);
+    let (x1, y1) = ((x + w).ceil().min(img.width as f64), (y + h).ceil().min(img.height as f64));
+    for py in y.floor().max(0.0) as u32..y1.max(0.0) as u32 {
+        for px in x.floor().max(0.0) as u32..x1.max(0.0) as u32 {
+            // How far outside the box the pixel's middle is.
+            let dx = (px as f64 + 0.5 - x - w / 2.0).abs() - (w / 2.0 - round);
+            let dy = (py as f64 + 0.5 - y - h / 2.0).abs() - (h / 2.0 - round);
+            let far = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - round;
+            let mut a = (0.5 - far).clamp(0.0, 1.0);
+            if line {
+                a -= (-0.5 - far).clamp(0.0, 1.0);
+            }
+            a *= color[3] as f64 / 255.0;
+            let d = ((py * img.width + px) * 4) as usize;
+            voxel_ui::letters::blend(&mut img.rgba[d..d + 3], color, a as f32);
+        }
+    }
+}
+
+/// One line of text at a corner of its box: `at` is the point and `side`
+/// says which part of the line stands there (0 left or top, 0.5 middle, 1
+/// right or bottom).
+#[allow(clippy::too_many_arguments)]
+fn write(
+    img: &mut Image,
+    letters: &mut Letters,
+    text: &str,
+    size: f32,
+    at: [f32; 2],
+    side: [f32; 2],
+    color: [u8; 4],
+    shadow: Option<(f32, u8)>,
+) {
+    let g = letters.line(text, size);
+    let at = [at[0] - g.size().x * side[0], at[1] - g.size().y * side[1]];
+    let mut copies = Vec::new();
+    if let Some((d, a)) = shadow {
+        copies.push(([at[0] + d, at[1] + d], [0, 0, 0, a]));
+    }
+    copies.push((at, color));
+    letters.paint(&mut img.rgba, img.width as usize, &g, &copies);
 }
 
 /// Draw placed elements onto a picture of the same size.
 ///
-/// `icon` draws a prefab as an item, some pixels square.
-pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) -> Option<Image>) {
+/// `icon` draws a prefab as an item, some pixels square. `letters` are the
+/// window's own: text breaks and wraps as players see it.
+pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) -> Option<Image>, letters: &mut Letters) {
     for p in placed {
         if p.kind == Kind::Icon {
             let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
             if let Some(bg) = p.background {
-                let (c, a) = rgb(bg);
-                im::fill_rect(img, x, y, w, h, c, a);
+                rounded(img, p.rect, round_of(p), bg, false);
             }
             let px = (w.min(h) as f64 * 0.8).round().clamp(16.0, 512.0) as u32;
             if let Some(pic) = (!p.text.is_empty()).then(|| icon(&p.text, px)).flatten() {
@@ -192,8 +261,20 @@ pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) 
         let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
         if let Some(i) = &p.item {
             if let Some(bg) = p.background.filter(|_| !p.follow) {
-                let (c, a) = rgb(bg);
-                im::fill_rect(img, x, y, w, h, c, a);
+                rounded(img, p.rect, 0.0, bg, false);
+                if p.frame {
+                    // Sunk into the panel: dark top left, light bottom right.
+                    let [rx, ry, rw, rh] = p.rect;
+                    let t = (rh * 0.045).max(1.0);
+                    for (edge, c) in [
+                        ([rx, ry, rw, t], [0, 0, 0, 130]),
+                        ([rx, ry, t, rh], [0, 0, 0, 130]),
+                        ([rx, ry + rh - t, rw, t], [255, 255, 255, 90]),
+                        ([rx + rw - t, ry, t, rh], [255, 255, 255, 90]),
+                    ] {
+                        rounded(img, edge, 0.0, c, false);
+                    }
+                }
             }
             let px = (w.min(h) as f64 * 0.8).round().clamp(16.0, 512.0) as u32;
             if let Some(pic) = (!i.icon.is_empty()).then(|| icon(&i.icon, px)).flatten() {
@@ -207,63 +288,73 @@ pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) 
             }
             let n = i.count_text();
             if !n.is_empty() {
-                let s = scale_for(p.font);
-                let (tx, ty) = (x + w - im::text_width(&n, s), y + h - 8 * s);
-                im::text(img, tx + 1, ty + 1, &n, s, [0, 0, 0]);
-                im::text(img, tx, ty, &n, s, [255, 255, 255]);
+                let [rx, ry, rw, rh] = p.rect.map(|v| v as f32);
+                let size = (p.font as f32).clamp(1.0, (rh * 0.5).max(1.0));
+                let at = [rx + rw * 0.93, ry + rh * 0.99];
+                let shadow = Some(((size * 0.08).max(1.0), 230));
+                write(img, letters, &n, size, at, [1.0, 1.0], p.color, shadow);
             }
             if i.on {
-                for (a, b) in [
-                    ((x, y), (x + w, y)),
-                    ((x, y + h), (x + w, y + h)),
-                    ((x, y), (x, y + h)),
-                    ((x + w, y), (x + w, y + h)),
+                let t = (p.rect[3] * 0.07).max(2.0);
+                let [rx, ry, rw, rh] = p.rect;
+                for edge in [
+                    [rx - t / 2.0, ry - t / 2.0, rw + t, t],
+                    [rx - t / 2.0, ry + rh - t / 2.0, rw + t, t],
+                    [rx - t / 2.0, ry - t / 2.0, t, rh + t],
+                    [rx + rw - t / 2.0, ry - t / 2.0, t, rh + t],
                 ] {
-                    im::line(img, a, b, [255, 255, 255], 1.0);
+                    rounded(img, edge, 0.0, [255; 4], false);
                 }
             }
             if !i.icon.is_empty() {
                 continue;
             }
         } else {
-            if let Some(bg) = p.background {
-                let (c, a) = rgb(bg);
-                im::fill_rect(img, x, y, w, h, c, a);
-            } else if p.kind == Kind::Button {
-                im::fill_rect(img, x, y, w, h, [43, 93, 140], 0.9);
+            // What the window gives a thing without a background.
+            let bg = p.background.or(match p.kind {
+                Kind::Button => Some([43, 93, 140, 230]),
+                Kind::Bar => Some([0, 0, 0, 150]),
+                Kind::Input => Some([0, 0, 0, 170]),
+                _ => None,
+            });
+            if let Some(bg) = bg {
+                rounded(img, p.rect, round_of(p), bg, false);
             }
         }
         if p.kind == Kind::Bar {
-            let (c, a) = rgb(p.color);
-            im::fill_rect(img, x, y, (w as f64 * p.fill).round() as i32, h, c, a);
+            let full = [p.rect[0], p.rect[1], p.rect[2] * p.fill, p.rect[3]];
+            if full[2] > 0.5 {
+                rounded(img, full, round_of(p), p.color, false);
+            }
         }
         if p.kind == Kind::Button || p.kind == Kind::Input {
-            let edge = [220, 230, 240];
-            im::line(img, (x, y), (x + w - 1, y), edge, 0.6);
-            im::line(img, (x, y + h - 1), (x + w - 1, y + h - 1), edge, 0.6);
-            im::line(img, (x, y), (x, y + h - 1), edge, 0.6);
-            im::line(img, (x + w - 1, y), (x + w - 1, y + h - 1), edge, 0.6);
+            let a = if p.kind == Kind::Button { 110 } else { 120 };
+            rounded(img, p.rect, round_of(p), [255, 255, 255, a], true);
         }
-        // An empty input shows its hint, grey.
-        let hint = p.kind == Kind::Input && p.text.is_empty() && !p.hint.is_empty();
-        if hint {
-            let s = scale_for(p.font);
-            let th = 7 * s;
-            im::text(img, x + 8, y + (h - th) / 2, &p.hint, s, [150, 150, 150]);
-        }
-        if !p.text.is_empty() && p.kind != Kind::Panel {
-            let s = scale_for(p.font);
-            let (tw, th) = (im::text_width(&p.text, s) - s, 7 * s);
-            let ty = y + (h - th) / 2;
-            let tx = match p.align {
-                voxel_ui::Align::Left => x + 2,
-                voxel_ui::Align::Center => x + (w - tw) / 2,
-                voxel_ui::Align::Right => x + w - tw - 2,
+        let area = p.rect.map(|v| v as f32);
+        if p.kind == Kind::Input {
+            // One line; while empty the hint, fainter.
+            let (text, color) = if p.text.is_empty() {
+                (&p.hint, [255, 255, 255, 110])
+            } else {
+                (&p.text, p.color)
             };
+            let side = match p.align {
+                voxel_ui::Align::Left => 0.0,
+                voxel_ui::Align::Center => 0.5,
+                voxel_ui::Align::Right => 1.0,
+            };
+            let at = [area[0] + 6.0 + (area[2] - 12.0) * side, area[1] + area[3] * 0.5];
+            write(img, letters, text, p.font as f32, at, [side, 0.5], color, None);
+        }
+        if voxel_ui::letters::written(p) {
             // Bar text is white over the fill; text keeps its colour.
-            let c = if p.kind == Kind::Bar { [255, 255, 255] } else { rgb(p.color).0 };
-            im::text(img, tx + s.max(1) / 2 + 1, ty + 1, &p.text, s, [0, 0, 0]);
-            im::text(img, tx, ty, &p.text, s, c);
+            let c = if p.kind == Kind::Bar { [255; 4] } else { p.color };
+            let g = letters.element(p);
+            let at = voxel_ui::letters::place(p, area, g.size().y);
+            let d = voxel_ui::letters::shadow(p.font);
+            let copies = [([at[0] + d, at[1] + d], [0, 0, 0, 170]), (at, c)];
+            letters.paint(&mut img.rgba, img.width as usize, &g, &copies);
         }
     }
 }
@@ -279,9 +370,8 @@ fn paste(img: &mut Image, pic: &Image, x0: i32, y0: i32, opacity: f32) {
             let s = ((y as u32 * pic.width + x as u32) * 4) as usize;
             let d = ((ty as u32 * img.width + tx as u32) * 4) as usize;
             let a = pic.rgba[s + 3] as f32 / 255.0 * opacity;
-            for k in 0..3 {
-                img.rgba[d + k] = (img.rgba[d + k] as f32 * (1.0 - a) + pic.rgba[s + k] as f32 * a).round() as u8;
-            }
+            let c = [pic.rgba[s], pic.rgba[s + 1], pic.rgba[s + 2], 255];
+            voxel_ui::letters::blend(&mut img.rgba[d..d + 3], c, a);
         }
     }
 }
@@ -394,7 +484,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too wide for its box, values used but not given, letters the game's fonts lack (empty boxes in the window). Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too, plain: true to leave the world out (much faster without a graphics card). Text is drawn in a simple block font, so judge placement and size, not the font's look.",
+        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too long for its box or with a word too wide for it, values used but not given, letters the game's fonts lack (empty boxes in the window). Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too, plain: true to leave the world out (much faster without a graphics card). Text has the window's own letters (the game's fonts first) and breaks and wraps to its box as players see it.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<ScreenPreview>()
     )]
@@ -436,12 +526,11 @@ impl VoxelServer {
             };
             let (mut img, root, dir, rinfo) = self.backdrop(ct.clone(), view, a.plain.then_some([70, 90, 110])).await?;
             let placed = layout.place(w as f64, h as f64, &values);
-            let mut warns = warnings(&layout, &placed, w as f64, h as f64, &values);
-            {
-                let (l, v) = (layout.clone(), values.clone());
-                let missing = self.session_call(move |s| Ok(l.missing_letters(&v, &s.project_fonts()))).await?;
-                warns.extend(voxel_api::session::screens::letters_warning(&missing));
-            }
+            let fonts = self.session_call(|s| Ok(s.project_fonts())).await?;
+            let missing = layout.missing_letters(&values, &fonts);
+            let mut letters = Letters::new(fonts);
+            let mut warns = warnings(&layout, &placed, w as f64, h as f64, &values, &mut letters);
+            warns.extend(voxel_api::session::screens::letters_warning(&missing));
             // The items' pictures, drawn where the project is.
             let want: std::collections::BTreeSet<(String, u32)> = placed
                 .iter()
@@ -476,11 +565,11 @@ impl VoxelServer {
                 }
             }
             let mut icon = |n: &str, px: u32| icons.get(&(n.to_string(), px)).cloned();
-            draw(&mut img, &placed, &mut icon);
+            draw(&mut img, &placed, &mut icon, &mut letters);
             let mut pictures = vec![img];
             for [aw, ah] in &a.aspects {
                 let p = layout.place(*aw as f64, *ah as f64, &values);
-                for wn in warnings(&layout, &p, *aw as f64, *ah as f64, &values) {
+                for wn in warnings(&layout, &p, *aw as f64, *ah as f64, &values, &mut letters) {
                     if !warns.contains(&wn) {
                         warns.push(wn);
                     }
@@ -489,7 +578,7 @@ impl VoxelServer {
                 let sh = h;
                 let sw = ((*aw as f64 / *ah as f64) * sh as f64).round().max(16.0) as u32;
                 let mut other = im::blank(sw, sh, [70, 90, 110]);
-                draw(&mut other, &layout.place(sw as f64, sh as f64, &values), &mut icon);
+                draw(&mut other, &layout.place(sw as f64, sh as f64, &values), &mut icon, &mut letters);
                 im::label(&mut other, 8, 8, &format!("{aw}x{ah}"), 2, [255, 255, 255]);
                 pictures.push(other);
             }
@@ -534,10 +623,11 @@ mod tests {
 
     #[test]
     fn example_has_no_warnings_and_problems_are_found() {
+        let mut own = Letters::new(Vec::new());
         let l = voxel_ui::example();
         let v = l.preview.clone();
         let p = l.place(1280.0, 720.0, &v);
-        assert_eq!(warnings(&l, &p, 1280.0, 720.0, &v), Vec::<String>::new());
+        assert_eq!(warnings(&l, &p, 1280.0, 720.0, &v, &mut own), Vec::<String>::new());
 
         let mut l = Layout::default();
         let a = l.add(Kind::Button);
@@ -550,7 +640,7 @@ mod tests {
         l.elements[a].show_if = "menu".into();
         let v = BTreeMap::from([("menu".into(), serde_json::json!(true))]);
         let p = l.place(1920.0, 1080.0, &v);
-        let w = warnings(&l, &p, 1920.0, 1080.0, &v);
+        let w = warnings(&l, &p, 1920.0, 1080.0, &v, &mut own);
         assert!(w.iter().any(|s| s.contains("'button1' and 'button2' overlap")), "{w:?}");
         assert!(w.iter().any(|s| s.contains("'text1' is partly off")), "{w:?}");
         assert!(w.iter().any(|s| s.contains("'text1': text")), "{w:?}");
@@ -561,7 +651,46 @@ mod tests {
             &mut img,
             &voxel_ui::example().place(320.0, 180.0, &voxel_ui::example().preview),
             &mut |_, _| None,
+            &mut own,
         );
         assert!(img.rgba.chunks(4).any(|px| px[0] > 150 && px[1] < 100));
+    }
+
+    /// Dev team issue #284: pictures broke text differently from the window.
+    #[test]
+    fn text_breaks_as_in_the_window() {
+        let mut own = Letters::new(Vec::new());
+        let mut l = Layout::default();
+        let i = l.add(Kind::Text);
+        l.elements[i].size = [300.0, 400.0];
+        l.elements[i].text = "{line}".into();
+        let none = [0u8, 0, 0];
+        // The lines of writing in the picture, and its warnings.
+        let mut look = |line: &str, tall: f64| {
+            l.elements[i].size[1] = tall;
+            let v = BTreeMap::from([("line".to_string(), serde_json::json!(line))]);
+            let p = l.place(1920.0, 1080.0, &v);
+            let mut img = im::blank(1920, 1080, none);
+            draw(&mut img, &p, &mut |_, _| None, &mut own);
+            let lit = |x: u32, y: u32| img.rgba[((y * 1920 + x) * 4) as usize] > 120;
+            let rows: Vec<bool> = (0..1080).map(|y| (0..1920).any(|x| lit(x, y))).collect();
+            let [x, _, w, _] = p[0].rect.map(|v| v as u32);
+            assert!(
+                (0..1080).all(|y| (0..1920).all(|c| (c >= x && c < x + w) || !lit(c, y))),
+                "outside the box"
+            );
+            let lines = rows.windows(2).filter(|r| !r[0] && r[1]).count();
+            (lines, warnings(&l, &p, 1920.0, 1080.0, &v, &mut own))
+        };
+        let nothing = Vec::<String>::new();
+        assert_eq!(look("AAA\nBBB", 400.0), (2, nothing.clone()));
+        assert_eq!(look("AAA\\nBBB", 400.0), (2, nothing.clone()));
+        let long = "THIS LONG LINE OF WORDS DOES NOT FIT INTO ONE LINE";
+        let (lines, w) = look(long, 400.0);
+        assert!(lines > 2 && w.is_empty(), "{lines} {w:?}");
+        let (_, w) = look(long, 50.0);
+        assert!(w.len() == 1 && w[0].contains("lines, "), "{w:?}");
+        let (_, w) = look("INCOMPREHENSIBILITIESANDMORE", 400.0);
+        assert!(w.len() == 1 && w[0].contains("cut in two"), "{w:?}");
     }
 }

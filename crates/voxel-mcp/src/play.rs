@@ -2429,13 +2429,21 @@ impl PlaySession {
             .collect()
     }
 
-    /// The game screen a bot is shown now (game.ui), with its values.
-    pub fn bot_screen(&self, bot: &str) -> ApiResult<Option<BotScreen>> {
+    /// The screens a bot is shown now, with their values, the lowest first:
+    /// the game's (game.ui) and the conversation it is in.
+    pub fn bot_screens(&self, bot: &str) -> ApiResult<Vec<BotScreen>> {
         let b = self.bot_index(bot, "bot")?;
         let client = &self.bots[b].client;
-        let Some(screen) = &client.ui.screen else { return Ok(None) };
-        let layout = self.core.session.ui_get(screen)?;
-        Ok(Some((screen.clone(), layout, client.ui_values())))
+        let mut out = Vec::new();
+        if let Some(screen) = &client.ui.screen {
+            out.push((screen.clone(), self.core.session.ui_get(screen)?, client.ui_values()));
+        }
+        // The conversation lies over it, as in the window.
+        if let Some(v) = client.dialogue_values() {
+            let name = voxel_ui::DIALOGUE;
+            out.push((name.to_string(), self.core.session.engine_screen(name), v));
+        }
+        Ok(out)
     }
 
     /// The inputs a client's game screen shows now, with their starting

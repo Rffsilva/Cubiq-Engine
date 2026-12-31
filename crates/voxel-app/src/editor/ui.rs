@@ -1054,8 +1054,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         }
         // The inventory lies over the game's screen.
         let mut back = pad.pressed("menu_back") && p.menu && !paused && !st.together.open;
-        if back && p.inventory_open {
-            (p.inventory_open, back) = (false, false);
+        if (back || (stop && menu)) && p.inventory_open && p.dialogue.is_none() {
+            (p.inventory_open, back, stop) = (false, false, false);
         }
         if ((stop && menu) || back)
             && let Some((l, v)) = p.screen.clone()
@@ -1156,6 +1156,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         let pad = p.pad.clone();
         let pointer = st.player.as_ref().is_none_or(|pl| !pl.grabbed);
         let paused = st.player.as_ref().is_some_and(|pl| pl.paused) || st.together.open;
+        let bag = p.inventory_open;
         p.glass_frame(ui, rect, ppp, hover.filter(|_| pointer), paused, st.started.elapsed().as_secs_f64());
         let button = p.screen.as_ref().and_then(|(l, v)| {
             let h = hover?;
@@ -1196,7 +1197,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
                 p.press.push((voxel_sim::ActionKind::Inventory, aim));
             } else {
-                p.inventory_open = !p.inventory_open;
+                // (Its own button with this key may have closed it already.)
+                p.inventory_open = !bag;
             }
         }
         if let Some((l, v)) = p.inventory.as_ref().filter(|s| s.0.glass.is_none()) {
@@ -1269,14 +1271,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             play_hud(ui, rect, p, st.player.as_ref().map(|pl| (pl, now)));
             return;
         }
-        // A conversation takes the clicks (and keys 1 to 9) while it is open.
+        // A conversation takes the clicks and keys while it is open (`glass_frame`).
         let talking = p.dialogue.is_some();
-        let answer = p.pad_answer();
-        if let Some(d) = &p.dialogue
-            && let Some(i) = super::dialogue::play_box(ui, rect, d, hover, click, answer)
-        {
-            p.dialogue_choose = Some(i);
-        }
         // Action buttons aim through the mouse pointer (the crosshair when
         // the pointer is not over the view).
         let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
