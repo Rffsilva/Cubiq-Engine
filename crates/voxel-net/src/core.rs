@@ -1160,6 +1160,7 @@ impl ServerCore {
                 locked: !i.key.is_empty(),
                 version: VERSION,
                 port: i.port,
+                id: 0,
             }
         });
         if let Some(h) = self.host.as_mut() {

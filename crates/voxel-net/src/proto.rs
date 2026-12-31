@@ -408,6 +408,10 @@ pub struct FirstPerson {
     /// swings by itself when the player clicks.
     #[serde(default)]
     pub swings: u32,
+    /// How the last swing a script asked for goes; None: as the thing in
+    /// the hand swings by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swung: Option<voxel_api::hands::Swing>,
     /// The game shows its own inventory: the I key is an action
     /// (`"inventory"`) instead of opening the engine's screen.
     #[serde(default)]
@@ -514,6 +518,16 @@ fn is_one_f32(v: &f32) -> bool {
 }
 
 impl FirstPerson {
+    /// What the swings of the hand go by.
+    pub fn swing_rules(&self) -> voxel_api::hands::SwingRules<'_> {
+        voxel_api::hands::SwingRules {
+            asked: self.swings,
+            how: self.swung.as_ref(),
+            usual: self.hand.as_ref().and_then(|h| h.swing.as_ref()),
+            still: self.hand.as_ref().is_some_and(|h| h.still),
+        }
+    }
+
     /// Did the game make a control with this name, for keys or for a
     /// controller?
     pub fn made_control(&self, name: &str) -> bool {
@@ -637,6 +651,10 @@ pub struct CameraView {
     /// the player's head).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub through_walls: bool,
+    /// First person: the player's own body is drawn, as others see it but
+    /// for the head; None: only what `game.hold` puts in the hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<voxel_anim::own::OwnBody>,
 }
 
 fn is_zero_f64(v: &f64) -> bool {
@@ -644,6 +662,16 @@ fn is_zero_f64(v: &f64) -> bool {
 }
 
 impl CameraView {
+    /// The view is through the character's eyes.
+    pub fn eyes(&self) -> bool {
+        !self.third_person && self.at.is_none()
+    }
+
+    /// How the player's own body is drawn in this view, if it is.
+    pub fn own_body(&self) -> Option<&voxel_anim::own::OwnBody> {
+        self.body.as_ref().filter(|_| self.eyes())
+    }
+
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -698,6 +726,37 @@ pub struct Hand {
     /// Turned from its usual pose, degrees: yaw, pitch, roll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<[f64; 3]>,
+    /// How it swings when the player clicks; None: the usual chop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swing: Option<voxel_api::hands::Swing>,
+    /// It does not swing by itself, only when a script asks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub still: bool,
+    /// A rig drawn in front of the eyes (arms, a gun) that holds the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
+    /// The clip the rig plays at rest; None: "idle".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    /// The part of the rig that holds the model; None: "hand_r".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+}
+
+impl Hand {
+    /// As the placing rules take it.
+    pub fn held(&self) -> voxel_api::hands::Held<'_> {
+        voxel_api::hands::Held {
+            model: self.model.as_deref(),
+            arm: self.arm.as_deref(),
+            scale: self.scale,
+            offset: self.offset,
+            turn: self.turn,
+            rig: self.rig.as_deref(),
+            clip: self.clip.as_deref(),
+            part: self.part.as_deref(),
+        }
+    }
 }
 
 /// An outline round the block at the crosshair.
