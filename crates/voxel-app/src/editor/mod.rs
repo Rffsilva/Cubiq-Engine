@@ -1787,6 +1787,20 @@ impl EditorApp {
                 return None;
             }
         }
+        let names = match (name.starts_with('#'), &self.game) {
+            (true, _) => Vec::new(),
+            (false, Some(game)) if game.server.is_none() => game.client.core.session.prefab_colours(name),
+            _ => {
+                let n = name.to_string();
+                self.handle.call(move |s| Ok(s.prefab_colours(&n))).unwrap_or_default()
+            }
+        };
+        if let Some(g) = self.gfx.as_mut() {
+            g.eng
+                .renderer
+                .objects
+                .set_colour_names(id, crate::object_models::colour_names(&names));
+        }
         let m = ObjModel {
             id,
             voxel_size: vs,
@@ -1859,6 +1873,7 @@ impl EditorApp {
             rotation: glam::DQuat::from_rotation_y(-yaw_deg.to_radians()),
             voxel_size: m.voxel_size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
         };
         if !self.st.worlds_ui.previewing {
             // Entities with a rig stand in their idle clip (or a pose the
@@ -2265,7 +2280,7 @@ impl EditorApp {
             Some((l.clone()?, v))
         });
         for l in ui.glass.borrow_mut().iter_mut() {
-            l.fetch(|name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
+            l.fetch(&core.canvases, |name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
         }
         let lost = game.client.lost();
         let mut show = None;

@@ -32,7 +32,7 @@ pub use controller::{CharacterParams, CharacterState, Input, MoveEffect, Moves};
 pub use entity::{Attachment, Collapse, Entity, EntityId, LevelEntity};
 pub use hit::{ActionKind, Hit, Pointer, PointerButton, PointerPhase};
 pub use joint::{Joint, JointKind, JointSpec, Motor};
-pub use nav::{NavParams, NavPath, Waypoint};
+pub use nav::{NavArea, NavParams, NavPath, Waypoint};
 pub use sim::{PlayerId, Sim, SimEvent};
 pub use solver::Physics;
 pub use time::{Slow, Slows};

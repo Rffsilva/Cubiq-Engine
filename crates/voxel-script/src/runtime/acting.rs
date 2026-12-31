@@ -290,6 +290,92 @@ fn drawn<'e>(a: &'e mut CoreAccess<'_>, id: u32, what: &str) -> mlua::Result<&'e
     Ok(e.drawn.get_or_insert_default())
 }
 
+/// Most colours one entity or attachment is drawn in.
+const MAX_COLOURS: usize = 32;
+
+/// `colors = {skin = "#8d5a3b", ...}` (or `colours`) from options, checked
+/// against the colours `models` name. None: not given.
+pub(super) fn colours_opt(
+    a: &CoreAccess<'_>,
+    opts: &Option<Table>,
+    models: &[String],
+    what: &str,
+) -> mlua::Result<Option<voxel_sim::entity::Colours>> {
+    let Some(t) = opts else { return Ok(None) };
+    let v: Value = match t.get::<Value>("colors")? {
+        Value::Nil => t.get("colours")?,
+        v => v,
+    };
+    let t = match v {
+        Value::Nil => return Ok(None),
+        Value::Table(t) => t,
+        _ => {
+            return Err(rt_err(format!(
+                "{what}: colors is a table of colour names and \"#rrggbb\": {{skin = \"#8d5a3b\"}}"
+            )));
+        }
+    };
+    colours_table(a, &t, models, what).map(Some)
+}
+
+/// A table of colour names and "#rrggbb", checked against `models`.
+pub(super) fn colours_table(a: &CoreAccess<'_>, t: &Table, models: &[String], what: &str) -> mlua::Result<voxel_sim::entity::Colours> {
+    let mut out = voxel_sim::entity::Colours::new();
+    for p in t.pairs::<Value, Value>() {
+        let (k, v) = p?;
+        let (Value::String(k), Value::String(v)) = (&k, &v) else {
+            return Err(rt_err(format!(
+                "{what}: colors is a table of colour names and \"#rrggbb\": {{skin = \"#8d5a3b\"}}"
+            )));
+        };
+        let (k, v) = (k.to_str()?.to_string(), v.to_str()?.to_lowercase());
+        let hex = v
+            .strip_prefix('#')
+            .filter(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        if hex.is_none() {
+            return Err(rt_err(format!("{what}: colour '{k}' must be \"#rrggbb\", not \"{v}\"")));
+        }
+        out.insert(k, v);
+    }
+    if out.len() > MAX_COLOURS {
+        return Err(rt_err(format!("{what}: at most {MAX_COLOURS} colours")));
+    }
+    if out.is_empty() {
+        return Ok(out);
+    }
+    let mut names: Vec<String> = models.iter().flat_map(|m| a.session.prefab_colours(m)).map(|c| c.name).collect();
+    names.sort();
+    names.dedup();
+    if names.is_empty() {
+        return Err(rt_err(format!(
+            "{what}: {} names no colours: models written in Clay name theirs (`color skin #c98b6b`); one saved with an older engine names them once it is written again (model_write)",
+            models.first().map_or("its model".to_string(), |m| format!("model '{m}'"))
+        )));
+    }
+    if let Some(k) = out.keys().find(|k| !names.contains(k)) {
+        return Err(rt_err(format!(
+            "{what}: the model names no colour '{k}' (it names: {})",
+            names.join(", ")
+        )));
+    }
+    Ok(out)
+}
+
+/// The models entity `id` is drawn with: its own, or its rig's parts.
+pub(super) fn models_of(this: &ScriptRules, a: &CoreAccess<'_>, id: u32) -> Vec<String> {
+    let Some(e) = a.sim.entities.get(&EntityId(id)) else {
+        return Vec::new();
+    };
+    let rig = e.rig.clone().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG.to_string()));
+    match rig {
+        Some(r) => this
+            .untimed(|| a.session.rig_drawn(&r, e.drawn.as_deref()))
+            .map(|rig| rig.parts.iter().filter(|p| !p.model.is_empty()).map(|p| p.model.clone()).collect())
+            .unwrap_or_default(),
+        None => e.model.iter().cloned().collect(),
+    }
+}
+
 fn set_model(this: &ScriptRules, a: &mut CoreAccess<'_>, (id, name, opts): (u32, Option<String>, Option<Table>)) -> mlua::Result<()> {
     const W: &str = "game.set_model";
     let say = |e: voxel_api::error::ApiError| rt_err(format!("{W}: {}", e.message));
@@ -297,7 +383,7 @@ fn set_model(this: &ScriptRules, a: &mut CoreAccess<'_>, (id, name, opts): (u32,
     let e = e.ok_or_else(|| rt_err(format!("{W}: there is no entity {id}")))?;
     let rig = e.rig.clone().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG.to_string()));
     let mut new = e.drawn.as_deref().cloned().unwrap_or_default();
-    numbers(&opts, W, [], &["parts"])?;
+    numbers(&opts, W, [], &["parts", "colors", "colours"])?;
     let parts: Option<Vec<String>> = match &opts {
         Some(t) => t.get("parts")?,
         None => None,
@@ -309,7 +395,12 @@ fn set_model(this: &ScriptRules, a: &mut CoreAccess<'_>, (id, name, opts): (u32,
         if let Some(n) = &name {
             this.untimed(|| a.session.prefab_object(n)).map_err(say)?;
         }
-        a.sim.entities.get_mut(&EntityId(id)).expect("seen above").model = name;
+        let colours = colours_opt(a, &opts, &name.iter().cloned().collect::<Vec<_>>(), W)?;
+        let e = a.sim.entities.get_mut(&EntityId(id)).expect("seen above");
+        e.model = name;
+        if let Some(c) = colours {
+            e.colours = c;
+        }
         return Ok(());
     };
     match (&name, parts) {
@@ -336,7 +427,12 @@ fn set_model(this: &ScriptRules, a: &mut CoreAccess<'_>, (id, name, opts): (u32,
             "{W}: single parts can only be changed on models written in Clay without `person`; change the whole body instead"
         )));
     }
+    let models: Vec<String> = rig.parts.iter().filter(|p| !p.model.is_empty()).map(|p| p.model.clone()).collect();
+    let colours = colours_opt(a, &opts, &models, W)?;
     *drawn(a, id, W)? = new;
+    if let Some(c) = colours {
+        a.sim.entities.get_mut(&EntityId(id)).expect("seen above").colours = c;
+    }
     Ok(())
 }
 
@@ -436,6 +532,48 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "set_model",
         scope.create_function(move |_, x| set_model(this, &mut ac.borrow_mut(), x))?,
+    )?;
+    set(
+        "set_colors",
+        scope.create_function(move |_, (id, colours): (u32, Option<Table>)| {
+            const W: &str = "game.set_colors";
+            let mut a = ac.borrow_mut();
+            if !a.sim.entities.contains_key(&EntityId(id)) {
+                return Err(rt_err(format!("{W}: there is no entity {id}")));
+            }
+            let models = models_of(this, &a, id);
+            let c = match colours {
+                Some(t) => colours_table(&a, &t, &models, W)?,
+                None => Default::default(),
+            };
+            a.sim.entities.get_mut(&EntityId(id)).expect("checked above").colours = c;
+            Ok(())
+        })?,
+    )?;
+    set(
+        "colors",
+        scope.create_function(move |lua, id: u32| {
+            let a = ac.borrow();
+            let Some(e) = a.sim.entities.get(&EntityId(id)) else {
+                return Ok(Value::Nil);
+            };
+            let t = lua.create_table()?;
+            for (k, v) in &e.colours {
+                t.set(k.as_str(), v.as_str())?;
+            }
+            Ok(Value::Table(t))
+        })?,
+    )?;
+    set(
+        "color_names",
+        scope.create_function(move |lua, model: String| {
+            let a = ac.borrow();
+            let t = lua.create_table()?;
+            for c in a.session.prefab_colours(&model) {
+                t.set(c.name, c.color)?;
+            }
+            Ok(t)
+        })?,
     )?;
     set("bend", scope.create_function(move |_, x| bend(this, &mut ac.borrow_mut(), x))?)?;
     set("smear", scope.create_function(move |_, x| smear(this, &mut ac.borrow_mut(), x))?)?;

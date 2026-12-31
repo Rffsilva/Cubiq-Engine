@@ -23,7 +23,7 @@ pub mod volume;
 pub mod world;
 
 pub use gpu::{AdapterSummary, GpuContext};
-pub use objects::{ObjectInstance, ObjectsGpu};
+pub use objects::{Colours, NamedColour, ObjectInstance, ObjectsGpu};
 pub use renderer::{FrameInput, Pick, Renderer, Toggles};
 pub use timers::{GpuTimers, PassTiming};
 pub use world::WorldGpu;

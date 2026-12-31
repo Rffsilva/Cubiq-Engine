@@ -60,6 +60,7 @@ fn scaled_figures_are_drawn_bigger_from_their_feet() {
         id: 0,
         acting: None,
         drawn: None,
+        colours: None,
         own: None,
         pos: DVec3::new(10.0, 2.0, -3.0),
         yaw: 30.0,
@@ -106,11 +107,13 @@ fn carried_models_follow_their_part_and_the_figure_scale() {
         offset: Some([0.0, -0.3, 0.0]),
         turn: None,
         scale: Some(2.0),
+        colours: Default::default(),
     }];
     let fig = |scale, attached| Figure {
         id: 0,
         acting: None,
         drawn: None,
+        colours: None,
         own: None,
         pos: DVec3::new(10.0, 2.0, -3.0),
         yaw: 0.0,
@@ -267,12 +270,14 @@ fn the_own_body_is_seen_from_its_eyes() {
         offset: None,
         turn: None,
         scale: None,
+        colours: Default::default(),
     };
     let attached = [carry("hand_r"), carry("head")];
     let fig = |own| Figure {
         id: 0,
         acting: None,
         drawn: None,
+        colours: None,
         own,
         pos: DVec3::new(3.0, 1.0, 2.0),
         yaw: 90.0,

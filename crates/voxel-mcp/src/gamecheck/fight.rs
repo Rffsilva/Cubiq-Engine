@@ -166,7 +166,7 @@ pub(super) fn fight(s: &mut PlaySession, w: &mut Watch, plan: &CheckPlan, limit:
             };
             if d <= reach + 0.5 && now >= next_attack.get(&b.name).copied().unwrap_or(0) {
                 input.act = Some(ActionKind::Primary);
-                input.aim_at = Some(r3(f.pos + DVec3::new(0.0, 1.0, 0.0)));
+                input.aim_at = Some(crate::play::Place::At(r3(f.pos + DVec3::new(0.0, 1.0, 0.0))));
                 next_attack.insert(b.name.clone(), now + ATTACK_EVERY);
                 *misses.entry((b.name.clone(), f.id)).or_insert(0) += 1;
                 out.attacks += 1;

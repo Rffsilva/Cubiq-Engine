@@ -252,7 +252,7 @@ game.on("join", function(p, name)
     local n = 0
     for item, count in game.items(p) do n += count end
     game.log("holds", n, game.count(p, "coin"), game.count(p, "gem"), tostring(game.data(p, "gone")))
-    game.log("bad", tostring(select(2, pcall(game.set_data, p, "t", {}))), tostring(select(2, pcall(game.give, p, "coin", -1))),
+    game.log("bad", tostring(select(2, pcall(game.set_data, p, "t", print))), tostring(select(2, pcall(game.give, p, "coin", -1))),
         tostring(select(2, pcall(game.give, 9999, "coin"))))
 end)
 "#;
@@ -271,7 +271,10 @@ fn player_data_survives_leaving_and_a_server_restart() {
         assert!(info.contains(&"[s] visit ann 1 5 true false".to_string()), "{info:?}");
         assert!(info.contains(&"[s] holds 3 3 0 nil".to_string()), "{info:?}");
         let bad = info.iter().find(|l| l.starts_with("[s] bad")).unwrap();
-        assert!(bad.contains("values are numbers, text, true/false or nil"), "{bad}");
+        assert!(
+            bad.contains("values are numbers, text, true/false, tables of those, or nil"),
+            "{bad}"
+        );
         assert!(bad.contains("count must be a whole number"), "{bad}");
         assert!(bad.contains("9999 is not a player"), "{bad}");
         // Leaving writes the file at once; coming back reads it.

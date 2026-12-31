@@ -177,7 +177,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 Some(text) => {
                     let mut m = mark(MarkKind::Label, at, &o, a.sim.tick);
                     m.text = text.chars().take(80).collect();
-                    a.marks.add(m).map(Some).map_err(|e| rt_err(format!("game.label: {e}")))
+                    added(&mut a, "game.label", m)
                 }
             }
         })?,
@@ -195,7 +195,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             if m.seconds <= 0.0 {
                 m.seconds = 1.0;
             }
-            a.marks.add(m).map_err(|e| rt_err(format!("game.float_text: {e}")))
+            added(&mut a, "game.float_text", m)
         })?,
     )?;
     set(
@@ -221,7 +221,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             }
             let mut m = mark(MarkKind::Beam, start, &o, a.sim.tick);
             m.to = Some(anchor(&a, &to, DVec3::Y * ht, "game.beam: to")?);
-            a.marks.add(m).map_err(|e| rt_err(format!("game.beam: {e}")))
+            added(&mut a, "game.beam", m)
         })?,
     )?;
     set(
@@ -235,7 +235,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             let h = o.height.unwrap_or(0.05);
             let mut m = mark(MarkKind::Ring, anchor(&a, &at, DVec3::Y * h, "game.ring")?, &o, a.sim.tick);
             m.radius = radius;
-            a.marks.add(m).map_err(|e| rt_err(format!("game.ring: {e}")))
+            added(&mut a, "game.ring", m)
         })?,
     )?;
     set(
@@ -256,7 +256,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             m.radius = radius;
             m.size = o.strength as f32;
             m.flicker = o.flicker;
-            a.marks.add(m).map_err(|e| rt_err(format!("game.light: {e}")))
+            added(&mut a, "game.light", m)
         })?,
     )?;
     set(
@@ -312,4 +312,20 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     Ok(())
+}
+
+/// A mark added, or None (and a warning in the log, at most once a
+/// second) when there is no room: a full list must not stop a fight.
+fn added(a: &mut CoreAccess<'_>, call: &str, m: Mark) -> mlua::Result<Option<u32>> {
+    match a.marks.add(m) {
+        Ok(id) => Ok(Some(id)),
+        Err(e) => {
+            let tick = a.sim.tick;
+            if a.marks.warned.is_none_or(|t| tick >= t + voxel_sim::TICK_HZ as u64) {
+                a.marks.warned = Some(tick);
+                a.log.push(voxel_net::core::LogLine::Error(format!("warning: {call}: {e}")));
+            }
+            Ok(None)
+        }
+    }
 }

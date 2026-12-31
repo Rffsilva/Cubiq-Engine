@@ -73,6 +73,7 @@ pub const KINDS: &[Kind] = &[
     kind("slot", What::Slot, ""),
     kind("icon", What::Icon, ""),
     kind("picture", What::Picture, ""),
+    kind("canvas", What::Picture, "picture"),
     kind("key", What::Key, ""),
     kind("rule", What::Rule, ""),
     kind("space", What::Space, ""),
@@ -767,11 +768,17 @@ impl Reader {
                     format!("no icon '{}'{}", node.text, near(&node.text, crate::font::icon_names())),
                 ));
             }
+            What::Picture if node.text.is_empty() && kind.name == "canvas" => {
+                return Err(fault(n, "write: canvas NAME (one a script paints with game.canvas and game.paint)"));
+            }
             What::Picture if node.text.is_empty() => return Err(fault(n, "write: picture NAME (a prefab, or a .png in assets/ui)")),
             _ => {}
         }
         if kind.what == What::Choice {
             need("options", "options=Low|Medium|High")?;
+        }
+        if kind.name == "canvas" {
+            node.text = format!("canvas:{}", node.text);
         }
         if let Some(i) = node.get("icon")
             && !i.contains('{')

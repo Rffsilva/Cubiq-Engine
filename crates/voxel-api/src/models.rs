@@ -430,7 +430,15 @@ impl ModelStore {
         {
             f.model = hash;
         }
-        let changed = p.model != old.model || p.fine != old.fine;
+        // The colours' names keep naming the same voxels.
+        for c in &mut p.colours {
+            for m in &mut c.materials {
+                *m = *map.get(m).unwrap_or(m);
+            }
+            c.materials.sort_unstable();
+            c.materials.dedup();
+        }
+        let changed = p.model != old.model || p.fine != old.fine || p.colours != old.colours;
         if changed {
             self.prefab_save(name, &p)?;
         }
@@ -532,6 +540,20 @@ pub struct Prefab {
     /// main `model` is that version shrunk to world voxels for stamping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fine: Option<FineModel>,
+    /// The colours its text names (Clay's `color skin #c98b6b`) and the
+    /// materials that came from each: what an entity can draw in other
+    /// colours (`game.set_model(id, m, {colors = {skin = "#8d5a3b"}})`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colours: Vec<PrefabColour>,
+}
+
+/// One colour a model names: as written, and its materials.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PrefabColour {
+    pub name: String,
+    /// "#rrggbb".
+    pub color: String,
+    pub materials: Vec<u16>,
 }
 
 /// A prefab's finer voxels: `detail` model voxels per world voxel edge.
@@ -564,6 +586,7 @@ impl Prefab {
             created: voxel_project::project::now_rfc3339(),
             materials,
             fine: None,
+            colours: Vec::new(),
         }
     }
 }

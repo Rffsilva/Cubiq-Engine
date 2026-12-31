@@ -782,3 +782,44 @@ fn toon_light_has_no_pale_ring_round_a_figure_on_another() {
     assert!(cat_seen > 200, "the cat shows: {cat_seen}");
     assert!(lighter < 20, "table pixels made lighter round the cat: {lighter}");
 }
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn one_model_drawn_in_other_colours() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat"}));
+    let root = d.path().join("g");
+    let dummy = "model dummy\nstyle painted\ncolor skin #e0b090\ncolor shirt #406030\nbox base size=0.3,0.8,0.4 color=shirt\nball at=0,1.05,0 size=0.4 color=skin";
+    c.ok("model_write", json!({"name": "dummy", "source": dummy}));
+    let count = |c: &mut Client| c.ok("material_list", json!({})).0["materials"].as_array().map_or(0, |a| a.len());
+    let before = count(&mut c);
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [-8, 0, 0]}));
+    let script = r##"
+game.after(0.05, function()
+    game.spawn{kind = "prop", pos = {x = 0, y = 0, z = -0.5}, model = "dummy"}
+    local b = game.spawn{kind = "prop", pos = {x = 0, y = 0, z = 0.5}, model = "dummy"}
+    game.set_model(b, "dummy", {colors = {skin = "#3050ff", shirt = "#c02020"}})
+    print("colors", game.colors(b).skin, game.colors(b).shirt)
+    print("bad", pcall(game.set_colors, b, {cape = "#ffffff"}))
+end)"##;
+    c.ok("script_write", json!({"name": "game", "source": script}));
+    c.ok("play_start", json!({"bots": ["ana"]}));
+    let (st, _) = c.ok("play_step", json!({"ticks": 5}));
+    let log = st["log"].to_string();
+    assert!(log.contains("colors #3050ff #c02020"), "{log}");
+    assert!(log.contains("the model names no colour 'cape' (it names: shirt, skin)"), "{log}");
+    let view = json!({"camera": {"position": [3.2, 1.3, 0], "look_at": [0, 0.8, 0]}, "width": 240, "height": 150, "mark_entities": false});
+    let (v, _) = c.ok("play_view", view);
+    // The camera looks along -x: +z is on the left.
+    let [r, _, b] = pixel(&root, &v, 93, 61);
+    assert!(b > r * 3 / 2, "the recoloured head is blue: {r} {b}");
+    let [r, g, _] = pixel(&root, &v, 93, 95);
+    assert!(r > g * 2, "its shirt is red: {r} {g}");
+    let [r, _, b] = pixel(&root, &v, 146, 61);
+    assert!(r > b, "the other keeps its skin: {r} {b}");
+    let [r, g, _] = pixel(&root, &v, 146, 95);
+    assert!(g > r, "and its green shirt: {r} {g}");
+    assert_eq!(count(&mut c), before, "no materials are added");
+}

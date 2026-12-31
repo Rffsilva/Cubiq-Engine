@@ -713,12 +713,12 @@ fn face_normal(face: u32) -> vec3<f32> {
 
 // Surface id packing shared by primary, shadow and shade.
 fn pack_id(face: u32, level: u32, material: u32, variation: u32, fallback: bool) -> u32 {
-    return (face & 7u) | ((level & 7u) << 3u) | ((material & 0xfffu) << 6u) | ((variation & 15u) << 22u) | (select(0u, 1u, fallback) << 26u);
+    return (face & 7u) | ((level & 7u) << 3u) | ((material & 0xffffu) << 6u) | ((variation & 15u) << 22u) | (select(0u, 1u, fallback) << 26u);
 }
 
 fn id_face(id: u32) -> u32 { return id & 7u; }
 fn id_level(id: u32) -> u32 { return (id >> 3u) & 7u; }
-fn id_material(id: u32) -> u32 { return (id >> 6u) & 0xfffu; }
+fn id_material(id: u32) -> u32 { return (id >> 6u) & 0xffffu; }
 fn id_variation(id: u32) -> f32 { return f32((id >> 22u) & 15u) / 15.0; }
 fn id_fallback(id: u32) -> bool { return ((id >> 26u) & 1u) != 0u; }
 
@@ -798,6 +798,23 @@ fn obj_voxel_size(index: u32) -> f32 {
     return 1.0 / max(length(obj_row(b).xyz), 1e-6);
 }
 
+// The material an instance draws instead of its model's `mat`: its word 15
+// points at a list of pairs (model's material | drawn << 16), 0: none.
+fn obj_recolour(b: u32, mat: u32) -> u32 {
+    let at = obj_meta[b + 15u];
+    if (at == 0u) {
+        return mat;
+    }
+    let n = min(obj_meta[at], 128u);
+    for (var k = 1u; k <= n; k++) {
+        let p = obj_meta[at + k];
+        if ((p & 0xffffu) == mat) {
+            return p >> 16u;
+        }
+    }
+    return mat;
+}
+
 // One instance: walk its voxel grid between t_lo and t_hi (ray t in the
 // caller's units; the transform is linear so t carries over).
 fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjHit {
@@ -839,7 +856,7 @@ fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjH
         if (bref != 0u) {
             let vi = cell512(ip & vec3<i32>(7));
             if (((obj_vox[bref + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u) {
-                let mat = (obj_vox[bref + 16u + (vi >> 1u)] >> ((vi & 1u) * 16u)) & 0xffffu;
+                let mat = obj_recolour(b, (obj_vox[bref + 16u + (vi >> 1u)] >> ((vi & 1u) * 16u)) & 0xffffu);
                 // CLEAR OBJ {
                 var face = axis * 2u;
                 if (pos[axis]) {

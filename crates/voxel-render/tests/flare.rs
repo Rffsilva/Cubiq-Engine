@@ -80,6 +80,7 @@ fn effects_hide_behind_walls_and_cost_nothing_when_absent() {
         rotation: DQuat::IDENTITY,
         voxel_size: 0.125,
         warp: glam::DMat3::IDENTITY,
+        colours: None,
     }]);
     let mut draw = |flare: Frame| {
         r.frame_index = 0;
@@ -191,6 +192,7 @@ fn a_backdrop_hides_the_sky_but_not_who_stays() {
         rotation: DQuat::IDENTITY,
         voxel_size: 0.125,
         warp: DMat3::IDENTITY,
+        colours: None,
     }]);
     let mut draw = |backdrop: Option<Painting>| {
         r.frame_index = 0;

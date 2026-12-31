@@ -503,7 +503,7 @@ pub(super) fn play(s: &mut PlaySession, w: &mut Watch, plan: &CheckPlan, limit: 
                 }
                 if d <= 3.0 && now >= next_press {
                     input.act = Some(ActionKind::Primary);
-                    input.aim_at = Some(r3(at + DVec3::new(0.0, 1.0, 0.0)));
+                    input.aim_at = Some(crate::play::Place::At(r3(at + DVec3::new(0.0, 1.0, 0.0))));
                     next_press = now + PRESS_EVERY;
                     m.0 += 1;
                 }
@@ -523,7 +523,7 @@ pub(super) fn play(s: &mut PlaySession, w: &mut Watch, plan: &CheckPlan, limit: 
                 && now >= next_press
             {
                 input.act = Some(ActionKind::Interact);
-                input.aim_at = Some(r3(at + DVec3::new(0.0, 1.4, 0.0)));
+                input.aim_at = Some(crate::play::Place::At(r3(at + DVec3::new(0.0, 1.4, 0.0))));
                 next_press = now + PRESS_EVERY * 3;
             } else if let Task::Take { .. } = &t {
                 // On top of it and it is still there: step across it.

@@ -92,6 +92,14 @@ over between calls, so use a saved play test (`play_test_run`) or
   (`"body"` for entities without a rig). `play_state` lists them under
   each entity's `attached`. `game.hold` only sets a player's own
   first-person hand, so arm a player with both.
+- One model, many looks: `game.set_model(id, "person", {colors = {skin =
+  "#8d5a3b", hair = "#c9a227"}})`, `game.set_colors(id, {...})` and
+  `colors` in `game.attach`'s options draw one entity in other colours by
+  the names its Clay model gives them (`color skin #c98b6b`, a `person`'s
+  skin, hair and clothes), keeping shading and texture, with no new
+  materials: write a body once, not once per skin tone, hair colour or
+  team. `game.color_names(model)` lists a model's names; `play_state`
+  shows each entity's `colours`.
 - `game.movement_effect(id, name, {speed, jump, stun}, seconds?)`: slows,
   stuns and hastes that add up (they multiply; the same name replaces),
   unlike `game.set_movement`, whose settings replace each other.
@@ -174,7 +182,10 @@ over between calls, so use a saved play test (`play_test_run`) or
   `layered`) can lie tens to a couple of hundred metres up, so always
   ask `ground_height` (or look at the spawn point) before placing
   things. `ground_height` gives the ground under trees, not their
-  leaves (`canopy` is the treetop there).
+  leaves (`canopy` is the treetop there). In scripts `game.ground(x, z)`
+  answers places asked before from memory until the world changes, and
+  `game.grounds(min, max, step)` gives a whole area in one call; a
+  game needs no height map of its own.
 - One voxel is **0.0625 m** (6.25 cm, 16 voxels per metre). A person is
   about 1.8 m tall: 29 voxels. A door is about 1 m by 2.1 m.
 - Shapes smaller than half a voxel are refused; a feature thinner than one
@@ -1972,6 +1983,12 @@ fighter through `colors`, not a copy of the effect for each.
   tick is slow. `{whole = true}`: go only if the way goes all the way.
   `walk_to` answers `true` (all the way), `false` (no way all the way:
   it goes as near as it can) or `nil` (nowhere to stand there).
+- Roads and places not to walk: `game.nav_area("road_1", {min = a, max =
+  b}, {cost = 0.5, tag = "road"})` makes a metre there cost half, so
+  people take the road when it is less than twice as long;
+  `{closed = true, tag = "site"}` keeps every path out. Walkers heed all
+  areas unless `walk_to`/`follow`/`path` give `areas = {...}` or
+  `ignore_areas = {"road"}`. No game-side path finder is needed.
 - `game.clock()` is a stopwatch in ms for scripts to time their own work.
 - Check a level before writing the AI: `nav_map` (where a character can
   stand, with an optional path drawn), `nav_path` (the corners of a
@@ -2164,6 +2181,20 @@ else the look of your HUD, so choosing a look for the HUD dresses them as well.
 
 A HUD leaves the mouse to the game, except while a button marked `first`
 shows (`button again "Play again" first if=ended`).
+
+**Canvases** are pictures a script paints cell by cell for one player: a map
+that fills in as they explore, a minimap, a graph, a banner. The screen shows
+one with `canvas NAME` (sized like a `picture`: `canvas map w=320 h=320`).
+The script makes it with `game.canvas(p, "map", {w = 256, h = 256, fill =
+"#10141c"})` (up to 1024 cells a side, 16 a player; `smooth = true` blends
+between cells, else each cell is a crisp square) and paints with
+`game.paint(p, "map", {x, y, "#3a7d44", x2, y2, "#c9b27a", ...})` (cells in
+threes, colours as text or 0xRRGGBB). Only the cells that changed are sent,
+so painting one cell a tick costs a few bytes; a whole 256 x 256 map goes in
+one state. `game.canvas(p, "map", nil)` removes it. Use it instead of a long
+`each=` list: lists show only their first 200 entries, and the screen
+checker says so. `play_view` with `screens: true` draws a bot's canvases;
+`glass_preview` shows a grey checker where a canvas goes.
 
 A screen for players answers three questions at a glance: what is happening
 to me, what can I do, and what is the best thing to do now. One thing stands
@@ -2721,6 +2752,14 @@ after every larger change.
   "data": {"level": 3}, "props": {"health": 10}, "time_of_day": 20}}`
   sets a bot up in one step instead of playing there. No game script is
   needed; saved play tests repeat them.
+- Places that survive changes to the land: `teleport` and `aim_at` (in
+  play_step, play tests, play_turn's `do` and play_aim) also take
+  `{"x": 40, "z": 26, "above_ground": 0}` (the ground there, plus
+  metres) or `{"entity": "sign", "offset": [0, 1, 0]}` (an entity by
+  name, or the nearest of that kind, plus an offset). Prefer them in
+  saved play tests: when the land is reshaped or a thing moves, the test
+  still stands on the ground and aims at the thing, so only real
+  failures fail.
 - `sound_report {}` checks every sound's loudness, harshness (hiss,
   screech), clipping and clicks, and ones much louder than the rest;
   run it during a playtest and it also counts how often each sound
@@ -2730,10 +2769,21 @@ after every larger change.
   as a player quitting and coming back: what the game saves (players'
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
+- Saved values (`game.set_data`) may be text up to 64 KB or tables; values
+  that belong to the world, not a player, use `game.set_world_data`
+  (kept across `play_restart` and server restarts).
 - `game.away(player)` tells scripts how long a returning player was
   gone (nil: new). Test it with `play_restart {"away": 10800}` (three
   hours; default 0) or `play_start {"away": 10800}` (every bot joins as a
   returning player).
+- Real time: `game.now()` (UTC seconds) and `game.date()` (year, month,
+  day, hour, minute, weekday 1 Monday to 7 Sunday, ISO `week`,
+  `week_start`, `day_start`) for weekly resets, daily quests, events on a
+  date. Test them without waiting: `play_start {"now":
+  "2026-12-27T23:59:00Z"}` (also `now` in a saved play test) sets the
+  clock, which then runs on with the ticks, so the test plays the same
+  every time; `play_step {"ticks": 30, "clock": 604800}` moves it a week
+  on first. `play_restart` keeps it going (plus `away`).
 
 - Many models: a world may place thousands. Only those in use (land being
   built near a player, a picture, a collision) are unpacked, up to 128 MB
@@ -2883,7 +2933,9 @@ Games where players dig, build and shape the world need three things:
    cut short with a warning and the game goes on; three in 10 seconds
    stop the script. In long loops, check `game.time_left()` and finish
    next tick, or hand the loop to `game.job(text, count, step, done)`,
-   which does that and shows players a progress bar.
+   which does that and shows players a progress bar. Long work of any
+   shape goes in `game.work(fn, {ms = 5})`: it pauses where its share of
+   the tick runs out and goes on next tick.
 
 Test it the way a player would: `play_start`, make the changes with
 `play_step` (a bot digging with `action`, or pressing a key your script
@@ -2955,6 +3007,11 @@ themselves.
   It tips over too easily: lower `roll` or `grip`, or `body.centre`
   lower. It slides: raise `grip`. It drives through people: handle
   `"run_into"`.
+- Riding animals: `game.sit(player, horse)` on a creature that walks
+  (`game.walk_to`, `game.set_movement`) needs no body: the rider's keys
+  walk it with its own walk, run, step and jump (`game.set_movement(settings, id)`), and the engine's walking
+  does steps, slopes, falls and water. After `game.stand` it walks by
+  itself again. `game.move` on someone who sits stands them up there.
 - Bots drive: seat one with `game.sit` (a script on `interact` does), then
   `play_step` with `toward` drives there, turns round when it must and
   stops; `move` drives that way of the world. `play_observe` says "drives
@@ -3212,6 +3269,11 @@ companion, or to let another AI play it.
   in Hum as its source alone, when its WAV is just what the source
   renders: a game with hundreds of Hum sounds stays small. The game makes
   the WAVs on its first start. Sounds imported from files ship as WAV.
+- `game.info()` gives scripts the game's `name`, `id` and `version` as
+  `cubiq package` was given them (`--name`, `--id`, `--version` or
+  `package.toml`), the `engine` version and `packaged`; from source it
+  reads `package.toml`. Show the build in the main menu with it instead
+  of writing the number into a script.
 - The owner plays the project itself, without packaging, with the command
   line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.

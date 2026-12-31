@@ -597,6 +597,7 @@ impl HandRig {
             offset: None,
             turn: None,
             scale: None,
+            colours: Default::default(),
         });
         Self {
             rig,
@@ -677,6 +678,8 @@ impl Session {
             rotation,
             voxel_size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
+            names: Default::default(),
         }]
     }
 }

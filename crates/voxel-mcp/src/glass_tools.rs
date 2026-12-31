@@ -221,23 +221,57 @@ fn notes(l: &Layout, values: &Values) -> Vec<Note> {
 
 impl VoxelServer {
     /// Pictures of the items screens want, drawn where the project is.
-    pub(crate) async fn glass_icons(&self, layout: &Layout, values: &Values) -> ApiResult<BTreeMap<String, Image>> {
+    /// Pictures scripts painted (`game.canvas`) come from `canvases`; a
+    /// canvas a preview has not got is shown as a grey checker.
+    pub(crate) async fn glass_icons(
+        &self,
+        layout: &Layout,
+        values: &Values,
+        canvases: &BTreeMap<String, voxel_net::canvas::Shown>,
+    ) -> ApiResult<BTreeMap<String, Image>> {
         let want = layout.glass.as_ref().map_or(vec![], |g| g.pictures(values));
         if want.is_empty() {
             return Ok(BTreeMap::new());
         }
-        self.session_call(move |s| {
-            Ok(want
-                .into_iter()
-                .filter_map(|n| Some((n.clone(), s.item_icon(&n, voxel_ui::glass::ICON).ok()?)))
-                .collect())
-        })
-        .await
+        let mut out = BTreeMap::new();
+        let mut items = Vec::new();
+        for n in want {
+            match n.strip_prefix("canvas:") {
+                Some(c) => {
+                    let (width, height, rgba) = match canvases.get(c) {
+                        Some(shown) => voxel_net::canvas::picture(shown),
+                        None => voxel_net::canvas::picture(&voxel_net::canvas::checker()),
+                    };
+                    out.insert(n, Image { width, height, rgba });
+                }
+                None => items.push(n),
+            }
+        }
+        if items.is_empty() {
+            return Ok(out);
+        }
+        let found: BTreeMap<String, Image> = self
+            .session_call(move |s| {
+                Ok(items
+                    .into_iter()
+                    .filter_map(|n| Some((n.clone(), s.item_icon(&n, voxel_ui::glass::ICON).ok()?)))
+                    .collect())
+            })
+            .await?;
+        out.extend(found);
+        Ok(out)
     }
 
     /// Draw a Glass screen over a picture.
-    pub(crate) async fn glass_over(&self, img: &mut Image, layout: &Layout, values: &Values, game_time: f64) -> ApiResult<()> {
-        let icons = self.glass_icons(layout, values).await?;
+    pub(crate) async fn glass_over(
+        &self,
+        img: &mut Image,
+        layout: &Layout,
+        values: &Values,
+        game_time: f64,
+        canvases: &BTreeMap<String, voxel_net::canvas::Shown>,
+    ) -> ApiResult<()> {
+        let icons = self.glass_icons(layout, values, canvases).await?;
         if let Some(g) = &layout.glass {
             let mut icon = |n: &str| icons.get(n).map(|i| (i.width, i.height, i.rgba.clone()));
             g.paint(&mut img.rgba, (img.width, img.height), values, game_time, &mut icon);
@@ -377,7 +411,7 @@ impl VoxelServer {
                 if let Some(p) = &p {
                     v.insert("page".into(), p.as_str().into());
                 }
-                let icons = self.glass_icons(&layout, &v).await?;
+                let icons = self.glass_icons(&layout, &v, &BTreeMap::new()).await?;
                 let mut icon = |n: &str| icons.get(n).map(|i| (i.width, i.height, i.rgba.clone()));
                 let mut img = world.clone();
                 let (hits, focus) = g.show(&mut img.rgba, (w, h), &v, a.focus.as_deref(), &mut icon);

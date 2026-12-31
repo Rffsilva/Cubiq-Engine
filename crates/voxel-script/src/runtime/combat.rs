@@ -924,6 +924,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             };
             this.untimed(|| a.session.prefab_object(&model))
                 .map_err(|e| rt_err(format!("game.attach: {}", e.message)))?;
+            let colours = super::acting::colours_opt(&a, &how, std::slice::from_ref(&model), "game.attach")?.unwrap_or_default();
             let (scale, offset, turn) = how_held("game.attach", how)?;
             let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");
             let att = Attachment {
@@ -932,6 +933,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 offset,
                 turn,
                 scale,
+                colours,
             };
             // One model per part: a new one replaces the old.
             match e.attached.iter_mut().find(|t| t.part == att.part) {
@@ -1180,11 +1182,15 @@ fn how_held(call: &str, how: Option<Table>) -> mlua::Result<HowHeld> {
                     offset = Some(o.to_array());
                 }
                 "turn" => turn = Some(vec3(&v, &format!("{call}: turn"))?.to_array()),
+                // Read by game.attach.
+                "colors" | "colours" if call == "game.attach" => {}
                 _ => {
-                    return Err(rt_err(format!(
-                        "{call}: unknown option '{k}' (options: scale, offset, turn{})",
-                        if call == HOLD { ", swing, rig, clip, part" } else { "" }
-                    )));
+                    let more = match call {
+                        HOLD => ", swing, rig, clip, part",
+                        "game.attach" => ", colors",
+                        _ => "",
+                    };
+                    return Err(rt_err(format!("{call}: unknown option '{k}' (options: scale, offset, turn{more})")));
                 }
             }
         }

@@ -181,6 +181,9 @@ pub struct EntityView {
     /// Models carried on its rig's parts (`game.attach`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attached: Vec<voxel_sim::Attachment>,
+    /// Colours it is drawn in instead of its model's own, by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub colours: voxel_sim::entity::Colours,
     /// The player controlling it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<u32>,
@@ -334,6 +337,10 @@ pub struct State {
     /// empty: time runs as usual everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<Vec<voxel_sim::Slow>>,
+    /// Pictures scripts paint for this player (`game.canvas`): what
+    /// changed on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canvases: Vec<crate::canvas::CanvasNews>,
 }
 
 impl State {
@@ -367,6 +374,7 @@ impl State {
             busy: None,
             loops: None,
             time: None,
+            canvases: Vec::new(),
         }
     }
 }
@@ -930,7 +938,7 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.kind,
             self.name,
             self.model,
@@ -945,7 +953,8 @@ impl EntityView {
             self.drawn,
             self.flight,
             self.collapse,
-            self.attached
+            self.attached,
+            self.colours
         )
     }
 
@@ -1003,6 +1012,7 @@ impl EntityView {
             hover: e.hover,
             hidden: e.hidden(),
             attached: e.attached.clone(),
+            colours: e.colours.clone(),
             player: e.player.map(|p| p.0),
             rot: e.rot,
             rig: e.rig.clone(),

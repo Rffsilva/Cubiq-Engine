@@ -137,6 +137,7 @@ impl PlaySession {
                     ticks,
                     inputs: vec![input],
                     until: None,
+                    clock: None,
                 },
                 cancel,
             )

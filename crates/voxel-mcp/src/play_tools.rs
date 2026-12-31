@@ -51,6 +51,24 @@ pub struct PlayStartArgs {
     /// "locked": false, "version": 34, "address": "192.168.1.20:7800"}].
     #[serde(default)]
     pub nearby: Vec<voxel_net::lan::Nearby>,
+    /// The real time scripts see (`game.now`, `game.date`): UTC seconds
+    /// since 1970, or text like "2026-12-27T23:59:00Z". From then it runs
+    /// on with the ticks, so the test plays the same every time;
+    /// play_step's `clock` moves it on (a day, a week). Default: the
+    /// computer's clock.
+    #[serde(default)]
+    pub now: Option<serde_json::Value>,
+}
+
+/// UTC seconds from a number or text like "2026-12-27T23:59:00Z".
+pub(crate) fn utc_of(v: &serde_json::Value, field: &str) -> ApiResult<f64> {
+    let t = match v {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => voxel_net::calendar::parse(s),
+        _ => None,
+    };
+    t.filter(|t| t.is_finite() && t.abs() < 1e13)
+        .ok_or_else(|| ApiError::invalid(field, "UTC seconds since 1970, or text like \"2026-12-27T23:59:00Z\""))
 }
 
 fn one_bot() -> Vec<String> {
@@ -396,7 +414,11 @@ impl VoxelServer {
         };
         let r: ApiResult<(u64, Vec<ExpectResult>)> = async {
             t.validate()?;
-            let session = self.start_play(Some(t.world.clone()), t.bots.clone(), None).await?;
+            let now = t.now.as_ref().map(|v| utc_of(v, "now")).transpose()?;
+            let mut session = self.start_play(Some(t.world.clone()), t.bots.clone(), None).await?;
+            if let Some(n) = now {
+                session.set_clock(n);
+            }
             let cancel = Cancel::new(Some(PLAY_TIMEOUT));
             let c2 = cancel.clone();
             let watcher = tokio::spawn(async move {
@@ -443,7 +465,11 @@ impl VoxelServer {
             tokio::task::spawn_blocking(move || slot.lock().unwrap().take())
                 .await
                 .map_err(|e| ApiError::internal(e.to_string()))?;
+            let now = a.now.as_ref().map(|v| utc_of(v, "now")).transpose()?;
             let mut s = self.start_play(a.world, a.bots, a.away).await?;
+            if let Some(t) = now {
+                s.set_clock(t);
+            }
             if !a.nearby.is_empty() {
                 s.pretend_nearby(a.nearby);
             }
@@ -466,7 +492,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival; a straight line, so it stops at walls: play_turn's `go_to` and play_do walk a path round them), plus yaw, pitch, jump, run, a one-time `action` (dig/build), `act` (press an action button once: \"primary\" attacks or uses, \"secondary\", \"interact\"; aim with `aim_at` a point or `aim` a direction, otherwise the bot aims where it looks), `chat` and `choose` (pick answer 1-9 of the conversation the bot is in; play_state shows it), or `pad` (a game controller in its hands: buttons and sticks; see play_pad). `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins, actions, projectile hits), messages and log lines. Same inputs, same result. Examples: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}; an attack: {\"ticks\": 15, \"inputs\": [{\"bot\": \"ana\", \"act\": \"primary\", \"aim_at\": [14, 1, 4]}]}."
+        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival; a straight line, so it stops at walls: play_turn's `go_to` and play_do walk a path round them), plus yaw, pitch, jump, run, a one-time `action` (dig/build), `act` (press an action button once: \"primary\" attacks or uses, \"secondary\", \"interact\"; aim with `aim_at` a point or `aim` a direction, otherwise the bot aims where it looks), `chat` and `choose` (pick answer 1-9 of the conversation the bot is in; play_state shows it), or `pad` (a game controller in its hands: buttons and sticks; see play_pad). `until` ends the step early (a trigger entered, all bots arrived, a message). `clock` moves the real time scripts see (game.now) on by that many seconds first: 86400 a day, 604800 a week. Returns bot positions, events (trigger enter/leave, joins, actions, projectile hits), messages and log lines. Same inputs, same result. Examples: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}; an attack: {\"ticks\": 15, \"inputs\": [{\"bot\": \"ana\", \"act\": \"primary\", \"aim_at\": [14, 1, 4]}]}."
     )]
     async fn play_step(&self, ct: CancellationToken, Parameters(a): Parameters<StepSpec>) -> Result<Json<StepReport>, ToolError> {
         self.with_play(ct, move |p, c| p.step(&a, c)).await.map(Json).map_err(ToolError)
@@ -828,13 +854,13 @@ impl VoxelServer {
                 let own_eyes = me.is_some() && !p.camera_outside(me);
                 p.put_flares(&mut world, &camera, (w, h), me, own_eyes, back);
                 let screens = match (&bot, want_screen) {
-                    (Some(b), true) => p.bot_screens(b)?,
-                    _ => Vec::new(),
+                    (Some(b), true) => (p.bot_screens(b)?, p.bot_canvases(b)?),
+                    _ => Default::default(),
                 };
                 Ok((world, camera, (markers, overlay, screens), p.tick()))
             })
             .await?;
-        let (markers, (overlay, holding), screens) = markers;
+        let (markers, (overlay, holding), (screens, canvases)) = markers;
         let req = ViewRequest {
             camera,
             width: w,
@@ -857,7 +883,7 @@ impl VoxelServer {
         }
         for (name, layout, values) in screens {
             if layout.glass.is_some() {
-                self.glass_over(&mut img, &layout, &values, tick as f64 / voxel_sim::TICK_HZ as f64)
+                self.glass_over(&mut img, &layout, &values, tick as f64 / voxel_sim::TICK_HZ as f64, &canvases)
                     .await?;
                 notes.push(format!("screen '{name}' drawn over the picture"));
             } else {
@@ -1019,6 +1045,7 @@ impl VoxelServer {
                                 ticks,
                                 inputs,
                                 until: None,
+                                clock: None,
                             },
                             c,
                         )?;

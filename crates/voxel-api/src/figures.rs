@@ -57,6 +57,8 @@ pub struct Figure<'a> {
     pub acting: Option<&'a Acting>,
     /// The body and the face it is drawn with, bent and held.
     pub drawn: Option<&'a Drawn>,
+    /// Colours it is drawn in instead of its model's own, by name.
+    pub colours: Option<&'a voxel_sim::entity::Colours>,
     /// The picture is taken through its eyes, and shows its own body.
     pub own: Option<Own<'a>>,
 }
@@ -119,9 +121,24 @@ pub const STILL: Motion = Motion {
 
 type Loaded = Option<(String, Arc<VoxelModel>, f64)>;
 
+static NONE: voxel_sim::entity::Colours = voxel_sim::entity::Colours::new();
+
+/// The colours a thing of `model` is drawn in, and the ones its model names.
+fn paint(
+    session: &Session,
+    colours: &voxel_sim::entity::Colours,
+    model: &str,
+) -> (crate::render::SceneColours, Arc<[crate::models::PrefabColour]>) {
+    match crate::render::scene_colours(colours) {
+        None => (None, Default::default()),
+        Some(c) => (Some(c), session.prefab_colours(model).into()),
+    }
+}
+
 /// The models `f` carries on `part`; `at` gives the point and the turn an
 /// offset is measured in.
 fn carry(
+    session: &Session,
     out: &mut Vec<SceneObject>,
     f: &Figure<'_>,
     part: &str,
@@ -132,6 +149,7 @@ fn carry(
         let (centre, rot) = at(DVec3::from_array(a.offset.unwrap_or([0.0; 3])));
         if let Some((key, m, vs)) = model(&a.model) {
             let (position, rotation, scale) = a.place(centre, rot, f.pos, f.scale);
+            let (colours, names) = paint(session, &a.colours, &a.model);
             out.push(SceneObject {
                 key,
                 model: m,
@@ -139,6 +157,8 @@ fn carry(
                 rotation,
                 voxel_size: vs * scale,
                 warp: glam::DMat3::IDENTITY,
+                colours,
+                names,
             });
         }
     }
@@ -241,6 +261,8 @@ impl Session {
                             rotation: x.rotation,
                             voxel_size: vs * x.scale,
                             warp: x.warp,
+                            colours: None,
+                            names: Default::default(),
                         });
                     }
                 }
@@ -281,13 +303,14 @@ impl Session {
                     people.push(body.posed(rig, &local, place, f.attached.iter().map(|a| a.part.as_str())));
                 }
                 for &(i, position, rotation) in &placed {
-                    carry(&mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
+                    carry(self, &mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
                     if body.is_none()
                         && !rig.parts[i].model.is_empty()
                         && let Some((key, m, vs)) = model(&rig.parts[i].model)
                     {
                         // A bigger or smaller figure grows from its feet,
                         // as the game window draws it.
+                        let (colours, names) = paint(self, f.colours.unwrap_or(&NONE), &rig.parts[i].model);
                         out.push(SceneObject {
                             key,
                             model: m,
@@ -295,6 +318,8 @@ impl Session {
                             rotation,
                             voxel_size: vs * f.scale,
                             warp: warp(i),
+                            colours,
+                            names,
                         });
                     }
                 }
@@ -309,6 +334,7 @@ impl Session {
                         DQuat::from_rotation_y(-f.yaw.to_radians()),
                     ),
                 };
+                let (colours, names) = paint(self, f.colours.unwrap_or(&NONE), name);
                 out.push(SceneObject {
                     key,
                     model: m,
@@ -316,10 +342,12 @@ impl Session {
                     rotation,
                     voxel_size: vs * f.scale,
                     warp: glam::DMat3::IDENTITY,
+                    colours,
+                    names,
                 });
                 let turn = DQuat::from_rotation_y(-f.yaw.to_radians());
                 let turn = f.rot.map_or(turn, |q| DQuat::from_array(q).normalize());
-                carry(&mut out, f, BODY_PART, &mut model, |_| (f.pos, turn));
+                carry(self, &mut out, f, BODY_PART, &mut model, |_| (f.pos, turn));
             }
         }
         self.smooth_things(&mut out, &mut people, &models);
@@ -342,6 +370,8 @@ impl Session {
                     rotation,
                     voxel_size: *voxel,
                     warp: glam::DMat3::IDENTITY,
+                    colours: None,
+                    names: Default::default(),
                 });
             }
         }
@@ -360,6 +390,8 @@ impl Session {
             rotation: p.turn,
             voxel_size: p.size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
+            names: Default::default(),
         }));
     }
 
@@ -409,6 +441,8 @@ impl Session {
                             rotation,
                             voxel_size,
                             warp: warps.get(i).copied().unwrap_or(DMat3::IDENTITY),
+                            colours: None,
+                            names: Default::default(),
                         });
                     }
                 }
@@ -444,6 +478,7 @@ impl Session {
             collapse: None,
             acting: None,
             drawn: None,
+            colours: None,
             own: None,
         };
         let models: HashMap<String, Loaded> = attached
@@ -454,7 +489,7 @@ impl Session {
         let placed = rig.place(local, pos, 0.0);
         for &(i, ..) in &placed {
             let mut model = |n: &str| models.get(n).cloned().flatten();
-            carry(&mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
+            carry(self, &mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
         }
         self.smooth_things(&mut out, &mut people, &models);
         (out, people)
@@ -483,6 +518,7 @@ impl Session {
                 collapse: None,
                 acting: None,
                 drawn: None,
+                colours: None,
                 own: None,
             })
             .collect();

@@ -47,6 +47,8 @@ pub struct WorldGpu {
     pub strand_longest: f32,
     /// Goes up with every new material table.
     pub strand_version: u64,
+    /// The material table as last set, to draw some in other colours.
+    palette: Vec<MaterialGpu>,
     clip_mirror: Vec<u32>,
     /// Dirty word range of the mirror, per level (lo >= hi: clean).
     clip_dirty: Vec<(usize, usize)>,
@@ -115,7 +117,30 @@ impl WorldGpu {
         self.strand_version += 1;
         let rows: Vec<[u32; 8]> = table[..n].iter().map(MaterialGpu::row).collect();
         queue.write_buffer(&self.mat_table, 0, bytemuck::cast_slice(&rows));
+        self.palette = table[..n].to_vec();
         self.write_strands(queue, &table[..n]);
+    }
+
+    /// Materials drawn in other colours, after the table
+    /// ([`crate::ObjectsGpu::recolours`]): each keeps its material's light,
+    /// texture and shading, in the new colour as bright as the old one was
+    /// against the colour it was written as.
+    pub(crate) fn write_recolours(&self, queue: &wgpu::Queue, list: &[(u16, [f32; 3], [f32; 3])]) {
+        if list.is_empty() {
+            return;
+        }
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let rows: Vec<[u32; 8]> = list
+            .iter()
+            .take(crate::objects::RECOLOUR_SLOTS)
+            .map(|&(m, colour, base)| {
+                let mut g = self.palette.get(m as usize).cloned().unwrap_or(MaterialGpu::plain([0.7; 3], 0));
+                let k = (luma(g.albedo) / luma(base).max(1e-4)).clamp(0.0, 4.0);
+                g.albedo = colour.map(|c| (c * k).clamp(0.0, 1.0));
+                g.row()
+            })
+            .collect();
+        queue.write_buffer(&self.mat_table, (materials::TABLE_SIZE * 32) as u64, bytemuck::cast_slice(&rows));
     }
 
     fn write_strands(&self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
@@ -133,7 +158,9 @@ impl WorldGpu {
         let clip_words = (levels * table * table * table) as usize;
         let table_data = materials::table();
         // Room for a project's own materials; set_materials fills it.
-        let mat_table = storage(device, "material table", materials::TABLE_SIZE * 8);
+        // After the table: materials drawn in other colours this frame.
+        let rows = materials::TABLE_SIZE + crate::objects::RECOLOUR_SLOTS;
+        let mat_table = storage(device, "material table", rows * 8);
         let strand_table = storage(device, "strand materials", materials::TABLE_SIZE * 8);
         let clip = storage(device, "clip table", clip_words);
         let mut world = Self {
@@ -149,6 +176,7 @@ impl WorldGpu {
             strand_mats: Vec::new(),
             strand_longest: 0.0,
             strand_version: 0,
+            palette: Vec::new(),
             clip,
             layout,
             scale,

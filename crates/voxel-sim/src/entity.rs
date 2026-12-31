@@ -247,6 +247,10 @@ pub struct Entity {
     /// seen by everyone (`game.attach`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attached: Vec<Attachment>,
+    /// Colours it is drawn in instead of its model's own, by the names the
+    /// model gives them: "skin" = "#8d5a3b" (`game.set_model` `colors`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colours: Colours,
     /// What it sits on (server only; it moves with that).
     #[serde(skip)]
     #[schemars(skip)]
@@ -314,7 +318,13 @@ pub struct Attachment {
     /// Size on top of the figure's (1: the model's own size).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
+    /// Colours it is drawn in instead of its model's own, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colours: Colours,
 }
+
+/// Colours by the names a model gives them, as "#rrggbb".
+pub type Colours = BTreeMap<String, String>;
 
 /// The name an entity without a rig attaches to.
 pub const BODY_PART: &str = "body";
@@ -370,6 +380,7 @@ impl Entity {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            colours: Default::default(),
             seat: None,
             limp: None,
         }
@@ -406,6 +417,7 @@ impl Entity {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            colours: Default::default(),
             seat: None,
             limp: None,
         }
