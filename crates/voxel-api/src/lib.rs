@@ -11,6 +11,7 @@ pub mod bake;
 pub use session::breaking;
 pub mod checks;
 pub mod clean;
+pub mod merge;
 pub use session::collapse;
 pub mod compact;
 pub mod error;
