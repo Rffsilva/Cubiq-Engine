@@ -398,3 +398,33 @@ fn long_lists_and_canvases() {
     assert_eq!(&s.pictures.sheet.rgba[..4], &[0, 0, 255, 255], "painted over in its place");
     assert!(parse("glass a\ncanvas", &builtin_look).is_err());
 }
+
+/// A box shrinks to its longest line; that must not break the lines again.
+#[test]
+fn a_box_keeps_the_lines_it_was_made_for() {
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for look in ["plain", "ember", "parchment"] {
+        for (at, icon) in [("top_left", 26), ("center", 21), ("bottom_right", 0)] {
+            for max in (200..460).step_by(7) {
+                let icon = if icon > 0 {
+                    format!("  icon flag-banner icon_size={icon}\n")
+                } else {
+                    String::new()
+                };
+                let g = read(&format!(
+                    "glass a \"x\"\nlook {look}\nhud\nmargin 18\nstyle plate pad=14,8 line=2,edge/50\nplate p at={at} gap=12 across=middle\n{icon}  text words \"The oath: Beat five creatures: they come at night, in caves and in ruins\" size=22 max_w={max}\n"
+                ));
+                let mut s = stage(&g);
+                s.draw(&g, &Values::new(), &View::still(1920.0, 1080.0));
+                let find = |id: &str| s.hits.iter().find(|h| h.id == id).unwrap();
+                let (p, w) = (find("p"), find("words"));
+                seen += 1;
+                if w.lines as f32 * w.font * 1.25 > p.rect[3] - 16.0 + 0.5 {
+                    bad.push((look, at, max));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} of {seen}: {:?}", bad.len(), &bad[..bad.len().min(9)]);
+}
