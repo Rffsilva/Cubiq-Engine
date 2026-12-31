@@ -131,6 +131,8 @@ struct Item<'a> {
     born: f64,
     /// How far through its line's stretch it began.
     share: f32,
+    /// Its number among the things its line starts.
+    nth: u32,
 }
 
 impl Item<'_> {
@@ -215,6 +217,7 @@ pub fn play(flare: &Flare, play: &Play, now: f64, view: &View, stage: &dyn Stage
                     vis,
                     born: play.start + at,
                     share: share.clamp(0.0, 1.0),
+                    nth: i,
                 };
                 show(&c, it, out);
             });
@@ -290,6 +293,16 @@ impl Ctx<'_> {
         self.stage
             .spot(name, t)
             .or_else(|| (name != "here").then(|| self.stage.spot("here", t)).flatten())
+    }
+
+    /// Moves where something was at `t` as far as its body has walked since:
+    /// what drags behind a swing does not drag behind the walk.
+    fn walk_on(&self, spot: &mut Spot, t: f64) {
+        if let (Some(was), Some(is)) = (self.stage.spot("body", t), self.stage.spot("body", self.now)) {
+            let walked = is.pos - was.pos;
+            spot.pos += walked;
+            spot.line = spot.line.map(|e| e.map(|p| p + walked));
+        }
     }
 
     fn rel(&self, p: DVec3) -> Vec3 {
@@ -427,8 +440,13 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
     let l = it.l;
     let lone = l.count.hi <= 1.0 && l.rate == 0.0 && l.speed.is_none();
     let follow = l.follow.unwrap_or(lone);
-    let t = if follow { c.now } else { it.born };
-    let Some(spot) = c.spot(&l.on, t) else { return };
+    // Going along only partly: it is where the place was a little earlier.
+    let late = if follow { it.a as f64 * (1.0 - l.along as f64) } else { 0.0 };
+    let t = if follow { c.now - late } else { it.born };
+    let Some(mut spot) = c.spot(&l.on, t) else { return };
+    if late > 0.0 {
+        c.walk_on(&mut spot, t);
+    }
     if spot.height > 0.0 {
         it.h = spot.height;
     }
@@ -459,10 +477,15 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
         Within::Floor => (level * reach * it.dice.roll(37).sqrt(), level),
         Within::Rim => (level * reach, level),
         Within::Blade => match spot.line {
-            Some([a, b]) => (
-                (a.lerp(b, it.dice.roll(38) as f64) - spot.pos).as_vec3() + any * reach * it.dice.roll(37),
-                any,
-            ),
+            Some([a, b]) => {
+                // One after the other they fall in the widest gaps, so that
+                // fire covers the whole blade without a hole.
+                let along = (it.nth as f32 * 0.618_034 + it.dice.roll(38) * 0.1).fract();
+                let end = |v: &crate::lang::Value, k| v.at(0.0, it.dice.roll(k), it.h);
+                let (from, to) = (end(&l.from, 51), end(&l.reach, 52));
+                let share = from + (to - from) * along;
+                ((a.lerp(b, share as f64) - spot.pos).as_vec3() + any * reach * it.dice.roll(37), any)
+            }
             None => (any * reach * it.dice.roll(37).cbrt(), any),
         },
         Within::Body => {
@@ -582,7 +605,13 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
             if b <= a {
                 return;
             }
-            let (p0, p1) = (p.lerp(end, a), p.lerp(end, b));
+            let (mut p0, mut p1) = (p.lerp(end, a), p.lerp(end, b));
+            if let (Within::Blade, Some([root, tip])) = (l.within, spot.line) {
+                // It is the blade: from the grip to the tip.
+                let near = |p: Vec3| p * ((p.length() + l.behind * it.s) / p.length().max(1e-3)).max(0.05);
+                p0 = near(c.rel(root.lerp(tip, a as f64)));
+                p1 = near(c.rel(root.lerp(tip, b as f64)));
+            }
             if l.kind == Kind::Beam {
                 let n = 12;
                 let pts: Vec<Vec3> = (0..=n).map(|i| p0.lerp(p1, i as f32 / n as f32)).collect();
@@ -797,12 +826,16 @@ fn trail(c: &Ctx, l: &Line, li: usize, out: &mut Frame) {
         vis: 1.0,
         born,
         share: 0.0,
+        nth: 0,
     };
     let n = (((head - tail) * 120.0).ceil() as usize).clamp(4, 60);
     let mut spots = Vec::with_capacity(n + 1);
     for i in 0..=n {
         let t = tail + (head - tail) * i as f64 / n as f64;
-        if let Some(s) = c.spot(&l.on, t) {
+        if let Some(mut s) = c.spot(&l.on, t) {
+            if l.follow == Some(true) {
+                c.walk_on(&mut s, t);
+            }
             spots.push(s);
         }
     }

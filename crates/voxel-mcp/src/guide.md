@@ -1878,6 +1878,12 @@ itself, so it is sharp at any size and costs the server one message.
 - **When**: a hit must be felt, power must be seen, a blade must leave a
   trail. For dust, sparks and rubble that fall like things use
   `effect_save` above; for a lamp `game.light`.
+- **On a weapon**: `game.flare("blade_fire", p, {part = "sword"})` sets the
+  weapon that `p` holds (attached or by `game.hold`) alight from guard to
+  tip. For ice, lightning or poison of your own give the lines
+  `within=blade` (`from=`/`reach=` choose the share of the blade) and
+  `follow=0.9`, so they drag behind a swing. One spot at the middle of a
+  blade looks wrong.
 - **From words**: `flare_design {"words": "a small blue campfire with thick
   black smoke", "save": "ghost_fire", "picture": true}` makes one. It reads
   what the thing is, colours, size (`huge`, `3 metres tall`), amount

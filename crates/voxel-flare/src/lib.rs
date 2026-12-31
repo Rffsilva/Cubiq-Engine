@@ -204,6 +204,73 @@ mod tests {
         assert!(f.quads.iter().all(|q| y(q).iter().all(|v| (v - y(q)[0]).abs() < 1e-3)), "level");
     }
 
+    /// Fire on a blade covers the whole of it, from where it is told to.
+    #[test]
+    fn fire_runs_along_the_whole_blade() {
+        for (text, from) in [("", 0.0), ("from=0.25", 0.25)] {
+            let f = parse(&format!(
+                "loop 1\nat 0-1 disc rate=40 life=0.5 within=blade {text} area=0 follow=yes on=hand_r size=0.02 eaten=0 speed=0"
+            ))
+            .unwrap();
+            let now = 2.2;
+            let v = View {
+                eye: glam::DVec3::new(0.0, 1.2, 8.0),
+                forward: glam::Vec3::NEG_Z,
+                right: glam::Vec3::X,
+                up: glam::Vec3::Y,
+                hfov: 1.2,
+                aspect: 1.7,
+            };
+            let mut out = Frame::default();
+            play(&f, &Play::default(), now, &v, &Dummy, &mut out);
+            let [a, b] = Dummy.spot("hand_r", now).unwrap().line.unwrap();
+            let way = (b - a) / (b - a).length_squared();
+            let mut at: Vec<f64> = out
+                .quads
+                .iter()
+                .map(|q| {
+                    let mid = q
+                        .corner
+                        .iter()
+                        .map(|c| glam::DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64))
+                        .sum::<glam::DVec3>()
+                        / 4.0;
+                    (mid + v.eye - a).dot(way)
+                })
+                .collect();
+            at.sort_by(f64::total_cmp);
+            assert!(at.len() > 15 && at[0] >= from - 0.01 && at[0] < from + 0.1, "{at:?}");
+            assert!(at[at.len() - 1] > 0.9 && at.windows(2).all(|w| w[1] - w[0] < 0.13), "{at:?}");
+        }
+    }
+
+    /// A beam within the blade is a sheath: it lies on it from end to end.
+    #[test]
+    fn a_beam_can_sheathe_the_blade() {
+        let f = parse("loop 1\nat 0-1 beam within=blade from=0.25 reach=1 follow=yes on=hand_r size=0.02 rough=0").unwrap();
+        let now = 2.2;
+        let v = View {
+            eye: glam::DVec3::new(0.0, 1.2, 8.0),
+            forward: glam::Vec3::NEG_Z,
+            right: glam::Vec3::X,
+            up: glam::Vec3::Y,
+            hfov: 1.2,
+            aspect: 1.7,
+        };
+        let mut out = Frame::default();
+        play(&f, &Play::default(), now, &v, &Dummy, &mut out);
+        let [a, b] = Dummy.spot("hand_r", now).unwrap().line.unwrap();
+        let way = (b - a) / (b - a).length_squared();
+        let at: Vec<f64> = out
+            .quads
+            .iter()
+            .flat_map(|q| q.corner)
+            .map(|c| (glam::DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64) + v.eye - a).dot(way))
+            .collect();
+        let (lo, hi) = (at.iter().copied().fold(9.0, f64::min), at.iter().copied().fold(-9.0, f64::max));
+        assert!((lo - 0.25).abs() < 0.05 && (hi - 1.0).abs() < 0.05, "{lo} {hi}");
+    }
+
     #[test]
     fn flicker_is_reported() {
         let r = report(&parse("at 0-1 flash every=0.125 life=0.05 amount=1").unwrap());

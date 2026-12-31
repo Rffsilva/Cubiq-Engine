@@ -1,0 +1,13 @@
+flare blade_fire "A sword on fire from guard to tip, loops for as long as it burns: start it on the held weapon. The flames cling to the blade and drag behind when it swings"
+look real
+loop 1
+color main #ff7a18
+color core #fff0b0
+color edge #b81c04
+at 0-1 beam within=blade from=0.31 reach=1 follow=yes behind=-0.035 size=0.2 core=#ffb040 color=#ff8a20 edge=#e0400a rough=0.9 flow=2.2 eaten=0.22 add=0.35 fade=0.85
+at 0-1 flame rate=130 within=blade pos=0,-0.05,0 from=0.33 reach=1 area=0.014 follow=0.94 dir=up speed=0.15 behind=-0.05 size=0.08..0.12>0.05 stretch=1.5..2.2 life=0.22..0.38 eaten=0.3>0.05>0.25>0.9 rough=0.7 add=0.55
+at 0-1 flame rate=50 within=blade from=0.28 reach=1 area=0.014 follow=0.88 dir=up speed=0.35 behind=0.03 size=0.11..0.16>0.06 stretch=1.6..2.4 life=0.28..0.45 eaten=0.3>0.05>0.3>0.95 rough=0.9 add=0.45
+at 0-1 slash on=here follow long=0.13 size=0.03 width=0.35 rough=0.8 eaten=0.2 add=0.5 fade=0.7
+at 0-1 glow count=6 within=blade from=0.3 reach=0.95 follow=yes size=0.2 fade=0.14 edge=#401000
+at 0-1 spark rate=10 within=blade from=0.3 reach=1 dir=up spread=40 speed=0.3..1 rise=1.5 drag=1 life=0.3..0.6 size=0.014>0.005 stretch=2 color=main>edge
+at 0-1 light size=4.5 amount=1 color=main
