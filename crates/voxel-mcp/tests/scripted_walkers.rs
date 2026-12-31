@@ -37,6 +37,7 @@ end)
         ticks: n,
         inputs: vec![],
         until: None,
+        clock: None,
     };
     play.step(&step(10), &cancel).unwrap();
     // The figure's parts relative to its feet, at two moments five ticks

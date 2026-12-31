@@ -162,6 +162,15 @@ impl Mark {
         ((time - self.start as f64 / TICK_HZ as f64) / self.seconds).clamp(0.0, 1.0)
     }
 
+    /// The tick it ends on by itself, or infinity.
+    fn end(&self) -> f64 {
+        if self.seconds > 0.0 {
+            self.start as f64 + self.seconds * TICK_HZ as f64
+        } else {
+            f64::INFINITY
+        }
+    }
+
     fn ended(&self, tick: u64) -> bool {
         self.seconds > 0.0 && tick as f64 > self.start as f64 + self.seconds * TICK_HZ as f64
     }
@@ -222,13 +231,37 @@ pub struct Follow {
 
 /// The marks of a game and a count of changes (clients get the list again
 /// when it changed).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Marks {
     pub list: Vec<Mark>,
     pub follows: Vec<Follow>,
     pub changes: u64,
     next_id: u32,
+    /// Most marks everybody sees, together (`game.set_limits{marks}`).
+    pub max_shared: usize,
+    /// Most marks only one player sees, for each player
+    /// (`game.set_limits{player_marks}`).
+    pub max_own: usize,
+    /// When a full list last left one out, for scripts' warnings.
+    pub warned: Option<u64>,
 }
+
+impl Default for Marks {
+    fn default() -> Self {
+        Self {
+            list: Vec::new(),
+            follows: Vec::new(),
+            changes: 0,
+            next_id: 0,
+            max_shared: MAX_MARKS,
+            max_own: MAX_MARKS,
+            warned: None,
+        }
+    }
+}
+
+/// Most marks a game may allow in either count.
+pub const MAX_MARKS_CEILING: usize = 4096;
 
 /// A colour as "#rrggbb" or "#rrggbbaa" (also "rrggbb"), or None.
 /// A plain name for a colour: red, orange, yellow, green, cyan, blue,
@@ -309,10 +342,34 @@ impl Marks {
             self.list
                 .retain(|o| !(o.kind == MarkKind::Label && o.at.entity == Some(e) && o.only == m.only));
         }
-        if self.list.len() >= MAX_MARKS {
-            return Err(format!(
-                "at most {MAX_MARKS} marks at once (remove some with game.unmark, or give seconds)"
-            ));
+        // Marks everybody sees are counted together, those one player sees
+        // for that player alone. When full, the mark that would end on its
+        // own soonest (a damage number) makes way.
+        let max = if m.only.is_some() { self.max_own } else { self.max_shared };
+        let same = |o: &&Mark| o.only == m.only;
+        if self.list.iter().filter(same).count() >= max {
+            let soonest = self
+                .list
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| o.only == m.only && o.seconds > 0.0)
+                .min_by(|a, b| a.1.end().total_cmp(&b.1.end()))
+                .map(|(i, _)| i);
+            match soonest {
+                Some(i) => drop(self.list.remove(i)),
+                None => {
+                    let whose = if m.only.is_some() {
+                        "for this player"
+                    } else {
+                        "that everybody sees"
+                    };
+                    return Err(format!(
+                        "at most {max} marks {whose} at once, none of them ends by itself; this one is left out \
+                         (remove some with game.unmark, give seconds, or raise game.set_limits{{{}}})",
+                        if m.only.is_some() { "player_marks" } else { "marks" }
+                    ));
+                }
+            }
         }
         m.id = self.new_id();
         let id = m.id;
@@ -389,6 +446,39 @@ impl Marks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_that_ends_by_itself_makes_way() {
+        let mut m = Marks {
+            max_shared: 2,
+            ..Default::default()
+        };
+        let mark = |seconds: f64, start: u64, only: Option<u32>| Mark {
+            id: 0,
+            kind: MarkKind::Ring,
+            at: Anchor::at(DVec3::ZERO),
+            to: None,
+            text: String::new(),
+            color: "#ffffff".into(),
+            size: 1.0,
+            radius: 1.0,
+            to_radius: None,
+            rise: 0.0,
+            flicker: 0.0,
+            start,
+            seconds,
+            only,
+        };
+        let lasting = m.add(mark(0.0, 0, None)).unwrap();
+        let number = m.add(mark(1.0, 0, None)).unwrap();
+        let new = m.add(mark(2.0, 5, None)).unwrap();
+        let ids: Vec<u32> = m.list.iter().map(|x| x.id).collect();
+        assert_eq!(ids, vec![lasting, new], "the damage number {number} made way");
+        m.add(mark(0.0, 6, None)).unwrap();
+        assert!(m.add(mark(0.0, 7, None)).is_err(), "full of lasting marks");
+        // A player's own are counted apart.
+        assert!(m.add(mark(0.0, 7, Some(3))).is_ok());
+    }
 
     #[test]
     fn lights_follow_fade_and_go_out() {

@@ -1,0 +1,41 @@
+glass bag "What the player carries and their quests: the engine's own bag, opened with the inventory key."
+look plain
+menu
+preview item_count=5 quest_count=2 quests_done=1 inventory_key="I" no_items=false no_quests=false
+preview bag=[{"icon":"sword","name":"Sword","count":1},{"icon":"leaf","name":"Healing herb","count":12},{"icon":"key","name":"Rusty key","count":1},{"icon":"coins","name":"Coin","count":240},{"icon":"package","name":"Strange stone","count":3}]
+preview log=[{"title":"Herbs for the healer","text":"Find 3 herbs","have":2,"need":3,"part":"2 of 3"},{"title":"The old mill","text":"Speak to the miller at the river","have":0,"need":1}]
+preview done=[{"title":"A warm welcome"}]
+
+veil
+row at=center gap=22 across=fill enter=rise,0.2
+  panel w=600 min_h=620
+    row along=apart
+      heading "Bag"
+      small "{item_count} kinds" if=item_count>1
+    col gap=10 if=no_items grow=1 across=middle along=middle
+      icon backpack icon_size=72 .faint
+      text "Nothing yet" .faint
+    grid cols=4 gap=14 if=!no_items grow=1
+      col each=bag gap=4 w=126 across=middle
+        slot value=it w=96 h=96
+        small "{it.name}" text=center w=126
+  panel w=720 min_h=620
+    row along=apart
+      heading "Quests"
+      small "{quests_done} done" if=quests_done>0
+    col gap=10 if=no_quests grow=1 across=middle along=middle
+      icon scroll icon_size=72 .faint
+      text "No quest right now" .faint
+    col gap=14 if=!no_quests grow=1
+      card each=log gap=6
+        row along=apart
+          text "{it.title}" .accent
+          small "{it.part}" if=it.need>1
+        text "{it.text}"
+        bar value=it.have max=it.need h=8 full=accent if=it.need>1
+    col gap=4 if=done
+      row each=done gap=8
+        icon check-circle icon_size=22 .good
+        small "{it.title}"
+    row along=end
+      button close "Close" .quiet key="{inventory_key}" first

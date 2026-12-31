@@ -40,9 +40,9 @@ pub struct Look<'a> {
 }
 
 /// Every part's turn and joint in the figure's space.
-struct Frames {
-    rot: Vec<DQuat>,
-    joint: Vec<DVec3>,
+pub(crate) struct Frames {
+    pub rot: Vec<DQuat>,
+    pub joint: Vec<DVec3>,
 }
 
 /// Which side a part is on, by its name: "arm_l", "leg_br", "paw_left".
@@ -63,11 +63,11 @@ const STRAIGHT: f64 = 0.12;
 const FOLD: f64 = 2.6;
 
 impl Rig {
-    fn up(&self, i: usize) -> Option<usize> {
+    pub(crate) fn up(&self, i: usize) -> Option<usize> {
         self.parts[i].parent.as_deref().and_then(|n| self.part_index(n)).filter(|u| *u < i)
     }
 
-    fn frames(&self, pose: &LocalPose) -> Frames {
+    pub(crate) fn frames(&self, pose: &LocalPose) -> Frames {
         let n = self.parts.len();
         let mut f = Frames {
             rot: Vec::with_capacity(n),

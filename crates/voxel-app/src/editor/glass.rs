@@ -14,7 +14,7 @@ type Values = BTreeMap<String, serde_json::Value>;
 /// Seconds between the values a dragged slider tells the game.
 const TELL_EVERY: f64 = 0.1;
 
-/// One screen being shown: the game's, or the inventory over it.
+/// One screen being shown: the game's, or the inventory or a conversation over it.
 #[derive(Default)]
 pub struct Layer {
     pub stage: Option<Stage>,
@@ -27,6 +27,8 @@ pub struct Layer {
     /// What the left button went down on.
     held: Option<String>,
     menu: bool,
+    /// Canvases in its album, by the version put there.
+    canvases: std::collections::HashMap<String, u64>,
 }
 
 /// What the player did on a screen this frame.
@@ -63,6 +65,13 @@ impl Layer {
         }
     }
 
+    /// What stands on it changed: the focus goes to the first thing again.
+    pub fn clear_focus(&mut self) {
+        if let Some(s) = &mut self.stage {
+            s.focus = None;
+        }
+    }
+
     /// Work out this frame. `pointer` is where the free mouse is.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
@@ -92,7 +101,7 @@ impl Layer {
             *stage = Stage::new(s.fonts.0.clone());
         }
         self.prims = stage.draw(&s.glass, values, &view);
-        self.menu = s.glass.is_menu() && !stage.hits.is_empty();
+        self.menu = stage.menu(&s.glass) && !stage.hits.is_empty();
     }
 
     pub fn pixel(&self, p: egui::Pos2, ppp: f32) -> [f32; 2] {
@@ -244,10 +253,45 @@ impl Layer {
             .collect()
     }
 
-    /// Pictures of items it wants, a few a frame.
-    pub fn fetch(&mut self, mut icon: impl FnMut(&str) -> Option<voxel_api::render::Image>) {
+    /// Pictures of items it wants, a few a frame; canvases scripts paint
+    /// (`game.canvas`) come from `canvases`, again each time they change.
+    pub fn fetch(
+        &mut self,
+        canvases: &std::collections::BTreeMap<String, voxel_net::canvas::Shown>,
+        mut icon: impl FnMut(&str) -> Option<voxel_api::render::Image>,
+    ) {
         let Some(stage) = &mut self.stage else { return };
-        for name in stage.pictures.wanted.iter().take(4).cloned().collect::<Vec<_>>() {
+        let put = |stage: &mut Stage, name: &str, c: &voxel_net::canvas::Shown| {
+            let (w, h, rgba) = voxel_net::canvas::picture(c);
+            let p = Picture {
+                width: w as usize,
+                height: h as usize,
+                rgba,
+            };
+            stage.pictures.put(name, Some(&p));
+        };
+        for (name, version) in self.canvases.iter_mut() {
+            if let Some(c) = name.strip_prefix("canvas:").and_then(|n| canvases.get(n))
+                && c.version != *version
+            {
+                *version = c.version;
+                put(stage, name, c);
+            }
+        }
+        let wanted: Vec<String> = stage.pictures.wanted.clone();
+        for name in wanted.iter().filter(|n| n.starts_with("canvas:")) {
+            if let Some(c) = canvases.get(&name["canvas:".len()..]) {
+                self.canvases.insert(name.clone(), c.version);
+                put(stage, name, c);
+            }
+        }
+        for name in wanted
+            .iter()
+            .filter(|n| !n.starts_with("canvas:"))
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
             let p = icon(&name).map(|i| Picture {
                 width: i.width as usize,
                 height: i.height as usize,

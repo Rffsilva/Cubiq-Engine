@@ -785,9 +785,11 @@ end)
         if let Some(a) = &e.anim {
             // As play_view draws it.
             let f = voxel_api::session::figures::Figure {
+                own: None,
                 id: 0,
                 acting: None,
                 drawn: None,
+                colours: None,
                 scale: 1.0,
                 pos: glam::DVec3::from_array(e.pos),
                 yaw: e.yaw,

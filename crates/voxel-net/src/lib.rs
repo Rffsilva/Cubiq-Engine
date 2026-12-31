@@ -21,6 +21,8 @@
 pub mod badnet;
 pub mod bodies;
 pub mod breaking;
+pub mod calendar;
+pub mod canvas;
 pub mod client;
 pub mod collapses;
 pub mod compact;
@@ -49,7 +51,7 @@ pub mod wire;
 pub mod worldsave;
 
 /// Network protocol version; both sides must match.
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 37;
 /// Default game port.
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.

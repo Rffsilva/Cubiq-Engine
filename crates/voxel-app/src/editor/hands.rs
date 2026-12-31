@@ -8,7 +8,8 @@
 //! wall the player stands against.
 
 use glam::DVec3;
-use voxel_api::hands::{self as shared, HandMotion, Held, SWING};
+use voxel_api::flare_run::PartSpot;
+use voxel_api::hands::{self as shared, HandMotion, HandRig, Swinging};
 use voxel_egui::egui::{self, Color32, Stroke};
 use voxel_net::proto::{BlockCursor, FirstPerson, Hand};
 use voxel_render::ObjectInstance;
@@ -29,14 +30,14 @@ pub fn arm_model() -> (glam::IVec3, Vec<u16>) {
 }
 
 /// The moving parts of the arm.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HandState {
     /// What is in view, and since when.
     shown: Option<Hand>,
     since: f64,
-    /// When the running swing began.
-    swing: Option<f64>,
-    swings: u32,
+    /// The swing that runs, and what clicks go by.
+    swing: Swinging,
+    view: FirstPerson,
     /// Walking: how far along the step, and how much the arm sways.
     step: f64,
     sway: f64,
@@ -46,10 +47,7 @@ pub struct HandState {
 impl HandState {
     /// The player clicked: swing, unless a swing has just begun.
     pub fn click(&mut self) {
-        let now = self.last;
-        if self.swing.is_none_or(|t| now - t > SWING * 0.5) {
-            self.swing = Some(now);
-        }
+        self.swing.click(self.view.swing_rules(), self.last);
     }
 
     /// Move on to time `now` (seconds). `held`: the attack button is
@@ -57,14 +55,9 @@ impl HandState {
     pub fn update(&mut self, view: &FirstPerson, held: bool, speed: f64, now: f64) {
         let dt = (now - self.last).clamp(0.0, 0.1);
         self.last = now;
-        if view.swings != self.swings {
-            self.swings = view.swings;
-            self.click();
-        }
-        if self.swing.is_some_and(|t| now - t >= SWING) {
-            self.swing = held.then_some(now);
-        } else if held && self.swing.is_none() {
-            self.swing = Some(now);
+        self.swing.follow(view.swing_rules(), held, now);
+        if self.view != *view {
+            self.view = view.clone();
         }
         if self.shown != view.hand {
             self.shown = view.hand.clone();
@@ -74,10 +67,52 @@ impl HandState {
         self.sway += ((speed / 4.5).min(1.3) - self.sway) * (dt * 9.0).min(1.0);
     }
 
-    /// Prefabs to have ready before [`HandState::objects`].
-    pub fn models(&self) -> Vec<String> {
-        let h = self.shown.iter();
-        h.flat_map(|h| [h.model.clone(), h.arm.clone()]).flatten().collect()
+    /// Prefabs to have ready before [`HandState::objects`]. `rig`: the one
+    /// in front of the eyes.
+    pub fn models(&self, rig: Option<&voxel_anim::Rig>) -> Vec<String> {
+        let h = self.shown.iter().flat_map(|h| [h.model.clone(), h.arm.clone()]).flatten();
+        let parts = rig.iter().flat_map(|r| &r.parts).map(|p| p.model.clone());
+        h.chain(parts).filter(|m| !m.is_empty()).collect()
+    }
+
+    /// The rig in front of the eyes, if the game gave one.
+    pub fn rig_name(&self) -> Option<&str> {
+        self.shown.as_ref()?.rig.as_deref()
+    }
+
+    /// How the arm moves at `now`.
+    fn motion(&self, now: f64) -> HandMotion<'_> {
+        HandMotion {
+            swing: self.swing.since.map(|t| now - t).filter(|t| *t >= 0.0),
+            how: self.swing.how.as_ref(),
+            shown: (now - self.since).max(0.0),
+            step: self.step,
+            sway: self.sway,
+        }
+    }
+
+    /// The rig in front of the eyes as it is posed at `now`.
+    pub fn posed(&self, rig: std::sync::Arc<voxel_anim::Rig>, eye: DVec3, basis: (DVec3, DVec3, DVec3), now: f64) -> Option<HandRig> {
+        let hand = self.shown.as_ref()?;
+        Some(HandRig::new(rig, &hand.held(), self.motion(now), eye, basis, now))
+    }
+
+    /// Where effects on the hand are at `now`, for this camera. `size`
+    /// tells a prefab's box, metres.
+    pub fn spots(
+        &self,
+        rig: Option<&std::sync::Arc<voxel_anim::Rig>>,
+        eye: DVec3,
+        basis: (DVec3, DVec3, DVec3),
+        now: f64,
+        size: impl FnMut(&str) -> Option<DVec3>,
+    ) -> Vec<PartSpot> {
+        let Some(hand) = &self.shown else { return Vec::new() };
+        if hand.rig.is_some() {
+            let rig = rig.and_then(|r| self.posed(r.clone(), eye, basis, now));
+            return rig.map_or_else(Vec::new, |r| r.spots(size));
+        }
+        shared::place(&hand.held(), self.motion(now), size).map_or_else(Vec::new, |p| shared::spots(&p, hand.model.as_deref(), eye, basis))
     }
 
     /// The arm or the held thing, for a camera at `eye` with this basis.
@@ -89,14 +124,7 @@ impl HandState {
         mut model: impl FnMut(Option<&str>) -> Option<HandModel>,
     ) -> Vec<ObjectInstance> {
         let Some(hand) = &self.shown else { return Vec::new() };
-        let held = held(hand);
-        let motion = HandMotion {
-            swing: self.swing.map(|t| now - t),
-            shown: now - self.since,
-            step: self.step,
-            sway: self.sway,
-        };
-        let Some(p) = shared::place(&held, motion, |n| model(Some(n)).map(|m| m.2)) else {
+        let Some(p) = shared::place(&hand.held(), self.motion(now), |n| model(Some(n)).map(|m| m.2)) else {
             return Vec::new();
         };
         let Some((id, voxel, bounds)) = model(p.name) else {
@@ -109,18 +137,8 @@ impl HandState {
             rotation,
             voxel_size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
         }]
-    }
-}
-
-/// The script's hand as the shared placing rules take it.
-fn held(h: &Hand) -> Held<'_> {
-    Held {
-        model: h.model.as_deref(),
-        arm: h.arm.as_deref(),
-        scale: h.scale,
-        offset: h.offset,
-        turn: h.turn,
     }
 }
 
@@ -265,7 +283,7 @@ mod tests {
     fn games_size_and_place_each_held_thing() {
         let mut h = HandState::default();
         h.update(&hold(Some("dirt")), false, 0.0, 1.0);
-        let plain = draw(&h, 3.0)[0];
+        let plain = draw(&h, 3.0)[0].clone();
         let mut v = hold(Some("dirt"));
         if let Some(hand) = &mut v.hand {
             hand.scale = Some(2.0);
@@ -273,7 +291,7 @@ mod tests {
             hand.turn = Some([90.0, 0.0, 0.0]);
         }
         h.update(&v, false, 0.0, 4.0);
-        let o = draw(&h, 6.0)[0];
+        let o = draw(&h, 6.0)[0].clone();
         assert!((o.voxel_size / plain.voxel_size - 2.0).abs() < 1e-9);
         // 0.2 m up, shrunk like the rest.
         assert!(

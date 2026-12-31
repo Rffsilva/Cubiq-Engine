@@ -47,6 +47,7 @@ end)
             ticks: 5,
             inputs: vec![],
             until: None,
+            clock: None,
         },
         &cancel,
     )
@@ -63,6 +64,7 @@ end)
                 ticks: 3,
                 inputs: vec![typing.clone()],
                 until: None,
+                clock: None,
             },
             &cancel,
         )
@@ -84,6 +86,7 @@ end)
                 ticks: 1,
                 inputs: vec![typing],
                 until: None,
+                clock: None,
             },
             &cancel,
         )

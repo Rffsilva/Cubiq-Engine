@@ -151,7 +151,15 @@ impl<P: Point> Track<P> {
                 if into.length() < 1e-9 || out.length() < 1e-9 {
                     return DVec3::ZERO;
                 }
-                (into * h1 + out * h0) / (h0 + h1)
+                let v = (into * h1 + out * h0) / (h0 + h1);
+                // A speed taken over a short step says little about a much
+                // longer one beside it: left as it is, a hair between two
+                // keys would throw the curve far out in the long one.
+                let (short, long) = if h0 < h1 { (into * h0, out * h1) } else { (out * h1, into * h0) };
+                let (few, many) = (h0.min(h1), h0.max(h1));
+                let most = 3.0 * long.length() + 3.0 * short.length() * (3.0 * few / many).min(1.0);
+                let far = v.length() * many;
+                if far > most { v * (most / far) } else { v }
             }
             (Some(a), None) => v(a, k),
             (None, Some(b)) => v(k, b),

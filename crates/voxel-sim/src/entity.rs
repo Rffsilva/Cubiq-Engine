@@ -109,6 +109,10 @@ pub struct Anim {
     /// speed the script gave and the time scale `speed` was made with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slowed: Option<[f64; 2]>,
+    /// The clip over part of the body that this one replaced while it still
+    /// showed: it stays under this one until this one is all there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Box<Anim>>,
 }
 
 impl Anim {
@@ -243,6 +247,10 @@ pub struct Entity {
     /// seen by everyone (`game.attach`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attached: Vec<Attachment>,
+    /// Colours it is drawn in instead of its model's own, by the names the
+    /// model gives them: "skin" = "#8d5a3b" (`game.set_model` `colors`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colours: Colours,
     /// What it sits on (server only; it moves with that).
     #[serde(skip)]
     #[schemars(skip)]
@@ -310,7 +318,13 @@ pub struct Attachment {
     /// Size on top of the figure's (1: the model's own size).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
+    /// Colours it is drawn in instead of its model's own, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colours: Colours,
 }
+
+/// Colours by the names a model gives them, as "#rrggbb".
+pub type Colours = BTreeMap<String, String>;
 
 /// The name an entity without a rig attaches to.
 pub const BODY_PART: &str = "body";
@@ -366,6 +380,7 @@ impl Entity {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            colours: Default::default(),
             seat: None,
             limp: None,
         }
@@ -402,6 +417,7 @@ impl Entity {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            colours: Default::default(),
             seat: None,
             limp: None,
         }
@@ -412,7 +428,13 @@ impl Entity {
     }
 
     /// Puts a script's clip on, or takes it off.
-    pub fn set_anim(&mut self, anim: Option<Anim>, tick: u64) {
+    pub fn set_anim(&mut self, mut anim: Option<Anim>, tick: u64) {
+        let shows = |a: &Anim| a.over.is_some() && a.end.is_none_or(|e| a.time(tick) < e);
+        if let Some(new) = anim.as_mut().filter(|a| a.over.is_some())
+            && let Some(old) = self.anim.take().filter(shows)
+        {
+            new.before = Some(Box::new(Anim { before: None, ..old }));
+        }
         self.anim = anim;
         if let Some(a) = &mut self.acting {
             a.clip_ended(tick);

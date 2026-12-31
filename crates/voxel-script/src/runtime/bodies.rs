@@ -292,8 +292,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 #[serde(default)]
                 yaw: f64,
                 drive: Option<bool>,
-                #[serde(default)]
-                toward: bool,
+                toward: Option<bool>,
                 eye: Option<f64>,
             }
             let how: How = how
@@ -313,6 +312,12 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 .get(&on)
                 .and_then(|e| e.body.as_ref())
                 .is_some_and(|b| b.vehicle.is_some());
+            // A creature that walks, with no body: its rider walks it.
+            let creature = a
+                .sim
+                .entities
+                .get(&on)
+                .is_some_and(|e| e.body.is_none() && e.character.is_some() && e.player.is_none());
             let at = how.at.unwrap_or_else(|| a.seat_of(on));
             if !at.iter().chain([&how.yaw]).all(|c| c.is_finite() && c.abs() < 1e4) {
                 return Err(rt_err(format!("{W}: at must be metres from the foot of the vehicle, yaw degrees")));
@@ -321,8 +326,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 on,
                 at: DVec3::from_array(at),
                 yaw: how.yaw,
-                drives: how.drive.unwrap_or(vehicle && free),
-                toward: how.toward,
+                drives: how.drive.unwrap_or((vehicle || creature) && free),
+                // A creature goes the way its rider's keys point.
+                toward: how.toward.unwrap_or(creature),
                 eye: how.eye.unwrap_or(SEATED_EYE).clamp(0.0, 20.0),
             };
             a.sim.sit(EntityId(id), seat).map_err(|e| rt_err(format!("{W}: {e}")))

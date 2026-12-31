@@ -76,6 +76,10 @@ pub struct ClientSlot {
     pub ui: UiState,
     /// The screen or its values changed since the last state.
     ui_dirty: bool,
+    /// Pictures scripts paint for this player (`game.canvas`).
+    pub canvases: std::collections::BTreeMap<String, crate::canvas::Canvas>,
+    /// Canvases removed since the last state.
+    pub canvases_gone: Vec<String>,
     /// What the game remembers about this player between sessions.
     /// Change it through [`CoreAccess`] so it is saved and sent.
     pub data: PlayerData,
@@ -406,6 +410,16 @@ pub struct ProfileLine {
     pub share: f64,
 }
 
+/// Real time as scripts see it: the computer's clock read once a tick, or
+/// a time a play test set, which runs on with the ticks.
+#[derive(Clone, Copy, Debug, Default)]
+struct Clock {
+    /// UTC seconds, and the beat it was set at.
+    set: Option<(f64, u64)>,
+    /// This tick's.
+    now: f64,
+}
+
 /// What rules may touch: the simulation, the world session, the players.
 pub struct CoreAccess<'a> {
     pub sim: &'a mut Sim,
@@ -446,6 +460,10 @@ pub struct CoreAccess<'a> {
     pub listing: &'a mut Listing,
     /// See [`ServerCore::game_id`].
     pub game_id: &'a str,
+    /// See [`ServerCore::world_values`].
+    pub world_values: &'a mut players::WorldValues,
+    /// Real time this tick, UTC seconds (see [`ServerCore::now_utc`]).
+    pub now: f64,
 }
 
 impl CoreAccess<'_> {
@@ -510,11 +528,19 @@ impl Busy {
 pub struct Limits {
     /// Saved values per player.
     pub saved_values: usize,
+    /// Bytes of saved values per player.
+    pub saved_bytes: usize,
+    /// The world's saved values (`game.set_world_data`), and their bytes.
+    pub world_values: usize,
+    pub world_bytes: usize,
     /// Players in the game at once (up to
     /// [`crate::MAX_PLAYERS_CEILING`]); lowering it sends nobody away.
     pub players: usize,
     /// Screen values per player (`game.ui_set`).
     pub screen_values: usize,
+    /// Marks everybody sees, and each player's own (`game.label`...).
+    pub marks: usize,
+    pub player_marks: usize,
 }
 
 /// Most screen values a game may let a player have.
@@ -524,8 +550,13 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             saved_values: players::MAX_KEYS,
+            saved_bytes: players::MAX_BYTES,
+            world_values: players::WORLD_MAX_KEYS,
+            world_bytes: players::WORLD_MAX_BYTES,
             players: MAX_PLAYERS,
             screen_values: voxel_ui::MAX_VALUES,
+            marks: crate::marks::MAX_MARKS,
+            player_marks: crate::marks::MAX_MARKS,
         }
     }
 }
@@ -843,6 +874,8 @@ pub struct ServerCore {
     /// Ticks run, paused ones too (the game's tick stands still while
     /// paused): presses are counted and states sent by it.
     beats: u64,
+    /// Real time as scripts see it (`game.now`).
+    clock: Clock,
     /// Players may dig and build with their clicks. Games with weapons
     /// usually turn it off (scripts: `game.set_digging(false)`).
     pub digging: bool,
@@ -874,6 +907,8 @@ pub struct ServerCore {
     /// Which game this is (the project's name): lists of games on the
     /// network show only the same game.
     pub game_id: String,
+    /// What scripts keep for the world itself (`game.world_data`).
+    pub world_values: players::WorldValues,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -979,6 +1014,10 @@ impl ServerCore {
             None
         };
         let game_id = session.project_info().map(|p| p.name).unwrap_or_default();
+        let (world_values, problem) = players::WorldValues::load(dir);
+        if let Some(p) = problem {
+            log.push(LogLine::Error(p));
+        }
         let level = session.entity_list().map_err(|e| e.to_string())?;
         let spawn = DVec3::from_array(session.world_info("").map_err(|e| e.to_string())?.spawn_point);
         let (tx, events) = crossbeam_channel::unbounded();
@@ -1003,6 +1042,7 @@ impl ServerCore {
             tick_ms: 0.0,
             away: None,
             beats: 0,
+            clock: Clock::default(),
             digging: true,
             light: Light::default(),
             marks: Default::default(),
@@ -1012,6 +1052,7 @@ impl ServerCore {
             paused: false,
             host: None,
             listing: Listing::default(),
+            world_values,
             game_id,
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
@@ -1160,6 +1201,7 @@ impl ServerCore {
                 locked: !i.key.is_empty(),
                 version: VERSION,
                 port: i.port,
+                id: 0,
             }
         });
         if let Some(h) = self.host.as_mut() {
@@ -1234,6 +1276,7 @@ impl ServerCore {
         self.admit(version, name, key_ok)?;
         let (mut data, problem) = players::load(&self.dir, name);
         data.max_values = self.limits.saved_values;
+        data.max_bytes = self.limits.saved_bytes;
         // Tests and replays say how long the player was away, so they play
         // the same every time (`play_start` `away`).
         if let Some(a) = self.away {
@@ -1263,6 +1306,8 @@ impl ServerCore {
                 cutscene: None,
                 ui: UiState::default(),
                 ui_dirty: false,
+                canvases: Default::default(),
+                canvases_gone: Vec::new(),
                 data,
                 unsaved: false,
                 items_dirty: true,
@@ -1668,6 +1713,9 @@ impl ServerCore {
                 }
             }
         }
+        if let Err(e) = self.world_values.save(&self.dir) {
+            self.log.push(LogLine::Error(format!("saving the world's values: {e}")));
+        }
     }
 
     fn action(&mut self, entity: EntityId, name: &str, a: &Action) -> Result<(), String> {
@@ -1848,14 +1896,48 @@ impl ServerCore {
             host: &mut self.host,
             listing: &mut self.listing,
             game_id: &self.game_id,
+            world_values: &mut self.world_values,
+            now: if self.clock.now > 0.0 {
+                self.clock.now
+            } else {
+                players::unix_now_exact()
+            },
         };
         f(&mut acc)
     }
 
     /// One fixed step: world changes, simulation, rules, then each
     /// client's update.
+    /// Real time, UTC seconds, as scripts see it this tick (`game.now`).
+    pub fn now_utc(&self) -> f64 {
+        self.clock.now
+    }
+
+    /// From now on scripts see this time, UTC seconds, and it runs on with
+    /// the ticks (paused ones too), not with the computer's clock: play
+    /// tests and replays set it so they play the same every time.
+    pub fn set_clock(&mut self, utc: f64) {
+        self.clock.set = Some((utc, self.beats));
+        self.clock.now = utc;
+    }
+
+    /// Whether a time was set ([`Self::set_clock`]).
+    pub fn clock_is_set(&self) -> bool {
+        self.clock.set.is_some()
+    }
+
+    /// Back to the computer's clock.
+    pub fn real_clock(&mut self) {
+        self.clock.set = None;
+        self.clock.now = players::unix_now_exact();
+    }
+
     pub fn tick(&mut self) {
         self.beats += 1;
+        self.clock.now = match self.clock.set {
+            Some((utc, from)) => utc + (self.beats - from) as f64 * voxel_sim::DT,
+            None => players::unix_now_exact(),
+        };
         if self.beats % u64::from(voxel_sim::TICK_HZ) == 1 {
             self.announce();
         }
@@ -2203,6 +2285,19 @@ impl ServerCore {
                 quests = Some(log);
             }
         }
+        let mut canvases = Vec::new();
+        if let Some(slot) = self.clients.get_mut(&id) {
+            for name in std::mem::take(&mut slot.canvases_gone) {
+                canvases.push(crate::canvas::CanvasNews {
+                    name,
+                    gone: true,
+                    ..Default::default()
+                });
+            }
+            for (name, c) in slot.canvases.iter_mut().filter(|(_, c)| c.dirty()) {
+                canvases.push(c.news(name));
+            }
+        }
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -2240,6 +2335,7 @@ impl ServerCore {
             busy: (slot.busy_seen != self.busy.changes).then(|| self.busy.list.clone()),
             loops: (slot.loops_seen != self.loops.changes).then(|| self.loops.for_player(slot.entity)),
             time: (slot.time_seen != self.sim.slows.changes).then(|| self.sim.slows.list.clone()),
+            canvases,
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;

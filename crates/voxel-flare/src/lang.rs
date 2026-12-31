@@ -362,6 +362,8 @@ pub struct Line {
     pub on: String,
     /// Follows that place while it lives (None: one still thing does, many or flying things do not).
     pub follow: Option<bool>,
+    /// How much of the place's own movement it goes along with, 0 to 1.
+    pub along: f32,
     /// Forward, up, right of it.
     pub pos: [Num; 3],
     /// Where that place has got to when the stretch (or the life of one
@@ -684,6 +686,7 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         life: Num::new(0.4),
         on: String::new(),
         follow: None,
+        along: 1.0,
         pos: [Num::new(0.0); 3],
         pos_to: None,
         area: Num::new(0.0),
@@ -1435,7 +1438,11 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                 l.life = c.num(k, v, 0.01, 30.0)?;
             }
             "on" => l.on = v.into(),
-            "follow" => l.follow = Some(v != "no"),
+            "follow" => match v {
+                "no" => l.follow = Some(false),
+                _ if v.parse::<f32>().is_ok() => (l.follow, l.along) = (Some(true), c.real(k, v, 0.0, 1.0)?),
+                _ => l.follow = Some(true),
+            },
             "pos" => {
                 let p: Vec<&str> = v.split(',').collect();
                 if p.len() != 3 {

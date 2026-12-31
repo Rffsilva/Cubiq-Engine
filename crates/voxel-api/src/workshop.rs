@@ -529,6 +529,15 @@ impl Session {
         }
     }
 
+    /// The colours a prefab names, which an entity can draw in others
+    /// (none for `#<hash>` models, cubes and built-in ones).
+    pub fn prefab_colours(&self, name: &str) -> Vec<crate::models::PrefabColour> {
+        if name.starts_with(['#', '@']) || name.starts_with(CUBE) || name.contains(fracture::CUT) {
+            return Vec::new();
+        }
+        self.models.prefab(name).map(|p| p.colours).unwrap_or_default()
+    }
+
     /// A piece of a broken thing from its name (see [`fracture`]), and its
     /// voxel size.
     pub fn broken_piece(&self, name: &str) -> ApiResult<(Arc<fracture::Piece>, f64)> {

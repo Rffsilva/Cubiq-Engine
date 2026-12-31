@@ -237,6 +237,7 @@ impl Env {
             bots: bots.to_vec(),
             project_root: Some(project),
             away: None,
+            now: None,
         })
     }
 

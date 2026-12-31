@@ -35,6 +35,7 @@ fn a_bot_answers_a_conversation() {
             ..Default::default()
         }],
         until: None,
+        clock: None,
     };
     let r = play.step(&step(None), &cancel).unwrap();
     assert!(r.log.iter().all(|l| !l.starts_with("ERROR")), "{:?}", r.log);

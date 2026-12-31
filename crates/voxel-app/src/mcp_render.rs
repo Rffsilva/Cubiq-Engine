@@ -415,12 +415,16 @@ impl State {
                 continue;
             }
             self.object_models.insert(id);
+            if o.colours.is_some() {
+                r.objects.set_colour_names(id, crate::object_models::colour_names(&o.names));
+            }
             inst.push(ObjectInstance {
                 model: id,
                 position: o.position,
                 rotation: o.rotation,
                 voxel_size: o.voxel_size,
                 warp: o.warp,
+                colours: o.colours.clone(),
             });
         }
         let mut notes = Vec::new();

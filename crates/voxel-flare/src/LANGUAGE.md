@@ -130,9 +130,13 @@ it can still be noticed.
 - `pos=forward,up,right` from there: `pos=0,0.55h,0` is the belly.
 - `follow` / `follow=no`: goes along with that place or stays behind. A
   single still thing goes along, things that fly or come in numbers do not.
+  `follow=0.7` goes along but drags behind a swing (not behind a walk).
+  A `trail` or `slash` with `follow` draws the swing alone, without the walk.
 - `area=1.5` starts them anywhere in a ball that big, `within=shell` on
   its skin, `floor` on a level disc, `rim` on its edge, `body` all over the limbs,
-  `blade` along the sword, hand or foot it is on.
+  `blade` along the whole sword, hand or foot it is on, without gaps;
+  `from=0.25 reach=1` which share of it (0 the grip, 1 the tip). A `beam`
+  or `bolt` with it runs from one end to the other: a glowing sheath.
 - `behind=0.4`: further from the eye, so an aura stands behind the body; negative in front.
 - `top`: over everything, even walls.
 

@@ -150,6 +150,8 @@ struct NavCall {
     later: bool,
     /// Walk only if the way goes all the way.
     whole: bool,
+    /// Which named areas it heeds (`areas`, `ignore_areas`); None: all.
+    pick: Option<voxel_sim::sim::AreaPick>,
 }
 /// Entities a game may have in total.
 pub const MAX_ENTITIES: usize = 20_000;
@@ -262,6 +264,25 @@ struct Asks {
 /// rules while the live brain may still answer the old ones).
 static ASK_BASE: AtomicU64 = AtomicU64::new(1);
 
+/// Long work of a script (`game.work`): a coroutine paused where its
+/// share of a tick ran out, going on next tick.
+struct Work {
+    script: String,
+    thread: mlua::Thread,
+    /// Its share of each tick, nanoseconds.
+    share: u64,
+}
+
+/// The work running now and when its share is up (nanoseconds since the
+/// rules' epoch): the interrupt pauses it then.
+type Running = Arc<std::sync::Mutex<Option<(mlua::Thread, u64)>>>;
+
+/// Longest a work may go on past the tick's script time where it cannot
+/// be paused (inside a `table.sort` comparison, say) before it is cut off.
+const WORK_GRACE_NS: u64 = 50_000_000;
+/// A work's share of each tick unless it says otherwise, milliseconds.
+const WORK_MS: f64 = 5.0;
+
 struct Instance {
     script: String,
     me: Table,
@@ -274,6 +295,8 @@ struct Rt {
     handlers: Vec<(String, String, Function)>,
     timers: BTreeMap<u64, Timer>,
     next_timer: u64,
+    /// Long work (`game.work`), by id: it runs a share of each tick.
+    works: BTreeMap<u64, Work>,
     modules: HashMap<String, Module>,
     /// Each script's globals.
     envs: HashMap<String, Table>,
@@ -350,6 +373,8 @@ pub struct ScriptRules {
     /// itself, so it is known even when a `pcall` caught the error.
     /// Some: the time ran out in the running call.
     timeout_at: Arc<std::sync::Mutex<Option<String>>>,
+    /// See [`Running`].
+    running: Running,
     /// Script time allowed per tick, nanoseconds ([`TICK_BUDGET_MS`]).
     budget: u64,
     /// The game has quest files (looked up once).
@@ -361,6 +386,63 @@ pub struct ScriptRules {
 pub(crate) fn chunk_name(script: &str) -> String {
     format!("scripts/{script}.luau")
 }
+
+/// A value a script saves (`game.set_data`, `game.set_world_data`): nil
+/// (removes it), a number, true/false, text or a table of those.
+fn saved_value(lua: &Lua, what: &str, value: Value) -> mlua::Result<Option<serde_json::Value>> {
+    let bad = || rt_err(format!("{what}: values are numbers, text, true/false, tables of those, or nil"));
+    match value {
+        Value::Nil => Ok(None),
+        Value::Boolean(b) => Ok(Some(serde_json::Value::Bool(b))),
+        Value::Integer(n) => Ok(Some(serde_json::json!(n))),
+        Value::Number(n) if n.is_finite() => Ok(Some(serde_json::json!(n))),
+        Value::String(s) => Ok(Some(serde_json::Value::String(s.to_str()?.to_string()))),
+        Value::Table(_) => lua.from_value::<serde_json::Value>(value).map(Some).map_err(|e| {
+            rt_err(format!(
+                "{what}: a table to save holds only numbers, text, true/false and tables ({e})"
+            ))
+        }),
+        _ => Err(bad()),
+    }
+}
+
+/// What a game says about itself (`game.info`): what `cubiq package` was
+/// given, from the stamp it leaves in the package; from source, what
+/// `package.toml` says.
+#[derive(Debug, Default)]
+struct GameInfo {
+    name: Option<String>,
+    id: Option<String>,
+    version: Option<String>,
+    packaged: bool,
+}
+
+impl GameInfo {
+    fn of(root: Option<&std::path::Path>) -> Self {
+        let read = |f: &str| -> Option<GameInfo> {
+            let text = std::fs::read_to_string(root?.join(f)).ok()?;
+            let v: toml::Table = toml::from_str(&text).ok()?;
+            let get = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
+            Some(GameInfo {
+                name: get("name"),
+                id: get("id"),
+                version: get("version"),
+                packaged: false,
+            })
+        };
+        let mut i = match read(".voxel-package.toml") {
+            Some(i) => GameInfo { packaged: true, ..i },
+            None => read("package.toml").unwrap_or_default(),
+        };
+        if i.name.is_none() {
+            i.name = root.and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+        }
+        i
+    }
+}
+
+/// Most places one `game.grounds` call answers.
+const MAX_GROUNDS: usize = 65_536;
 
 fn rt_err(s: impl Into<String>) -> mlua::Error {
     mlua::Error::runtime(s.into())
@@ -507,10 +589,28 @@ impl ScriptRules {
         clock.stop();
         let epoch = Instant::now();
         let timeout_at = Arc::new(std::sync::Mutex::new(None));
+        let running: Running = Default::default();
         {
-            let (clock, at) = (clock.clone(), timeout_at.clone());
+            let (clock, at, running) = (clock.clone(), timeout_at.clone(), running.clone());
             lua.set_interrupt(move |lua| {
-                if clock.is_up(epoch.elapsed().as_nanos() as u64, thread_cpu_ns) {
+                let now = epoch.elapsed().as_nanos() as u64;
+                let up = clock.is_up(now, thread_cpu_ns);
+                // Long work pauses when its share, or the tick's script
+                // time, is used up, and goes on next tick. Where it cannot
+                // pause, the tick's time is up and it goes on too long,
+                // it is cut off as any call.
+                if let Ok(w) = running.lock()
+                    && let Some((thread, until)) = w.as_ref()
+                    && (now >= *until || up)
+                    && !(up && now > until + WORK_GRACE_NS)
+                    && lua.current_thread() == *thread
+                    // Never inside the engine's own `game.*` wrappers: one
+                    // may hold this tick's binding, which is gone next tick.
+                    && lua.inspect_stack(0, |d| d.source().short_src.is_none_or(|s| s != "engine")).unwrap_or(true)
+                {
+                    return Ok(VmState::Yield);
+                }
+                if up {
                     // Where it was, before any pcall swallows it.
                     let mut here = None;
                     for level in 0..64 {
@@ -567,6 +667,7 @@ impl ScriptRules {
             clock,
             epoch,
             timeout_at,
+            running,
             budget: TICK_BUDGET_MS * 1_000_000,
             has_quests: Default::default(),
             tracer: Tracer::new(&lua)?,
@@ -1519,7 +1620,54 @@ impl ScriptRules {
             self.call(ac, &s, &f, (), "a timer (game.after/game.every)");
             self.settle(ac);
         }
+        self.run_works(ac);
         self.sync_instances(ac);
+    }
+
+    /// Each long work (`game.work`) goes on for its share of this tick, as
+    /// far as the tick's script time allows, in the order they began.
+    fn run_works(&self, ac: &RefCell<&mut CoreAccess<'_>>) {
+        let ids: Vec<u64> = self.rt.borrow().works.keys().copied().collect();
+        for id in ids {
+            let left = self.clock.left(self.now_ns());
+            // Leave a little of the tick for what comes after.
+            if left < 2_000_000 {
+                break;
+            }
+            let (script, thread, share) = {
+                let rt = self.rt.borrow();
+                let Some(w) = rt.works.get(&id) else { continue };
+                (w.script.clone(), w.thread.clone(), w.share)
+            };
+            if self.rt.borrow().stopped.contains_key(&script) {
+                continue;
+            }
+            self.rt.borrow_mut().current = script.clone();
+            let t0 = self.epoch.elapsed().as_nanos() as u64;
+            *self.running.lock().unwrap() = Some((thread.clone(), t0 + share.min(left - 1_000_000)));
+            let r = thread.resume::<()>(());
+            *self.running.lock().unwrap() = None;
+            {
+                let ns = self.epoch.elapsed().as_nanos() as u64 - t0;
+                let mut rt = self.rt.borrow_mut();
+                let e = rt.profile.entry((script.clone(), "game.work".into())).or_default();
+                e.0 += 1;
+                e.1 += ns;
+                e.2 = e.2.max(ns);
+            }
+            let finished = !matches!(thread.status(), mlua::thread::ThreadStatus::Resumable);
+            if finished {
+                self.rt.borrow_mut().works.remove(&id);
+            }
+            if let Err(e) = r {
+                self.rt.borrow_mut().works.remove(&id);
+                self.failed(ac, &script, &e);
+            }
+            if self.timeout_at.lock().unwrap().is_some() {
+                self.overran(ac, &script, &[], Some("game.work"));
+            }
+            self.settle(ac);
+        }
     }
 }
 
@@ -1673,6 +1821,47 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "cancel",
         scope.create_function(move |_, id: u64| Ok(rt.borrow_mut().timers.remove(&id).is_some()))?,
+    )?;
+    set(
+        "work",
+        scope.create_function(move |lua, (f, opts): (Function, Option<Table>)| {
+            const W: &str = "game.work";
+            let mut ms = WORK_MS;
+            for pair in opts.iter().flat_map(|o| o.pairs::<String, Value>()) {
+                let (k, v) = pair?;
+                match (k.as_str(), v) {
+                    ("ms", Value::Integer(n)) => ms = n as f64,
+                    ("ms", Value::Number(n)) => ms = n,
+                    ("ms", _) => return Err(rt_err(format!("{W}: ms must be a number"))),
+                    _ => return Err(rt_err(format!("{W}: unknown setting '{k}'; the setting is ms"))),
+                }
+            }
+            if !(ms.is_finite() && (0.1..=TICK_BUDGET_MS as f64).contains(&ms)) {
+                return Err(rt_err(format!("{W}: ms must be 0.1 to {TICK_BUDGET_MS}")));
+            }
+            let thread = lua.create_thread(f)?;
+            let mut rt = rt.borrow_mut();
+            rt.next_timer += 1;
+            let id = rt.next_timer;
+            let script = rt.current.clone();
+            rt.works.insert(
+                id,
+                Work {
+                    script,
+                    thread,
+                    share: (ms * 1e6) as u64,
+                },
+            );
+            Ok(id)
+        })?,
+    )?;
+    set(
+        "working",
+        scope.create_function(move |_, id: u64| Ok(rt.borrow().works.contains_key(&id)))?,
+    )?;
+    set(
+        "stop_work",
+        scope.create_function(move |_, id: u64| Ok(rt.borrow_mut().works.remove(&id).is_some()))?,
     )?;
     set("time", scope.create_function(move |_, ()| Ok(ac.borrow().sim.tick as f64 * DT))?)?;
     set("tick", scope.create_function(move |_, ()| Ok(ac.borrow().sim.tick))?)?;
@@ -1858,6 +2047,41 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "away",
         scope.create_function(move |_, player: u32| Ok(ac.borrow().player_data(EntityId(player)).and_then(|d| d.away)))?,
     )?;
+    set("now", scope.create_function(move |_, ()| Ok(ac.borrow().now))?)?;
+    set(
+        "date",
+        scope.create_function(move |lua, t: Value| {
+            use voxel_net::calendar;
+            let t = match t {
+                Value::Nil => Some(ac.borrow().now),
+                Value::Integer(i) => Some(i as f64),
+                Value::Number(n) => Some(n),
+                Value::String(s) => calendar::parse(&s.to_string_lossy()),
+                _ => None,
+            };
+            let Some(t) = t.filter(|t| t.is_finite() && t.abs() < 1e13) else {
+                return Err(rt_err(
+                    "game.date: seconds since 1970 (UTC), as game.now gives, or text like \"2026-12-27T23:59:00Z\"",
+                ));
+            };
+            let d = calendar::Date::of(t);
+            let out = lua.create_table()?;
+            out.set("year", d.year)?;
+            out.set("month", d.month)?;
+            out.set("day", d.day)?;
+            out.set("hour", d.hour)?;
+            out.set("minute", d.minute)?;
+            out.set("second", d.second)?;
+            out.set("weekday", d.weekday)?;
+            out.set("yearday", d.yearday)?;
+            out.set("week", d.week)?;
+            out.set("week_year", d.week_year)?;
+            out.set("week_start", d.week_start)?;
+            out.set("day_start", d.day_start)?;
+            out.set("time", t)?;
+            Ok(out)
+        })?,
+    )?;
     set(
         "data",
         scope.create_function(move |lua, (player, key): (u32, String)| {
@@ -1870,18 +2094,42 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "set_data",
-        scope.create_function(move |_, (player, key, value): (u32, String, Value)| {
-            let v = match value {
-                Value::Nil => None,
-                Value::Boolean(b) => Some(serde_json::Value::Bool(b)),
-                Value::Integer(n) => Some(serde_json::json!(n)),
-                Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
-                Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
-                _ => return Err(rt_err("game.set_data: values are numbers, text, true/false or nil")),
-            };
+        scope.create_function(move |lua, (player, key, value): (u32, String, Value)| {
+            let v = saved_value(lua, "game.set_data", value)?;
             ac.borrow_mut()
                 .data_set(EntityId(player), &key, v)
                 .map_err(|e| rt_err(format!("game.set_data: {e}")))
+        })?,
+    )?;
+    set(
+        "world_data",
+        scope.create_function(move |lua, key: String| match ac.borrow().world_values.data.get(&key) {
+            Some(v) => lua.to_value(v),
+            None => Ok(Value::Nil),
+        })?,
+    )?;
+    set(
+        "set_world_data",
+        scope.create_function(move |lua, (key, value): (String, Value)| {
+            let v = saved_value(lua, "game.set_world_data", value)?;
+            ac.borrow_mut()
+                .world_values
+                .set(&key, v)
+                .map(|_| ())
+                .map_err(|e| rt_err(format!("game.set_world_data: {e}")))
+        })?,
+    )?;
+    set(
+        "world_data_keys",
+        scope.create_function(move |_, prefix: Option<String>| {
+            let a = ac.borrow();
+            let p = prefix.unwrap_or_default();
+            Ok(a.world_values
+                .data
+                .keys()
+                .filter(|k| k.starts_with(&p))
+                .cloned()
+                .collect::<Vec<_>>())
         })?,
     )?;
     let item_count = |f: &str, n: Option<f64>| -> mlua::Result<u32> {
@@ -1987,6 +2235,23 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 });
             }
             Ok(())
+        })?,
+    )?;
+    set(
+        "info",
+        scope.create_function(move |lua, ()| {
+            let root = match &this.project_root {
+                Some(r) => Some(r.clone()),
+                None => ac.borrow().session.project_root().ok(),
+            };
+            let i = GameInfo::of(root.as_deref());
+            let out = lua.create_table()?;
+            out.set("name", i.name)?;
+            out.set("id", i.id)?;
+            out.set("version", i.version)?;
+            out.set("engine", voxel_api::session::ENGINE_VERSION)?;
+            out.set("packaged", i.packaged)?;
+            Ok(out)
         })?,
     )?;
     set(
@@ -2377,6 +2642,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 hidden_until: None,
                 untouchable: false,
                 attached: Vec::new(),
+                colours: Default::default(),
                 seat: None,
                 limp: None,
             });
@@ -2456,6 +2722,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (id, pos, yaw): (u32, Value, Option<f64>)| {
             let p = vec3(&pos, "game.move: pos")?;
             let mut a = ac.borrow_mut();
+            // One that sits gets up there.
+            if a.sim.entities.get(&EntityId(id)).is_some_and(|e| e.seat.is_some()) {
+                a.stand(EntityId(id), Some(p));
+            }
             if a.sim.move_limp(EntityId(id), p) {
                 return Ok(());
             }
@@ -2649,6 +2919,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     at: (how.from > 0.0).then_some(how.from),
                     since: None,
                     slowed: None,
+                    before: None,
                 };
                 if how.once || how.speed != 1.0 {
                     new.set_speed(how.speed, tick);
@@ -2756,9 +3027,50 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (x, z): (f64, f64)| {
             let a = ac.borrow();
             let mut r = Err(voxel_api::ApiError::internal("not run"));
-            untimed(&mut || r = a.session.ground_height(&[[x, z]], &Cancel::new(None)));
+            untimed(&mut || r = a.session.ground_samples(&[[x, z]], &Cancel::new(None)));
             let s = r.map_err(|e| rt_err(format!("game.ground: {}", e.message)))?;
             Ok(s.first().and_then(|s| s.height))
+        })?,
+    )?;
+    set(
+        "grounds",
+        scope.create_function(move |lua, (min, max, step): (Value, Value, Option<f64>)| {
+            let lo = vec3(&min, "game.grounds: min")?;
+            let hi = vec3(&max, "game.grounds: max")?;
+            let step = step.unwrap_or(1.0);
+            if !(step.is_finite() && step >= 0.05) {
+                return Err(rt_err("game.grounds: step is metres between places, 0.05 or more"));
+            }
+            let (x0, z0) = (lo.x.min(hi.x), lo.z.min(hi.z));
+            let nx = ((lo.x.max(hi.x) - x0) / step + 1e-9).floor() as usize + 1;
+            let nz = ((lo.z.max(hi.z) - z0) / step + 1e-9).floor() as usize + 1;
+            if nx.saturating_mul(nz) > MAX_GROUNDS {
+                return Err(rt_err(format!(
+                    "game.grounds: {nx} x {nz} places is over {MAX_GROUNDS}; ask for a smaller box or a longer step"
+                )));
+            }
+            let points: Vec<[f64; 2]> = (0..nz)
+                .flat_map(|j| (0..nx).map(move |i| [x0 + i as f64 * step, z0 + j as f64 * step]))
+                .collect();
+            let a = ac.borrow();
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.ground_samples(&points, &Cancel::new(None)));
+            let found = r.map_err(|e| rt_err(format!("game.grounds: {}", e.message)))?;
+            let heights = lua.create_table_with_capacity(found.len(), 0)?;
+            for (i, g) in found.iter().enumerate() {
+                match g.height {
+                    Some(h) => heights.raw_set(i + 1, h)?,
+                    None => heights.raw_set(i + 1, false)?,
+                }
+            }
+            let out = lua.create_table()?;
+            out.set("x", x0)?;
+            out.set("z", z0)?;
+            out.set("step", step)?;
+            out.set("w", nx)?;
+            out.set("h", nz)?;
+            out.set("heights", heights)?;
+            Ok(out)
         })?,
     )?;
     set(
@@ -3328,11 +3640,16 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 let (k, v) = pair.map_err(|_| rt_err(format!("{W}: give numbers, like {{saved_values = 8000}}")))?;
                 let (field, max) = match k.as_str() {
                     "saved_values" => (&mut l.saved_values, voxel_net::players::MAX_KEYS_CEILING),
+                    "saved_bytes" => (&mut l.saved_bytes, voxel_net::players::MAX_BYTES_CEILING),
+                    "world_values" => (&mut l.world_values, voxel_net::players::WORLD_MAX_KEYS_CEILING),
+                    "world_bytes" => (&mut l.world_bytes, voxel_net::players::MAX_BYTES_CEILING),
                     "screen_values" => (&mut l.screen_values, voxel_net::core::MAX_SCREEN_VALUES_CEILING),
                     "players" => (&mut l.players, voxel_net::MAX_PLAYERS_CEILING),
+                    "marks" => (&mut l.marks, voxel_net::marks::MAX_MARKS_CEILING),
+                    "player_marks" => (&mut l.player_marks, voxel_net::marks::MAX_MARKS_CEILING),
                     _ => {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are players, saved_values and screen_values"
+                            "{W}: unknown setting '{k}'; settings are players, saved_values, saved_bytes, world_values, world_bytes, screen_values, marks and player_marks"
                         )));
                     }
                 };
@@ -3341,10 +3658,21 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 }
                 *field = v as usize;
             }
+            // More values and no word on bytes: the bytes grow with them, as
+            // each value had room for 300 letters before bytes were counted.
+            if t.contains_key("saved_values")? && !t.contains_key("saved_bytes")? {
+                let room = l.saved_values.saturating_mul(voxel_net::players::BYTES_PER_VALUE);
+                l.saved_bytes = l.saved_bytes.max(room.min(voxel_net::players::MAX_BYTES_CEILING));
+            }
             *a.limits = l;
             for c in a.clients.values_mut() {
                 c.data.max_values = l.saved_values;
+                c.data.max_bytes = l.saved_bytes;
             }
+            a.world_values.max_values = l.world_values;
+            a.world_values.max_bytes = l.world_bytes;
+            a.marks.max_shared = l.marks;
+            a.marks.max_own = l.player_marks;
             Ok(())
         })?,
     )?;
@@ -3355,7 +3683,12 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let t = lua.create_table()?;
             t.raw_set("players", l.players)?;
             t.raw_set("saved_values", l.saved_values)?;
+            t.raw_set("saved_bytes", l.saved_bytes)?;
+            t.raw_set("world_values", l.world_values)?;
+            t.raw_set("world_bytes", l.world_bytes)?;
             t.raw_set("screen_values", l.screen_values)?;
+            t.raw_set("marks", l.marks)?;
+            t.raw_set("player_marks", l.player_marks)?;
             Ok(t)
         })?,
     )?;
@@ -3405,6 +3738,18 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             c.run = o.get::<Option<bool>>("run")?.unwrap_or(false);
             c.later = o.get::<Option<bool>>("later")?.unwrap_or(false);
             c.whole = o.get::<Option<bool>>("whole")?.unwrap_or(false);
+            let only = o
+                .get::<Option<Vec<String>>>("areas")
+                .map_err(|_| rt_err("areas: a list of area names or tags"))?;
+            let ignore = o
+                .get::<Option<Vec<String>>>("ignore_areas")
+                .map_err(|_| rt_err("ignore_areas: a list of area names or tags"))?;
+            if only.is_some() || ignore.is_some() {
+                c.pick = Some(voxel_sim::sim::AreaPick {
+                    only,
+                    ignore: ignore.unwrap_or_default(),
+                });
+            }
         }
         Ok(c)
     };
@@ -3442,8 +3787,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 c.p = c.p.with_body(&a.sim.params_of(EntityId(id)));
             }
             let mut acc = ac.borrow_mut();
+            let areas = acc.sim.areas_for(&c.pick.clone().unwrap_or_default());
             let mut r = Err(voxel_sim::nav::NavError::NoStart);
-            untimed(&mut || r = voxel_sim::nav::find_path(&mut *acc.world, &c.p, a, b));
+            untimed(&mut || r = voxel_sim::nav::find_path_in(&mut *acc.world, &c.p, &areas, a, b));
             match r {
                 Ok(path) => Ok(Value::Table(path_table(lua, &path)?)),
                 Err(_) => Ok(Value::Nil),
@@ -3461,6 +3807,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let mut guard = ac.borrow_mut();
             let acc = &mut **guard;
             let keep = std::mem::replace(&mut acc.sim.nav, c.p);
+            match c.pick.clone() {
+                Some(p) => drop(acc.sim.area_picks.insert(EntityId(id), p)),
+                None => drop(acc.sim.area_picks.remove(&EntityId(id))),
+            }
             let r = if c.later {
                 acc.sim
                     .walk_to_later(&mut *acc.world, EntityId(id), b, c.run, None, c.whole)
@@ -3489,6 +3839,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let acc = &mut **guard;
             let d = distance.filter(|d| d.is_finite()).unwrap_or(2.0);
             let keep = std::mem::replace(&mut acc.sim.nav, c.p);
+            match c.pick.clone() {
+                Some(p) => drop(acc.sim.area_picks.insert(EntityId(id), p)),
+                None => drop(acc.sim.area_picks.remove(&EntityId(id))),
+            }
             let r = if c.later {
                 acc.sim.follow_later(&mut *acc.world, EntityId(id), EntityId(target), d, c.run)
             } else {
@@ -3507,6 +3861,175 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Err(e) if e.starts_with("there is nowhere") => Ok(false),
                 Err(e) => Err(rt_err(format!("game.follow: {e}"))),
             }
+        })?,
+    )?;
+    set(
+        "canvas",
+        scope.create_function(move |_, (player, name, opts): (u32, String, Value)| {
+            const W: &str = "game.canvas";
+            use voxel_net::canvas::{self, Canvas};
+            let mut a = ac.borrow_mut();
+            let slot = a
+                .clients
+                .values_mut()
+                .find(|c| c.entity.0 == player)
+                .ok_or_else(|| rt_err(format!("{W}: {player} is not a player in the game")))?;
+            let t = match opts {
+                Value::Nil => {
+                    let had = slot.canvases.remove(&name).is_some();
+                    if had {
+                        slot.canvases_gone.push(name);
+                    }
+                    return Ok(had);
+                }
+                Value::Table(t) => t,
+                _ => {
+                    return Err(rt_err(format!(
+                        "{W}: give {{w = 256, h = 256, fill = \"#000000\", smooth = false}}, or nil to remove it"
+                    )));
+                }
+            };
+            if name.is_empty() || name.chars().count() > 64 {
+                return Err(rt_err(format!("{W}: a name of 1 to 64 letters")));
+            }
+            let side = |k: &str| -> mlua::Result<usize> {
+                let v = t.get::<Option<f64>>(k)?.unwrap_or(0.0);
+                if !(v.is_finite() && v >= 1.0 && v <= canvas::MAX_SIDE as f64) {
+                    return Err(rt_err(format!("{W}: {k} is 1 to {} cells", canvas::MAX_SIDE)));
+                }
+                Ok(v as usize)
+            };
+            let (w, h) = (side("w")?, side("h")?);
+            let fill = match t.get::<Option<String>>("fill")? {
+                Some(f) => canvas::colour(&f).ok_or_else(|| rt_err(format!("{W}: fill is a colour like \"#203040\"")))?,
+                None => 0,
+            };
+            let smooth = t.get::<Option<bool>>("smooth")?.unwrap_or(false);
+            if !slot.canvases.contains_key(&name) && slot.canvases.len() >= canvas::MAX_CANVASES {
+                return Err(rt_err(format!("{W}: at most {} canvases a player", canvas::MAX_CANVASES)));
+            }
+            slot.canvases_gone.retain(|g| g != &name);
+            slot.canvases.insert(name, Canvas::new(w, h, fill, smooth));
+            Ok(true)
+        })?,
+    )?;
+    set(
+        "paint",
+        scope.create_function(move |_, (player, name, cells): (u32, String, Table)| {
+            const W: &str = "game.paint";
+            let mut a = ac.borrow_mut();
+            let slot = a
+                .clients
+                .values_mut()
+                .find(|c| c.entity.0 == player)
+                .ok_or_else(|| rt_err(format!("{W}: {player} is not a player in the game")))?;
+            let Some(c) = slot.canvases.get_mut(&name) else {
+                return Err(rt_err(format!(
+                    "{W}: player {player} has no canvas '{name}'; make it with game.canvas"
+                )));
+            };
+            let n = cells.raw_len();
+            if n % 3 != 0 {
+                return Err(rt_err(format!("{W}: cells come in threes: {{x, y, colour, x, y, colour, ...}}")));
+            }
+            let mut colours: std::collections::HashMap<String, u32> = Default::default();
+            let mut painted = 0;
+            for i in (1..=n).step_by(3) {
+                let x: f64 = cells.raw_get(i)?;
+                let y: f64 = cells.raw_get(i + 1)?;
+                let colour = match cells.raw_get::<Value>(i + 2)? {
+                    Value::Integer(v) => ((v as u32) << 8) | 0xff,
+                    Value::Number(v) => ((v as u32) << 8) | 0xff,
+                    Value::String(s) => {
+                        let s = s.to_string_lossy();
+                        match colours.get(&s) {
+                            Some(&c) => c,
+                            None => {
+                                let c = voxel_net::canvas::colour(&s)
+                                    .ok_or_else(|| rt_err(format!("{W}: '{s}' is not a colour like \"#203040\"")))?;
+                                colours.insert(s, c);
+                                c
+                            }
+                        }
+                    }
+                    _ => return Err(rt_err(format!("{W}: a colour is \"#rrggbb\" or 0xrrggbb"))),
+                };
+                if c.set(x.floor() as i64, y.floor() as i64, colour) {
+                    painted += 1;
+                }
+            }
+            Ok(painted)
+        })?,
+    )?;
+    set(
+        "nav_area",
+        scope.create_function(move |_, (name, place, opts): (String, Value, Option<Table>)| {
+            const W: &str = "game.nav_area";
+            let mut a = ac.borrow_mut();
+            if place.is_nil() {
+                return Ok(a.sim.nav_areas.remove(&name).is_some());
+            }
+            if name.is_empty() || name.chars().count() > 64 {
+                return Err(rt_err(format!("{W}: a name of 1 to 64 letters")));
+            }
+            let Value::Table(t) = &place else {
+                return Err(rt_err(format!(
+                    "{W}: give a box {{min = {{x, y, z}}, max = {{x, y, z}}}}, or nil to remove it"
+                )));
+            };
+            let lo = vec3(&t.get::<Value>("min")?, &format!("{W}: min"))?;
+            let hi = vec3(&t.get::<Value>("max")?, &format!("{W}: max"))?;
+            let (mut cost, mut closed, mut tag) = (1.0, false, String::new());
+            if let Some(o) = &opts {
+                for pair in o.pairs::<String, Value>() {
+                    let (k, v) = pair?;
+                    match (k.as_str(), v) {
+                        ("cost", Value::Number(n)) => cost = n,
+                        ("cost", Value::Integer(n)) => cost = n as f64,
+                        ("closed", Value::Boolean(b)) => closed = b,
+                        ("tag", Value::String(s)) => tag = s.to_string_lossy(),
+                        (k, _) => {
+                            return Err(rt_err(format!(
+                                "{W}: option '{k}' is not one of cost (a number), closed (true or false), tag (text)"
+                            )));
+                        }
+                    }
+                }
+            }
+            if !(cost.is_finite() && (0.1..=100.0).contains(&cost)) {
+                return Err(rt_err(format!("{W}: cost is 0.1 to 100 (1: as anywhere else; 0.5: half)")));
+            }
+            if !a.sim.nav_areas.contains_key(&name) && a.sim.nav_areas.len() >= voxel_sim::sim::MAX_NAV_AREAS {
+                return Err(rt_err(format!(
+                    "{W}: at most {} areas; remove some with game.nav_area(name, nil)",
+                    voxel_sim::sim::MAX_NAV_AREAS
+                )));
+            }
+            let area = voxel_sim::NavArea {
+                min: lo.min(hi),
+                max: lo.max(hi),
+                cost,
+                closed,
+            };
+            a.sim.nav_areas.insert(name, voxel_sim::sim::NamedArea { area, tag });
+            Ok(true)
+        })?,
+    )?;
+    set(
+        "nav_areas",
+        scope.create_function(move |lua, ()| {
+            let a = ac.borrow();
+            let out = lua.create_table()?;
+            for (name, n) in &a.sim.nav_areas {
+                let t = lua.create_table()?;
+                t.set("min", pos_table(lua, n.area.min.to_array())?)?;
+                t.set("max", pos_table(lua, n.area.max.to_array())?)?;
+                t.set("cost", n.area.cost)?;
+                t.set("closed", n.area.closed)?;
+                t.set("tag", n.tag.as_str())?;
+                out.set(name.as_str(), t)?;
+            }
+            Ok(out)
         })?,
     )?;
     set(

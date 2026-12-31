@@ -24,6 +24,7 @@ pub const BUILTIN: &[(&str, &str)] = ready!("flare":
     "beam_hold"
     "beam_palms"
     "beam_to"
+    "blade_fire"
     "blast"
     "blizzard"
     "block_sparks"

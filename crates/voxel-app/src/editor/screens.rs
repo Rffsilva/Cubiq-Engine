@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use voxel_api::session::screens::ScreenInfo;
 use voxel_egui::egui::{self, Color32, Stroke};
+use voxel_ui::letters;
 use voxel_ui::{Anchor, Kind, Layout, Placed};
 
 use super::{Action, EditorState};
@@ -590,24 +591,12 @@ pub fn draw(
             _ => true,
         };
         if !p.text.is_empty() && words {
-            let font = game_font(&painter, (p.font as f32).max(1.0));
-            let shadow = (p.font as f32 * 0.06).max(1.0);
-            // Lines break at "\n" (also written as the two characters \ n)
-            // and wrap to the element's width.
-            let text = p.text.replace("\\n", "\n");
-            let width = (r.width() - 4.0).max(8.0);
-            let (align, x) = match p.align {
-                voxel_ui::Align::Left => (egui::Align::Min, r.left() + 2.0),
-                voxel_ui::Align::Center => (egui::Align::Center, r.center().x),
-                voxel_ui::Align::Right => (egui::Align::Max, r.right() - 2.0),
-            };
-            let lay = |c: Color32| {
-                let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), c, width);
-                job.halign = align;
-                painter.layout_job(job)
-            };
+            // Laid out as in the pictures agents look at (voxel_ui::letters).
+            let family = game_font(&painter, 1.0).family;
+            let lay = |c: Color32| painter.layout_job(letters::job(p, r.width(), family.clone(), c));
+            let shadow = letters::shadow(p.font);
             let g = lay(text_col);
-            let at = egui::pos2(x, r.center().y - g.size().y * 0.5);
+            let at = egui::Pos2::from(letters::place(p, [r.left(), r.top(), r.width(), r.height()], g.size().y));
             painter.galley(at + egui::vec2(shadow, shadow), lay(Color32::from_black_alpha(170)), Color32::BLACK);
             painter.galley(at, g, text_col);
         }
@@ -756,9 +745,14 @@ pub fn type_in(
             r,
             egui::TextEdit::singleline(&mut field.1)
                 .id(id)
-                .font(font)
+                .font(font.clone())
                 .text_color(if hidden { Color32::TRANSPARENT } else { col(p.color) })
-                .hint_text(egui::RichText::new(if hidden { "" } else { &p.hint }).color(Color32::from_white_alpha(110)))
+                // Without a font of its own the hint is in the editor's small letters.
+                .hint_text(
+                    egui::RichText::new(if hidden { "" } else { &p.hint })
+                        .font(font)
+                        .color(Color32::from_white_alpha(110)),
+                )
                 .char_limit(p.letters.max(1))
                 .align(align)
                 .frame(egui::Frame::NONE)
@@ -780,38 +774,16 @@ pub fn type_in(
     done
 }
 
-/// The font family game screens draw with: the game's own fonts
-/// (`assets/fonts`), then the engine's (Ubuntu Light, icons, symbols).
-pub const GAME_FONTS: &str = "game";
-
-/// Install the fonts: the engine's symbols after egui's own for the
-/// editor, and the [`GAME_FONTS`] family for game screens with the
-/// project's fonts first.
+/// Install the fonts of the editor and of game screens
+/// ([`letters::definitions`]), the project's own (`assets/fonts`) first.
 pub fn install_fonts(ctx: &egui::Context, own: Vec<Vec<u8>>) {
-    let mut defs = egui::FontDefinitions::default();
-    defs.font_data.insert(
-        "cubiq-symbols".into(),
-        std::sync::Arc::new(egui::FontData::from_static(voxel_ui::fonts::SYMBOLS)),
-    );
-    for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        defs.families.entry(fam).or_default().push("cubiq-symbols".into());
-    }
-    let mut game: Vec<String> = Vec::new();
-    for (i, b) in own.into_iter().enumerate() {
-        let name = format!("game-font-{i}");
-        defs.font_data
-            .insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(b)));
-        game.push(name);
-    }
-    game.extend(defs.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default());
-    defs.families.insert(egui::FontFamily::Name(GAME_FONTS.into()), game);
-    ctx.set_fonts(defs);
+    ctx.set_fonts(letters::definitions(own));
 }
 
 /// A game screen's font of `size` points (egui's own where the game
 /// family is not installed, as in tests).
 fn game_font(painter: &egui::Painter, size: f32) -> egui::FontId {
-    let fam = egui::FontFamily::Name(GAME_FONTS.into());
+    let fam = egui::FontFamily::Name(letters::GAME_FONTS.into());
     let has = painter.ctx().fonts(|f| f.families().contains(&fam));
     egui::FontId::new(size, if has { fam } else { egui::FontFamily::Proportional })
 }

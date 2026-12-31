@@ -23,10 +23,12 @@ pub fn figure(
     scale: f64,
     model: impl FnMut(&str) -> Option<ModelRef>,
 ) -> Vec<ObjectInstance> {
-    figure_carrying(rig, local, feet, yaw_deg, scale, &[], model)
+    figure_carrying(rig, local, feet, yaw_deg, scale, &[], None, model)
 }
 
-/// [`figure`] with the models it carries on its parts (`game.attach`).
+/// [`figure`] with the models it carries on its parts (`game.attach`),
+/// its parts drawn in `colours` instead of their own.
+#[allow(clippy::too_many_arguments)]
 pub fn figure_carrying(
     rig: &Rig,
     local: &LocalPose,
@@ -34,6 +36,7 @@ pub fn figure_carrying(
     yaw_deg: f64,
     scale: f64,
     attached: &[voxel_sim::Attachment],
+    colours: voxel_render::Colours,
     mut model: impl FnMut(&str) -> Option<ModelRef>,
 ) -> Vec<ObjectInstance> {
     let mut out = Vec::with_capacity(rig.parts.len());
@@ -59,6 +62,7 @@ pub fn figure_carrying(
             rotation,
             voxel_size: vs * scale,
             warp: warps.get(i).copied().unwrap_or(glam::DMat3::IDENTITY),
+            colours: colours.clone(),
         });
     }
     out
@@ -86,6 +90,7 @@ pub fn carried(
                 rotation,
                 voxel_size: vs * s,
                 warp: glam::DMat3::IDENTITY,
+                colours: voxel_api::render::scene_colours(&a.colours),
             });
         }
     }

@@ -1787,6 +1787,20 @@ impl EditorApp {
                 return None;
             }
         }
+        let names = match (name.starts_with('#'), &self.game) {
+            (true, _) => Vec::new(),
+            (false, Some(game)) if game.server.is_none() => game.client.core.session.prefab_colours(name),
+            _ => {
+                let n = name.to_string();
+                self.handle.call(move |s| Ok(s.prefab_colours(&n))).unwrap_or_default()
+            }
+        };
+        if let Some(g) = self.gfx.as_mut() {
+            g.eng
+                .renderer
+                .objects
+                .set_colour_names(id, crate::object_models::colour_names(&names));
+        }
         let m = ObjModel {
             id,
             voxel_size: vs,
@@ -1859,6 +1873,7 @@ impl EditorApp {
             rotation: glam::DQuat::from_rotation_y(-yaw_deg.to_radians()),
             voxel_size: m.voxel_size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
         };
         if !self.st.worlds_ui.previewing {
             // Entities with a rig stand in their idle clip (or a pose the
@@ -1977,7 +1992,9 @@ impl EditorApp {
         };
         // Nobody holds anything in front of a cutscene's camera, and in
         // third person the figure is seen instead.
-        if !game.shown || self.st.cutscene_view.is_some() || ui.first_person.camera.third_person {
+        // The player's own body carries what it carries.
+        let camera = &ui.first_person.camera;
+        if !game.shown || self.st.cutscene_view.is_some() || camera.third_person || camera.own_body().is_some() {
             return Vec::new();
         }
         let now = game.now();
@@ -1985,8 +2002,11 @@ impl EditorApp {
         let cam = &g.eng.camera;
         let (f, r, u) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
         let eye = cam.pos.to_metres();
+        let basis = (f.as_dvec3(), r.as_dvec3(), u.as_dvec3());
         let mut models = std::collections::HashMap::new();
-        for n in hand.borrow().models() {
+        let rig = hand.borrow().rig_name().and_then(|r| game.client.core.session.rig_shared(r).ok());
+        let names = hand.borrow().models(rig.as_deref());
+        for n in names {
             let Some(m) = self.object_model(&n) else { continue };
             let size = match &self.game {
                 Some(g) => g.client.core.session.prefab_object(&n).map(|(_, v, vs)| v.size().as_dvec3() * vs),
@@ -1996,9 +2016,16 @@ impl EditorApp {
                 models.insert(n, (m.id, m.voxel_size, size));
             }
         }
-        let (arm, _) = hands::arm_model();
         let hand = hand.borrow();
-        hand.objects(eye, (f.as_dvec3(), r.as_dvec3(), u.as_dvec3()), now, |n| match n {
+        if hand.rig_name().is_some() {
+            let Some(posed) = rig.and_then(|r| hand.posed(r, eye, basis, now)) else {
+                return Vec::new();
+            };
+            let find = |n: &str| models.get(n).map(|m| (m.0, m.1, m.2.y));
+            return self.game.as_mut().map_or_else(Vec::new, |g| g.hand_rig(&posed, find));
+        }
+        let (arm, _) = hands::arm_model();
+        hand.objects(eye, basis, now, |n| match n {
             None => Some((hands::ARM_MODEL, play::PLAYER_VOXEL, arm.as_dvec3() * play::PLAYER_VOXEL)),
             Some(n) => models.get(n).copied(),
         })
@@ -2246,8 +2273,14 @@ impl EditorApp {
         if let Some((l, v)) = &ui.inventory {
             ui.icons.fetch(l, v, |name| core.session.item_icon(name, screens::Icons::PX).ok());
         }
+        // A conversation: the project's screen "dialogue", or the engine's.
+        ui.talk = core.dialogue_values().and_then(|v| {
+            let of = || Some(std::sync::Arc::new(core.session.engine_screen(voxel_ui::DIALOGUE)));
+            let l = self.screen_cache.entry("(conversation)".to_string()).or_insert_with(of);
+            Some((l.clone()?, v))
+        });
         for l in ui.glass.borrow_mut().iter_mut() {
-            l.fetch(|name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
+            l.fetch(&core.canvases, |name| core.session.item_icon(name, voxel_ui::glass::ICON).ok());
         }
         let lost = game.client.lost();
         let mut show = None;

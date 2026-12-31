@@ -119,7 +119,8 @@ power_up drawn !power_up !powering_up !transform !transformation !charging_power
 shield_dome drawn !shield !dome !force_field !forcefield !barrier !bubble_shield !energy_shield !protect energy sphere guard
 slash_arc drawn !slash !sword_swing !sword !blade_arc !sword_slash !crescent !katana arc cut blade swing
 slash_heavy drawn !heavy_slash !huge_cut !giant_slash !great_sword !axe slash sword huge ground
-slash_flame_trail drawn !flame_sword !burning_blade !fire_sword !burning_sword !flaming_sword !fire_slash sword flame trail blade
+blade_fire real !flame_sword !burning_blade !fire_sword !burning_sword !flaming_sword !flaming_blade !fire_weapon !enchanted_sword sword flame blade burn fire weapon
+slash_flame_trail drawn !fire_slash !flame_slash !burning_cut sword flame trail blade swing
 slash_ink_trail drawn !ink_brush !brush_stroke !calligraphy !ink_slash sword ink brush trail
 slash_trail drawn !sword_trail !blade_trail !swoosh sword blade trail
 slash_water_trail drawn !water_sword !water_slash !water_blade sword water trail

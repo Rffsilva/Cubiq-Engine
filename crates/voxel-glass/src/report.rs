@@ -90,6 +90,27 @@ pub fn check(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values) -> Vec<Note>
             format!("no example for the values {}: add them to a preview line", missing.join(", ")),
         );
     }
+    // Long lists are cut: say so, rather than leave players without the rest.
+    let mut long = Vec::new();
+    g.each(&mut |n| {
+        if let Some(e) = n.get("each")
+            && let Some(serde_json::Value::Array(list)) = values.get(e)
+            && list.len() > crate::lang::MAX_EACH
+        {
+            long.push((n.line, e.to_string(), list.len()));
+        }
+    });
+    for (line, e, len) in long {
+        say(
+            true,
+            "",
+            line,
+            format!(
+                "each={e} has {len} entries and only the first {} are shown: page through it, or draw many at once on a canvas (game.canvas)",
+                crate::lang::MAX_EACH
+            ),
+        );
+    }
     let mut faces: Vec<(usize, String)> = g.look.rules.iter().filter_map(|r| Some((0, r.style.font.clone()?))).collect();
     g.each(&mut |n| faces.extend(n.style.font.clone().map(|f| (n.line, f))));
     for (line, f) in faces {
@@ -204,7 +225,8 @@ fn one_page(g: &Glass, fonts: &Arc<Fonts>, values: &crate::Values, page: &str, s
             stage.focus = None;
         }
         let prims = stage.draw(g, values, &View::still(w, h));
-        let hits = stage.hits.clone();
+        // What is carried lies over other things on purpose; it comes last.
+        let hits: Vec<Hit> = stage.hits.iter().filter(|h| !h.follow).cloned().collect();
         (prims, hits)
     };
     let (prims, hits) = lay(&mut stage, 1920.0, 1080.0);

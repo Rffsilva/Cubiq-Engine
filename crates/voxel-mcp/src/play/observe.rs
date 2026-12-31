@@ -1378,7 +1378,7 @@ impl PlaySession {
         }
         if let Some(target) = &t.act_on {
             let (p, _) = self.resolve_target(&t.bot, target, true, "act_on")?;
-            input.aim_at = Some(p.to_array());
+            input.aim_at = Some(super::Place::At(p.to_array()));
             input.aim = None;
             input.act.get_or_insert(voxel_sim::ActionKind::Primary);
         }
@@ -1398,6 +1398,7 @@ impl PlaySession {
                 ticks: t.ticks,
                 inputs,
                 until: t.until.clone(),
+                clock: None,
             };
             let rep = self.step(&spec, cancel)?;
             self.mark_visited(&t.bot);
@@ -1553,6 +1554,7 @@ impl PlaySession {
                 ticks: leg.min(t.ticks - ran),
                 inputs: legs,
                 until: t.until.clone(),
+                clock: None,
             };
             let rep = self.step(&spec, cancel)?;
             self.mark_visited(&t.bot);

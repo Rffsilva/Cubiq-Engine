@@ -1150,6 +1150,15 @@ impl Session {
         if let Some(e) = &b.why {
             notes.push(format!("in voxels, though the game's look is smooth: {e}"));
         }
+        // The colours it names, for entities drawn in others.
+        let named = named_colours(&b.model, &b.whole.cells, &map);
+        for n in std::iter::once(name.to_string()).chain(b.rig.iter().map(|p| part_prefab(name, &p.name))) {
+            let mut p = self.models.prefab(&n)?;
+            if p.colours != named {
+                p.colours = named.clone();
+                self.models.prefab_save(&n, &p)?;
+            }
+        }
         self.clay_forget(&old, &saved, &made.left)?;
         notes.extend(self.materials().nearly_full());
         Ok(ClaySaved {
@@ -1525,18 +1534,9 @@ impl Session {
     ) -> ApiResult<PrefabInfo> {
         let s = c.size;
         let mut voxels = vec![0u16; s.x as usize * s.y as usize * s.z as usize];
-        // Joint balls bring in colours of the rest pose that may be new.
-        let any = map.values().next().copied().unwrap_or(1);
         for (p, paint) in &c.cells {
             let q = *p - c.lo;
-            let key = (kind(paint), rgb(paint));
-            let id = map.get(&key).copied().unwrap_or_else(|| {
-                let far = |k: &(usize, [u8; 3])| {
-                    (0..3).map(|i| (k.1[i] as i32 - key.1[i] as i32).pow(2)).sum::<i32>() + if k.0 == key.0 { 0 } else { 40_000 }
-                };
-                map.iter().min_by_key(|m| (far(m.0), *m.0)).map_or(any, |m| *m.1)
-            });
-            voxels[(q.x + s.x * (q.y + s.y * q.z)) as usize] = id;
+            voxels[(q.x + s.x * (q.y + s.y * q.z)) as usize] = material_of(map, paint);
         }
         let model = VoxelModel::new(s, voxels).ok_or_else(|| {
             let m = VOXEL / detail as f64;
@@ -1560,6 +1560,115 @@ impl Session {
     }
 }
 
+/// The material a voxel of `paint` is saved as.
+fn material_of(map: &HashMap<(usize, [u8; 3]), u16>, paint: &Paint) -> u16 {
+    let key = (kind(paint), rgb(paint));
+    map.get(&key).copied().unwrap_or_else(|| {
+        // Joint balls bring in colours of the rest pose that may be new.
+        let far = |k: &(usize, [u8; 3])| {
+            (0..3).map(|i| (k.1[i] as i32 - key.1[i] as i32).pow(2)).sum::<i32>() + if k.0 == key.0 { 0 } else { 40_000 }
+        };
+        map.iter()
+            .min_by_key(|m| (far(m.0), *m.0))
+            .map_or(map.values().next().copied().unwrap_or(1), |m| *m.1)
+    })
+}
+
+/// The colours the text names and the materials each became: a material
+/// belongs to the name most of its voxels were painted with. A dressed
+/// `person` also names its `skin`, `eyes`, `hair`, `lips`, `beard`, `brows`
+/// and each thing it wears by its kind (`top`, `trousers`; a second of a
+/// kind `top_2`).
+fn named_colours(model: &Model, cells: &[(IVec3, Paint)], map: &HashMap<(usize, [u8; 3]), u16>) -> Vec<crate::models::PrefabColour> {
+    let hex = |v: glam::Vec3| {
+        let [r, g, b] = v.to_array().map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
+        format!("#{r:02x}{g:02x}{b:02x}")
+    };
+    let rgb_of = |h: &str| voxel_clay::model::hex(h);
+    // Name, colour as written, and where it runs to.
+    let mut names: Vec<(String, glam::Vec3, Option<glam::Vec3>)> = Vec::new();
+    let put = |names: &mut Vec<(String, glam::Vec3, Option<glam::Vec3>)>, n: String, c: glam::Vec3, to: Option<glam::Vec3>| match names
+        .iter_mut()
+        .find(|x| x.0 == n)
+    {
+        Some(x) => *x = (n, c, to),
+        None => names.push((n, c, to)),
+    };
+    let mut own: HashMap<usize, usize> = HashMap::new();
+    for c in model.items.iter().map(|i| i.colour).filter(|c| *c < model.colours.len()) {
+        let col = &model.colours[c];
+        if col.name.is_empty() || own.contains_key(&c) {
+            continue;
+        }
+        put(&mut names, col.name.clone(), col.rgb, col.to.map(|t| t.0));
+        own.insert(c, names.iter().position(|x| x.0 == col.name).unwrap_or(0));
+    }
+    if let Ok(Some(p)) = text::person(model) {
+        let mut add = |n: &str, h: Option<&String>| {
+            if let Some(c) = h.and_then(|h| rgb_of(h)) {
+                put(&mut names, n.to_string(), c, None);
+            }
+        };
+        add("skin", Some(&p.skin));
+        add("eyes", Some(&p.eyes));
+        add("hair", Some(&p.hair_colour));
+        add("lips", p.lips.as_ref());
+        add("beard", p.beard_colour.as_ref());
+        add("brows", p.brow_colour.as_ref());
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for w in &p.wear {
+            let kind = serde_json::to_value(w.kind)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default();
+            let k = seen.entry(kind.clone()).or_default();
+            *k += 1;
+            let n = if *k == 1 { kind } else { format!("{kind}_{k}") };
+            add(&n, Some(&w.colour));
+        }
+    }
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let far = |a: glam::Vec3, b: glam::Vec3| {
+        let (sa, sb) = (a.element_sum().max(1e-3), b.element_sum().max(1e-3));
+        (a / sa - b / sb).length() * 6.0 + (sa - sb).abs() / 3.0
+    };
+    // A voxel whose shape does not say which colour gave it belongs to the
+    // nearest in hue, then in lightness.
+    let nearest = |rgb: glam::Vec3| {
+        let d = |n: &(String, glam::Vec3, Option<glam::Vec3>)| n.2.map_or(far(rgb, n.1), |to| far(rgb, n.1).min(far(rgb, to)));
+        (0..names.len()).min_by(|x, y| d(&names[*x]).total_cmp(&d(&names[*y])))
+    };
+    let mut by: HashMap<u16, HashMap<usize, u64>> = HashMap::new();
+    for (_, p) in cells {
+        let mine = model.items.get(p.item as usize).and_then(|i| own.get(&i.colour)).copied();
+        let Some(n) = mine.or_else(|| nearest(p.rgb)) else {
+            continue;
+        };
+        *by.entry(material_of(map, p)).or_default().entry(n).or_default() += 1;
+    }
+    let mut mats: Vec<(u16, usize)> = by
+        .iter()
+        .filter_map(|(m, h)| h.iter().max_by_key(|(c, n)| (**n, std::cmp::Reverse(**c))).map(|(c, _)| (*m, *c)))
+        .collect();
+    mats.sort_unstable();
+    let mut out: Vec<crate::models::PrefabColour> = Vec::new();
+    for (m, n) in mats {
+        let (name, rgb, _) = &names[n];
+        match out.iter_mut().find(|o| o.name == *name) {
+            Some(o) => o.materials.push(m),
+            None => out.push(crate::models::PrefabColour {
+                name: name.clone(),
+                color: hex(*rgb),
+                materials: vec![m],
+            }),
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1575,6 +1684,35 @@ mod tests {
         left.sort_unstable();
         left.dedup();
         assert_eq!(left.len(), 3);
+    }
+
+    #[test]
+    fn models_name_their_colours() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Session::new(crate::SessionConfig {
+            projects_root: Some(d.path().to_path_buf()),
+        });
+        s.project_create("g", None, "").unwrap();
+        let text = "model dummy\ncolor skin #e0b090\ncolor shirt #406030\ncolor unused #ff00ff\n\
+            box base size=0.3,0.8,0.4 color=shirt\nball at=0,1.05,0 size=0.4 color=skin";
+        s.clay_save("dummy", &build(text, Default::default(), false).unwrap(), 16, true)
+            .unwrap();
+        let named = s.prefab_colours("dummy");
+        let names: Vec<(&str, &str)> = named.iter().map(|c| (c.name.as_str(), c.color.as_str())).collect();
+        assert_eq!(names, [("shirt", "#406030"), ("skin", "#e0b090")]);
+        // Each material is one name's.
+        let all: HashSet<u16> = named.iter().flat_map(|c| c.materials.iter().copied()).collect();
+        assert_eq!(all.len(), named.iter().map(|c| c.materials.len()).sum::<usize>());
+        let p = s.models.prefab("dummy").unwrap();
+        assert!(p.materials.iter().all(|m| all.contains(&m.0)), "every material has a name");
+        // A dressed person names its hair and clothes too.
+        let text = "model guy\nperson man height=1.75\nskin #c99474\nhair crop #3a2a1a\nwear top #35503a\nwear trousers #2a2a40";
+        s.clay_save("guy", &build(text, Default::default(), false).unwrap(), 64, true)
+            .unwrap();
+        let named = s.prefab_colours("guy");
+        for n in ["skin", "hair", "top", "trousers"] {
+            assert!(named.iter().any(|c| c.name == n && !c.materials.is_empty()), "{n}: {named:?}");
+        }
     }
 
     #[test]

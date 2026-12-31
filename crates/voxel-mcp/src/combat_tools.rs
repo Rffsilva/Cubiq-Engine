@@ -27,9 +27,10 @@ pub struct PlayAimArgs {
     /// The bot that aims.
     pub bot: String,
     /// A point to aim at, metres (a target's `pos` plus about 1 m of
-    /// height). Give this or `aim`; neither: where the bot looks.
+    /// height), or a place from a thing or the ground: {"entity": "sign",
+    /// "offset": [0, 1, 0]}. Give this or `aim`; neither: where the bot looks.
     #[serde(default)]
-    pub aim_at: Option<[f64; 3]>,
+    pub aim_at: Option<crate::play::Place>,
     /// A direction to aim in, [x, y, z].
     #[serde(default)]
     pub aim: Option<[f64; 3]>,

@@ -5,7 +5,7 @@
 //! It is a UDP broadcast on [`BEACON_PORT`]: it reaches computers on the
 //! same Wi-Fi or cable, not the internet.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,6 +42,11 @@ pub struct Beacon {
     pub version: u32,
     /// The UDP port to join on.
     pub port: u16,
+    /// Tells one hosted game from another: a computer with two networks is
+    /// heard from two addresses. [`Announcer`] fills it in (0: an older
+    /// engine).
+    #[serde(default)]
+    pub id: u64,
 }
 
 /// A game found on the network (`game.nearby`).
@@ -64,6 +69,7 @@ pub struct Nearby {
 pub struct Announcer {
     beacon: Arc<Mutex<Beacon>>,
     stop: Arc<AtomicBool>,
+    id: u64,
 }
 
 impl Announcer {
@@ -71,7 +77,8 @@ impl Announcer {
     pub fn start(beacon: Beacon, port: u16) -> Result<Self, String> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|e| e.to_string())?;
         socket.set_broadcast(true).map_err(|e| e.to_string())?;
-        let beacon = Arc::new(Mutex::new(beacon));
+        let id = getrandom::u64().unwrap_or(0);
+        let beacon = Arc::new(Mutex::new(Beacon { id, ..beacon }));
         let stop = Arc::new(AtomicBool::new(false));
         let (b, s) = (beacon.clone(), stop.clone());
         std::thread::Builder::new()
@@ -97,12 +104,12 @@ impl Announcer {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { beacon, stop })
+        Ok(Self { beacon, stop, id })
     }
 
     /// What it says from now on.
     pub fn set(&self, beacon: Beacon) {
-        *self.beacon.lock().unwrap() = beacon;
+        *self.beacon.lock().unwrap() = Beacon { id: self.id, ..beacon };
     }
 }
 
@@ -162,23 +169,40 @@ fn listen(port: u16) -> Result<Heard, String> {
 /// caller's own game (its port), left out.
 pub fn seen(port: u16, skip: Option<u16>) -> Result<Vec<Nearby>, String> {
     let heard = listeners().lock().unwrap().entry(port).or_insert_with(|| listen(port)).clone()?;
-    let own = crate::host::own_address();
+    Ok(listed(&heard.lock().unwrap(), crate::host::own_address(), skip))
+}
+
+fn listed(heard: &HashMap<SocketAddr, (Beacon, Instant)>, own: IpAddr, skip: Option<u16>) -> Vec<Nearby> {
+    let here = |at: &SocketAddr| at.ip().is_loopback() || at.ip() == own;
+    let mut fresh: Vec<(&SocketAddr, &Beacon)> = heard
+        .iter()
+        .filter(|(_, (_, t))| t.elapsed() < FORGET_AFTER)
+        .map(|(at, (b, _))| (at, b))
+        .collect();
+    // This computer's own address first: it is the one to join on.
+    fresh.sort_by_key(|(at, _)| (!here(at), **at));
+    let mine = |b: &Beacon| {
+        fresh
+            .iter()
+            .any(|(at, o)| here(at) && skip == Some(o.port) && b.id != 0 && o.id == b.id)
+    };
+    let mut ids = HashSet::new();
     let mut by_place: HashMap<SocketAddr, Nearby> = HashMap::new();
-    for (at, (b, t)) in heard.lock().unwrap().iter() {
-        if t.elapsed() >= FORGET_AFTER {
+    for (at, b) in &fresh {
+        if (here(at) && skip == Some(b.port)) || mine(b) {
             continue;
         }
-        let here = at.ip().is_loopback() || at.ip() == own;
-        if here && skip == Some(b.port) {
+        // Heard from another of its addresses already.
+        if b.id != 0 && !ids.insert(b.id) {
             continue;
         }
         // This computer is heard on its address and on 127.0.0.1: once.
-        let ip = if here { own } else { at.ip() };
+        let ip = if here(at) { own } else { at.ip() };
         by_place.insert(SocketAddr::new(ip, b.port), nearby(b, ip));
     }
     let mut v: Vec<Nearby> = by_place.into_values().collect();
     v.sort_by(|a, b| a.name.cmp(&b.name).then(a.address.cmp(&b.address)));
-    Ok(v)
+    v
 }
 
 fn nearby(b: &Beacon, ip: IpAddr) -> Nearby {
@@ -197,6 +221,38 @@ fn nearby(b: &Beacon, ip: IpAddr) -> Nearby {
 mod tests {
     use super::*;
 
+    /// A computer with two networks is heard from both addresses.
+    #[test]
+    fn a_game_heard_from_two_addresses_is_listed_once() {
+        let b = |id| Beacon {
+            cubiq: "cubiq".into(),
+            game: "farm".into(),
+            name: "Ana's farm".into(),
+            host: "Ana".into(),
+            players: 1,
+            locked: false,
+            version: crate::VERSION,
+            port: 7800,
+            id,
+        };
+        let own: IpAddr = [192, 168, 1, 5].into();
+        let from = |ip: [u8; 4], id| (SocketAddr::from((ip, 7800)), (b(id), Instant::now()));
+        let mut heard = HashMap::from([
+            from([127, 0, 0, 1], 1),
+            from([192, 168, 1, 5], 1),
+            from([192, 168, 64, 1], 1),
+            from([192, 168, 1, 9], 2),
+            from([10, 0, 0, 9], 2),
+        ]);
+        let at = |v: Vec<Nearby>| v.into_iter().map(|n| n.address).collect::<Vec<_>>();
+        assert_eq!(at(listed(&heard, own, None)), ["10.0.0.9:7800", "192.168.1.5:7800"]);
+        // Its own game is left out under each address.
+        assert_eq!(at(listed(&heard, own, Some(7800))), ["10.0.0.9:7800"]);
+        // Older engines say no id: each address is one.
+        heard.extend([from([192, 168, 1, 7], 0), from([192, 168, 1, 8], 0)]);
+        assert_eq!(listed(&heard, own, None).len(), 4);
+    }
+
     #[test]
     fn a_hosted_game_is_heard_and_forgotten() {
         let port = 47_000 + (std::process::id() % 2000) as u16;
@@ -211,6 +267,7 @@ mod tests {
             locked: false,
             version: crate::VERSION,
             port: 7800,
+            id: 0,
         };
         let a = Announcer::start(b.clone(), port).unwrap();
         let end = Instant::now() + Duration::from_secs(5);

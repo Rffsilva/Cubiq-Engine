@@ -102,3 +102,82 @@ fn a_returning_player_is_told_how_long_they_were_gone() {
     core.away = Some(-1.0);
     assert_eq!(join(&mut core), "new");
 }
+
+const SAVES: &str = r#"
+game.on("join", function(p, name)
+    local ok, why = pcall(game.set_data, p, "long", string.rep("a", 2000))
+    game.log("long", ok, why)
+    game.set_data(p, "tree", {explorer = {1, 2, 3}, name = "Ana", deep = {a = {b = true}}})
+    local t = game.data(p, "tree")
+    game.log("tree", t.explorer[3], t.name, t.deep.a.b)
+    game.log("bad", (select(2, pcall(game.set_data, p, "f", {f = print}))))
+    game.log("big", (select(2, pcall(game.set_data, p, "big", string.rep("b", 70000)))))
+    game.log("deep", (select(2, pcall(game.set_data, p, "deep", {{{{{{{{{1}}}}}}}}}))))
+    game.set_limits{saved_bytes = 3000}
+    game.log("full", (select(2, pcall(game.set_data, p, "more", string.rep("c", 1500)))))
+    game.set_world_data("visits", (game.world_data("visits") or 0) + 1)
+    game.set_world_data("town_ana", {people = 12, goods = {"wood", "stone"}})
+    game.log("visits", game.world_data("visits"), #game.world_data_keys("town_"), game.world_data("town_ana").goods[2])
+end)
+"#;
+
+fn said(core: &mut ServerCore) -> Vec<String> {
+    core.log
+        .drain(..)
+        .map(|l| match l {
+            LogLine::Info(t) => t,
+            LogLine::Error(e) => panic!("{e}"),
+        })
+        .collect()
+}
+
+/// Long text and tables are saved for a player, the world keeps values of
+/// its own over a restart, and the limits hold (dev team issues #305,
+/// #292).
+#[test]
+fn long_values_tables_and_the_worlds_own_values_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = project(dir.path());
+    let open_with = |dir: &Path| {
+        let mut core = open(dir, &files);
+        let list = vec![Script {
+            name: "main".into(),
+            source: SAVES.into(),
+        }];
+        core.rules = Some(Box::new(ScriptRules::new(list).unwrap().with_tick_budget(Duration::from_secs(10))));
+        core
+    };
+    let mut core = open_with(dir.path());
+    core.connect(1, VERSION, "ana", true).unwrap();
+    core.tick();
+    core.tick();
+    let all = said(&mut core).join("\n");
+    for want in [
+        "long true nil",
+        "tree 3 Ana true",
+        "a table to save holds only",
+        "text values are at most 65536 bytes",
+        "tables nest at most 8 deep",
+        "holds at most 3000 bytes of values",
+        "visits 1 1 stone",
+    ] {
+        assert!(all.contains(want), "{want}: {all}");
+    }
+    core.disconnect(1);
+    drop(core);
+
+    // The server starts again and somebody else comes: the world's values
+    // are there, Ana's are hers.
+    let mut core = open_with(dir.path());
+    assert_eq!(core.world_values.data.get("visits"), Some(&json!(1)));
+    core.connect(2, VERSION, "ben", true).unwrap();
+    core.tick();
+    core.tick();
+    let all = said(&mut core).join("\n");
+    assert!(all.contains("visits 2 1 stone"), "{all}");
+    drop(core);
+    let ana: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("game/saves/players/ana.json")).unwrap()).unwrap();
+    assert_eq!(ana["data"]["long"].as_str().map(str::len), Some(2000));
+    assert_eq!(ana["data"]["tree"]["explorer"], json!([1, 2, 3]));
+}

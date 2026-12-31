@@ -349,3 +349,59 @@ fn flying_stays_smooth_when_something_comes_late() {
     let (_, _, corrections, last) = fly_with(Late::Window);
     assert_eq!(corrections, 0, "the last {last:.2} m");
 }
+
+/// A creature that has walked by itself is ridden: the rider's keys walk
+/// it with its own movement, and it walks by itself again after (dev team
+/// issue #306). `game.move` on one that sits stands them up there.
+#[test]
+fn a_player_rides_a_creature_that_walks() {
+    let script = r#"
+        local h = game.find("horse")
+        game.set_movement({walk = 6}, h)
+        game.after(0.2, function() game.walk_to(h, {x = 3, y = 0, z = 5}) end)
+        game.after(2.5, function()
+            local p = game.players()[1]
+            game.stop(h)
+            local ok, err = pcall(game.sit, p, h)
+            game.log("sit", ok, err, game.seat(p).on == h, game.seat(p).drive)
+            game.log("at", game.entity(h).pos.x > 2)
+        end)
+        game.after(5.5, function()
+            local p = game.players()[1]
+            local at = game.stand(p)
+            local hp = game.entity(h).pos
+            game.log("off", game.seat(p), math.abs(hp.x - at.x) + math.abs(hp.z - at.z) < 3, hp.x > 8)
+            game.walk_to(h, {x = hp.x - 6, y = 0, z = 5})
+        end)
+        game.after(9, function()
+            game.log("walks", game.entity(h).pos.x)
+            local p = game.players()[1]
+            game.sit(p, h)
+            game.move(p, {x = -20, y = 0, z = -20})
+            game.log("moved", game.seat(p), game.entity(p).pos.x)
+        end)
+    "#;
+    let horse = json!({"kind": "horse", "name": "horse", "rig": "player", "pos": [0, 0, 5]});
+    let mut n = Net::new(&[horse], script);
+    let out = n.run(80, [0.0, 0.0], 0.0);
+    assert_eq!(out, ["sit true nil true true", "at true"], "{out:?}");
+    let x0 = n.client.view(n.now).into_iter().find(|e| e.name == "horse").unwrap().pos[0];
+    // Forward along +x for two seconds: the horse walks, the rider with it.
+    n.run(60, [1.0, 0.0], 0.0);
+    let h = n.client.view(n.now).into_iter().find(|e| e.name == "horse").unwrap();
+    let own = n.client.own_view(n.now).unwrap();
+    assert!(h.pos[0] - x0 > 8.0, "ridden from {x0} to {:?}", h.pos);
+    assert!(
+        (own.pos[0] - h.pos[0]).abs() < 0.5 && own.pos[1] > h.pos[1] + 1.0,
+        "{:?} {:?}",
+        own.pos,
+        h.pos
+    );
+    assert!(h.yaw.abs() < 10.0, "it faces the way it goes: {}", h.yaw);
+    let out = n.run(40, [0.0, 0.0], 0.0);
+    assert_eq!(out, ["off nil true true"], "{out:?}");
+    let out = n.run(110, [0.0, 0.0], 0.0);
+    let walked: f64 = out[0].strip_prefix("walks ").unwrap().parse().unwrap();
+    assert!(walked < h.pos[0] - 3.0, "it walked by itself again: {} to {walked}", h.pos[0]);
+    assert_eq!(out[1], "moved nil -20");
+}

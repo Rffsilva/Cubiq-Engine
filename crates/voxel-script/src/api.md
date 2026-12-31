@@ -81,7 +81,19 @@ end)
   the work next tick (`game.after(0, fn)`). `game.job(text, count,
   step, done?)` does that for you: it calls `step(i)` for i = 1 to
   `count`, as many each tick as the time allows, shows players a
-  progress bar with `text` meanwhile, then calls `done()`. For work
+  progress bar with `text` meanwhile, then calls `done()`.
+  `game.work(fn, opts?)` is for long work of any shape (nested loops,
+  searches, sorting, laying out a dungeon): it runs `fn` as a coroutine
+  with a share of each tick, `opts.ms` milliseconds (default 5, 0.1 to
+  50). When the share, or the tick's script time, is used up it pauses
+  wherever it is and goes on next tick, its locals and loops intact, so
+  it is never cut off and nothing has to be done twice. World changes and
+  `game.*` calls work in it as anywhere. Returns an id: `game.working(id)`
+  is true until `fn` returns, `game.stop_work(id)` ends it (true when it
+  was running). Several run one after another in the order they began;
+  an error in one is logged like any other and ends it. It cannot pause
+  inside a `table.sort` comparison or a metamethod, so keep those short.
+  Combine it with `game.busy` for a progress bar. For work
   spread over ticks your own way, `game.busy(text, done)` shows (or
   moves on) a progress bar, `done` 0 to 1 or nil when not known, and
   `game.not_busy(text?)` takes it away (nil: all). Without one a long
@@ -271,7 +283,11 @@ Drawn over the world for players (and listed for bots in `play_state`
 pixels of a 1080-high screen), `seconds` (how long it shows; 0 = until
 removed), `height` (metres above the entity's feet; default over its
 head), `player` (only this player sees it). Each returns an id for
-`game.unmark(id)`; at most 256 at once.
+`game.unmark(id)`. At most 256 marks everybody sees, and 256 more for
+each player that only they see (`player`), unless `game.set_limits{marks
+= n, player_marks = n}` says otherwise (up to 4096 each). When full, the
+mark that ends by itself soonest (a damage number) makes way; when none
+does, the call gives `nil` and the log warns, and the script goes on.
 - `game.label(id, text, opts?)`: a name tag over an entity that follows
   it (one per entity; `game.label(id, nil)` removes it). Shown up to 48 m.
 - `game.float_text(at, text, opts?)`: text that rises and fades: damage
@@ -402,6 +418,17 @@ sees at most one screen at a time.
   panels, buttons, slots, bars and icons keep clicks on the screen; text
   only on a background. An element's `catch_clicks = false` lets them
   through to the world (a see-through frame), `true` keeps them.
+- Canvases: `game.canvas(player, name, {w = 256, h = 256, fill =
+  "#10141c", smooth = false})` makes a picture of w x h cells (1 to 1024
+  a side, at most 16 a player; making it again starts it afresh) that a
+  Glass screen shows with `canvas name`. `game.paint(player, name,
+  {x, y, colour, x, y, colour, ...})` sets cells, counted from 0 at the
+  top left; a colour is `"#rrggbb"`, `"#rrggbbaa"` or `0xrrggbb`. It
+  returns how many cells were inside. Only the cells that changed go to
+  the player, so a map that fills in as they walk costs a few bytes a
+  tick. `game.canvas(player, name, nil)` removes it (true if there was
+  one). Sharp canvases draw each cell as a crisp square; `smooth = true`
+  blends between them.
 - An `icon` element draws an item's picture (a prefab or library prop):
   its `text` is the item's name, or `"{slot1}"` to show whatever item a
   script sets with `game.ui_set(p, "slot1", "torch")` (nil: empty).
@@ -519,15 +546,35 @@ after the server restarts. Entity props (`game.set_prop`) are not saved;
 use these for anything that must last.
 - `game.data(player, key)`: a saved value, or `nil` when it was never
   set.
-- `game.set_data(player, key, value)`: save a number, text (at most 300
-  characters) or true/false; `nil` removes it. A player holds at most
-  4096 values by default (`game.set_limits`); keys are at most 64
-  characters.
+- `game.set_data(player, key, value)`: save a number, true/false, text
+  (up to 64 KB) or a table of those (lists and named fields, nested up
+  to 8 deep: a map, a talent tree, a town); `nil` removes it. A player
+  holds at most 4096 values and 1 MB of them by default (each value
+  counts its key and its text as JSON; `game.set_limits{saved_values,
+  saved_bytes}`); keys are at most 64 characters. A value that does not
+  fit is an error and changes nothing, so check `pcall` where a value
+  grows with play. A change that makes a player's values smaller always
+  works, even over the limit, so a value can be shortened as well as
+  removed.
+- `game.world_data(key)` and `game.set_world_data(key, value)`: the same
+  for values that belong to the world, not to a player (a town anyone
+  may visit, a boss that was beaten, a market's prices). Saved in the
+  game's `saves/world_values.json` beside the players' values, there
+  before anybody joins and after the server restarts; up to 65536 values
+  and 8 MB by default (`game.set_limits{world_values, world_bytes}`).
+  `game.world_data_keys(prefix?)`: their keys, those starting with
+  `prefix` when given (`"town_"`). Kept by `play_restart` too; `play_start`
+  starts without them.
 - `game.set_limits{players = n, saved_values = n, screen_values = n}`:
   how many players may be in the game at once (64 unless changed, up to
   256; lowering it sends nobody away), and how many saved values (up to
   65536) and screen values (`game.ui_set`, up to 16384) each player may
-  hold; `game.limits()` reads them. The tool `play_load_test` says how
+  hold; also `saved_bytes` (bytes of saved values per player, up to 64 MB;
+  raising `saved_values` without `saved_bytes` in the same call raises the
+  bytes to 320 a value, so 16384 values get 5 MB),
+  `world_values` (up to 1048576) and `world_bytes` (up to 64 MB) for
+  `game.set_world_data`; `marks` and `player_marks` (marks everybody
+  sees, and each player's own, up to 4096 each, default 256); `game.limits()` reads them all. The tool `play_load_test` says how
   many players the game holds.
 - `game.away(player)`: real seconds since this player was last in the
   game (by the computer's clock, from when their file was last written:
@@ -535,6 +582,32 @@ use these for anything that must last.
   a new player. Never negative, also when the clock was set back. Use it
   for "while you were gone" rewards: crops that grew, energy that came
   back. Play tests set it: `play_start` and `play_restart` take `away`.
+- `game.info()`: what the game is: `{name, id, version, engine,
+  packaged}`. In a packaged game, the name, id and version `cubiq
+  package` was given (flags or `package.toml`) and `packaged = true`;
+  from source, what `package.toml` says (name defaults to the project
+  folder's, `id` and `version` may be nil) and `packaged = false`.
+  `engine` is the Cubiq version running it. For a menu's "version 0.30.0
+  beta" line, and to tell players of two builds apart.
+- `game.now()`: the real time, seconds since 1970 in UTC, with
+  fractions; the same all through one tick. Use it for weekly resets,
+  daily quests, events on a date. It is not the game's own time
+  (`game.time`) and goes on while the game is paused. Play tests set it:
+  `play_start` takes `now` (seconds, or text like
+  `"2026-12-27T23:59:00Z"`), and from then it runs on with the ticks, so
+  a test plays the same every time; `play_step` takes `clock` to move it
+  on by that many seconds (a day, a week) in one step.
+- `game.date(t?)`: the calendar of `t` (seconds as `game.now` gives, or
+  text like `"2026-12-27T23:59:00Z"`; default now), in UTC: `{year,
+  month, day, hour, minute, second, weekday (1 Monday to 7 Sunday),
+  yearday, week, week_year (ISO weeks: Monday first, week 1 holds the
+  year's first Thursday), week_start, day_start (seconds of that week's
+  Monday 00:00 and of that day's 00:00: compare with a saved one to see a
+  new week or day), time}`. A weekly reset:
+  `local w = game.date().week_start; if game.world_data("week") ~= w then
+  game.set_world_data("week", w) ... end`. For local time add the
+  player's offset yourself; the engine keeps to UTC so every player sees
+  the same reset.
 - `game.give(player, item, count?)`: give `count` (default 1) of an
   item. Returns how many they have now. A player holds at most 64
   different items.
@@ -633,9 +706,13 @@ with the interact key (E).
 
 **The inventory screen.** Players open it with I: their items and their
 active quests with the current step ("Find 3 herbs (1/3)"). It is the
-game screen `inventory`, built into the engine: save your own screen
-named `inventory` (`screen_save`) to restyle it. The engine fills in
-these values, on top of the values your game set with `game.ui_set`:
+engine's ready Glass screen `bag` in your game's look (`assets/ui/game.look`,
+else the look of your HUD). To change it, save your own screen named
+`inventory` (`glass_save {"name": "inventory", "from": "bag"}`). The engine
+fills in these values, on top of the values your game set with
+`game.ui_set`: `bag` (a list of `{icon, item, name, count}`, ready for
+slots), `log` (active quests: `{title, about, text, have, need, part}`),
+`done` (finished quests: `{title, about}`), and as plain text
 `items` (one item per line), `quests` (each active quest: its title,
 then its step), `item_1`... `item_12` and `quest_1`... `quest_6` (single
 lines), `item_count`, `quest_count`, `quests_done`, `no_items` and
@@ -769,12 +846,14 @@ player's first active quest and its step) for a line on the HUD.
   the entity's scale. For the player rig's right hand:
   `game.attach(p, "arm_r", "sword", {offset = {0, -0.3, 0}, turn = {0, -90, 0}})`.
   `game.hold` is only what the player sees in their own first-person
-  hand, so call both to arm a player.
+  hand, so call both to arm a player. `how` may also have `colors`, as
+  on `game.set_model`: a dyed cloak, a team's shield.
 - `game.detach(id, part?)`: take off what one part carries (all parts
   when `part` is left out); true if something was taken off.
 - `game.attached(id)`: `{part = model, ...}`.
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
-  `yaw` optional, degrees).
+  `yaw` optional, degrees). One that sits (`game.sit`) gets up and goes
+  there; who sits on it goes with it.
 - `game.impulse(id, push, at?)`: shove a physics body (debris, things with
   `game.set_body`, limp figures) once: `push` is a change of momentum in
   kg·m/s; returns the body's mass in kg (so
@@ -806,6 +885,8 @@ player's first active quest and its step) for a line on the HUD.
   - `once = true`: end by itself after one time through (also a looping
     clip), instead of a timer that calls `game.play(id, nil)`.
   - `fade = 0.1`: seconds to come in and to go (0.1 with `over`, else 0.2).
+    From one clip over a part to the next over the same part it goes
+    straight from the one to the other: the clip below never shows through.
     With `once` it goes by the clip's own time, so at `speed = 2` it goes
     twice as fast.
   - `speed = 0.5`: half as fast (0 to 20; 0: held). To make a wind-up last
@@ -887,6 +968,21 @@ player's first active quest and its step) for a line on the HUD.
   `nil` for the name these parts are its own again. A body and its faces
   are all voxels or all smooth. Not for a dressed `person`, whose body
   changes only as a whole.
+- `game.set_model(id, name, {colors = {skin = "#8d5a3b", hair = "#c9a227"}})`:
+  draw it in other colours, for this entity only: skin tones, hair
+  colours, dyed clothes, team colours, a rarer monster. The names are the
+  ones its model gives its colours (Clay's `color skin #c98b6b`, and a
+  dressed `person`'s `skin`, `hair` and clothes), and the new colour
+  keeps the model's shading and texture: a darker shade stays as much
+  darker. No materials are added to the project. Colours it is not
+  given stay its own; `colors = {}` gives back all its own. A model saved
+  with an older engine names its colours once it is written again with
+  `model_write`. Not for smooth models.
+- `game.set_colors(id, {skin = "#8d5a3b"})`: the same without changing
+  its body; `nil` gives back its own. `game.colors(id)`: the colours it
+  is drawn in instead (a table of name and "#rrggbb"; `nil`: no such
+  entity). `game.color_names(model)`: the colours a model names, with the
+  colour each is written in.
 - `game.bend(id, part, {turn = {0, 0, 20}, shift = {0, 0.01, 0}, size =
   {1, 0.1, 1}, fade = 0.1})`: turn (degrees, as a clip's keys), shift
   (metres) and size one part, with all that hangs from it, on top of its
@@ -948,6 +1044,21 @@ and jump as set with `game.set_movement(settings, id)` (give it
   `{points = {{x, y, z, jump}...}, length, complete}`, or `nil`.
   `opts.body = id` searches as that character would walk (its size,
   step and jump); otherwise as the game's default body.
+- `game.nav_area(name, {min, max}, {cost = 0.6, closed = false, tag =
+  "road"})`: a box the searches treat apart. `cost` is what a metre in
+  it costs against 1 elsewhere (0.5: a way twice as long on it is as
+  good; up to 100 for mud to keep out of), `closed = true`: nobody's path
+  goes in (a building site; one who stands in it may walk out). Searches
+  never run scripts: they look the areas up. The same name again moves
+  or changes it; `game.nav_area(name, nil)` removes it;
+  `game.nav_areas()` lists them by name. Up to 4096. Every walker heeds
+  every area unless its `walk_to`, `follow` or `path` options say
+  `areas = {"site", ...}` (only these, by name or tag) or `ignore_areas
+  = {"road"}` (all but these): raiders that don't care for roads give
+  `ignore_areas = {"road"}`. The choice holds for that walk and the
+  searches it makes later (following, `later = true`). Where areas
+  overlap the cheapest counts, and closed wins. Paths that keep to a
+  road are not straightened across the grass.
 - `game.set_path_budget(squares)`: how many squares all background
   searches (`later = true`) together may look at in one tick (default
   2000; share it out among them). `game.path_budget()` reads it.
@@ -1225,6 +1336,14 @@ run people over.
   (false: a passenger), `toward` (true: the keys name a direction of the
   world, for cameras from above) and `eye` (1.2 m above the feet). Works on
   any body: a swing, a raft. Play a clip that sits with `game.play`.
+  **Riding**: `vehicle` may also be a creature that walks (it has walked
+  with `game.walk_to`, or has `game.set_movement`): a horse, a camel. It
+  needs no body. Its rider's keys walk it the way they point, with its own
+  movement (`game.set_movement(settings, id)`: walk, run, step, jump), and it turns that
+  way; jump makes it jump. The rider sits on a part with "seat" in its
+  name, else three quarters of its height up; `toward` is true unless
+  given. Riding stops what it was walking to; once the rider gets off
+  (`game.stand`, beside it) it walks by itself again when told to.
 - `game.stand(who, pos?)`: get out beside it, where there is room; returns
   where. `game.seat(who)`: `{on, at, yaw, drive}` or nil.
 - `game.drive(vehicle, {throttle = 1, steer = -0.5, brake = 0, handbrake =
@@ -1278,7 +1397,47 @@ play`), and everything a block game needs:
   place, `turn` degrees of yaw (x), pitch (y) and roll (z). Give it with
   each `game.hold` (a sword bigger than a torch). `play_view` through a
   bot's eyes draws the hand the same way, swing included.
-- `game.swing(player)`: swing the arm once from a script.
+  Three more in `how`: `swing` is how it moves when the player clicks: a
+  kind (`swing = "slash"`), a table as for `game.swing`, or `false`: only
+  when a script asks. `rig = "fp_arms"` draws a rig in front of the eyes
+  instead of one prefab: arms, a bow, a gun with a bolt that moves. Its
+  origin is the eye and it faces +x, so its parts sit where they are to be
+  seen (hands about 0.5 ahead, 0.3 down, 0.2 to the side). It plays
+  `clip` (default `"idle"`), holds `model` in `part` (default
+  `"hand_r"`), and `scale`, `offset` and `turn` go for the whole of it.
+- `game.swing(player, how?)`: swing the arm once from a script. `how` is a
+  kind or a table: `{seconds = 0.5, kind = "slash"}`. Kinds: `"chop"` (the
+  usual, 0.28 seconds), `"slash"` (right to left), `"backhand"` (left to
+  right), `"stab"`, `"overhead"`, `"raise"` (up and held: a spell, a
+  torch), `"block"`, `"recoil"`. Or a way of your own: `keys = {{t = 0.3,
+  offset = {x = 0.1, y = 0.2, z = 0}, turn = {x = -40, y = 20, z = 0}}, ...}`:
+  `t` is a share of the swing (0 to 1, it begins and ends at rest),
+  `offset` metres right, up and forward, `turn` degrees round the grip:
+  yaw (positive to the left), pitch (positive tips up and back) and roll.
+  With a rig in the hand: `clip = "reload"` plays that clip, as long as
+  it is or in `seconds`. One with a `how` begins at once; a plain
+  `game.swing(p)` moves as the thing in the hand usually does.
+- **Seeing the player's own body.** `game.set_camera({body = true}, p)`:
+  first person shows the character's own figure, the one others see, but
+  for its head, in the clips it plays and with what `game.attach` gave it.
+  Weapons swing, hit and glow then as in third person, from one set of
+  clips; `game.hold` is not drawn. Clips over the upper body
+  (`game.play(p, "slash", {over = "torso", once = true})`) bring the hands
+  into view. `body` can be a table: `back` (metres the neck stands behind
+  the camera, 0.2), `side` (to the right, 0), `up` (0), `arms` (metres
+  the arms are set ahead at the shoulders, 0.1), `follow` (degrees the
+  arms turn up and down with the view at most, 70; hanging arms stay),
+  `lean` (how much of a clip's lean the trunk keeps, 0 to 1, default 0, so
+  a run does not fill the view with the chest), `hide` (parts left out
+  with all that hangs from them, `{"head", "neck"}`), `turning` (parts that turn
+  with the view, the arms), `clips` (`{slash = "slash_low"}`: another
+  clip for this view). A clip called like another with `_first` at the
+  end (`slash_first`) takes its place in this view by itself; sounds,
+  events and hits still go by the clip that was played.
+- Effects in first person (`game.flare` with `part = "hand_r"`, a set of
+  effects, their light) hang on what is seen: the thing in the hand
+  through its swing, the rig in front of the eyes, or the own body.
+  `"hand_r"` is the grip, the name of the held model its middle and blade.
 - `game.aim(player, how?)`: `dir, eye, at`: where they look now (length
   1), where their eyes are, and `at`, the point under the middle of their
   screen (nil: nothing within `reach`). `at` comes from their real camera,
@@ -1393,6 +1552,8 @@ play`), and everything a block game needs:
   camera a wall pulled in lets out again over about half a second. Each
   call replaces the last; `game.set_camera(nil, p)` gives back the usual
   camera.
+  `body = true` (or a table) shows the player's own body in first person,
+  see "First person: hands, held buttons and blocks".
 - `game.camera(player)`: those settings now, and `shake` (`{strength,
   seconds, rate}`, `seconds` still to go) while the view shakes.
 - `game.shake(player, strength, seconds, options)`: shake a player's view
@@ -1615,7 +1776,16 @@ end)
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
   Under water this is the bed, not the surface. Under a tree it is the
   ground the tree stands on, not its leaves (to spawn animals on the
-  ground, not in the treetops).
+  ground, not in the treetops). Places asked before are answered from
+  memory until the world changes, and one tall building only makes the
+  places under it dearer, so there is no need for a height map of your
+  own.
+- `game.grounds(min, max, step?)`: the ground over a whole area in one
+  call: places from `min` to `max` (`{x, z}`; `y` is not used) every
+  `step` metres (default 1, at most 65536 places). Returns `{x, z, step,
+  w, h, heights}`: `heights` row by row, `heights[j * w + i + 1]` is the
+  ground at `x + i * step, z + j * step`, `false` where there is none.
+  For a building site, a map, a path's slope.
 - `game.raycast(from, dir, max)`: `{point, normal, distance, material}`
   of the first voxel along a ray, or `nil`. This one stops at water too
   (`material` is `"water"`); `game.hit_scan`, `game.can_see` and

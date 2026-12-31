@@ -239,7 +239,10 @@ fn warp(rig: &Rig, local: &mut LocalPose, d: &Drawn, t: f64, ground: bool) {
         }
     }
     if w != Warp::default() {
-        local.1 = Some(Box::new(w));
+        // First person has left out its head already.
+        let has = local.1.get_or_insert_with(Default::default);
+        has.sizes.extend(w.sizes);
+        has.maps.extend(w.maps);
     }
 }
 

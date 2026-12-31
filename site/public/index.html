@@ -52,7 +52,7 @@
     <h1>The game engine made for AI agents</h1>
     <p>Say what game you want. Your agent builds the world, writes the rules, tests it with robot players and hands you something to play.</p>
     <p class="act"><a class="btn" id="main-dl" href="#get">Get Cubiq</a><a class="btn plain" href="demos">Download the games</a></p>
-    <p class="fine">Cubiq <span class="ver">v0.20.0</span> for Mac, Windows and Linux. Games for Mac and Windows.</p>
+    <p class="fine">Cubiq <span class="ver">v0.21.1</span> for Mac, Windows and Linux. Games for Mac and Windows.</p>
   </div>
   <figure>
     <img src="media/village-square.webp" width="1536" height="864" fetchpriority="high" alt="A village square at night, built from small cubes: a lantern-lit bakery, a market stall, a glowing forge, and a young lighthouse keeper in a red scarf seen from behind.">
@@ -144,7 +144,7 @@ noise cell=0.05 octaves=5 height=0.0035</pre>
       <div class="made"><video src="media/flare-duel.mp4" poster="media/flare-duel.webp" width="960" height="540" muted loop playsinline preload="metadata" aria-label="A swordswoman wrapped in fire and a fighter wrapped in lightning trade blows; her blade paints a crescent of flame"></video><button class="play" type="button" aria-label="Play or pause the fight">Play</button></div>
       <div>
         <h3>Flare draws effects</h3>
-        <p>Fire, lightning, sword trails, beams and impacts, drawn like anime or lifelike. It comes with <a href="https://github.com/Rffsilva/Cubiq-Engine/blob/main/crates/voxel-flare/src/LANGUAGE.md">125 ready effects</a>.</p>
+        <p>Fire, lightning, sword trails, beams and impacts, drawn like anime or lifelike. It comes with <a href="https://github.com/Rffsilva/Cubiq-Engine/blob/main/crates/voxel-flare/src/LANGUAGE.md">126 ready effects</a>.</p>
         <pre tabindex="0">flare fire_sweep "a crescent of fire"
 color main #ff7a18
 color core #fff2b8
@@ -201,8 +201,8 @@ at 0.03 flame count=5 area=1.35 within=rim</pre>
 <section class="box" id="inside">
   <h2>What you get</h2>
   <dl>
-    <div><dt>298 tools for your agent</dt><dd>To build, script, light, animate, listen, take pictures and play-test, over MCP or from a shell.</dd></div>
-    <div><dt>6.25 cm cubes</dt><dd>Sixteen times finer than Minecraft’s blocks, with real grass, see-through water to dive into, glass and bounced light. Rules can place villages, rivers and dungeons, and a model can become a car or boat to drive.</dd></div>
+    <div><dt>299 tools for your agent</dt><dd>To build, script, light, animate, listen, take pictures and play-test, over MCP or from a shell.</dd></div>
+    <div><dt>6.25 cm cubes</dt><dd>Sixteen times finer than Minecraft’s blocks, with real grass, see-through water to dive into, glass and bounced light. Rules can place villages, rivers and dungeons, and players can drive cars and boats or ride a horse.</dd></div>
     <div><dt>Multiplayer built in</dt><dd>One command hosts a game and another joins it, or run a server. Games on the same network find each other. Traffic is encrypted, and lost packets don’t freeze the game.</dd></div>
     <div><dt>Robot play-testers</dt><dd>Bots play every level to the end and report which ones can’t be won.</dd></div>
     <div><dt>Runs on an M1 Mac</dt><dd>About 60 frames a second in our terrain, forest and city test scenes. The picture gets a little softer when a scene is heavy.</dd></div>
@@ -229,11 +229,11 @@ at 0.03 flame count=5 area=1.35 within=rim</pre>
 cubiq play my-game</pre><button type="button" data-copy="c-new">Copy</button></div>
     </div>
   </div>
-  <h3 class="dlh">Direct downloads <span class="ver">v0.20.0</span></h3>
+  <h3 class="dlh">Direct downloads <span class="ver">v0.21.1</span></h3>
   <div class="dl">
-    <a data-os="macos-arm64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.20.0/cubiq-v0.20.0-macos-arm64.tar.gz"><strong>Mac</strong><span>Apple silicon, M1 or newer</span><span class="size">116 MB</span></a>
-    <a data-os="windows-x86_64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.20.0/cubiq-v0.20.0-windows-x86_64.zip"><strong>Windows</strong><span>Windows 10 or 11, 64-bit</span><span class="size">128 MB</span></a>
-    <a data-os="linux-x86_64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.20.0/cubiq-v0.20.0-linux-x86_64.tar.gz"><strong>Linux</strong><span>64-bit Intel or AMD</span><span class="size">120 MB</span></a>
+    <a data-os="macos-arm64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.21.1/cubiq-v0.21.1-macos-arm64.tar.gz"><strong>Mac</strong><span>Apple silicon, M1 or newer</span><span class="size">117 MB</span></a>
+    <a data-os="windows-x86_64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.21.1/cubiq-v0.21.1-windows-x86_64.zip"><strong>Windows</strong><span>Windows 10 or 11, 64-bit</span><span class="size">129 MB</span></a>
+    <a data-os="linux-x86_64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.21.1/cubiq-v0.21.1-linux-x86_64.tar.gz"><strong>Linux</strong><span>64-bit Intel or AMD</span><span class="size">121 MB</span></a>
   </div>
   <p class="fine" id="specs">Cubiq is made to run well on a basic M1 Mac with 8 GB of memory. We estimate that the closest Windows PC has a GeForce GTX 1650 graphics card, a Core i5-11500 processor and 8 GB of memory. This comes from published comparisons of the <a href="https://technical.city/en/video/Apple-M1-8-Core-GPU-vs-GeForce-GTX-1650">graphics</a> and the <a href="https://www.cpu-monkey.com/en/compare_cpu-apple_m1-vs-intel_core_i5_11500">processor</a>. We haven’t tested Cubiq on such a PC.</p>
   <p class="fine">For sounds built from real recordings, run <code>cubiq sound-install</code> once. It downloads about 610 MB.</p>

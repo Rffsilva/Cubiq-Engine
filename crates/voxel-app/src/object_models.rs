@@ -33,3 +33,19 @@ pub fn upload(objects: &mut ObjectsGpu, queue: &wgpu::Queue, id: u64, size: IVec
     }
     objects.set_model(queue, id, size, voxels)
 }
+
+/// A prefab's named colours as the renderer draws them in others: each
+/// name with its colour, linear, and its materials.
+pub fn colour_names(names: &[voxel_api::models::PrefabColour]) -> Vec<voxel_render::NamedColour> {
+    names
+        .iter()
+        .filter_map(|c| {
+            let v = u32::from_str_radix(c.color.strip_prefix('#')?, 16).ok()?;
+            Some(voxel_render::NamedColour {
+                name: c.name.clone(),
+                base: voxel_core::materials::from_srgb(v & 0xff_ffff, 0, 0).albedo,
+                materials: c.materials.clone(),
+            })
+        })
+        .collect()
+}

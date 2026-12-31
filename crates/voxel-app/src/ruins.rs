@@ -202,6 +202,7 @@ impl Ruins {
                         rotation: turn,
                         voxel_size: p.voxel,
                         warp: glam::DMat3::IDENTITY,
+                        colours: None,
                     }));
                 }
             }
@@ -216,6 +217,7 @@ impl Ruins {
                     rotation: p.turn,
                     voxel_size: p.size,
                     warp: glam::DMat3::IDENTITY,
+                    colours: None,
                 }));
             }
         }

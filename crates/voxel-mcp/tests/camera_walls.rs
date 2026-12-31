@@ -35,6 +35,7 @@ end)
             ticks: 10,
             inputs: vec![],
             until: None,
+            clock: None,
         },
         &Default::default(),
     )

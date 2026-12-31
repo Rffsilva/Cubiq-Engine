@@ -1275,3 +1275,71 @@ fn a_script_sees_the_liquid_at_a_point() {
     let log = run(&mut core, 10).join("\n");
     assert!(log.contains("water") && log.contains("nil"), "{log}");
 }
+
+/// Dev team issue #283: first person through the player's own body, a
+/// swing of the script's choice, a rig in the hand.
+#[test]
+fn first_person_shows_the_own_body_and_swings_as_the_script_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.set_camera({body = {back = 0.25, follow = 50, hide = {"head"}, clips = {idle = "walk"}}}, p)
+    local b = game.camera(p).body
+    game.log(b.back, b.arms, b.follow, b.hide[1], b.clips.idle)
+    game.hold(p, "", nil, {swing = {seconds = 0.6, kind = "slash"}})
+    game.swing(p, "stab")
+    game.swing(p, {seconds = 0.5, keys = {{t = 0.5, offset = {x = 0, y = 0.2, z = 0}, turn = {x = 40, y = 0, z = 0}}}})
+    local arms = {rig = "human", clip = "walk", swing = {clip = "run"}}
+    game.hold(p, "", nil, arms)
+    game.log(arms.rig, arms.swing.clip)
+    for _, f in {
+        function() game.set_camera({body = {clips = {idle = "fly"}}}, p) end,
+        function() game.set_camera({body = {hide = {"tail"}}}, p) end,
+        function() game.set_camera({body = {behind = 1}}, p) end,
+        function() game.swing(p, "whirl") end,
+        function() game.swing(p, {clip = "fly"}) end,
+        function() game.hold(p, "", nil, {clip = "walk"}) end,
+        function() game.hold(p, "", nil, {rig = "human", clip = "fly"}) end,
+        function() game.hold(p, "", nil, {rig = "nobody"}) end,
+        function() game.hold(p, "", nil, {size = 1}) end,
+    } do
+        local ok, why = pcall(f)
+        game.log(tostring(ok) .. " " .. tostring(why))
+    end
+    game.swing(p, {clip = "run", seconds = 0.4})
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 3);
+    assert_eq!(info[0], "0.25 0.1 50 head walk");
+    assert_eq!(info[1], "human run", "the game's own table stays as it is");
+    let whys = [
+        "no clip 'fly'",
+        "no part 'tail'",
+        "unknown setting 'behind'",
+        "slash",
+        "no clip 'fly'",
+        "go with rig",
+        "no clip 'fly'",
+        "nobody",
+        "unknown option 'size'",
+    ];
+    for (line, why) in info[2..].iter().zip(whys) {
+        assert!(line.starts_with("false") && line.contains(why), "{why}: {line}");
+    }
+    let seen = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => s.first_person,
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(seen.camera.own_body().unwrap().back, 0.25);
+    let hand = seen.hand.unwrap();
+    assert_eq!((hand.rig.as_deref(), hand.clip.as_deref()), (Some("human"), Some("walk")));
+    let usual = hand.swing.unwrap();
+    assert!(usual.clip.as_deref() == Some("run") && usual.seconds > 0.3, "as long as the clip");
+    assert_eq!((seen.swings, seen.swung.unwrap().seconds), (3, 0.4));
+}

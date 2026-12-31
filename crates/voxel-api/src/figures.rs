@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DAffine3, DMat3, DQuat, DVec3};
+use voxel_anim::own::OwnBody;
 use voxel_anim::{LocalPose, Motion, Pace, Playing, Rig, pick_clip};
 use voxel_gen::VoxelModel;
 use voxel_sim::acting::Acting;
@@ -56,22 +57,57 @@ pub struct Figure<'a> {
     pub acting: Option<&'a Acting>,
     /// The body and the face it is drawn with, bent and held.
     pub drawn: Option<&'a Drawn>,
+    /// Colours it is drawn in instead of its model's own, by name.
+    pub colours: Option<&'a voxel_sim::entity::Colours>,
+    /// The picture is taken through its eyes, and shows its own body.
+    pub own: Option<Own<'a>>,
+}
+
+/// How a player sees their own body (`game.set_camera{body = ...}`).
+#[derive(Clone, Copy, Debug)]
+pub struct Own<'a> {
+    pub body: &'a OwnBody,
+    /// Metres of the camera above the feet.
+    pub eye: f64,
+    /// Degrees it looks up.
+    pub pitch: f64,
+}
+
+impl Own<'_> {
+    /// Sets up the pose of a figure drawn `scale` times its size.
+    pub fn pose(&self, rig: &Rig, local: &mut LocalPose, scale: f64) {
+        self.body.pose(rig, local, self.eye / scale.max(1e-6), self.pitch);
+    }
+}
+
+/// What it carries but for what hangs on parts that are left out.
+pub fn shown_on(own: &OwnBody, rig: &Rig, attached: &[Attachment]) -> Vec<Attachment> {
+    let hidden = own.hidden(rig);
+    let there = |a: &&Attachment| rig.part_index(&a.part).is_none_or(|i| !hidden[i]);
+    attached.iter().filter(there).cloned().collect()
 }
 
 /// An entity's clip in seconds of game time.
 pub fn playing(a: &voxel_sim::entity::Anim) -> Playing<'_> {
     let s = |tick: u64| tick as f64 * voxel_sim::DT;
+    let pace = |a: &voxel_sim::entity::Anim| Pace {
+        since: s(a.since()),
+        at: a.at.unwrap_or(0.0),
+        speed: a.speed(),
+    };
     Playing {
         clip: &a.clip,
         start: s(a.start),
         over: a.over.as_deref(),
         fade: a.fade,
-        pace: Pace {
-            since: s(a.since()),
-            at: a.at.unwrap_or(0.0),
-            speed: a.speed(),
-        },
+        pace: pace(a),
         end: a.end,
+        before: a.before.as_deref().map(|b| voxel_anim::Before {
+            clip: &b.clip,
+            over: b.over.as_deref().unwrap_or("*"),
+            fade: b.fade,
+            pace: pace(b),
+        }),
     }
 }
 
@@ -85,9 +121,24 @@ pub const STILL: Motion = Motion {
 
 type Loaded = Option<(String, Arc<VoxelModel>, f64)>;
 
+static NONE: voxel_sim::entity::Colours = voxel_sim::entity::Colours::new();
+
+/// The colours a thing of `model` is drawn in, and the ones its model names.
+fn paint(
+    session: &Session,
+    colours: &voxel_sim::entity::Colours,
+    model: &str,
+) -> (crate::render::SceneColours, Arc<[crate::models::PrefabColour]>) {
+    match crate::render::scene_colours(colours) {
+        None => (None, Default::default()),
+        Some(c) => (Some(c), session.prefab_colours(model).into()),
+    }
+}
+
 /// The models `f` carries on `part`; `at` gives the point and the turn an
 /// offset is measured in.
 fn carry(
+    session: &Session,
     out: &mut Vec<SceneObject>,
     f: &Figure<'_>,
     part: &str,
@@ -98,6 +149,7 @@ fn carry(
         let (centre, rot) = at(DVec3::from_array(a.offset.unwrap_or([0.0; 3])));
         if let Some((key, m, vs)) = model(&a.model) {
             let (position, rotation, scale) = a.place(centre, rot, f.pos, f.scale);
+            let (colours, names) = paint(session, &a.colours, &a.model);
             out.push(SceneObject {
                 key,
                 model: m,
@@ -105,6 +157,8 @@ fn carry(
                 rotation,
                 voxel_size: vs * scale,
                 warp: glam::DMat3::IDENTITY,
+                colours,
+                names,
             });
         }
     }
@@ -140,9 +194,15 @@ impl Cast for Stage<'_> {
     fn actor(&self, id: u32) -> Option<Actor> {
         let f = self.figures.iter().find(|f| f.id == id)?;
         let figure = f.rig.and_then(|r| {
-            let rig = self.session.rig_drawn(r, f.drawn).ok()?;
+            let mut rig = self.session.rig_drawn(r, f.drawn).ok()?;
+            if let Some(o) = f.own {
+                rig = Arc::new(o.body.rig(&rig));
+            }
             let t = f.drawn.map_or(self.t, |d| d.moment(self.t));
-            let local = rig.pose_with(pick_clip(&rig, f.motion), f.clip, t);
+            let mut local = rig.pose_with(pick_clip(&rig, f.motion), f.clip, t);
+            if let Some(o) = f.own {
+                o.pose(&rig, &mut local, f.scale);
+            }
             Some((rig, local))
         });
         Some(Actor {
@@ -201,6 +261,8 @@ impl Session {
                             rotation: x.rotation,
                             voxel_size: vs * x.scale,
                             warp: x.warp,
+                            colours: None,
+                            names: Default::default(),
                         });
                     }
                 }
@@ -210,7 +272,16 @@ impl Session {
                 let Some(rig) = rigs.entry((r, look)).or_insert_with(|| self.rig_drawn(r, f.drawn).ok()) else {
                     continue;
                 };
+                let (kept, own): (Vec<Attachment>, Rig);
+                let (mut f, mut rig) = (*f, &**rig);
+                if let Some(o) = f.own {
+                    (kept, own) = (shown_on(o.body, rig, f.attached), o.body.rig(rig));
+                    (f.attached, rig) = (&kept, &own);
+                }
                 let mut local = rig.pose_with(pick_clip(rig, f.motion), f.clip, f.drawn.map_or(t, |d| d.moment(t)));
+                if let Some(o) = f.own {
+                    o.pose(rig, &mut local, f.scale);
+                }
                 if (f.acting.is_some() || f.drawn.is_some())
                     && let Some(mut a) = stage.actor(f.id)
                 {
@@ -232,13 +303,14 @@ impl Session {
                     people.push(body.posed(rig, &local, place, f.attached.iter().map(|a| a.part.as_str())));
                 }
                 for &(i, position, rotation) in &placed {
-                    carry(&mut out, f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
+                    carry(self, &mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
                     if body.is_none()
                         && !rig.parts[i].model.is_empty()
                         && let Some((key, m, vs)) = model(&rig.parts[i].model)
                     {
                         // A bigger or smaller figure grows from its feet,
                         // as the game window draws it.
+                        let (colours, names) = paint(self, f.colours.unwrap_or(&NONE), &rig.parts[i].model);
                         out.push(SceneObject {
                             key,
                             model: m,
@@ -246,6 +318,8 @@ impl Session {
                             rotation,
                             voxel_size: vs * f.scale,
                             warp: warp(i),
+                            colours,
+                            names,
                         });
                     }
                 }
@@ -260,6 +334,7 @@ impl Session {
                         DQuat::from_rotation_y(-f.yaw.to_radians()),
                     ),
                 };
+                let (colours, names) = paint(self, f.colours.unwrap_or(&NONE), name);
                 out.push(SceneObject {
                     key,
                     model: m,
@@ -267,10 +342,12 @@ impl Session {
                     rotation,
                     voxel_size: vs * f.scale,
                     warp: glam::DMat3::IDENTITY,
+                    colours,
+                    names,
                 });
                 let turn = DQuat::from_rotation_y(-f.yaw.to_radians());
                 let turn = f.rot.map_or(turn, |q| DQuat::from_array(q).normalize());
-                carry(&mut out, f, BODY_PART, &mut model, |_| (f.pos, turn));
+                carry(self, &mut out, f, BODY_PART, &mut model, |_| (f.pos, turn));
             }
         }
         self.smooth_things(&mut out, &mut people, &models);
@@ -293,6 +370,8 @@ impl Session {
                     rotation,
                     voxel_size: *voxel,
                     warp: glam::DMat3::IDENTITY,
+                    colours: None,
+                    names: Default::default(),
                 });
             }
         }
@@ -311,6 +390,8 @@ impl Session {
             rotation: p.turn,
             voxel_size: p.size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
+            names: Default::default(),
         }));
     }
 
@@ -335,6 +416,52 @@ impl Session {
         });
     }
 
+    /// A figure in a pose with what it carries, `place` from its space
+    /// (feet at the origin, facing +x) to the world.
+    pub(crate) fn posed_scene(
+        &self,
+        rig: &Rig,
+        local: &LocalPose,
+        attached: &[Attachment],
+        place: DAffine3,
+    ) -> (Vec<SceneObject>, Vec<ScenePerson>) {
+        let (mut out, mut people) = self.carried(rig, local, DVec3::ZERO, attached);
+        match self.rig_person(rig) {
+            Ok(Some(body)) => people.push(body.posed(rig, local, DAffine3::IDENTITY, attached.iter().map(|a| a.part.as_str()))),
+            _ => {
+                let warps = rig.warps(local, 0.0);
+                for (i, position, rotation) in rig.place(local, DVec3::ZERO, 0.0) {
+                    if !rig.parts[i].model.is_empty()
+                        && let Ok((key, model, voxel_size)) = self.prefab_object(&rig.parts[i].model)
+                    {
+                        out.push(SceneObject {
+                            key,
+                            model,
+                            position,
+                            rotation,
+                            voxel_size,
+                            warp: warps.get(i).copied().unwrap_or(DMat3::IDENTITY),
+                            colours: None,
+                            names: Default::default(),
+                        });
+                    }
+                }
+            }
+        }
+        let (scale, turn, _) = place.to_scale_rotation_translation();
+        let m = DMat3::from_quat(turn);
+        for o in &mut out {
+            o.position = place.transform_point3(o.position);
+            o.rotation = (turn * o.rotation).normalize();
+            o.voxel_size *= scale.x;
+            o.warp = m * o.warp * m.transpose();
+        }
+        for p in &mut people {
+            p.place = place * p.place;
+        }
+        (out, people)
+    }
+
     /// What a figure at `pos`, facing +x, carries in this pose.
     pub fn carried(&self, rig: &Rig, local: &LocalPose, pos: DVec3, attached: &[Attachment]) -> (Vec<SceneObject>, Vec<ScenePerson>) {
         let f = Figure {
@@ -351,6 +478,8 @@ impl Session {
             collapse: None,
             acting: None,
             drawn: None,
+            colours: None,
+            own: None,
         };
         let models: HashMap<String, Loaded> = attached
             .iter()
@@ -360,7 +489,7 @@ impl Session {
         let placed = rig.place(local, pos, 0.0);
         for &(i, ..) in &placed {
             let mut model = |n: &str| models.get(n).cloned().flatten();
-            carry(&mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
+            carry(self, &mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
         }
         self.smooth_things(&mut out, &mut people, &models);
         (out, people)
@@ -389,6 +518,8 @@ impl Session {
                 collapse: None,
                 acting: None,
                 drawn: None,
+                colours: None,
+                own: None,
             })
             .collect();
         self.scene(&figs, 0.0)

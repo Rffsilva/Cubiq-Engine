@@ -15,7 +15,7 @@ pub const ITEM_LINES: usize = 12;
 /// Quest lines the inventory screen has values for.
 pub const QUEST_LINES: usize = 6;
 /// The screen players open with the inventory key (I). A project file
-/// `assets/ui/inventory.toml` replaces the built-in one.
+/// `assets/ui/inventory.glass` (or `.toml`) replaces the engine's own.
 pub const INVENTORY_SCREEN: &str = voxel_ui::INVENTORY;
 
 /// Quest files read so far (None: no such quest, or it has problems).
@@ -80,18 +80,28 @@ pub fn line(q: &QuestView) -> String {
     }
 }
 
+/// An item's name as people read it: "healing_herb" is "Healing herb".
+fn spoken(item: &str) -> String {
+    let t = item.replace(['_', '-'], " ");
+    let mut c = t.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
 /// The values the inventory screen shows, on top of the values the game
 /// set for the player's own screen: `items` (one per line) and `quests`
 /// (title, then the step on a second line),
 /// `item_1`... and `quest_1`... (single lines), `item_count`,
 /// `quest_count` (active quests), `quests_done`, and `no_items` /
 /// `no_quests` (true when there are none), and `inventory_key` (`key`: what
-/// closes the screen).
+/// closes the screen). For lists in Glass: `bag` (`icon`, `name`, `count`),
+/// `log` (active quests: `title`, `about`, `text`, `have`, `need`, `part`)
+/// and `done` (`title`, `about`). `picture` finds an item's picture.
 pub fn inventory_values(
     items: &BTreeMap<String, u32>,
     quests: &[QuestView],
     game: &BTreeMap<String, serde_json::Value>,
     key: &str,
+    picture: &dyn Fn(&str) -> String,
 ) -> BTreeMap<String, serde_json::Value> {
     use serde_json::json;
     let mut v = game.clone();
@@ -127,6 +137,18 @@ pub fn inventory_values(
             None => v.remove(&format!("quest_{}", i + 1)),
         };
     }
+    let bag = items
+        .iter()
+        .map(|(k, n)| json!({"icon": picture(k), "item": k, "name": spoken(k), "count": n}));
+    v.insert("bag".into(), bag.collect());
+    let log = active.iter().map(|q| {
+        json!({"title": q.title, "about": q.description, "text": q.text, "have": q.have, "need": q.need,
+               "part": format!("{} of {}", q.have, q.need)})
+    });
+    v.insert("log".into(), log.collect());
+    let done = quests.iter().filter(|q| q.done);
+    let done = done.map(|q| json!({"title": q.title, "about": q.description}));
+    v.insert("done".into(), done.collect());
     v.insert("inventory_key".into(), json!(key));
     v.insert("item_count".into(), json!(items.len()));
     v.insert("quest_count".into(), json!(active.len()));
@@ -156,7 +178,7 @@ mod tests {
         };
         let quests = [q("herbs", false, 3), q("talk", false, 1), q("old", true, 1)];
         let game = BTreeMap::from([("score".to_string(), serde_json::json!(7))]);
-        let v = inventory_values(&items, &quests, &game, "I");
+        let v = inventory_values(&items, &quests, &game, "I", &|n| n.to_uppercase());
         assert_eq!(v["items"], "coin  x3\nsword  x1");
         assert_eq!(v["quests"], "HERBS\n   Find herbs (1/3)\nTALK\n   Find herbs");
         assert_eq!(
@@ -172,19 +194,38 @@ mod tests {
             (&serde_json::json!(false), &serde_json::json!(false), &serde_json::json!(7))
         );
         assert!(!v.contains_key("item_3"));
-        let v = inventory_values(&BTreeMap::new(), &[], &BTreeMap::new(), "I");
+        let v = inventory_values(&BTreeMap::new(), &[], &BTreeMap::new(), "I", &|n| n.into());
         assert_eq!(
             (&v["no_items"], &v["no_quests"], &v["items"]),
             (&serde_json::json!(true), &serde_json::json!(true), &serde_json::json!(""))
         );
-        // The built-in screen is a sound layout that uses these values.
-        let l = voxel_ui::builtin(INVENTORY_SCREEN).unwrap();
-        assert_eq!(l.problems(), Vec::new());
+        // The engine's own screen uses these values only, and says what is
+        // missing.
+        let v = inventory_values(&items, &quests, &game, "I", &|n| n.to_uppercase());
+        assert_eq!(
+            v["bag"][0],
+            serde_json::json!({"icon": "COIN", "item": "coin", "name": "Coin", "count": 3})
+        );
+        assert_eq!(
+            (&v["log"][0]["part"], &v["done"][0]["title"]),
+            (&serde_json::json!("1 of 3"), &serde_json::json!("OLD"))
+        );
+        let text = voxel_ui::builtin(INVENTORY_SCREEN, "ember").unwrap();
+        assert!(text.contains("\nlook ember\n"));
+        let l = voxel_ui::glass::read(&text, &|_| None, voxel_ui::glass::fonts(&[])).unwrap();
         for name in l.value_names() {
-            assert!(
-                v.contains_key(&name) || name.starts_with("item_") || name.starts_with("quest_"),
-                "{name}"
-            );
+            assert!(v.contains_key(&name), "{name}");
         }
+        let words = |v: &BTreeMap<String, serde_json::Value>| {
+            let all = l.place(1920.0, 1080.0, v).into_iter().map(|p| p.text);
+            all.collect::<Vec<_>>().join("|")
+        };
+        assert!(words(&v).contains("Sword") && words(&v).contains("1 of 3"), "{}", words(&v));
+        let none = inventory_values(&BTreeMap::new(), &[], &BTreeMap::new(), "I", &|n| n.into());
+        assert!(
+            words(&none).contains("Nothing yet") && words(&none).contains("No quest right now"),
+            "{}",
+            words(&none)
+        );
     }
 }
