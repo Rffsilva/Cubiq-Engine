@@ -99,7 +99,7 @@ pub struct FlareDesigned {
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
 pub struct FlareLookArgs {
     /// A saved or built-in effect...
     #[serde(default)]
@@ -140,12 +140,16 @@ pub struct FlareLookArgs {
     /// A dark night in place of a grey day.
     #[serde(default)]
     pub night: bool,
-    /// Where to look from: "side" (default), "front", "back", "above".
+    /// Where to look from: "side" (default), "front", "back", "high" (the
+    /// side, half from above), "above".
     #[serde(default)]
     pub from: Option<String>,
     /// Width of each picture (default 320); 16:10.
     #[serde(default)]
     pub tile_width: Option<u32>,
+    /// Many pictures of the effect alone, filling them (flare_compare).
+    #[serde(skip)]
+    pub film: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -219,23 +223,30 @@ impl Shelf for Trying<'_> {
 }
 
 /// One picture to draw.
-struct Tile {
+pub(crate) struct Tile {
     event: Option<String>,
     t: f64,
-    shot: FlareShot,
+    pub shot: FlareShot,
 }
 
 /// What is drawn.
-struct Stand {
-    name: String,
+pub(crate) struct Stand {
+    pub name: String,
     report: Option<Report>,
     on: BTreeMap<String, Vec<String>>,
-    tiles: Vec<Tile>,
+    pub tiles: Vec<Tile>,
     columns: u32,
-    notes: Vec<String>,
+    pub notes: Vec<String>,
+    /// Seconds worth watching, and whether it goes round.
+    pub long: f64,
+    pub loops: bool,
 }
 
-fn all_times(times: &[f64], length: f64, n: usize) -> ApiResult<Vec<f64>> {
+fn all_times(a: &FlareLookArgs, length: f64, n: usize) -> ApiResult<Vec<f64>> {
+    let times = &a.times;
+    if a.film && !times.is_empty() {
+        return Ok(times.clone());
+    }
     if times.len() > MOST || times.iter().any(|t| !(0.0..=60.0).contains(t)) {
         return Err(ApiError::invalid("times", format!("at most {MOST} moments, 0 to 60 s")));
     }
@@ -347,7 +358,7 @@ fn follows(f: &Flare) -> bool {
             .any(|l| matches!(l.kind, Kind::Trail | Kind::Slash) && l.arc.hi == 0.0 && l.arc.lo == 0.0)
 }
 
-fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResult<Stand> {
+pub(crate) fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResult<Stand> {
     let aspect = width as f32 / height as f32;
     let name = a.name.clone().unwrap_or_else(|| TRY.into());
     let source = match (&a.source, &a.name) {
@@ -374,6 +385,7 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
     let mut notes = Vec::new();
     let (mut report, mut on) = (None, BTreeMap::new());
     let (mut long, mut foe) = (1.0, source.contains("target"));
+    let mut loops = false;
     if a.set {
         let mut set = s.flare_set_read(&source)?;
         if let Some(e) = &a.event {
@@ -400,6 +412,7 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
     } else {
         let f = s.flare_read(&source)?;
         long = length(&f);
+        loops = f.loops;
         report = Some(voxel_api::session::flares::report(&f));
         shelf.flare = Some(Arc::new(f));
     }
@@ -511,14 +524,15 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
         };
         rows.push(Row {
             event: None,
-            times: all_times(&a.times, long, if a.set { 9 } else { 6 })?,
+            times: all_times(a, long, if a.set { 9 } else { 6 })?,
             look: Box::new(look),
         });
     } else {
         let scale = a.scale.unwrap_or(1.0) as f32;
         let colors: Vec<(String, [f32; 3])> = colors.into_iter().collect();
         let mut row = |event: Option<String>, list: Vec<Arc<Flare>>| -> ApiResult<()> {
-            let long = list.iter().map(|f| length(f)).fold(0.05, f64::max);
+            long = list.iter().map(|f| length(f)).fold(0.05, f64::max);
+            loops = list.iter().any(|f| f.loops);
             let armed = event.is_some() || list.iter().any(|f| held(f));
             let (hand, colors) = (event.is_some(), colors.clone());
             let look = move |t: f64, view: &View| {
@@ -541,7 +555,7 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
                 (out, post.sticks(t, armed, foe))
             };
             rows.push(Row {
-                times: all_times(&a.times, long, if event.is_some() { 4 } else { 6 })?,
+                times: all_times(a, long, if event.is_some() { 4 } else { 6 })?,
                 event,
                 look: Box::new(look),
             });
@@ -565,8 +579,9 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
         "side" => DVec3::new(0.25, 0.22, 1.0),
         "front" => DVec3::new(1.0, 0.22, 0.25),
         "back" => DVec3::new(-1.0, 0.35, 0.25),
+        "high" => DVec3::new(0.05, 0.62, 1.0),
         "above" => DVec3::new(-0.05, 1.0, 0.6),
-        f => return Err(ApiError::invalid("from", format!("'{f}' is not side, front, back or above"))),
+        f => return Err(ApiError::invalid("from", format!("'{f}' is not side, front, back, high or above"))),
     }
     .normalize();
     let fov: f32 = 50.0;
@@ -587,11 +602,17 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
         // Every row its own distance: a tap and an explosion in one set.
         let view = Flares::view(&camera(DVec3::Y, 8.0), aspect);
         let (mut lo, mut hi) = (DVec3::new(-0.4, 0.0, -0.4), DVec3::new(0.4, 1.8, 0.4));
+        if a.film {
+            (lo, hi) = (DVec3::MAX, DVec3::MIN);
+        }
         for t in &r.times {
             bounds(&(r.look)(*t, &view).0, view.eye, &mut lo, &mut hi);
         }
+        if lo.x > hi.x {
+            (lo, hi) = (DVec3::splat(-0.5), DVec3::splat(0.5));
+        }
         let (lo, hi) = (lo.max(DVec3::new(-30.0, -0.5, -30.0)), hi.min(DVec3::splat(30.0)));
-        let far = ((hi - lo).length() * 0.5 / (fov as f64 * 0.5).to_radians().tan() * 1.05).max(3.4);
+        let far = ((hi - lo).length() * 0.5 / (fov as f64 * 0.5).to_radians().tan() * 1.05).max(if a.film { 0.8 } else { 3.4 });
         let view = Flares::view(&camera((lo + hi) * 0.5, far), aspect);
         for t in &r.times {
             let (frame, sticks) = (r.look)(*t, &view);
@@ -604,8 +625,9 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
                     view,
                     width,
                     height,
-                    sticks,
+                    sticks: if a.film { Vec::new() } else { sticks },
                     light: if a.night { 0.2 } else { 1.0 },
+                    plain: None,
                 },
             });
         }
@@ -622,6 +644,8 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
         columns: columns.min(if a.set && rig.is_none() { 4 } else { 3 }) as u32,
         tiles,
         notes,
+        long,
+        loops,
     })
 }
 

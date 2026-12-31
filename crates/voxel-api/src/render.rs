@@ -309,6 +309,8 @@ pub struct FlareShot {
     pub sticks: Vec<(voxel_flare::Limb, [f32; 3])>,
     /// 1 day, 0.2 night.
     pub light: f32,
+    /// One colour (sRGB) everywhere in place of the floor and the sky.
+    pub plain: Option<[u8; 3]>,
 }
 
 pub trait WorldRenderer: Send + Sync {

@@ -311,7 +311,7 @@ impl State {
                     color: (*c).into(),
                 })
                 .collect();
-            let (px, far) = stage(
+            let (mut px, far) = stage(
                 &view,
                 size,
                 &sticks,
@@ -319,6 +319,9 @@ impl State {
                 s.light,
                 s.frame.screen.backdrop.is_some_and(|b| b.full),
             );
+            if let Some([r, g, b]) = s.plain {
+                px.as_chunks_mut::<4>().0.fill([r, g, b, 255]);
+            }
             Ok(Image {
                 width: s.width,
                 height: s.height,

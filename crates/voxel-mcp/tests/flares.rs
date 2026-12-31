@@ -152,3 +152,52 @@ async fn a_played_game_says_which_effects_were_seen() {
     let no = ok(&mut c, "play_expect", e("beam", "bo")).await;
     assert!(no["passed"] == false && no.to_string().contains("boom"), "{no}");
 }
+
+/// What the comparison with a clip says before anything is drawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clip_is_checked_before_it_is_compared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    ok(&mut c, "flare_write", json!({"name": "boom", "source": BOOM})).await;
+    // A clip as a folder of pictures: a disc that comes and goes.
+    let film = |dir: &str, colour: [u8; 3]| {
+        let dir = tmp.path().join("game").join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..20i32 {
+            let img = image::RgbImage::from_fn(96, 64, |x, y| {
+                let d = (x as i32 - 48).pow(2) + (y as i32 - 32).pow(2);
+                let on = (4..14).contains(&i) && d < (6 + i).pow(2);
+                image::Rgb(if on { colour } else { [30, 34, 40] })
+            });
+            img.save(dir.join(format!("{i:03}.png"))).unwrap();
+        }
+    };
+    film("refs/red", [250, 60, 30]);
+    film("refs/blue", [40, 80, 250]);
+    let same = ok(&mut c, "flare_compare", json!({"file": "refs/red", "against": "refs/red"})).await;
+    assert!(same["score"].as_f64().unwrap() > 98.0, "{same}");
+    assert!(tmp.path().join("game").join(same["picture"].as_str().unwrap()).is_file());
+    let other = ok(&mut c, "flare_compare", json!({"file": "refs/red", "against": "refs/blue"})).await;
+    assert!(other["parts"]["colour"].as_f64().unwrap() < 30.0, "{other}");
+    assert!(other["parts"]["shape"].as_f64().unwrap() > 95.0, "{other}");
+    assert!(other["differences"][0].as_str().unwrap().contains("another hue"), "{other}");
+    for (args, says) in [
+        (json!({"file": "refs/red"}), "source or against"),
+        (json!({"file": "refs/none.mp4", "name": "boom"}), "none.mp4"),
+        (json!({"file": "../../etc", "name": "boom"}), "inside"),
+        (json!({"file": "refs", "name": "boom"}), "holds no"),
+        (json!({"file": "refs/red", "name": "nope"}), "nope"),
+        (json!({"file": "refs/red", "name": "boom", "area": [0.5, 0, 0.2, 1]}), "area"),
+        (json!({"file": "refs/red", "name": "boom", "behind": "black"}), "#rrggbb"),
+        (json!({"file": "refs/red", "name": "boom", "behind_at": 9}), "a second of the piece"),
+        (
+            json!({"file": "refs/red", "name": "boom", "start": 0.0, "end": 0.12}),
+            "changes against",
+        ),
+        (json!({"file": "refs/red", "name": "fighter", "set": true}), "which event"),
+        (json!({"file": "refs/red", "name": "boom"}), "renderer"),
+    ] {
+        let a = c.call("flare_compare", args.clone()).await.unwrap();
+        assert!(!a.ok && a.text.contains(says), "{args}: {}", a.text);
+    }
+}
