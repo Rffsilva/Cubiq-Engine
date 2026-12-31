@@ -94,8 +94,8 @@ pub struct FlareCompareArgs {
     pub target: Option<[f64; 3]>,
     #[serde(default)]
     pub colors: BTreeMap<String, String>,
-    /// Look at yours from "side", "front", "back" or "above". Default: the
-    /// one of side, front and above that fits best.
+    /// Look at yours from "side", "front", "back", "high" or "above", as in
+    /// flare_look. Default: the one of them (but back) that fits best.
     #[serde(default)]
     pub from: Option<String>,
 }
@@ -423,6 +423,20 @@ fn sheet(clip: &Clip, a: &Cutout, b: &Cutout, mirrored: bool) -> Image {
     im::contact_sheet(&tiles, SHOWN as u32)
 }
 
+/// Numbers with three decimals: more says nothing.
+fn short(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Number(n) if n.is_f64() => {
+            if let Some(f) = n.as_f64() {
+                *v = serde_json::json!((f * 1000.0).round() / 1000.0);
+            }
+        }
+        serde_json::Value::Array(l) => l.iter_mut().for_each(short),
+        serde_json::Value::Object(o) => o.values_mut().for_each(short),
+        _ => {}
+    }
+}
+
 impl VoxelServer {
     /// One's own effect drawn alone over the colour of the clip's place, and
     /// cut out like the clip's.
@@ -600,7 +614,7 @@ impl VoxelServer {
             if a.from.is_none() {
                 const QUICK: usize = 14;
                 let mut best = (-1.0, "side");
-                for way in ["side", "front", "above"] {
+                for way in ["side", "high", "front", "above"] {
                     look.from = Some(way.into());
                     look.times = (0..QUICK).map(|i| t0 + long * i as f64 / QUICK as f64).collect();
                     let Ok(c) = self.drawn(&ct, look.clone(), QUICK as f64 / long, place, loops).await else {
@@ -654,6 +668,8 @@ impl VoxelServer {
     )]
     async fn flare_compare(&self, ct: CancellationToken, Parameters(a): Parameters<FlareCompareArgs>) -> Result<CallToolResult, ToolError> {
         let (said, img) = self.compare_answer(ct, a).await.map_err(ToolError)?;
+        let mut said = serde_json::to_value(&said).map_err(|e| ToolError(ApiError::internal(e.to_string())))?;
+        short(&mut said);
         image_result(&img, &said)
     }
 }

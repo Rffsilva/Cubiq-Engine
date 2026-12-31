@@ -140,7 +140,8 @@ pub struct FlareLookArgs {
     /// A dark night in place of a grey day.
     #[serde(default)]
     pub night: bool,
-    /// Where to look from: "side" (default), "front", "back", "above".
+    /// Where to look from: "side" (default), "front", "back", "high" (the
+    /// side, half from above), "above".
     #[serde(default)]
     pub from: Option<String>,
     /// Width of each picture (default 320); 16:10.
@@ -578,8 +579,9 @@ pub(crate) fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32))
         "side" => DVec3::new(0.25, 0.22, 1.0),
         "front" => DVec3::new(1.0, 0.22, 0.25),
         "back" => DVec3::new(-1.0, 0.35, 0.25),
+        "high" => DVec3::new(0.05, 0.62, 1.0),
         "above" => DVec3::new(-0.05, 1.0, 0.6),
-        f => return Err(ApiError::invalid("from", format!("'{f}' is not side, front, back or above"))),
+        f => return Err(ApiError::invalid("from", format!("'{f}' is not side, front, back, high or above"))),
     }
     .normalize();
     let fov: f32 = 50.0;

@@ -306,7 +306,7 @@ fn paint(c: &Cutout, i: usize, many: usize) -> Vec<[f32; 3]> {
 /// How full it is from its middle outward, and how it varies round it:
 /// neither depends on where a spark happens to fly.
 fn around_it(c: &Cutout, i: usize) -> ([f32; 10], [f32; 8]) {
-    let (w, h, cover) = (c.width, c.height, &c.cover[i]);
+    let (w, cover) = (c.width, &c.cover[i]);
     let sum: f32 = cover.iter().sum::<f32>().max(1e-3);
     let (mut x, mut y) = (0.0, 0.0);
     for (p, v) in cover.iter().enumerate() {
@@ -323,16 +323,16 @@ fn around_it(c: &Cutout, i: usize) -> ([f32; 10], [f32; 8]) {
     let r = spread.sqrt().max(1.0);
     let (mut rays, mut count) = ([0.0f32; 10], [0.0f32; 10]);
     let mut turn = [0.0f32; 48];
-    for p in 0..w * h {
+    for (p, v) in cover.iter().enumerate() {
         let (dx, dy) = ((p % w) as f32 - x, (p / w) as f32 - y);
         let d = (dx * dx + dy * dy).sqrt() / r;
         let ring = (d * 4.0) as usize;
         if ring < 10 {
-            rays[ring] += cover[p];
+            rays[ring] += v;
             count[ring] += 1.0;
         }
         let a = (dy.atan2(dx) / std::f32::consts::TAU + 0.5) * 48.0;
-        turn[(a as usize).min(47)] += cover[p] * d;
+        turn[(a as usize).min(47)] += v * d;
     }
     rays.iter_mut().zip(count).for_each(|(v, n)| *v /= n.max(1.0));
     let all = turn.iter().sum::<f32>().max(1e-3);

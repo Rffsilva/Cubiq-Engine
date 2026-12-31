@@ -120,7 +120,7 @@ fn shrink(rgb: &[u8], (w, h): (usize, usize), (tw, th): (usize, usize)) -> Vec<[
             let (x0, x1) = (x * w / tw, ((x + 1) * w / tw).max(x * w / tw + 1));
             let mut sum = [0u32; 3];
             for sy in y0..y1 {
-                for p in rgb[(sy * w + x0) * 3..(sy * w + x1) * 3].chunks_exact(3) {
+                for p in rgb[(sy * w + x0) * 3..(sy * w + x1) * 3].as_chunks::<3>().0 {
                     for (s, v) in sum.iter_mut().zip(p) {
                         *s += *v as u32;
                     }
@@ -305,6 +305,57 @@ fn usual(lab: &[Vec<[f32; 3]>], seen: &[Vec<bool>], near: f32) -> (Vec<[f32; 3]>
         sure[i] = c / v.len() as f32;
     }
     (plate, sure)
+}
+
+/// The heart of a fire is as steady as a wall, but it lies in the flames
+/// and its colour shows in them again and again. Such parts are taken out
+/// of `out`, the place.
+fn hearts(plate: &[[f32; 3]], lab: &[Vec<[f32; 3]>], wild: &[f32], out: &mut [bool], (w, h): (usize, usize)) {
+    let calm = |i: usize| wild[i] < 0.4;
+    let mut left: Vec<bool> = (0..w * h).map(calm).collect();
+    for i in 0..w * h {
+        if !left[i] {
+            continue;
+        }
+        left[i] = false;
+        let (mut all, mut k) = (vec![i], 0);
+        while k < all.len() {
+            for q in around(all[k], w, h) {
+                if left[q] && apart(plate[all[k]], plate[q]) < 5.0 {
+                    left[q] = false;
+                    all.push(q);
+                }
+            }
+            k += 1;
+        }
+        if all.len() < 6 || all.len() * 3 > w * h {
+            continue;
+        }
+        let mut own = vec![false; w * h];
+        all.iter().for_each(|&p| own[p] = true);
+        let (mut rim, mut burning, mut alike) = (0, 0, 0);
+        for &p in &all {
+            let (x, y) = ((p % w) as i32, (p / w) as i32);
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let at = |k: i32| {
+                    let (u, v) = (x + dx * k, y + dy * k);
+                    (u >= 0 && v >= 0 && u < w as i32 && v < h as i32).then(|| v as usize * w + u as usize)
+                };
+                if at(1).is_some_and(|q| own[q]) {
+                    continue;
+                }
+                rim += 1;
+                let Some(q) = at(4).filter(|&q| !calm(q)) else { continue };
+                burning += 1;
+                let step = (lab.len() / 30).max(1);
+                let same = lab.iter().step_by(step).filter(|f| apart(f[q], plate[p]) < 9.0).count();
+                alike += usize::from(same * step * 12 > lab.len());
+            }
+        }
+        if burning * 5 > rim * 2 && alike * 2 > burning {
+            all.iter().for_each(|&p| out[p] = false);
+        }
+    }
 }
 
 /// What appears and then stands still looks like the place itself. The
@@ -640,6 +691,7 @@ fn look(clip: &Clip, behind: &Behind) -> Result<(Cutout, Vec<[i32; 2]>), String>
                     }
                 }
             }
+            hearts(&p, &frames, &wild, &mut out, (w, h));
             let holes = out.iter().filter(|o| !**o).count();
             if holes * 100 > w * h * 85 {
                 notes.push("the whole picture changes all the time: give an area round the effect, or behind".into());
