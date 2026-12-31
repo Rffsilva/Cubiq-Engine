@@ -552,6 +552,7 @@ impl Renderer {
         let (forward, right, up) = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
         self.objects.prepare(&self.ctx.queue, input.camera.to_metres(), pixel_angle as f64);
+        self.world.write_recolours(&self.ctx.queue, self.objects.recolours());
         let clear = &self.world.clear;
         self.passes
             .set_all_solid(&self.ctx.queue, !self.world.seen.meets(clear) && !self.objects.seen.meets(clear));

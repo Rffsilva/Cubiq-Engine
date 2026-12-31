@@ -23,7 +23,7 @@
 //! dims z, level (0 = full detail).
 
 use std::collections::HashMap;
-use voxel_core::materials::MaterialSet;
+use voxel_core::materials::{self, MaterialSet};
 
 use glam::{DMat3, DQuat, DVec3, IVec3, Vec3};
 
@@ -42,8 +42,28 @@ pub const MAX_COARSER: u32 = 7;
 /// A coarser copy is drawn once its voxels are at most this many pixels.
 pub const LEVEL_PIXELS: f64 = 0.7;
 
+/// Colours an instance is drawn in instead of its model's own, by the
+/// names its model gives them (`game.set_model(id, m, {colors = ...})`):
+/// name and linear colour. None: its own.
+pub type Colours = Option<std::sync::Arc<[(String, [f32; 3])]>>;
+
+/// A model's named colours: what a name was written as (linear) and the
+/// materials that came from it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedColour {
+    pub name: String,
+    pub base: [f32; 3],
+    pub materials: Vec<u16>,
+}
+
+/// Most materials drawn in another colour in one frame (each pair of a
+/// material and a colour takes one).
+pub const RECOLOUR_SLOTS: usize = 1024;
+/// Words of instances' recolour lists in one frame.
+const RECOLOUR_WORDS: usize = 16384;
+
 /// One object to draw.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct ObjectInstance {
     pub model: u64,
     /// Where the centre of the model's box is, world metres.
@@ -53,6 +73,8 @@ pub struct ObjectInstance {
     pub voxel_size: f64,
     /// Stretches the turned model about its centre (identity: not at all).
     pub warp: DMat3,
+    /// Drawn in these colours instead of its own.
+    pub colours: Colours,
 }
 
 /// One size of a model in the pool.
@@ -602,6 +624,11 @@ pub struct ObjectsGpu {
     pub coarser: bool,
     /// Instances drawn in the last frame.
     pub drawn: usize,
+    /// Models' named colours, by model id.
+    named: HashMap<u64, std::sync::Arc<[NamedColour]>>,
+    /// This frame's materials in other colours: slot `TABLE_SIZE + i` is
+    /// material `.0` drawn as colour `.1` where it was written as `.2`.
+    recolours: Vec<(u16, [f32; 3], [f32; 3])>,
 }
 
 fn storage(device: &wgpu::Device, label: &str, words: usize) -> wgpu::Buffer {
@@ -618,7 +645,7 @@ impl ObjectsGpu {
     pub fn new(ctx: &GpuContext, pool_mb: u32) -> Self {
         let cap = (ctx.device.limits().max_storage_buffer_binding_size / 4).min(u32::MAX as u64) as u32;
         let vox_words = (pool_mb.max(1) << 18).min(cap);
-        let meta_words = 4 + MAX_INSTANCES * 2 * NODE_WORDS + MAX_INSTANCES * INSTANCE_WORDS;
+        let meta_words = 4 + MAX_INSTANCES * 2 * NODE_WORDS + MAX_INSTANCES * INSTANCE_WORDS + RECOLOUR_WORDS;
         let meta = storage(&ctx.device, "object instances", meta_words);
         ctx.queue.write_buffer(&meta, 0, bytemuck::cast_slice(&[0u32; 4]));
         Self {
@@ -634,6 +661,8 @@ impl ObjectsGpu {
             seen: MaterialSet::default(),
             coarser: true,
             drawn: 0,
+            named: HashMap::new(),
+            recolours: Vec::new(),
         }
     }
 
@@ -728,6 +757,23 @@ impl ObjectsGpu {
         }
     }
 
+    /// The colours model `id` names, which instances can draw in others
+    /// ([`ObjectInstance::colours`]).
+    pub fn set_colour_names(&mut self, id: u64, names: Vec<NamedColour>) {
+        if names.is_empty() {
+            self.named.remove(&id);
+        } else {
+            self.named.insert(id, names.into());
+        }
+        self.dirty = true;
+    }
+
+    /// This frame's materials drawn in other colours: slot
+    /// `TABLE_SIZE + i` is material `.0` in colour `.1`, written as `.2`.
+    pub fn recolours(&self) -> &[(u16, [f32; 3], [f32; 3])] {
+        &self.recolours
+    }
+
     /// What to draw from now on. Instances of unknown models are skipped.
     pub fn set_instances(&mut self, instances: Vec<ObjectInstance>) {
         if instances != self.instances {
@@ -804,11 +850,57 @@ impl ObjectsGpu {
         let mut data = Vec::with_capacity(inst_base as usize + order.len() * INSTANCE_WORDS);
         data.extend([n_nodes, order.len() as u32, node_base, inst_base]);
         data.extend(&nodes);
+        // Each recoloured instance's list: how many, then pairs of its
+        // model's material and the slot drawn instead, after the instances.
+        self.recolours.clear();
+        let mut slots: HashMap<(u16, [u32; 3]), u16> = HashMap::new();
+        let mut lists: Vec<u32> = Vec::new();
+        let list_base = inst_base + (order.len() * INSTANCE_WORDS) as u32;
+        let mut at = Vec::with_capacity(order.len());
         for &i in &order {
+            let inst = list[i].1;
+            let mut off = 0;
+            if let (Some(want), Some(named)) = (&inst.colours, self.named.get(&inst.model)) {
+                let start = lists.len();
+                lists.push(0);
+                for (name, colour) in want.iter() {
+                    let Some(n) = named.iter().find(|n| n.name == *name) else {
+                        continue;
+                    };
+                    for &m in &n.materials {
+                        if lists.len() + 1 >= RECOLOUR_WORDS || lists.len() - start > 128 {
+                            break;
+                        }
+                        let key = (m, colour.map(f32::to_bits));
+                        let slot = match slots.get(&key) {
+                            Some(s) => *s,
+                            None if self.recolours.len() < RECOLOUR_SLOTS => {
+                                self.recolours.push((m, *colour, n.base));
+                                let s = (materials::TABLE_SIZE + self.recolours.len() - 1) as u16;
+                                slots.insert(key, s);
+                                s
+                            }
+                            None => continue,
+                        };
+                        lists.push(m as u32 | (slot as u32) << 16);
+                    }
+                }
+                let n = (lists.len() - start - 1) as u32;
+                if n == 0 {
+                    lists.truncate(start);
+                } else {
+                    lists[start] = n;
+                    off = list_base + start as u32;
+                }
+            }
+            at.push(off);
+        }
+        for (k, &i) in order.iter().enumerate() {
             let (m, s) = recs[i];
             data.extend(m.map(f32::to_bits));
-            data.extend([s.base, s.dims.x as u32 | (s.dims.y as u32) << 16, s.dims.z as u32, s.level]);
+            data.extend([s.base, s.dims.x as u32 | (s.dims.y as u32) << 16, s.dims.z as u32, at[k]]);
         }
+        data.extend(&lists);
         queue.write_buffer(&self.meta, 0, bytemuck::cast_slice(&data));
         self.placed = order
             .iter()
@@ -932,6 +1024,7 @@ mod tests {
             rotation: DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2),
             voxel_size: 0.5,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
         };
         let dims = IVec3::new(4, 2, 2);
         let cam = DVec3::new(1.0, 1.0, 1.0);
@@ -958,6 +1051,7 @@ mod tests {
             rotation: DQuat::from_rotation_z(0.7) * DQuat::from_rotation_y(0.3),
             voxel_size: 0.1,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
         };
         let dims = IVec3::new(9, 6, 13);
         let cam = DVec3::new(0.5, 0.2, 0.1);

@@ -702,6 +702,10 @@ pub struct EntityLine {
     /// Models carried on its parts (`game.attach`): part -> model.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub attached: BTreeMap<String, String>,
+    /// Colours it is drawn in instead of its model's own, by name
+    /// (`game.set_model` `colors`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colours: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The bot controlling it.
@@ -2388,6 +2392,7 @@ impl PlaySession {
                     hidden: e.hidden(),
                     untouchable: e.hidden() && e.untouchable,
                     attached: e.attached.iter().map(|a| (a.part.clone(), a.model.clone())).collect(),
+                    colours: e.colours.clone(),
                     model: e.model.clone(),
                     bot: bot_of.get(&e.id.0).cloned(),
                     rig: e.rig.clone(),
@@ -2560,6 +2565,7 @@ impl PlaySession {
                     id: e.id.0,
                     acting: e.acting.as_deref(),
                     drawn: e.drawn.as_deref(),
+                    colours: Some(&e.colours),
                     scale: e.scale.unwrap_or(1.0),
                     pos,
                     yaw,

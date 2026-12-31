@@ -361,6 +361,7 @@ fn pictured(core: &ServerCore, name: &str, back: f64) -> (Vec<voxel_api::render:
         attached: &e.attached,
         acting: e.acting.as_deref(),
         drawn: e.drawn.as_deref(),
+        colours: None,
     };
     core.session.scene(&[f], core.sim.tick as f64 * DT - back)
 }

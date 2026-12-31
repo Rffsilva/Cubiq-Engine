@@ -586,6 +586,7 @@ impl Sim {
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
+            colours: Default::default(),
             seat: None,
             limp: None,
         });

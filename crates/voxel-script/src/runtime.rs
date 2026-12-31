@@ -2547,6 +2547,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 hidden_until: None,
                 untouchable: false,
                 attached: Vec::new(),
+                colours: Default::default(),
                 seat: None,
                 limp: None,
             });

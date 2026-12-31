@@ -195,6 +195,8 @@ impl Session {
             rotation,
             voxel_size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
+            names: Default::default(),
         }]
     }
 }

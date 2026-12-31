@@ -622,6 +622,8 @@ impl Set {
             rotation: rot,
             voxel_size: s.voxel * scale,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
+            names: Default::default(),
         }
     }
 

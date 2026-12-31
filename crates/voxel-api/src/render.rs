@@ -256,6 +256,26 @@ pub struct SceneObject {
     pub voxel_size: f64,
     /// Stretches the turned model about its centre (identity: not at all).
     pub warp: glam::DMat3,
+    /// Drawn in these colours (by name, linear) instead of its model's own.
+    pub colours: SceneColours,
+    /// The colours its model names, when `colours` is given.
+    pub names: Arc<[crate::models::PrefabColour]>,
+}
+
+/// Colours by the names a model gives them, linear: what an entity is
+/// drawn in instead of its model's own.
+pub type SceneColours = Option<Arc<[(String, [f32; 3])]>>;
+
+/// [`SceneColours`] from "#rrggbb" by name (None when there are none).
+pub fn scene_colours(c: &std::collections::BTreeMap<String, String>) -> SceneColours {
+    let list: Vec<(String, [f32; 3])> = c
+        .iter()
+        .filter_map(|(n, hex)| {
+            let v = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
+            Some((n.clone(), voxel_core::materials::from_srgb(v & 0xff_ffff, 0, 0).albedo))
+        })
+        .collect();
+    (!list.is_empty()).then(|| list.into())
 }
 
 /// An RGBA8 image, rows top to bottom.

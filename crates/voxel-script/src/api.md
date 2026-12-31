@@ -796,7 +796,8 @@ player's first active quest and its step) for a line on the HUD.
   the entity's scale. For the player rig's right hand:
   `game.attach(p, "arm_r", "sword", {offset = {0, -0.3, 0}, turn = {0, -90, 0}})`.
   `game.hold` is only what the player sees in their own first-person
-  hand, so call both to arm a player.
+  hand, so call both to arm a player. `how` may also have `colors`, as
+  on `game.set_model`: a dyed cloak, a team's shield.
 - `game.detach(id, part?)`: take off what one part carries (all parts
   when `part` is left out); true if something was taken off.
 - `game.attached(id)`: `{part = model, ...}`.
@@ -914,6 +915,21 @@ player's first active quest and its step) for a line on the HUD.
   `nil` for the name these parts are its own again. A body and its faces
   are all voxels or all smooth. Not for a dressed `person`, whose body
   changes only as a whole.
+- `game.set_model(id, name, {colors = {skin = "#8d5a3b", hair = "#c9a227"}})`:
+  draw it in other colours, for this entity only: skin tones, hair
+  colours, dyed clothes, team colours, a rarer monster. The names are the
+  ones its model gives its colours (Clay's `color skin #c98b6b`, and a
+  dressed `person`'s `skin`, `hair` and clothes), and the new colour
+  keeps the model's shading and texture: a darker shade stays as much
+  darker. No materials are added to the project. Colours it is not
+  given stay its own; `colors = {}` gives back all its own. A model saved
+  with an older engine names its colours once it is written again with
+  `model_write`. Not for smooth models.
+- `game.set_colors(id, {skin = "#8d5a3b"})`: the same without changing
+  its body; `nil` gives back its own. `game.colors(id)`: the colours it
+  is drawn in instead (a table of name and "#rrggbb"; `nil`: no such
+  entity). `game.color_names(model)`: the colours a model names, with the
+  colour each is written in.
 - `game.bend(id, part, {turn = {0, 0, 20}, shift = {0, 0.01, 0}, size =
   {1, 0.1, 1}, fade = 0.1})`: turn (degrees, as a clip's keys), shift
   (metres) and size one part, with all that hangs from it, on top of its

@@ -109,6 +109,7 @@ impl HandState {
             rotation,
             voxel_size,
             warp: glam::DMat3::IDENTITY,
+            colours: None,
         }]
     }
 }
@@ -265,7 +266,7 @@ mod tests {
     fn games_size_and_place_each_held_thing() {
         let mut h = HandState::default();
         h.update(&hold(Some("dirt")), false, 0.0, 1.0);
-        let plain = draw(&h, 3.0)[0];
+        let plain = draw(&h, 3.0)[0].clone();
         let mut v = hold(Some("dirt"));
         if let Some(hand) = &mut v.hand {
             hand.scale = Some(2.0);
@@ -273,7 +274,7 @@ mod tests {
             hand.turn = Some([90.0, 0.0, 0.0]);
         }
         h.update(&v, false, 0.0, 4.0);
-        let o = draw(&h, 6.0)[0];
+        let o = draw(&h, 6.0)[0].clone();
         assert!((o.voxel_size / plain.voxel_size - 2.0).abs() < 1e-9);
         // 0.2 m up, shrunk like the rest.
         assert!(

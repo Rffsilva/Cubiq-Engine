@@ -714,6 +714,7 @@ impl Play {
                             rotation: x.rotation,
                             voxel_size: vs * x.scale,
                             warp: x.warp,
+                            colours: None,
                         });
                     }
                 }
@@ -742,12 +743,13 @@ impl Play {
                     self.people
                         .push(p.posed(&rig, &local, place, e.attached.iter().map(|a| a.part.as_str())));
                     // Only what it carries comes from models.
-                    out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, |n| {
+                    out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, None, |n| {
                         if e.attached.iter().any(|a| a.model == n) { model(n) } else { None }
                     }));
                     continue;
                 }
-                out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, &mut model));
+                let colours = voxel_api::render::scene_colours(&e.colours);
+                out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, colours, &mut model));
                 continue;
             }
             self.follow(&e, None, &[], t);
@@ -774,6 +776,7 @@ impl Play {
                     rotation: rot,
                     voxel_size: PLAYER_VOXEL * scale,
                     warp: glam::DMat3::IDENTITY,
+                    colours: None,
                 });
             } else if let Some(name) = &e.model
                 && let Some((id, vs, h)) = model(name)
@@ -801,6 +804,7 @@ impl Play {
                     rotation,
                     voxel_size: vs * scale,
                     warp: glam::DMat3::IDENTITY,
+                    colours: voxel_api::render::scene_colours(&e.colours),
                 });
             }
         }

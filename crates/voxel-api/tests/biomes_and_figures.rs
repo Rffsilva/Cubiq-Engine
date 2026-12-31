@@ -60,6 +60,7 @@ fn scaled_figures_are_drawn_bigger_from_their_feet() {
         id: 0,
         acting: None,
         drawn: None,
+        colours: None,
         pos: DVec3::new(10.0, 2.0, -3.0),
         yaw: 30.0,
         rot: None,
@@ -105,11 +106,13 @@ fn carried_models_follow_their_part_and_the_figure_scale() {
         offset: Some([0.0, -0.3, 0.0]),
         turn: None,
         scale: Some(2.0),
+        colours: Default::default(),
     }];
     let fig = |scale, attached| Figure {
         id: 0,
         acting: None,
         drawn: None,
+        colours: None,
         pos: DVec3::new(10.0, 2.0, -3.0),
         yaw: 0.0,
         rot: None,

@@ -92,6 +92,14 @@ over between calls, so use a saved play test (`play_test_run`) or
   (`"body"` for entities without a rig). `play_state` lists them under
   each entity's `attached`. `game.hold` only sets a player's own
   first-person hand, so arm a player with both.
+- One model, many looks: `game.set_model(id, "person", {colors = {skin =
+  "#8d5a3b", hair = "#c9a227"}})`, `game.set_colors(id, {...})` and
+  `colors` in `game.attach`'s options draw one entity in other colours by
+  the names its Clay model gives them (`color skin #c98b6b`, a `person`'s
+  skin, hair and clothes), keeping shading and texture, with no new
+  materials: write a body once, not once per skin tone, hair colour or
+  team. `game.color_names(model)` lists a model's names; `play_state`
+  shows each entity's `colours`.
 - `game.movement_effect(id, name, {speed, jump, stun}, seconds?)`: slows,
   stuns and hastes that add up (they multiply; the same name replaces),
   unlike `game.set_movement`, whose settings replace each other.
