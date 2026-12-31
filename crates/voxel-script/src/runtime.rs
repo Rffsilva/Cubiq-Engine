@@ -604,6 +604,9 @@ impl ScriptRules {
                     && (now >= *until || up)
                     && !(up && now > until + WORK_GRACE_NS)
                     && lua.current_thread() == *thread
+                    // Never inside the engine's own `game.*` wrappers: one
+                    // may hold this tick's binding, which is gone next tick.
+                    && lua.inspect_stack(0, |d| d.source().short_src.is_none_or(|s| s != "engine")).unwrap_or(true)
                 {
                     return Ok(VmState::Yield);
                 }
@@ -3654,6 +3657,12 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     return Err(rt_err(format!("{W}: {k} must be 1 to {max}")));
                 }
                 *field = v as usize;
+            }
+            // More values and no word on bytes: the bytes grow with them, as
+            // each value had room for 300 letters before bytes were counted.
+            if t.contains_key("saved_values")? && !t.contains_key("saved_bytes")? {
+                let room = l.saved_values.saturating_mul(voxel_net::players::BYTES_PER_VALUE);
+                l.saved_bytes = l.saved_bytes.max(room.min(voxel_net::players::MAX_BYTES_CEILING));
             }
             *a.limits = l;
             for c in a.clients.values_mut() {

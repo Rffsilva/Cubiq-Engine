@@ -553,7 +553,9 @@ use these for anything that must last.
   counts its key and its text as JSON; `game.set_limits{saved_values,
   saved_bytes}`); keys are at most 64 characters. A value that does not
   fit is an error and changes nothing, so check `pcall` where a value
-  grows with play.
+  grows with play. A change that makes a player's values smaller always
+  works, even over the limit, so a value can be shortened as well as
+  removed.
 - `game.world_data(key)` and `game.set_world_data(key, value)`: the same
   for values that belong to the world, not to a player (a town anyone
   may visit, a boss that was beaten, a market's prices). Saved in the
@@ -567,7 +569,9 @@ use these for anything that must last.
   how many players may be in the game at once (64 unless changed, up to
   256; lowering it sends nobody away), and how many saved values (up to
   65536) and screen values (`game.ui_set`, up to 16384) each player may
-  hold; also `saved_bytes` (bytes of saved values per player, up to 64 MB),
+  hold; also `saved_bytes` (bytes of saved values per player, up to 64 MB;
+  raising `saved_values` without `saved_bytes` in the same call raises the
+  bytes to 320 a value, so 16384 values get 5 MB),
   `world_values` (up to 1048576) and `world_bytes` (up to 64 MB) for
   `game.set_world_data`; `marks` and `player_marks` (marks everybody
   sees, and each player's own, up to 4096 each, default 256); `game.limits()` reads them all. The tool `play_load_test` says how

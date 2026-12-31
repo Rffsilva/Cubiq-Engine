@@ -28,6 +28,10 @@ pub const MAX_DEPTH: usize = 8;
 /// Bytes of saved values one player may hold, unless the game says
 /// otherwise (`game.set_limits{saved_bytes = n}`).
 pub const MAX_BYTES: usize = 1 << 20;
+/// Bytes each saved value may take when a game raises `saved_values`
+/// without saying `saved_bytes`: the room each value had before values
+/// were counted in bytes (300 letters, its key and quotes).
+pub const BYTES_PER_VALUE: usize = 320;
 /// The most a game may let a player, or the world, hold.
 pub const MAX_BYTES_CEILING: usize = 64 << 20;
 /// Bytes of saved values the world holds (`game.set_world_data`), unless
@@ -96,7 +100,10 @@ fn set_value(
         ));
     }
     let after = bytes.saturating_sub(old) + new;
-    if after > max_bytes {
+    // A change that makes the total smaller is always allowed, so a holder
+    // over the limit (it was lowered, or the data came from an older
+    // engine) can shorten values, not only remove them.
+    if after > max_bytes && after > *bytes {
         return Err(format!(
             "{holder} holds at most {max_bytes} bytes of values, this would be {after} (game.set_limits{{{sizes} = n}})"
         ));
@@ -415,6 +422,22 @@ mod tests {
             d.give(&format!("i{i}"), 1).unwrap();
         }
         assert!(d.give("more", 1).is_err());
+    }
+
+    #[test]
+    fn over_the_limit_values_can_still_get_shorter() {
+        let mut d = PlayerData {
+            max_values: 16384,
+            ..Default::default()
+        };
+        for i in 0..3000 {
+            d.set(&format!("k{i}"), Some(json!("x".repeat(300)))).unwrap();
+        }
+        assert!(d.bytes < MAX_BYTES);
+        d.max_bytes = d.bytes - 1000;
+        assert_eq!(d.set("k1", Some(json!("short"))), Ok(true), "shorter is always fine");
+        assert!(d.set("k2", Some(json!("x".repeat(2000)))).is_err(), "longer is not");
+        assert!(d.set("new", Some(json!(1))).is_err());
     }
 
     #[test]
