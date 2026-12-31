@@ -406,6 +406,16 @@ pub struct ProfileLine {
     pub share: f64,
 }
 
+/// Real time as scripts see it: the computer's clock read once a tick, or
+/// a time a play test set, which runs on with the ticks.
+#[derive(Clone, Copy, Debug, Default)]
+struct Clock {
+    /// UTC seconds, and the beat it was set at.
+    set: Option<(f64, u64)>,
+    /// This tick's.
+    now: f64,
+}
+
 /// What rules may touch: the simulation, the world session, the players.
 pub struct CoreAccess<'a> {
     pub sim: &'a mut Sim,
@@ -448,6 +458,8 @@ pub struct CoreAccess<'a> {
     pub game_id: &'a str,
     /// See [`ServerCore::world_values`].
     pub world_values: &'a mut players::WorldValues,
+    /// Real time this tick, UTC seconds (see [`ServerCore::now_utc`]).
+    pub now: f64,
 }
 
 impl CoreAccess<'_> {
@@ -853,6 +865,8 @@ pub struct ServerCore {
     /// Ticks run, paused ones too (the game's tick stands still while
     /// paused): presses are counted and states sent by it.
     beats: u64,
+    /// Real time as scripts see it (`game.now`).
+    clock: Clock,
     /// Players may dig and build with their clicks. Games with weapons
     /// usually turn it off (scripts: `game.set_digging(false)`).
     pub digging: bool,
@@ -1019,6 +1033,7 @@ impl ServerCore {
             tick_ms: 0.0,
             away: None,
             beats: 0,
+            clock: Clock::default(),
             digging: true,
             light: Light::default(),
             marks: Default::default(),
@@ -1870,14 +1885,47 @@ impl ServerCore {
             listing: &mut self.listing,
             game_id: &self.game_id,
             world_values: &mut self.world_values,
+            now: if self.clock.now > 0.0 {
+                self.clock.now
+            } else {
+                players::unix_now_exact()
+            },
         };
         f(&mut acc)
     }
 
     /// One fixed step: world changes, simulation, rules, then each
     /// client's update.
+    /// Real time, UTC seconds, as scripts see it this tick (`game.now`).
+    pub fn now_utc(&self) -> f64 {
+        self.clock.now
+    }
+
+    /// From now on scripts see this time, UTC seconds, and it runs on with
+    /// the ticks (paused ones too), not with the computer's clock: play
+    /// tests and replays set it so they play the same every time.
+    pub fn set_clock(&mut self, utc: f64) {
+        self.clock.set = Some((utc, self.beats));
+        self.clock.now = utc;
+    }
+
+    /// Whether a time was set ([`Self::set_clock`]).
+    pub fn clock_is_set(&self) -> bool {
+        self.clock.set.is_some()
+    }
+
+    /// Back to the computer's clock.
+    pub fn real_clock(&mut self) {
+        self.clock.set = None;
+        self.clock.now = players::unix_now_exact();
+    }
+
     pub fn tick(&mut self) {
         self.beats += 1;
+        self.clock.now = match self.clock.set {
+            Some((utc, from)) => utc + (self.beats - from) as f64 * voxel_sim::DT,
+            None => players::unix_now_exact(),
+        };
         if self.beats % u64::from(voxel_sim::TICK_HZ) == 1 {
             self.announce();
         }

@@ -185,12 +185,14 @@ impl Sim {
             .entities
             .get(&seat.on)
             .ok_or_else(|| format!("there is no entity {}", seat.on.0))?;
-        if on.body.is_none() {
+        if on.body.is_none() && on.character.is_none() {
             return Err(format!(
-                "entity {} has no physics body to sit on; give it one first (game.set_vehicle, game.set_body)",
+                "entity {} has no physics body to sit on and does not walk; give it a body (game.set_vehicle, game.set_body) or make it walk (game.walk_to, game.set_movement)",
                 seat.on.0
             ));
         }
+        // A creature that walks is ridden: its rider's keys walk it.
+        let creature = on.body.is_none() && on.player.is_none();
         if seat.on == id {
             return Err("nothing can sit on itself".into());
         }
@@ -215,8 +217,23 @@ impl Sim {
         }
         e.walk = None;
         e.seat = Some(Box::new(seat));
+        if creature
+            && seat.drives
+            && let Some(m) = self.entities.get_mut(&seat.on)
+        {
+            m.walk = None;
+        }
         self.place_seated();
         Ok(())
+    }
+
+    /// Where an entity's foot is and how it is turned: a body's, or a
+    /// walking character's (its feet, turned its way).
+    fn frame_of(o: &Entity) -> Option<(DVec3, glam::DQuat)> {
+        if let Some(b) = o.body.as_deref() {
+            return Some((b.pos + b.rot * foot(o, b), b.rot));
+        }
+        o.character.map(|c| (c.pos(), exact::facing(o.yaw)))
     }
 
     /// Get up: beside the thing it sat on, where there is room. Where it
@@ -252,6 +269,31 @@ impl Sim {
             });
             // Else on top of it.
             feet = found.unwrap_or(b.pos + DVec3::Y * (b.radius + 0.1));
+        } else if let (None, Some(o)) = (to, self.entities.get(&seat.on))
+            && o.body.is_none()
+            && let Some(c) = o.character
+        {
+            // Off a creature: beside it, else behind or in front of it.
+            let q = own_params(o, &self.params).unwrap_or_else(|| self.params.clone());
+            let (base, rot) = (c.pos(), exact::facing(o.yaw));
+            let side = q.half_width + p.half_width + 0.25;
+            let long = (q.half_width * 2.5).max(side);
+            let near = if seat.at.z < 0.0 { -1.0 } else { 1.0 };
+            let places = [
+                DVec3::new(0.0, 0.0, side * near),
+                DVec3::new(0.0, 0.0, -side * near),
+                DVec3::new(-long, 0.0, 0.0),
+                DVec3::new(long, 0.0, 0.0),
+            ];
+            vel = DVec3::from_array(c.vel);
+            let mut free = |at: DVec3| !overlaps_solid(w, &Aabb::standing(at, p.half_width, p.height));
+            let found = (0..8).find_map(|k| {
+                places
+                    .iter()
+                    .map(|v| base + rot * *v + DVec3::Y * (k as f64 * 0.25 + 0.05))
+                    .find(|v| free(*v))
+            });
+            feet = found.unwrap_or(base + DVec3::Y * (q.height + 0.05));
         }
         if seat.drives
             && let Some(v) = self
@@ -302,11 +344,8 @@ impl Sim {
         let mut to = Vec::new();
         for e in self.entities.values() {
             let Some(s) = e.seat.as_deref() else { continue };
-            let on = self.entities.get(&s.on).and_then(|o| Some((o, o.body.as_deref()?)));
-            to.push((
-                e.id,
-                on.map(|(o, b)| (b.pos + b.rot * (foot(o, b) + s.at), b.rot * exact::facing(s.yaw))),
-            ));
+            let on = self.entities.get(&s.on).and_then(Self::frame_of);
+            to.push((e.id, on.map(|(base, rot)| (base + rot * s.at, rot * exact::facing(s.yaw)))));
         }
         for (id, at) in to {
             let Some(e) = self.entities.get_mut(&id) else { continue };

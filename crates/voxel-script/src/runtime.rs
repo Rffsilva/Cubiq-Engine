@@ -2004,6 +2004,41 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "away",
         scope.create_function(move |_, player: u32| Ok(ac.borrow().player_data(EntityId(player)).and_then(|d| d.away)))?,
     )?;
+    set("now", scope.create_function(move |_, ()| Ok(ac.borrow().now))?)?;
+    set(
+        "date",
+        scope.create_function(move |lua, t: Value| {
+            use voxel_net::calendar;
+            let t = match t {
+                Value::Nil => Some(ac.borrow().now),
+                Value::Integer(i) => Some(i as f64),
+                Value::Number(n) => Some(n),
+                Value::String(s) => calendar::parse(&s.to_string_lossy()),
+                _ => None,
+            };
+            let Some(t) = t.filter(|t| t.is_finite() && t.abs() < 1e13) else {
+                return Err(rt_err(
+                    "game.date: seconds since 1970 (UTC), as game.now gives, or text like \"2026-12-27T23:59:00Z\"",
+                ));
+            };
+            let d = calendar::Date::of(t);
+            let out = lua.create_table()?;
+            out.set("year", d.year)?;
+            out.set("month", d.month)?;
+            out.set("day", d.day)?;
+            out.set("hour", d.hour)?;
+            out.set("minute", d.minute)?;
+            out.set("second", d.second)?;
+            out.set("weekday", d.weekday)?;
+            out.set("yearday", d.yearday)?;
+            out.set("week", d.week)?;
+            out.set("week_year", d.week_year)?;
+            out.set("week_start", d.week_start)?;
+            out.set("day_start", d.day_start)?;
+            out.set("time", t)?;
+            Ok(out)
+        })?,
+    )?;
     set(
         "data",
         scope.create_function(move |lua, (player, key): (u32, String)| {
@@ -2627,6 +2662,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (id, pos, yaw): (u32, Value, Option<f64>)| {
             let p = vec3(&pos, "game.move: pos")?;
             let mut a = ac.borrow_mut();
+            // One that sits gets up there.
+            if a.sim.entities.get(&EntityId(id)).is_some_and(|e| e.seat.is_some()) {
+                a.stand(EntityId(id), Some(p));
+            }
             if a.sim.move_limp(EntityId(id), p) {
                 return Ok(());
             }

@@ -104,9 +104,13 @@ pub struct BotInput {
     /// A point to aim or look at, metres (an enemy's `pos` from
     /// play_state plus about 1 m of height aims at its chest). The bot
     /// turns to face it; without `act` it only looks (to check what it
-    /// sees with play_observe or play_aim, or to look around).
+    /// sees with play_observe or play_aim, or to look around). Also a
+    /// place measured from a thing or the ground, which still holds after
+    /// the land changed: `{"entity": "sign", "offset": [0, 1, 0]}` (by
+    /// name, or the nearest of a kind), `{"x": 40, "z": 26,
+    /// "above_ground": 1}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub aim_at: Option<[f64; 3]>,
+    pub aim_at: Option<Place>,
     /// Say this in chat once, at the start of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
@@ -260,6 +264,62 @@ pub struct BotPointer {
     pub over: Option<String>,
 }
 
+/// A place in the world: three numbers, metres (`[40, 12, 26]`), or one
+/// measured from the ground or from a thing, so a test still works after
+/// the land changed shape or a thing moved:
+/// `{"x": 40, "z": 26, "above_ground": 0}` (the ground there, plus metres),
+/// `{"entity": "sign", "offset": [0, 1, 0]}` (an entity by name, or the
+/// nearest of that kind, plus an offset).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Place {
+    At([f64; 3]),
+    From(PlaceFrom),
+}
+
+/// See [`Place`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceFrom {
+    /// Metres; with `z`, for a place on the ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    /// Metres above the ground at x, z (default 0: on it). The ground is
+    /// the top of the land, under trees and above water's floor, as
+    /// ground_height says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub above_ground: Option<f64>,
+    /// A fixed height instead of `above_ground`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    /// An entity's name, or a kind (the nearest of that kind to the bot),
+    /// instead of x and z: its feet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    /// Added to the place found, metres [x, y, z] (with `entity`, or with
+    /// x and z).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 3]>,
+}
+
+impl BotInput {
+    /// `aim_at` once resolved to a point (see [`PlaySession::place`]).
+    fn aim_point(&self) -> Option<[f64; 3]> {
+        match &self.aim_at {
+            Some(Place::At(p)) => Some(*p),
+            _ => None,
+        }
+    }
+}
+
+impl From<[f64; 3]> for Place {
+    fn from(p: [f64; 3]) -> Self {
+        Place::At(p)
+    }
+}
+
 /// Test shortcuts for a bot (see [`BotInput::cheat`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -270,9 +330,12 @@ pub struct Cheat {
     /// Items to take away: name -> count (all of it when it has fewer).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub take: BTreeMap<String, u32>,
-    /// Move the bot's feet here, metres, standing still.
+    /// Move the bot's feet here, standing still: metres [x, y, z], or a
+    /// place measured from the ground (`{"x": 40, "z": 26,
+    /// "above_ground": 0}`) or from a thing (`{"entity": "sign",
+    /// "offset": [0, 0, 2]}`), which still holds after the land changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub teleport: Option<[f64; 3]>,
+    pub teleport: Option<Place>,
     /// Saved values of the bot's player (as game.set_data): key -> value,
     /// null removes it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -350,6 +413,11 @@ pub struct StepSpec {
     pub inputs: Vec<BotInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Until>,
+    /// Move the real clock scripts see (`game.now`) on by this many seconds
+    /// before the step, as if that much real time passed: a day (86400), a
+    /// week (604800). From then the clock runs with the ticks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<f64>,
 }
 
 /// Something that must be true. Checked by `play_expect` and play tests.
@@ -1109,6 +1177,9 @@ pub struct StartInfo {
     /// Seconds every bot was away when it joined (`game.away`); None: what
     /// the saved files say. See [`voxel_net::ServerCore::away`].
     pub away: Option<f64>,
+    /// The real time scripts see when the game starts (`game.now`), UTC
+    /// seconds; None: the computer's clock.
+    pub now: Option<f64>,
 }
 
 impl Drop for PlaySession {
@@ -1190,6 +1261,8 @@ impl PlaySession {
     pub fn reopen(mut self, away: Option<f64>) -> ApiResult<Self> {
         let mut start = self.start.clone();
         start.away = Some(away.unwrap_or(0.0));
+        // A set clock goes on from where it was, plus the time away.
+        let now = self.core.clock_is_set().then(|| self.core.now_utc() + start.away.unwrap_or(0.0));
         let dir = self.dir.clone();
         for f in &self.start_models {
             let p = dir.join("server").join(f);
@@ -1198,7 +1271,7 @@ impl PlaySession {
         }
         self.keep_dir = true;
         drop(self);
-        Self::open(
+        let mut s = Self::open(
             &dir,
             &start.world,
             start.files,
@@ -1206,7 +1279,24 @@ impl PlaySession {
             start.project_root.as_deref(),
             start.away,
             false,
-        )
+        )?;
+        if let Some(t) = now {
+            s.set_clock(t);
+        }
+        Ok(s)
+    }
+
+    /// The real time scripts see this tick (`game.now`), UTC seconds.
+    pub fn now_utc(&self) -> f64 {
+        self.core.now_utc()
+    }
+
+    /// From now on scripts see this real time (`game.now`), UTC seconds,
+    /// running on with the ticks, so the game plays the same every time.
+    /// Kept for replays (play_rewind) and play_restart.
+    pub fn set_clock(&mut self, utc: f64) {
+        self.core.set_clock(utc);
+        self.start.now = Some(utc);
     }
 
     fn open(
@@ -1237,6 +1327,7 @@ impl PlaySession {
             bots: bots.to_vec(),
             project_root: project_root.map(Path::to_path_buf),
             away,
+            now: None,
         };
         let start_models = files.iter().filter(|f| is_model(&f.0)).map(|f| f.0.clone()).collect();
         let mut core = ServerCore::new(&dir.join("server"), world, files, "play").map_err(|e| {
@@ -1674,7 +1765,17 @@ impl PlaySession {
                     return Err(ApiError::invalid(format!("{f}.{name}"), "must be finite numbers"));
                 }
             }
-            let aim = self.aim_dir(b, inp.aim, inp.aim_at, &f)?;
+            let mut inp = inp.clone();
+            if let Some(p) = &inp.aim_at {
+                inp.aim_at = Some(Place::At(self.place(b, p, &format!("{f}.aim_at"))?));
+            }
+            if let Some(c) = inp.cheat.as_mut()
+                && let Some(p) = &c.teleport
+            {
+                c.teleport = Some(Place::At(self.place(b, p, &format!("{f}.cheat.teleport"))?));
+            }
+            let inp = &inp;
+            let aim = self.aim_dir(b, inp.aim, inp.aim_point(), &f)?;
             if let Some(p) = &inp.pad {
                 p.check(&f, spec.ticks)?;
                 if inp.r#move.is_some() || inp.toward.is_some() || inp.jump || inp.run || inp.dive || inp.hold_primary || inp.hold_secondary
@@ -1708,7 +1809,7 @@ impl PlaySession {
                 }
             }
             if let Some(c) = &inp.cheat {
-                if let Some(t) = c.teleport
+                if let Some(Place::At(t)) = c.teleport
                     && t.iter().any(|x| !x.is_finite() || x.abs() > 1e6)
                 {
                     return Err(ApiError::invalid(format!("{f}.cheat.teleport"), "must be finite numbers"));
@@ -1869,10 +1970,18 @@ impl PlaySession {
         let mut ran = 0;
         // Kept up to date tick by tick, so a step stopped part way (an
         // error, a cancel) is still recorded as far as it ran.
+        if let Some(c) = spec.clock {
+            if !c.is_finite() || !(0.0..=1e10).contains(&c) {
+                return Err(ApiError::invalid("clock", "seconds to move the clock on, 0 or more"));
+            }
+            let now = self.core.now_utc();
+            self.core.set_clock(now + c);
+        }
         self.history.push(StepSpec {
             ticks: 0,
             inputs: spec.inputs.clone(),
             until: None,
+            clock: spec.clock,
         });
         while ran < spec.ticks {
             cancel.check()?;
@@ -2000,6 +2109,86 @@ impl PlaySession {
         })
     }
 
+    /// The point a [`Place`] names now, for bot `bot` (the nearest of a
+    /// kind is nearest to it). `f` names the field for errors.
+    pub(crate) fn place(&self, bot: usize, p: &Place, f: &str) -> ApiResult<[f64; 3]> {
+        let finite = |v: &[f64], what: &str| -> ApiResult<()> {
+            if v.iter().all(|x| x.is_finite() && x.abs() <= 1e6) {
+                Ok(())
+            } else {
+                Err(ApiError::invalid(format!("{f}{what}"), "must be finite numbers"))
+            }
+        };
+        let s = match p {
+            Place::At(a) => {
+                finite(a, "")?;
+                return Ok(*a);
+            }
+            Place::From(s) => s,
+        };
+        let offset = DVec3::from_array(s.offset.unwrap_or_default());
+        finite(&offset.to_array(), ".offset")?;
+        let base = if let Some(name) = &s.entity {
+            if s.x.is_some() || s.z.is_some() || s.y.is_some() || s.above_ground.is_some() {
+                return Err(ApiError::invalid(
+                    f.to_string(),
+                    "give entity (and offset), or x and z (with above_ground or y), not both",
+                ));
+            }
+            let me = voxel_sim::EntityId(self.bots[bot].client.entity);
+            let from = self.eye_of(bot);
+            let ents = &self.core.sim.entities;
+            let found = ents.values().find(|e| &e.name == name && e.id != me).or_else(|| {
+                ents.values().filter(|e| &e.kind == name && e.id != me).min_by(|a, b| {
+                    let da = a.pos().distance_squared(from);
+                    let db = b.pos().distance_squared(from);
+                    da.total_cmp(&db)
+                })
+            });
+            let Some(e) = found else {
+                let mut kinds: Vec<&str> = ents.values().map(|e| e.kind.as_str()).collect();
+                kinds.sort_unstable();
+                kinds.dedup();
+                kinds.truncate(20);
+                return Err(ApiError::invalid(
+                    format!("{f}.entity"),
+                    format!("no entity named '{name}' and none of that kind; kinds here: {}", kinds.join(", ")),
+                )
+                .with_hint("play_state lists the entities with their names and kinds"));
+            };
+            e.pos()
+        } else {
+            let (Some(x), Some(z)) = (s.x, s.z) else {
+                return Err(ApiError::invalid(f.to_string(), "give x and z (a place on the ground), or entity")
+                    .with_hint("{\"x\": 40, \"z\": 26, \"above_ground\": 0} or {\"entity\": \"sign\", \"offset\": [0, 1, 0]}"));
+            };
+            finite(&[x, z], "")?;
+            let y = match (s.y, s.above_ground) {
+                (Some(_), Some(_)) => {
+                    return Err(ApiError::invalid(
+                        f.to_string(),
+                        "give y (a fixed height) or above_ground, not both",
+                    ));
+                }
+                (Some(y), None) => {
+                    finite(&[y], ".y")?;
+                    y
+                }
+                (None, h) => {
+                    let h = h.unwrap_or(0.0);
+                    finite(&[h], ".above_ground")?;
+                    let g = self.core.session.ground_height(&[[x, z]], &Cancel::new(None))?;
+                    let Some(ground) = g.first().and_then(|g| g.height) else {
+                        return Err(ApiError::invalid(f.to_string(), format!("there is no ground at x {x}, z {z}")));
+                    };
+                    ground + h
+                }
+            };
+            DVec3::new(x, y, z)
+        };
+        Ok((base + offset).to_array())
+    }
+
     /// Where a bot's eyes are, as the server sees it.
     pub(crate) fn eye_of(&self, bot: usize) -> DVec3 {
         let id = voxel_sim::EntityId(self.bots[bot].client.entity);
@@ -2015,8 +2204,9 @@ impl PlaySession {
 
     /// What a bot would hit if it attacked now: the first entity or voxel
     /// on a line from its eyes (see [`AimReport`]).
-    pub fn aim(&mut self, bot: &str, aim: Option<[f64; 3]>, aim_at: Option<[f64; 3]>, range: f64, reach: f64) -> ApiResult<AimReport> {
+    pub fn aim(&mut self, bot: &str, aim: Option<[f64; 3]>, aim_at: Option<Place>, range: f64, reach: f64) -> ApiResult<AimReport> {
         let b = self.bot_index(bot, "bot")?;
+        let aim_at = aim_at.map(|p| self.place(b, &p, "aim_at")).transpose()?;
         if !(range.is_finite() && range > 0.0 && range <= voxel_sim::hit::MAX_RANGE) {
             return Err(ApiError::invalid(
                 "range",
@@ -2180,7 +2370,7 @@ impl PlaySession {
                 for (k, v) in &c.props {
                     e.props.insert(k.clone(), v.clone());
                 }
-                if let Some(t) = c.teleport {
+                if let Some(Place::At(t)) = c.teleport {
                     e.pos = t;
                     if let Some(ch) = e.character.as_mut() {
                         ch.pos = t;
@@ -3171,6 +3361,10 @@ pub struct PlayTest {
     pub steps: Vec<StepSpec>,
     /// Checked after the last step.
     pub expect: Vec<Expect>,
+    /// The real time scripts see when it starts (`game.now`): UTC seconds
+    /// or text like "2026-12-27T23:59:00Z". Default: the computer's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<serde_json::Value>,
 }
 
 /// Steps a saved play test may hold (a game_check run that fought through
@@ -3371,6 +3565,9 @@ impl PlaySession {
             start.away,
             true,
         )?;
+        if let Some(t) = start.now {
+            s.set_clock(t);
+        }
         if stop(&s) {
             return Ok((s, true));
         }

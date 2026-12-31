@@ -1105,6 +1105,15 @@ impl Sim {
             .filter_map(|e| e.walk.as_ref()?.follow)
             .filter_map(|(t, _)| Some((t, self.entities.get(&t)?.pos())))
             .collect();
+        // Creatures their riders walk: the rider's keys of this tick.
+        let ridden: BTreeMap<EntityId, Input> = self
+            .players
+            .values()
+            .filter_map(|p| {
+                let s = self.entities.get(&p.entity)?.seat.as_deref()?;
+                s.drives.then_some((s.on, p.last))
+            })
+            .collect();
         for id in ids {
             let e = self.entities.get_mut(&id).expect("listed");
             let c = e.character.expect("listed");
@@ -1119,7 +1128,18 @@ impl Sim {
             let mut input = Input::new(0, [0.0, 0.0], e.yaw, 0.0, false, false);
             let mut moving = !c.on_ground || c.vel != [0.0; 3] || (tick + id.0 as u64).is_multiple_of(nav::CHECK_TICKS);
             let mut done = false;
-            if let Some(walk) = e.walk.as_mut() {
+            if let Some(keys) = ridden.get(&id) {
+                // Its rider walks it where their keys point, and it turns
+                // that way.
+                let wish = keys.wish();
+                let yaw = if wish.length() > 0.05 {
+                    crate::exact::atan2(wish.z, wish.x).to_degrees()
+                } else {
+                    e.yaw
+                };
+                input = Input::new(0, [wish.x, wish.z], yaw, 0.0, keys.jump(), keys.run());
+                moving = true;
+            } else if let Some(walk) = e.walk.as_mut() {
                 moving = true;
                 if let Some((t, dist)) = walk.follow {
                     match followed.get(&t) {

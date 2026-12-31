@@ -521,7 +521,13 @@ impl CoreAccess<'_> {
         {
             return (at.joint(p.offset) * e.scale.unwrap_or(1.0)).to_array();
         }
-        let Some(b) = e.body.as_deref() else { return [0.0; 3] };
+        let Some(b) = e.body.as_deref() else {
+            // On a creature's back: three quarters of its height up.
+            if e.character.is_some() {
+                return [0.0, self.sim.params_of(on).height * 0.75, 0.0];
+            }
+            return [0.0; 3];
+        };
         let half = b.size.y as f64 * b.voxel_size * 0.5;
         let foot = self.foot_of(on);
         let up = if b.vehicle.is_some() { half * 2.0 / 3.0 } else { half * 2.0 };

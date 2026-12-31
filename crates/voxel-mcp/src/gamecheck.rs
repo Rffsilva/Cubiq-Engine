@@ -643,6 +643,7 @@ impl Watch {
             ticks,
             inputs,
             until: None,
+            clock: None,
         };
         let samples = &mut self.tick_ms;
         let rep = s.step_observed(&spec, cancel, &mut |p, _| {
@@ -2004,6 +2005,7 @@ pub fn as_play_test(world: &str, plan: &CheckPlan, run_steps: &[StepSpec], repor
         bots: plan.bots.clone(),
         steps: run_steps.to_vec(),
         expect,
+        now: None,
     };
     t.validate().map_err(|e| e.message)?;
     Ok(t)

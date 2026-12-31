@@ -2687,6 +2687,14 @@ after every larger change.
   "data": {"level": 3}, "props": {"health": 10}, "time_of_day": 20}}`
   sets a bot up in one step instead of playing there. No game script is
   needed; saved play tests repeat them.
+- Places that survive changes to the land: `teleport` and `aim_at` (in
+  play_step, play tests, play_turn's `do` and play_aim) also take
+  `{"x": 40, "z": 26, "above_ground": 0}` (the ground there, plus
+  metres) or `{"entity": "sign", "offset": [0, 1, 0]}` (an entity by
+  name, or the nearest of that kind, plus an offset). Prefer them in
+  saved play tests: when the land is reshaped or a thing moves, the test
+  still stands on the ground and aims at the thing, so only real
+  failures fail.
 - `sound_report {}` checks every sound's loudness, harshness (hiss,
   screech), clipping and clicks, and ones much louder than the rest;
   run it during a playtest and it also counts how often each sound
@@ -2703,6 +2711,14 @@ after every larger change.
   gone (nil: new). Test it with `play_restart {"away": 10800}` (three
   hours; default 0) or `play_start {"away": 10800}` (every bot joins as a
   returning player).
+- Real time: `game.now()` (UTC seconds) and `game.date()` (year, month,
+  day, hour, minute, weekday 1 Monday to 7 Sunday, ISO `week`,
+  `week_start`, `day_start`) for weekly resets, daily quests, events on a
+  date. Test them without waiting: `play_start {"now":
+  "2026-12-27T23:59:00Z"}` (also `now` in a saved play test) sets the
+  clock, which then runs on with the ticks, so the test plays the same
+  every time; `play_step {"ticks": 30, "clock": 604800}` moves it a week
+  on first. `play_restart` keeps it going (plus `away`).
 
 - Many models: a world may place thousands. Only those in use (land being
   built near a player, a picture, a collision) are unpacked, up to 128 MB
@@ -2926,6 +2942,11 @@ themselves.
   It tips over too easily: lower `roll` or `grip`, or `body.centre`
   lower. It slides: raise `grip`. It drives through people: handle
   `"run_into"`.
+- Riding animals: `game.sit(player, horse)` on a creature that walks
+  (`game.walk_to`, `game.set_movement`) needs no body: the rider's keys
+  walk it with its own walk, run, step and jump (`game.set_movement(settings, id)`), and the engine's walking
+  does steps, slopes, falls and water. After `game.stand` it walks by
+  itself again. `game.move` on someone who sits stands them up there.
 - Bots drive: seat one with `game.sit` (a script on `interact` does), then
   `play_step` with `toward` drives there, turns round when it must and
   stops; `move` drives that way of the world. `play_observe` says "drives

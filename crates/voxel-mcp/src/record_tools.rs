@@ -622,6 +622,7 @@ impl VoxelServer {
             ticks: a.ticks,
             inputs: a.inputs.clone(),
             until: a.until.clone(),
+            clock: None,
         };
         if step.ticks == 0 || step.ticks > crate::play::MAX_STEP_TICKS {
             return Err(ApiError::invalid(
@@ -1323,6 +1324,7 @@ impl VoxelServer {
                             ticks,
                             inputs,
                             until: None,
+                            clock: None,
                         },
                         c,
                     )?;
@@ -1374,6 +1376,7 @@ impl VoxelServer {
                             ticks,
                             inputs: Vec::new(),
                             until: None,
+                            clock: None,
                         },
                         c,
                     )?;

@@ -562,6 +562,25 @@ use these for anything that must last.
   a new player. Never negative, also when the clock was set back. Use it
   for "while you were gone" rewards: crops that grew, energy that came
   back. Play tests set it: `play_start` and `play_restart` take `away`.
+- `game.now()`: the real time, seconds since 1970 in UTC, with
+  fractions; the same all through one tick. Use it for weekly resets,
+  daily quests, events on a date. It is not the game's own time
+  (`game.time`) and goes on while the game is paused. Play tests set it:
+  `play_start` takes `now` (seconds, or text like
+  `"2026-12-27T23:59:00Z"`), and from then it runs on with the ticks, so
+  a test plays the same every time; `play_step` takes `clock` to move it
+  on by that many seconds (a day, a week) in one step.
+- `game.date(t?)`: the calendar of `t` (seconds as `game.now` gives, or
+  text like `"2026-12-27T23:59:00Z"`; default now), in UTC: `{year,
+  month, day, hour, minute, second, weekday (1 Monday to 7 Sunday),
+  yearday, week, week_year (ISO weeks: Monday first, week 1 holds the
+  year's first Thursday), week_start, day_start (seconds of that week's
+  Monday 00:00 and of that day's 00:00: compare with a saved one to see a
+  new week or day), time}`. A weekly reset:
+  `local w = game.date().week_start; if game.world_data("week") ~= w then
+  game.set_world_data("week", w) ... end`. For local time add the
+  player's offset yourself; the engine keeps to UTC so every player sees
+  the same reset.
 - `game.give(player, item, count?)`: give `count` (default 1) of an
   item. Returns how many they have now. A player holds at most 64
   different items.
@@ -802,7 +821,8 @@ player's first active quest and its step) for a line on the HUD.
   when `part` is left out); true if something was taken off.
 - `game.attached(id)`: `{part = model, ...}`.
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
-  `yaw` optional, degrees).
+  `yaw` optional, degrees). One that sits (`game.sit`) gets up and goes
+  there; who sits on it goes with it.
 - `game.impulse(id, push, at?)`: shove a physics body (debris, things with
   `game.set_body`, limp figures) once: `push` is a change of momentum in
   kg·m/s; returns the body's mass in kg (so
@@ -1268,6 +1288,14 @@ run people over.
   (false: a passenger), `toward` (true: the keys name a direction of the
   world, for cameras from above) and `eye` (1.2 m above the feet). Works on
   any body: a swing, a raft. Play a clip that sits with `game.play`.
+  **Riding**: `vehicle` may also be a creature that walks (it has walked
+  with `game.walk_to`, or has `game.set_movement`): a horse, a camel. It
+  needs no body. Its rider's keys walk it the way they point, with its own
+  movement (`game.set_movement(settings, id)`: walk, run, step, jump), and it turns that
+  way; jump makes it jump. The rider sits on a part with "seat" in its
+  name, else three quarters of its height up; `toward` is true unless
+  given. Riding stops what it was walking to; once the rider gets off
+  (`game.stand`, beside it) it walks by itself again when told to.
 - `game.stand(who, pos?)`: get out beside it, where there is room; returns
   where. `game.seat(who)`: `{on, at, yaw, drive}` or nil.
 - `game.drive(vehicle, {throttle = 1, steer = -0.5, brake = 0, handbrake =

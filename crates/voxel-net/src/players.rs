@@ -222,6 +222,13 @@ pub struct PlayerData {
 }
 
 /// Seconds since 1970 by the computer's clock.
+/// Seconds since 1970 in UTC, with fractions.
+pub fn unix_now_exact() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
