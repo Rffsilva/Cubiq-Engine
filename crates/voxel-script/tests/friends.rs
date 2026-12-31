@@ -200,8 +200,11 @@ game.on("join_failed", function(p, trouble, reason, address)
 end)
 "#;
     let start = |name: &str| {
+        let mut core = core(&dir.path().join(name), main);
+        // Another computer on the network may run this test too.
+        core.game_id = format!("g {}", dir.path().display());
         GameServer::start(
-            core(&dir.path().join(name), main),
+            core,
             ServerConfig {
                 bind: "127.0.0.1:0".into(),
                 key: None,
