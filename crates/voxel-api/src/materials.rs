@@ -206,6 +206,8 @@ pub fn resolve(field: &str, m: &MaterialRef) -> ApiResult<u16> {
 /// Most materials one project can define.
 pub const MAX_PROJECT_MATERIALS: usize = TABLE_SIZE - PROJECT_BASE as usize;
 const MAKE_ROOM: &str = "project_clean lists the ones nothing uses, and with share: true also merges colours of Clay models that look nearly the same; apply: true does it";
+const AFTER_MERGE: &str =
+    "after a git merge of two branches, project_merge (or `cubiq merge-materials`) puts both sides' materials together";
 /// 2: textures. Files without any are still written as 1, for older engines.
 pub const FILE_FORMAT: u32 = 2;
 
@@ -335,8 +337,8 @@ pub struct MaterialsFile {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BuiltinStrands {
-    material: String,
-    strands: StrandSpec,
+    pub(crate) material: String,
+    pub(crate) strands: StrandSpec,
 }
 
 pub fn parse_color(field: &str, c: &str) -> ApiResult<u32> {
@@ -355,12 +357,12 @@ fn built(s: &Option<StrandSpec>) -> Option<voxel_core::strands::Strands> {
 /// Built-in materials plus one project's own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Materials {
-    project: Vec<ProjectMaterial>,
+    pub(crate) project: Vec<ProjectMaterial>,
     /// Built-in materials the project gave another texture or light.
-    look: BTreeMap<String, Surface>,
+    pub(crate) look: BTreeMap<String, Surface>,
     /// The project's own textures.
     pub(crate) textures: BTreeMap<String, Arc<voxel_grain::Recipe>>,
-    builtin: Vec<BuiltinStrands>,
+    pub(crate) builtin: Vec<BuiltinStrands>,
 }
 
 impl Materials {
@@ -374,26 +376,30 @@ impl Materials {
             });
         }
         let text = voxel_project::fsutil::read_to_string(&p)?;
-        let f: MaterialsFile =
-            toml::from_str(&text).map_err(|e| ApiError::new(crate::ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
+        let mut m = Self::parse(&text, &p.display().to_string())?;
+        m.textures = crate::textures::load(project_root);
+        Ok(m)
+    }
+
+    /// The text of a `materials.toml`, without the project's textures.
+    /// `from`: what errors call it.
+    pub(crate) fn parse(text: &str, from: &str) -> ApiResult<Self> {
+        let bad = |e: String| ApiError::new(crate::ErrorCode::Corrupt, format!("{from}: {e}")).with_hint(AFTER_MERGE);
+        let f: MaterialsFile = toml::from_str(text).map_err(|e| bad(e.to_string()))?;
         if f.format > FILE_FORMAT {
-            return Err(ApiError::new(
-                crate::ErrorCode::TooNew,
-                format!("{} is from a newer engine", p.display()),
-            ));
+            return Err(ApiError::new(crate::ErrorCode::TooNew, format!("{from} is from a newer engine")));
         }
         let m = Self {
             project: f.materials,
             look: f.look,
-            textures: crate::textures::load(project_root),
+            textures: BTreeMap::new(),
             builtin: f.builtin,
         };
-        m.check()
-            .map_err(|e| ApiError::new(crate::ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
+        m.check().map_err(bad)?;
         Ok(m)
     }
 
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         let mut ids = std::collections::HashSet::new();
         let mut names = std::collections::HashSet::new();
         for m in &self.project {

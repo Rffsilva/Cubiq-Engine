@@ -267,4 +267,17 @@ impl VoxelServer {
         self.run(ct, std::time::Duration::from_secs(600), move |s, _, _| s.project_clean(&a))
             .await
     }
+
+    #[tool(
+        description = "Put two git branches of a game together where both made materials (every new model does): both gave the next free numbers to different ones, and stored models hold numbers. Run git merge first (or cherry-pick, or rebase); a conflict in materials.toml is fine and is settled here, for other files take one side whole. Then call this, before or after committing the merge: this branch keeps its numbers, the other's clashing materials get free ones, and its prefabs and worlds are saved again with them. Safe to call twice. Works on a project that does not open because of the merge: give its folder in path. theirs and ours (commits, branches or folders) are only needed when git is not in or just past a merge.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn project_merge(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<voxel_api::merge::Merge>,
+    ) -> Result<Json<voxel_api::merge::Merged>, ToolError> {
+        self.run(ct, std::time::Duration::from_secs(600), move |s, _, _| s.project_merge(&a))
+            .await
+    }
 }
