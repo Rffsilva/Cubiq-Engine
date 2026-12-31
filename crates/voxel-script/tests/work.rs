@@ -99,3 +99,31 @@ game.log("bad", (select(2, pcall(game.work, function() end, {ms = 500}))))
     // The game kept its pace: work never took the whole tick.
     assert!(slowest < 45.0, "slowest tick {slowest:.1} ms");
 }
+
+#[test]
+fn game_calls_in_long_work_never_meet_last_ticks_binding() {
+    // A pause inside a `game.*` wrapper used to keep the tick's binding on
+    // the stack, and the call failed next tick ("a destructed callback").
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+local bad, calls = 0, 0
+game.work(function()
+    for i = 1, 300000 do
+        local ok, e = pcall(game.time)
+        calls += 1
+        if not ok then bad += 1; last = e end
+    end
+    game.log("done", calls, bad, last)
+end, {ms = 2})
+"#;
+    let mut core = open(dir.path(), main);
+    let mut all = Vec::new();
+    for _ in 0..600 {
+        core.tick();
+        all.extend(lines(&mut core));
+        if all.iter().any(|l| l.contains("] done")) {
+            break;
+        }
+    }
+    assert!(all.iter().any(|l| l.ends_with("] done 300000 0 nil")), "{all:?}");
+}
