@@ -8,12 +8,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_core::materials::PROJECT_BASE;
-use voxel_gen::VoxelModel;
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::materials::Materials;
@@ -252,37 +250,6 @@ impl Session {
         Ok(map)
     }
 
-    /// Saves every prefab again with other materials. Worlds keep theirs.
-    fn recolour(&mut self, map: &HashMap<u16, u16>) -> ApiResult<()> {
-        for n in self.models.prefab_names()? {
-            // One that cannot be read is not ours to change.
-            let Ok(old) = self.models.prefab(&n) else { continue };
-            let again = |h: &str| -> ApiResult<Option<(String, Arc<VoxelModel>)>> {
-                if !self.models.materials_in(h)?.is_some_and(|m| m.iter().any(|i| map.contains_key(i))) {
-                    return Ok(None);
-                }
-                let m = self.models.get(h)?;
-                let voxels = m.voxels().iter().map(|v| *map.get(v).unwrap_or(v)).collect();
-                let m = VoxelModel::new(m.size(), voxels).ok_or_else(|| ApiError::internal("a model of another size"))?;
-                self.models.put(m).map(Some)
-            };
-            let mut p = old.clone();
-            if let Some((hash, m)) = again(&old.model)? {
-                p.materials = Prefab::describe(&m, hash.clone(), "", String::new()).materials;
-                p.model = hash;
-            }
-            if let Some(f) = &mut p.fine
-                && let Some((hash, _)) = again(&f.model)?
-            {
-                f.model = hash;
-            }
-            if p.model != old.model || p.fine != old.fine {
-                self.models.prefab_save(&n, &p)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Lists, or removes, the materials and stored models nothing uses.
     pub fn project_clean(&mut self, a: &Clean) -> ApiResult<Cleaned> {
         let root = if a.apply { self.writable_project()? } else { self.project()? }
@@ -290,7 +257,9 @@ impl Session {
             .to_path_buf();
         let map = if a.share { self.alike()? } else { HashMap::new() };
         if a.apply && !map.is_empty() {
-            self.recolour(&map)?;
+            for n in self.models.prefab_names()? {
+                self.models.recolour_prefab(&n, &map)?;
+            }
         }
         let used = usage(&root, self.materials(), &self.models, &Without::default())?;
         let kept = |n: &str| {

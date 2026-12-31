@@ -300,6 +300,15 @@ Nothing you do needs to lose work. Pick the smallest safety net that fits:
   that `model_write` and `project_info` say so. `{"share": true, "apply":
   true}` then also merges the colours of Clay models that look nearly the
   same, in all prefabs (models placed in a world before stay as they are).
+- **Merging git branches**: two branches that each made models gave the
+  same material numbers to different colours. After `git merge <branch>`
+  (also in the middle of one, with `materials.toml` in conflict) call
+  `project_merge {}`, or `project_merge {"path": "<folder>"}` when the
+  project does not open, or run `cubiq merge-materials <folder>`. It puts
+  both tables together, gives the other branch's colours free numbers and
+  saves its prefabs and worlds with them. Then `git add -A` and commit. A
+  prefab or world changed on both sides needs one side whole first
+  (`git checkout --ours FILE` or `--theirs FILE`).
 
 Name experiments clearly (`level-1-moat-try`, not `test2`), write a note
 on each checkpoint, and tell the person which checkpoint or snapshot to

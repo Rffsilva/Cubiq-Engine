@@ -178,6 +178,47 @@ fn sound_index(a: &SoundIndexArgs) -> i32 {
 }
 
 #[derive(Args, Debug)]
+struct MergeMaterialsArgs {
+    /// The game's folder.
+    #[arg(default_value = ".")]
+    project: std::path::PathBuf,
+    /// The other side: a commit, a branch or a folder with that copy of the
+    /// game. Left out: what git is merging, picking or rebasing, or what the
+    /// last commit merged.
+    #[arg(long)]
+    theirs: Option<String>,
+    /// This side as it was before the merge, given the same way.
+    #[arg(long)]
+    ours: Option<String>,
+}
+
+fn merge_materials(a: &MergeMaterialsArgs) -> i32 {
+    let go = || {
+        let path = std::fs::canonicalize(&a.project).map_err(|e| format!("{}: {e}", a.project.display()))?;
+        let merge = voxel_api::merge::Merge {
+            path: Some(path.display().to_string()),
+            theirs: a.theirs.clone(),
+            ours: a.ours.clone(),
+        };
+        let mut s = voxel_api::Session::new(Default::default());
+        s.project_merge(&merge).map_err(|e| match &e.hint {
+            Some(h) => format!("{} ({h})", e.message),
+            None => e.message.clone(),
+        })
+    };
+    match go() {
+        Ok(r) => {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("cubiq merge-materials: {e}");
+            1
+        }
+    }
+}
+
+#[derive(Args, Debug)]
 struct SoundInstallArgs {
     /// The library's version: a commit or branch of Rffsilva/Cubiq-Sounds
     /// (default: the one this engine was tested with).
@@ -385,6 +426,11 @@ enum Command {
     /// Bots play every world of a game to the end and every saved play
     /// test: PASS/FAIL table, exit code 1 when something fails.
     Check(check_cli::CheckArgs),
+    /// After a git merge of two branches that both made materials (every new
+    /// model does): give the other branch's clashing ones free numbers and
+    /// save its prefabs and worlds with them. Run it in the middle of the
+    /// merge, with materials.toml in conflict, or after committing it.
+    MergeMaterials(MergeMaterialsArgs),
     /// For work on the engine itself: list what games rely on (files,
     /// scripts, built-in names, MCP tools), or check that nothing an older
     /// engine had is gone.
@@ -522,6 +568,7 @@ fn main() {
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
+        Command::MergeMaterials(a) => merge_materials(&a),
         Command::Contract(a) => contract_cli::run(&a),
         Command::SoundIndex(a) => sound_index(&a),
         Command::SoundInstall(a) => sound_install(&a),
