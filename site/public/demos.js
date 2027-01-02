@@ -1,7 +1,7 @@
 {
   const ua = navigator.userAgent, phone = /iPhone|iPad|Android/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
   const os = phone ? null : /Windows/.test(ua) ? 'windows' : /Mac/.test(ua) ? 'mac' : null;
-  if (os) for (const a of document.querySelectorAll(`[data-for=${os}]`)) a.classList.add('mine');
+  if (os) for (const a of document.querySelectorAll(`.dl [data-for=${os}], .dl [data-os=${os}]`)) a.classList.add('mine');
 
   // The links in the page are working releases. This moves each game to its newest one,
   // tagged <game>-v<version> in its own repository (data-repo) or else the studio's.
