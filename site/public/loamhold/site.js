@@ -2,9 +2,10 @@
   const ua = navigator.userAgent, touch = navigator.maxTouchPoints > 1;
   const os = /Windows/.test(ua) ? 'windows' : /Mac/.test(ua) && !touch && !/iPhone|iPad/.test(ua) ? 'mac' : null;
   const links = [...document.querySelectorAll('[data-for]')];
-  for (const a of links) if (a.dataset.for === os) a.classList.add('mine');
+  for (const a of document.querySelectorAll('[data-os]')) if (a.dataset.os === os) a.classList.add('mine');
 
-  // The links in the page are a working release; this moves them to the newest one that has both files.
+  // The launcher's links never change. Those of the zips are a working release; this moves them to the
+  // newest one that has both files.
   const home = 'https://github.com/Rffsilva/Loamhold/';
   fetch('https://api.github.com/repos/Rffsilva/Loamhold/releases/latest').then(r => r.ok ? r.json() : null).then(rel => {
     const v = rel && /^loamhold-v([\d.]+)$/.exec(rel.tag_name);
